@@ -8,7 +8,7 @@ const coursewareLinkControls = import('./ios/js/coursewareLinks.mjs?v=20261015-l
   onInternal: page => showCoursewarePage(page)
 })).catch(() => ({ clear() {}, render() {}, update() {}, setInteractive() {} }));
 const embeddedVideos = import('./ios/js/embeddedVideos.mjs?v=20261024-toolbar').then(({ createEmbeddedVideos }) => createEmbeddedVideos({
-  container: document.getElementById('annotationToolbar'),
+  container: document.getElementById('toolbarSessionActions'),
   // 内嵌视频只有 PDF 课件才有（图片/视频/压缩包都不存在 .metadata 接口），
   // 否则大屏在投屏图片时也会冒出"视频信息"按钮。
   getContext: () => state.presentationMode === 'courseware' && state.courseware && currentContentKind() === 'pdf'
@@ -488,7 +488,6 @@ async function bootstrap() {
       updateVideoPresentation();
     });
     window.addEventListener('resize', handleViewportResize);
-    setupResponsiveToolbars();
     new ResizeObserver(() => reportViewerCoursewareViewport()).observe(elements.videoView);
     document.addEventListener('fullscreenchange', reportViewerCoursewareViewport);
     document.addEventListener('visibilitychange', reportViewerCoursewareViewport);
@@ -534,6 +533,7 @@ async function bootstrap() {
     elements.htmlCoursewareWindow?.addEventListener('click', openHtmlCoursewareWindow);
     elements.htmlCoursewareClose?.addEventListener('click', () => closeHtmlCourseware());
     setupToolbarCollapse(elements.annotationToolbar, document.getElementById('annotationToolbarCollapse'));
+    setupToolbarMenus();
     // 黑板事件
     elements.blackboardCanvas.addEventListener('pointerdown', event => beginBlackboardStroke(TouchCalibration.eventFor(event)));
     elements.blackboardCanvas.addEventListener('pointermove', event => continueBlackboardStroke(TouchCalibration.eventFor(event)));
@@ -3356,14 +3356,11 @@ function updateScreenEndButton() {
   if (!button) return;
   // 网页课件不设 presentationMode，但它同样是一个可以独立结束的投屏画面
   const showing = state.presentationMode !== 'waiting' || htmlCourseware.active;
-  // 「本页视频」按钮用 visibility:hidden 常驻占位，有视频时它才是真正可见的；
-  // 那种情况下结束按钮让位（两者叠在同一个槽位，不能同时出现）
+  // 视频与结束投屏共用固定槽位；收起工具栏不改变这两个按钮的互斥状态。
   const videoButton = elements.annotationToolbar?.querySelector('.embedded-launch');
-  const videoVisible = !!videoButton && !videoButton.hidden
-    && getComputedStyle(videoButton).visibility !== 'hidden';
+  const videoVisible = !!videoButton && !videoButton.hidden;
   const hidden = !(showing && !state.teacherConnected) || videoVisible;
-  // Do not touch the attribute when it is already correct: reflected attribute
-  // writes still notify the toolbar MutationObserver several times per second.
+  // Avoid redundant DOM writes in the status timer.
   if (button.hidden !== hidden) button.hidden = hidden;
 }
 
@@ -4711,38 +4708,29 @@ function updateLineToggleButtons() {  if (elements.annotationLineToggle) {
   }
 }
 
-function setupResponsiveToolbars() {
+// Only position open popups on interaction/rotation. Toolbar layout is pure CSS;
+// popups need this small edge correction in Safari versions without CSS anchors.
+function setupToolbarMenus() {
   const bars = [elements.annotationToolbar, document.querySelector('.blackboard-toolbar')];
   let frame = 0;
-  const fit = () => {
-    frame = 0;
-    for (const bar of bars) {
-      if (!bar.getClientRects().length) continue;
-      const available = Math.max(1, Math.min(window.innerWidth, bar.parentElement.clientWidth) - 32);
-      // Measure the unzoomed width from the rendered box. Do not use offsetWidth:
-      // some classroom (older Chromium/CEF) browsers report the zoomed width there,
-      // so scale = available / offsetWidth would grow every time it is applied and
-      // the toolbar would visibly resize/jump. Rendered width is always zoomed.
-      const applied = Number.parseFloat(bar.style.zoom) || 1;
-      const natural = bar.getBoundingClientRect().width / applied;
-      const scale = Math.min(1, available / Math.max(1, natural));
-      // "本页视频" refreshes its label on a timer; never re-apply an unchanged
-      // zoom, otherwise the bar is relaid out several times per second.
-      if (Math.abs(scale - applied) >= 0.001) bar.style.zoom = String(scale);
-    }
+  const schedule = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      for (const bar of bars) {
+        for (const menu of bar.querySelectorAll('.toolbar-dropdown-menu.is-open')) {
+          if (!menu.getClientRects().length) continue;
+          menu.style.removeProperty('--toolbar-menu-shift');
+          const bounds = menu.getBoundingClientRect();
+          const shift = Math.max(8 - bounds.left, Math.min(0, document.documentElement.clientWidth - 8 - bounds.right));
+          if (shift) menu.style.setProperty('--toolbar-menu-shift', `${shift}px`);
+        }
+      }
+    });
   };
-  const schedule = () => { if (!frame) frame = requestAnimationFrame(fit); };
-  const resize = new ResizeObserver(schedule);
-  const changes = new MutationObserver(schedule);
-  for (const bar of bars) {
-    resize.observe(bar);
-    resize.observe(bar.parentElement);
-    changes.observe(bar, { childList: true, subtree: true, characterData: true,
-      attributes: true, attributeFilter: ['hidden', 'class'] });
-  }
+  // Capture also sees color/menu handlers which stop propagation.
+  bars.forEach(bar => bar.addEventListener('click', schedule, true));
   window.addEventListener('resize', schedule);
-  document.addEventListener('fullscreenchange', schedule);
-  schedule();
 }
 
 /** 工具栏最右侧的“>”按钮：暂时收起工具栏，避免挡住投屏画面 */

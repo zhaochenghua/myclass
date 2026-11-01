@@ -36,9 +36,9 @@ function pdfFixture() {
       assert.deepEqual(await positions(), before, 'video visibility must not move navigation at ' + width);
       const fits = await page.locator('#annotationToolbar').evaluate(bar => {
         const r = bar.getBoundingClientRect();
-        return r.left >= 0 && r.right <= innerWidth && getComputedStyle(bar).flexWrap === 'nowrap';
+        return r.left >= 0 && r.right <= innerWidth && !bar.style.zoom;
       });
-      assert.ok(fits, 'single-row toolbar fits viewport at ' + width);
+      assert.ok(fits, 'unscaled toolbar fits viewport at ' + width);
     }
     await page.setViewportSize({ width: 1920, height: 1080 });
     for (const board of [false, true]) {
@@ -92,10 +92,10 @@ function pdfFixture() {
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.ok(await page.locator('.blackboard-toolbar').evaluate(bar => {
         const r = bar.getBoundingClientRect();
-        return r.left >= 0 && r.right <= innerWidth && getComputedStyle(bar).flexWrap === 'nowrap';
+        return r.left >= 0 && r.right <= innerWidth && !bar.style.zoom;
       }), 'blackboard toolbar fits at ' + width);
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: stable paging at three widths; both eraser menus, applied stroke widths, icons and Escape dismissal');
+    console.log('PASS: stable paging at five widths; both eraser menus, applied stroke widths, icons and Escape dismissal');
   } finally { await browser?.close(); await server.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
