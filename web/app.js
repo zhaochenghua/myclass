@@ -1300,6 +1300,9 @@ function setConnectionNotice(text) {
     notice.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:10000;padding:12px 24px;border-radius:8px;background:#9a3412;color:white;font-size:20px;pointer-events:none';
     document.body.appendChild(notice);
   }
+  // 网页课件在顶部中央有自己的“刷新/新窗口/关闭”控制条，提示条让到它下方，
+  // 否则手机断线时提示条会把控制条整条盖住，老师无法在大屏上关闭课件。
+  notice.style.top = htmlCourseware.active ? '4.2rem' : '12px';
   notice.textContent = text;
   notice.hidden = !text;
 }
@@ -1375,7 +1378,9 @@ async function handleSignalMessage(message) {
       studentRoller?.receiveSelection(message);
       break;
     case 'teacher.offline':
-      setConnectionNotice('手机连接中断，等待自动重连…');
+      setConnectionNotice(htmlCourseware.active
+        ? '手机连接中断，网页课件仍可继续使用；正在等待自动重连…'
+        : '手机连接中断，等待自动重连…');
       state.teacherConnected = false;
       // 保留已同步的登录态和本地课件操作权限。手机锁屏/没电时，
       // 大屏仍应能切换已授权课件、关闭课件并返回主页；教师恢复后再同步状态。
@@ -1387,7 +1392,13 @@ async function handleSignalMessage(message) {
       }
       cleanupPeerConnection();
       showDirectTeachUI();
-      if (state.presentationMode === 'courseware') {
+      if (htmlCourseware.active) {
+        // 网页课件由大屏自己的服务器提供，不依赖手机推流或信令：
+        // 手机锁屏/断线后继续显示，触摸交互和大屏右上角的刷新/关闭都保持可用。
+        showHtmlCoursewareStage();
+        updateCoursewareConnectionIndicator();
+        setWaitingStatus('手机已断开，网页课件仍可继续使用');
+      } else if (state.presentationMode === 'courseware') {
         updateCoursewareConnectionIndicator();
         setWaitingStatus('教师设备已断开，可继续翻页查看课件');
       } else {
@@ -1735,51 +1746,63 @@ function isHtmlCoursewareMessage(message) {
   return /\.html?(\?|$)/i.test(String(message.url || message.htmlUrl || ''));
 }
 
+/** 把网页课件舞台重新显示出来（重复 open、大屏断线恢复时也保证可见） */
+function showHtmlCoursewareStage() {
+  if (!htmlCourseware.active) return;
+  elements.htmlCourseware.hidden = false;
+  elements.htmlCoursewareBar.hidden = false;
+  document.body.classList.add('is-streaming');
+  elements.joinView.hidden = true;
+  elements.videoView.hidden = false;
+  elements.videoStatus.hidden = true;
+  elements.annotationCanvas.hidden = false;
+  elements.annotationToolbar.hidden = false;
+  elements.panToolButton.hidden = false;
+  const notice = document.getElementById('connectionNotice');
+  if (notice) notice.style.top = '4.2rem';
+  updateHtmlCoursewareInteraction();
+}
+
 /** 网页课件盖在现有画面之上：不销毁下面的课件/摄像头，关闭即恢复 */
 function openHtmlCourseware(message) {
   const url = typeof message?.htmlUrl === 'string' && message.htmlUrl
     ? message.htmlUrl
     : (typeof message?.url === 'string' ? message.url : '');
   if (!url) return;
-  if (htmlCourseware.active) {
-    htmlCourseware.title = typeof message.title === 'string' ? message.title : htmlCourseware.title;
-    elements.htmlCoursewareTitle.textContent = htmlCourseware.title;
+  const title = typeof message.title === 'string' ? message.title : (htmlCourseware.title || '网页课件');
+  if (!htmlCourseware.active) {
+    htmlCourseware.previous = {
+      wasCourseware: state.presentationMode === 'courseware',
+      joinHidden: elements.joinView.hidden,
+      videoHidden: elements.videoView.hidden,
+      toolbarHidden: elements.annotationToolbar.hidden,
+      panHidden: elements.panToolButton.hidden,
+      tool: state.annotations.tool
+    };
+    htmlCourseware.active = true;
+    htmlCourseware.url = url;
+    htmlCourseware.title = title;
+    elements.htmlCoursewareTitle.textContent = title;
+    elements.htmlCoursewareFrame.src = url;
+    // 默认交给网页交互；老师点画笔/颜色时才由标注画布接管触摸
+    setAnnotationTool('pan');
+  } else {
+    // 重复收到 open（手机重连、大屏重连后的快照）不能只更新标题：
+    // 舞台可能已被其他流程收起，必须重新显示，否则大屏会停在首页。
+    htmlCourseware.title = title;
+    elements.htmlCoursewareTitle.textContent = title;
     if (htmlCourseware.url !== url) {
       htmlCourseware.url = url;
       elements.htmlCoursewareFrame.src = url;
     }
-    return;
   }
-  htmlCourseware.previous = {
-    wasCourseware: state.presentationMode === 'courseware',
-    joinHidden: elements.joinView.hidden,
-    videoHidden: elements.videoView.hidden,
-    toolbarHidden: elements.annotationToolbar.hidden,
-    panHidden: elements.panToolButton.hidden,
-    tool: state.annotations.tool
-  };
-  htmlCourseware.active = true;
-  htmlCourseware.url = url;
-  htmlCourseware.title = typeof message.title === 'string' ? message.title : '网页课件';
-  elements.htmlCourseware.hidden = false;
-  elements.htmlCoursewareBar.hidden = false;
-  elements.htmlCoursewareTitle.textContent = htmlCourseware.title;
-  elements.htmlCoursewareFrame.src = url;
-  document.body.classList.add('is-streaming');
-  elements.joinView.hidden = true;
-  elements.videoView.hidden = false;
-  elements.videoStatus.hidden = true;
-  elements.annotationToolbar.hidden = false;
-  elements.panToolButton.hidden = false;
-  // 默认交给网页交互；老师点画笔/颜色时才由标注画布接管触摸
-  setAnnotationTool('pan');
-  updateHtmlCoursewareInteraction();
+  showHtmlCoursewareStage();
   drawAnnotations();
 }
 
-function closeHtmlCourseware(statusText = '网页课件已关闭') {
-  if (!htmlCourseware.active) return;
-  const previous = htmlCourseware.previous || {};
+/** 只收起网页课件覆盖层：不改动下层视图，也不触发“结束投屏” */
+function hideHtmlCoursewareOverlay() {
+  if (!htmlCourseware.active) return false;
   htmlCourseware.active = false;
   htmlCourseware.url = '';
   htmlCourseware.previous = null;
@@ -1787,6 +1810,16 @@ function closeHtmlCourseware(statusText = '网页课件已关闭') {
   elements.htmlCoursewareBar.hidden = true;
   elements.htmlCoursewareFrame.src = 'about:blank';
   elements.annotationCanvas.style.pointerEvents = '';
+  // 提示条回到首页的默认位置，避免关闭网页课件后仍悬在页面中间
+  const notice = document.getElementById('connectionNotice');
+  if (notice) notice.style.top = '12px';
+  return true;
+}
+
+function closeHtmlCourseware(statusText = '网页课件已关闭') {
+  if (!htmlCourseware.active) return;
+  const previous = htmlCourseware.previous || {};
+  hideHtmlCoursewareOverlay();
   if (previous.wasCourseware) {
     // 回到打开前的课件：页码、缩放、笔迹都保持原样
     elements.videoView.hidden = false;
@@ -1962,18 +1995,29 @@ function restoreFileAnnotations(snapshot) {
 }
 function restoreClassroomPresentation(snapshot) {
   if (!snapshot?.open) {
+    hideHtmlCoursewareOverlay();
     if (state.presentationMode === 'courseware') {
       state.coursewareFromViewer = false;
       closeCourseware();
     }
     return;
   }
-  const sameImage = sameFileUrl(displayedFileUrl, snapshot.open.url) && !elements.imagePlayerOverlay.hidden;
+  const openMessage = snapshot.open;
+  const htmlOpen = isHtmlCoursewareMessage(openMessage);
+  const sameImage = sameFileUrl(displayedFileUrl, openMessage.url) && !elements.imagePlayerOverlay.hidden;
+  if (htmlOpen) {
+    // 网页课件由沙箱 iframe 承载：大屏刷新/重连后恢复时不能交给 PDF 加载器
+    openHtmlCourseware(openMessage);
+  } else if (htmlCourseware.active) {
+    hideHtmlCoursewareOverlay();
+  }
   // A repeated snapshot replaces the state; it must never append duplicate strokes.
-  if (state.courseware?.url === snapshot.open.url && state.courseware.pdfDocument) {
-    showCoursewarePage(snapshot.open.page);
-  } else if (!(sameFileUrl(displayedFileUrl, snapshot.open.url) && !elements.imagePlayerOverlay.hidden)) {
-    openCourseware(snapshot.open);
+  if (!htmlOpen) {
+    if (state.courseware?.url === openMessage.url && state.courseware.pdfDocument) {
+      showCoursewarePage(openMessage.page);
+    } else if (!sameImage) {
+      openCourseware(openMessage);
+    }
   }
   const strokeFromSnapshot = s => ({
     ...s, pointerId: s.key, points: normalizeAnnotationPoints(s.points),
@@ -1991,7 +2035,7 @@ function restoreClassroomPresentation(snapshot) {
       state.annotations.strokes.push(strokeFromSnapshot(s));
     }
   }
-  if (snapshot.viewport && !sameImage) handleCoursewareImageViewport(snapshot.viewport);
+  if (snapshot.viewport && !sameImage && !htmlOpen) handleCoursewareImageViewport(snapshot.viewport);
   scheduleAnnotationRedraw();
   updateAnnotationButtons();
 }
@@ -3310,7 +3354,8 @@ function showDirectTeachUI() {
 function updateScreenEndButton() {
   const button = elements.screenEndButton;
   if (!button) return;
-  const showing = state.presentationMode !== 'waiting';
+  // 网页课件不设 presentationMode，但它同样是一个可以独立结束的投屏画面
+  const showing = state.presentationMode !== 'waiting' || htmlCourseware.active;
   // 「本页视频」按钮用 visibility:hidden 常驻占位，有视频时它才是真正可见的；
   // 那种情况下结束按钮让位（两者叠在同一个槽位，不能同时出现）
   const videoButton = elements.annotationToolbar?.querySelector('.embedded-launch');
@@ -3332,6 +3377,9 @@ function endScreenPresentation() {
 }
 
 function closeCourseware(statusText = '课件播放已结束，等待教师连接...') {
+  // 任何“结束课件”的动作都必须一并收起网页课件覆盖层，否则会残留 active 状态，
+  // 下次手机重连再开同一网页时大屏可能停在首页却以为课件已经打开。
+  hideHtmlCoursewareOverlay();
   displayedFileUrl = null;
   state.pendingTeacherViewport = null;
   // 1. 先立即切回主页（必须最先执行，确保画面立刻切换）
@@ -5328,6 +5376,7 @@ function sendMessage(payload) {
 }
 
 function showJoinView() {
+  hideHtmlCoursewareOverlay();
   resetLockedVideoPan();
   hideDownloadButton();
   destroyCoursewareDocument(state.courseware);

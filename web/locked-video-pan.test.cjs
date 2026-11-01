@@ -22,7 +22,8 @@ function fixture(width = 900, height = 1600) {
       setPointerCapture: id => captured.add(id), releasePointerCapture: id => captured.delete(id) }
   };
   elements.videoView.dataset = {};
-  const context = vm.createContext({ state, elements, getComputedStyle: () => ({ objectFit: 'cover' }),
+  const context = vm.createContext({ state, elements, htmlCourseware: { active: false },
+    getComputedStyle: () => ({ objectFit: 'cover' }),
     drawAnnotations() {}, resizeAnnotationCanvas() {}, updateAnnotationButtons() {},
     setAnnotationTool(tool) { state.annotations.tool = tool; } });
   for (const name of ['clamp', 'runCatching', 'currentVideoContentRect', 'currentFrameCrop',
