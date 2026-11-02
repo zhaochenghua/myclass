@@ -624,10 +624,10 @@ video {
   width: max-content;
   max-width: calc(100% - 24px);
   max-width: calc(100% - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right)));
-  gap: 6px;
-  padding: 8px;
+  gap: 3px;
+  padding: 6px;
   border: 1px solid #44515d;
-  border-radius: 18px;
+  border-radius: 16px;
   background: #18232e;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
   white-space: nowrap;
@@ -657,13 +657,13 @@ video {
   min-width: 44px;
   height: 44px;
   margin: 0;
-  padding: 0 12px;
+  padding: 0 6px;
   border: 1px solid #526170;
-  border-radius: 12px;
+  border-radius: 11px;
   background: #2b3947;
   color: #f4fbff;
   font: inherit;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1;
   white-space: nowrap;
   text-decoration: none;
@@ -691,13 +691,24 @@ video {
 }
 
 /* 收起后只保留一个完整触摸尺寸的按钮。 */
+.toolbar-end {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+}
+
 .toolbar-collapse {
   width: 44px;
   padding: 0;
   font-size: 1.1rem;
 }
 
-.annotation-toolbar.is-collapsed > :not(.toolbar-collapse) {
+.annotation-toolbar.is-collapsed > :not(.toolbar-end) {
+  display: none;
+}
+
+.annotation-toolbar.is-collapsed .toolbar-end > :not(.toolbar-collapse) {
   display: none;
 }
 
@@ -709,7 +720,7 @@ video {
    button, and no movement of page controls when video availability changes. */
 .toolbar-session-actions {
   display: grid;
-  width: 108px;
+  width: 96px;
   height: 44px;
 }
 .toolbar-session-actions > button {
@@ -753,7 +764,7 @@ video {
 
 .annotation-colors {
   display: flex;
-  gap: 0.35rem;
+  gap: 0.3rem;
   padding-right: 0.2rem;
 }
 
@@ -910,7 +921,6 @@ video {
 @media (max-width: 1100px) {
   .annotation-toolbar .toolbar-divider,
   .blackboard-toolbar .toolbar-divider { display: none; }
-  .student-roll-controls #classPickerButton { max-width: 7rem; }
   .student-roll-controls .roll-student-result.has-roster { max-width: 5rem; }
 }
 
@@ -935,7 +945,7 @@ video {
 .toolbar-divider {
   width: 1px;
   height: 1.8rem;
-  margin: 0 0.2rem;
+  margin: 0 0.1rem;
   background: rgba(255, 255, 255, 0.25);
 }
 
@@ -1042,10 +1052,10 @@ video {
 }
 
 /* ---- 抽学号（工具栏内，童趣糖果配色） ---- */
-.student-roll-controls { display: inline-flex; align-items: center; gap: 0.4rem; max-width: 100%; }
+.student-roll-controls { display: inline-flex; align-items: center; gap: 0.3rem; max-width: 100%; }
 .student-roll-controls > * { flex-shrink: 0; }
 .student-roll-controls [hidden] { display: none; }
-#classPickerButton { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#classPickerButton { max-width: 8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .student-roll-dock { position: fixed; z-index: 26; bottom: max(0.5rem, env(safe-area-inset-bottom)); right: 1rem; padding: 0.5rem; border-radius: 8px; background: rgba(10, 14, 23, 0.88); max-width: calc(100vw - 2rem); }
 #studentRollVideoSlot { flex-shrink: 0; }
 .student-roll-dock[hidden] { display: none; }

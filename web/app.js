@@ -185,6 +185,7 @@ let pdfJsPromise = null;
 const elements = {
   joinView: document.getElementById('joinView'),
   screenEndButton: document.getElementById('screenEndButton'),
+  toolbarSessionActions: document.getElementById('toolbarSessionActions'),
   videoView: document.getElementById('videoView'),
   roomCode: document.getElementById('roomCode'),
   clockTime: document.getElementById('clockTime'),
@@ -534,6 +535,13 @@ async function bootstrap() {
     elements.htmlCoursewareClose?.addEventListener('click', () => closeHtmlCourseware());
     setupToolbarCollapse(elements.annotationToolbar, document.getElementById('annotationToolbarCollapse'));
     setupToolbarMenus();
+    // 槽位里的按钮显示/隐藏后立即重算占位，避免空槽把收起按钮挤到下一行
+    if (elements.toolbarSessionActions) {
+      new MutationObserver(updateToolbarSessionSlot).observe(elements.toolbarSessionActions, {
+        childList: true, subtree: true, attributes: true, attributeFilter: ['hidden']
+      });
+      updateToolbarSessionSlot();
+    }
     // 黑板事件
     elements.blackboardCanvas.addEventListener('pointerdown', event => beginBlackboardStroke(TouchCalibration.eventFor(event)));
     elements.blackboardCanvas.addEventListener('pointermove', event => continueBlackboardStroke(TouchCalibration.eventFor(event)));
@@ -3362,6 +3370,19 @@ function updateScreenEndButton() {
   const hidden = !(showing && !state.teacherConnected) || videoVisible;
   // Avoid redundant DOM writes in the status timer.
   if (button.hidden !== hidden) button.hidden = hidden;
+  updateToolbarSessionSlot();
+}
+
+/**
+ * 固定槽位只在「本页视频」或「结束投屏」可见时占位。两个按钮都收起时
+ * 还留着 96px 空槽，窄屏会把收起按钮单独挤到下一行。
+ */
+function updateToolbarSessionSlot() {
+  const slot = elements.toolbarSessionActions;
+  if (!slot) return;
+  const visible = [...slot.children].some(child => !child.hidden);
+  const hidden = !visible;
+  if (slot.hidden !== hidden) slot.hidden = hidden;
 }
 
 /** 手机端已断开，大屏自己结束投屏并回到首页（房间与连接码保留） */
@@ -4110,31 +4131,8 @@ function absorbPalmTouch(event) {
   return !!event && event.pointerType !== 'pen' && stylusBusy();
 }
 
-/** 手掌接触面积（CSS px）明显大于手指；部分红外屏不报尺寸时靠“笔在写”判断 */
-const PALM_TOUCH_SIZE = 30;
-
-function touchContactSize(event) {
-  return Math.max(Number(event?.width) || 0, Number(event?.height) || 0);
-}
-
-/**
- * 是否按掌托处理：接触面积大、手写笔刚写过，或笔迹正在画时落下的非笔触点。
- * 掌托不画线，而是临时当橡皮擦用（抬手后仍是原来的画笔）。
- */
-function isPalmContact(event, activeStrokes) {
-  if (!event || event.pointerType !== 'touch') return false;
-  if (touchContactSize(event) >= PALM_TOUCH_SIZE) return true;
-  if (stylusBusy()) return true;
-  return [...(activeStrokes?.values?.() || [])].some(stroke => !stroke.isPalm && stroke.pointerType === 'pen');
-}
-
 function beginAnnotationStroke(event) {
   noteStylus(event);
-  // 手掌触屏：本触点临时当橡皮擦，抬手后自动恢复为画笔（不改工具状态）
-  if (state.annotations.tool === 'pen' && isPalmContact(event, state.annotations.activeStrokes)) {
-    startAnnotationStroke(event, true);
-    return;
-  }
   if (absorbPalmTouch(event)) return;
   if (state.courseware?.pdfDocument && state.courseware.displayedPage !== state.courseware.page) return;
   if (handleHandwritingTouch(event, 'down')) return;
@@ -4152,12 +4150,12 @@ function beginAnnotationStroke(event) {
     if (event.isPrimary) beginCoursewarePan(event);
     return;
   }
-  // 掌托橡皮擦与手写笔可以同时存在，只限制真正的画笔/手指笔迹同时只有一笔
-  if ([...state.annotations.activeStrokes.values()].some(stroke => !stroke.isPalm)) return;
-  startAnnotationStroke(event, false);
+  // 同一时间只保留一笔本机笔迹；笔写期间的掌托触点已在 absorbPalmTouch 中让开
+  if (state.annotations.activeStrokes.size) return;
+  startAnnotationStroke(event);
 }
 
-function startAnnotationStroke(event, forceEraser) {
+function startAnnotationStroke(event) {
   const point = pointerEventToSourcePoint(event);
   if (!point) {
     return;
@@ -4167,7 +4165,7 @@ function startAnnotationStroke(event, forceEraser) {
   elements.annotationModeMenu.classList.remove('is-open');
   setMoreColorsOpen(false);
   elements.annotationCanvas.setPointerCapture(event.pointerId);
-  const isEraser = forceEraser || state.annotations.tool === 'eraser';
+  const isEraser = state.annotations.tool === 'eraser';
   const isLine = !isEraser && state.annotations.lineMode;
   // 记下起笔时间，后续每个点带上相对时间戳，供速度笔锋计算线宽
   point.t = 0;
@@ -4176,8 +4174,6 @@ function startAnnotationStroke(event, forceEraser) {
   const penAnchor = pageInkAnchor(page, state.annotations.penWidth);
   state.annotations.activeStrokes.set(event.pointerId, {
     pointerId: event.pointerId,
-    pointerType: event.pointerType,
-    isPalm: forceEraser,
     color: isEraser ? '#000' : state.annotations.currentColor,
     // 线宽 = 画笔档位 / 本页锚定缩放：同一页粗细一致，放大后落笔更细
     width: isEraser
@@ -4198,7 +4194,7 @@ function startAnnotationStroke(event, forceEraser) {
 
 function continueAnnotationStroke(event) {
   noteStylus(event);
-  // 掌托橡皮擦同样是一条本机笔迹：即使手写笔正在写，也要继续追加它的点
+  // 已开始的笔画继续追加采样点；笔写期间新落下的掌托触点让开
   if (!state.annotations.activeStrokes.has(event.pointerId) && absorbPalmTouch(event)) return;
   if (handleHandwritingTouch(event, 'move')) return;
   if (continueLockedVideoPan(event)) return;
@@ -5668,11 +5664,6 @@ function toggleBlackboard(forceState) {
 function beginBlackboardStroke(event) {
   noteStylus(event);
   if (!state.blackboard.active) return;
-  // 手掌触屏：临时当橡皮擦，抬手后恢复画笔
-  if (state.blackboard.tool === 'pen' && isPalmContact(event, state.blackboard.activeStrokes)) {
-    startBlackboardStroke(event, true);
-    return;
-  }
   if (absorbPalmTouch(event)) return;
   if (handleHandwritingTouch(event, 'down', true)) return;
 
@@ -5697,25 +5688,24 @@ function beginBlackboardStroke(event) {
     return;
   }
 
-  if ([...state.blackboard.activeStrokes.values()].some(stroke => !stroke.isPalm)) return;
-  startBlackboardStroke(event, false);
+  // 同一时间只保留一笔本机笔迹；笔写期间的掌托触点已在 absorbPalmTouch 中让开
+  if (state.blackboard.activeStrokes.size) return;
+  startBlackboardStroke(event);
 }
 
-function startBlackboardStroke(event, forceEraser) {
+function startBlackboardStroke(event) {
   const point = blackboardPointerToPoint(event);
   if (!point) return;
 
   event.preventDefault();
   elements.blackboardCanvas.setPointerCapture(event.pointerId);
 
-  const isEraser = forceEraser || state.blackboard.tool === 'eraser';
+  const isEraser = state.blackboard.tool === 'eraser';
   const isLine = !isEraser && state.blackboard.lineMode;
   point.t = 0;
   point.p = pointerPressure(event);
   state.blackboard.activeStrokes.set(event.pointerId, {
     pointerId: event.pointerId,
-    pointerType: event.pointerType,
-    isPalm: forceEraser,
     color: isEraser ? '#2c2f36' : state.blackboard.currentColor,
     width: isEraser ? state.blackboard.eraserWidth : state.annotations.penWidth + 2,
     isEraser: isEraser,
@@ -5730,7 +5720,7 @@ function startBlackboardStroke(event, forceEraser) {
 
 function continueBlackboardStroke(event) {
   noteStylus(event);
-  // 掌托橡皮擦也是一条本机笔迹，手写笔正在写时也要继续
+  // 已开始的笔画继续追加采样点；笔写期间新落下的掌托触点让开
   if (!state.blackboard.activeStrokes.has(event.pointerId) && absorbPalmTouch(event)) return;
   if (!state.blackboard.active) return;
   if (handleHandwritingTouch(event, 'move', true)) return;
