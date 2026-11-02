@@ -2476,6 +2476,23 @@ function requestSound() {
 
 // 手机端上报的是归一化视口（缩放倍数 + 视口中心在图片中的相对位置 + 旋转角度），
 // 大屏端按自身显示尺寸换算成本地像素变换，保证两端看到的区域一致。
+//
+// 慢速大屏上，手机每 80ms 上报一次视口，而重绘一帧可能要几百毫秒。若每条消息
+// 都同步重绘，消息会越积越多，缩放看起来像一帧一帧慢慢追。这里只更新最新状态，
+// 实际渲染合并到一次 requestAnimationFrame：渲染慢时中间帧自然被丢弃，直接
+// 追到最新视口，抬起手指后不会再把整段缩放动画慢慢补完。
+let teacherViewportRenderFrame = 0;
+
+function scheduleCoursewareImageViewRender() {
+  if (teacherViewportRenderFrame) return;
+  teacherViewportRenderFrame = requestAnimationFrame(() => {
+    teacherViewportRenderFrame = 0;
+    // 等帧期间可能已经翻页；不要把上一页的视口画到新页上
+    if (state.courseware?.pdfDocument && state.courseware.displayedPage !== state.courseware.page) return;
+    applyCoursewareImageViewTransform();
+  });
+}
+
 function handleCoursewareImageViewport(message) {
   if (Number(message.page) > 0 && state.courseware && Number(message.page) !== state.courseware.page) return;
   state.pendingTeacherViewport = message;
@@ -2513,7 +2530,7 @@ function handleCoursewareImageViewport(message) {
   }
 
   clampImageViewCenter();
-  applyCoursewareImageViewTransform();
+  scheduleCoursewareImageViewRender();
 }
 
 // ---- 手机端画笔同步 ----
