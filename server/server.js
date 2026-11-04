@@ -212,7 +212,10 @@ const {
 // The admin font page shows which fonts courseware still lacks and re-converts
 // affected Office files once an installed font can be applied.
 const fontRegeneration = createFontRegeneration({
-  fontStore, coursewareStore, limit: FONT_REGENERATE_LIMIT, scanLimit: FONT_SCAN_LIMIT
+  fontStore, coursewareStore, limit: FONT_REGENERATE_LIMIT, scanLimit: FONT_SCAN_LIMIT,
+  // The administrator's site-wide prompt needs account names for affected
+  // courseware owners; ordinary teachers never receive this overview.
+  listUsers: readUsers
 });
 
 server.requestTimeout = COURSEWARE_REQUEST_TIMEOUT_MS;

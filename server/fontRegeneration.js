@@ -9,18 +9,55 @@ function integer(value, fallback, minimum) {
   return Number.isFinite(number) ? Math.max(minimum, Math.trunc(number)) : fallback;
 }
 
-function createFontRegeneration({ fontStore, coursewareStore, limit = 10, scanLimit = 10 }) {
+const PLATFORM_OWNERS = new Map([['admin', '共享课件'], ['legacy', '旧版课件'], ['', '未归属课件']]);
+
+function ownerLabel(id, names) {
+  return PLATFORM_OWNERS.get(id) || names.get(id) || '已删除账号';
+}
+
+// Merge deleted accounts and other unresolvable owners under one label instead
+// of repeating "已删除账号" for every missing id.
+function ownerBreakdown(owners, names) {
+  const merged = new Map();
+  for (const owner of owners || []) {
+    const name = ownerLabel(owner.id, names);
+    merged.set(name, (merged.get(name) || 0) + owner.coursewareCount);
+  }
+  return [...merged.entries()]
+    .map(([name, coursewareCount]) => ({ name, coursewareCount }))
+    .sort((a, b) => b.coursewareCount - a.coursewareCount || a.name.localeCompare(b.name, 'zh-CN'));
+}
+
+// Only read the user table when the site-wide prompt actually contains a real
+// teacher account; shared/legacy buckets are labelled without it.
+async function readOwnerNames(listUsers, summary) {
+  const needsUsers = summary.fonts.some(font => font.owners?.some(owner => owner.id && !PLATFORM_OWNERS.has(owner.id)));
+  if (!needsUsers) return new Map();
+  try {
+    const users = await listUsers();
+    return new Map((Array.isArray(users) ? users : []).map(user => [user.id, user.username]));
+  } catch (error) {
+    console.warn('读取用户列表失败，全站缺少字体将不显示账号名:', error.message);
+    return new Map();
+  }
+}
+
+function createFontRegeneration({ fontStore, coursewareStore, limit = 10, scanLimit = 10, listUsers = async () => [] }) {
   const batchLimit = integer(limit, 10, 1);
   const batchScan = integer(scanLimit, 10, 0);
   let queue = Promise.resolve();
 
   // Missing state and pending work are scoped to the requester's own
-  // courseware (administrators also see the shared/legacy platform bucket).
-  // Installing a font is still server-wide, but one teacher must not rewrite
-  // another teacher's published PDFs.
+  // courseware. Administrators additionally get a site-wide view of every
+  // account so they can install a font once for the whole platform.
   async function state(user) {
     const families = await fontStore.knownFamilies();
-    if (!families) return { missingFonts: [], missingCourseware: 0, pendingRegeneration: 0, scanPending: 0 };
+    if (!families) {
+      const empty = { missingFonts: [], missingCourseware: 0, pendingRegeneration: 0, scanPending: 0 };
+      return user?.role === 'admin'
+        ? { ...empty, allMissingFonts: [], allMissingCourseware: 0, allPendingRegeneration: 0 }
+        : empty;
+    }
     let scanPending = 0;
     if (batchScan > 0) {
       const scan = await coursewareStore.scanMissingFonts(batchScan)
@@ -33,20 +70,37 @@ function createFontRegeneration({ fontStore, coursewareStore, limit = 10, scanLi
     const items = await coursewareStore.readIndex();
     const isAdmin = user?.role === 'admin';
     const summary = summarizeMissingFonts(items, families, { userId: user?.id, isAdmin });
-    return {
+    const result = {
       missingFonts: summary.fonts,
       missingCourseware: summary.coursewareCount,
       pendingRegeneration: items.filter(item => needsRegeneration(item, families) && ownedBy(item, user?.id, isAdmin)).length,
       scanPending
     };
+    if (!isAdmin) return result;
+    const all = summarizeMissingFonts(items, families, { isAdmin: true, includeAllUsers: true, titleLimit: 0 });
+    const names = await readOwnerNames(listUsers, all);
+    return {
+      ...result,
+      allMissingFonts: all.fonts.map(font => ({
+        family: font.family,
+        coursewareCount: font.coursewareCount,
+        owners: ownerBreakdown(font.owners, names)
+      })),
+      allMissingCourseware: all.coursewareCount,
+      allPendingRegeneration: items.filter(item => needsRegeneration(item, families)).length
+    };
   }
 
-  async function run({ force = false, user } = {}) {
+  async function run({ force = false, user, scope = 'own' } = {}) {
     const families = await fontStore.knownFamilies();
     if (!families) return { supported: false, regenerated: [], failed: [], remaining: 0 };
     const isAdmin = user?.role === 'admin';
+    // Teachers may only re-convert their own publications. The site-wide scope
+    // is an explicit administrator action and never widens anyone else's.
+    const allUsers = scope === 'all' && isAdmin;
+    const inScope = item => allUsers || ownedBy(item, user?.id, isAdmin);
     const owned = (await coursewareStore.readIndex())
-      .filter(item => ownedBy(item, user?.id, isAdmin) && needsRegeneration(item, families));
+      .filter(item => inScope(item) && needsRegeneration(item, families));
     // A previous failure is retried only on explicit request, so the automatic
     // pass after an upload cannot hammer the same broken document.
     const targets = (force ? owned : owned.filter(item => !item.regenerateError)).slice(0, batchLimit);
@@ -63,7 +117,7 @@ function createFontRegeneration({ fontStore, coursewareStore, limit = 10, scanLi
       }
     }
     const remaining = (await coursewareStore.readIndex())
-      .filter(item => ownedBy(item, user?.id, isAdmin) && needsRegeneration(item, families)).length;
+      .filter(item => inScope(item) && needsRegeneration(item, families)).length;
     return { supported: true, regenerated, failed, remaining };
   }
 

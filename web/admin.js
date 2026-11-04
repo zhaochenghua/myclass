@@ -14,6 +14,9 @@ let fontRequest = 0;
 let fontSupported = false;
 let fontMissing = [];
 let fontMissingCourseware = 0;
+let fontAllMissing = [];
+let fontAllMissingCourseware = 0;
+let fontAllPending = 0;
 let fontRegeneratePending = 0;
 let fontRegenerating = false;
 let fontScanPending = 0;
@@ -85,6 +88,9 @@ function showLogin() {
   fontSupported = false;
   fontMissing = [];
   fontMissingCourseware = 0;
+  fontAllMissing = [];
+  fontAllMissingCourseware = 0;
+  fontAllPending = 0;
   fontRegeneratePending = 0;
   fontRegenerating = false;
   fontScanPending = 0;
@@ -99,6 +105,9 @@ function showLogin() {
   $('#fontMissingList').replaceChildren();
   $('#fontRegenerateStatus').textContent = '';
   $('#fontScanStatus').textContent = '';
+  $('#fontAllMissingPanel').hidden = true;
+  $('#fontAllMissingList').replaceChildren();
+  $('#fontAllRegenerateStatus').textContent = '';
   usageRequest++;
   usageData = null;
   $('#usageTableBody').replaceChildren();
@@ -967,6 +976,12 @@ function renderFonts() {
 }
 
 function renderFontMissing() {
+  renderAccountFontMissing();
+  renderAllFontMissing();
+  updateFontTabBadge();
+}
+
+function renderAccountFontMissing() {
   const list = $('#fontMissingList');
   list.replaceChildren();
   for (const item of fontMissing) {
@@ -997,18 +1012,58 @@ function renderFontMissing() {
   $('#fontMissingCount').textContent = fontMissing.length ? `（${fontMissing.length} 种，影响 ${fontMissingCourseware} 个课件）` : '';
   $('#regenerateFontsButton').hidden = !pending;
   $('#regenerateFontsButton').textContent = pending ? `重新生成待更新课件（${fontRegeneratePending}）` : '重新生成待更新课件';
-  updateFontTabBadge();
+}
+
+// Administrator-only overview: every account's missing fonts in one place so a
+// single upload can fix the whole platform. Titles are not shown here; the
+// per-font owner summary is enough to decide what to install and who benefits.
+function renderAllFontMissing() {
+  const panel = $('#fontAllMissingPanel');
+  if (currentUser?.role !== 'admin') {
+    panel.hidden = true;
+    return;
+  }
+  const list = $('#fontAllMissingList');
+  list.replaceChildren();
+  for (const item of fontAllMissing) {
+    const row = document.createElement('li');
+    const name = document.createElement('strong');
+    name.textContent = item.family;
+    const count = document.createElement('span');
+    count.className = 'font-missing-count';
+    count.textContent = ` ${item.coursewareCount} 个课件`;
+    row.append(name, count);
+    if (item.owners?.length) {
+      const owners = document.createElement('div');
+      owners.className = 'font-missing-titles';
+      owners.textContent = `涉及账号：${item.owners.map(owner => `${owner.name}（${owner.coursewareCount}）`).join('、')}`;
+      row.appendChild(owners);
+    }
+    list.appendChild(row);
+  }
+  const pending = fontAllPending > 0;
+  panel.hidden = !fontAllMissing.length && !pending;
+  $('#fontAllMissingCount').textContent = fontAllMissing.length
+    ? `（${fontAllMissing.length} 种，影响 ${fontAllMissingCourseware} 个课件）`
+    : '';
+  $('#fontAllMissingHelp').textContent = fontAllMissing.length
+    ? '下列字体在所有账号上传的课件中缺失。上传字体后，可点击右侧按钮一次性重新生成全站相关课件。'
+    : '字体已安装，但全站仍有课件没有重新生成，可点击右侧按钮更新。';
+  $('#fontAllMissingHelp').hidden = !fontAllMissing.length && !pending;
+  $('#regenerateAllFontsButton').hidden = !pending;
+  $('#regenerateAllFontsButton').textContent = pending ? `重新生成全站待更新课件（${fontAllPending}）` : '重新生成全站待更新课件';
 }
 
 // Show the outstanding count on the tab itself, so the prompt is visible
-// without opening the font page.
+// without opening the font page. Administrators see the site-wide count.
 function updateFontTabBadge() {
   const tab = document.querySelector('#adminTabs .tab-btn[data-tab="fonts"]');
   if (!tab) return;
-  const count = fontMissing.length;
+  const admin = currentUser?.role === 'admin';
+  const count = admin ? fontAllMissing.length : fontMissing.length;
   tab.textContent = count ? `字体管理（缺 ${count} 种）` : '字体管理';
   tab.classList.toggle('has-font-missing', count > 0);
-  tab.title = count ? `${count} 种课件字体尚未安装，点击查看并上传` : '';
+  tab.title = count ? `${admin ? '全站' : ''}${count} 种课件字体尚未安装，点击查看并上传` : '';
 }
 
 function setFontControls() {
@@ -1017,6 +1072,7 @@ function setFontControls() {
   $('#uploadFontsButton').disabled = locked || !fontSupported;
   $('#refreshFontsButton').disabled = locked;
   $('#regenerateFontsButton').disabled = locked;
+  $('#regenerateAllFontsButton').disabled = locked;
 }
 
 async function fontApi(route = '', options = {}) {
@@ -1046,6 +1102,9 @@ async function loadFonts({ preserveStatus = false, autoScan = false } = {}) {
     fontSupported = data.supported;
     fontMissing = Array.isArray(data.missingFonts) ? data.missingFonts : [];
     fontMissingCourseware = Number(data.missingCourseware) || 0;
+    fontAllMissing = Array.isArray(data.allMissingFonts) ? data.allMissingFonts : [];
+    fontAllMissingCourseware = Number(data.allMissingCourseware) || 0;
+    fontAllPending = Number(data.allPendingRegeneration) || 0;
     fontRegeneratePending = Number(data.pendingRegeneration) || 0;
     fontScanPending = Number(data.scanPending) || 0;
     if (!preserveStatus || !data.supported) $('#fontStatus').textContent = data.message || '';
@@ -1056,6 +1115,9 @@ async function loadFonts({ preserveStatus = false, autoScan = false } = {}) {
     fontSupported = false;
     fontMissing = [];
     fontMissingCourseware = 0;
+    fontAllMissing = [];
+    fontAllMissingCourseware = 0;
+    fontAllPending = 0;
     fontRegeneratePending = 0;
     fontScanPending = 0;
     $('#fontStatus').textContent = error.message;
@@ -1087,14 +1149,16 @@ $('#fontPreviousButton').addEventListener('click', () => { fontPage--; renderFon
 $('#fontNextButton').addEventListener('click', () => { fontPage++; renderFonts(); });
 $('#refreshFontsButton').addEventListener('click', () => loadFonts());
 $('#regenerateFontsButton').addEventListener('click', () => regenerateFonts({ force: true }));
+$('#regenerateAllFontsButton').addEventListener('click', () => regenerateFonts({ force: true, all: true }));
 
 // Installing a font does not change an already published PDF. Ask the server
 // to re-convert the affected courseware once per upload batch; the server caps
-// each call, so keep asking while work remains.
-async function regenerateFonts({ force = false } = {}) {
+// each call, so keep asking while work remains. The administrator's site-wide
+// pass uses scope=all; every other request stays scoped to the signed-in user.
+async function regenerateFonts({ force = false, all = false } = {}) {
   if (fontRegenerating || fontBusy) return;
   const requestToken = token;
-  const status = $('#fontRegenerateStatus');
+  const status = $(all ? '#fontAllRegenerateStatus' : '#fontRegenerateStatus');
   fontRegenerating = true;
   setFontControls();
   status.classList.remove('is-error');
@@ -1105,7 +1169,11 @@ async function regenerateFonts({ force = false } = {}) {
     for (let round = 0; round < 40; round++) {
       if (token !== requestToken) return;
       status.textContent = total ? `已重新生成 ${total} 个课件，继续处理…` : '正在重新生成课件…';
-      const data = await fontApi(`/regenerate${force && round === 0 ? '?force=1' : ''}`, { method: 'POST' });
+      const params = new URLSearchParams();
+      if (all) params.set('scope', 'all');
+      if (force && round === 0) params.set('force', '1');
+      const query = params.toString();
+      const data = await fontApi(`/regenerate${query ? `?${query}` : ''}`, { method: 'POST' });
       if (token !== requestToken) return;
       const regenerated = Array.isArray(data.regenerated) ? data.regenerated : [];
       failedItems = Array.isArray(data.failed) ? data.failed : [];
@@ -1116,7 +1184,7 @@ async function regenerateFonts({ force = false } = {}) {
     }
     if (failedItems.length) {
       status.textContent = `已重新生成 ${total} 个课件，${failedItems.length} 个失败：` +
-        `${failedItems.map(item => item.title).join('、')}。可点击“重新生成待更新课件”重试。`;
+        `${failedItems.map(item => item.title).join('、')}。可点击“${all ? '重新生成全站待更新课件' : '重新生成待更新课件'}”重试。`;
       status.classList.add('is-error');
     } else if (remaining) {
       status.textContent = `已重新生成 ${total} 个课件，还有 ${remaining} 个待处理，请稍后重试。`;
@@ -1124,6 +1192,9 @@ async function regenerateFonts({ force = false } = {}) {
       status.textContent = total ? `已重新生成 ${total} 个课件。` : '没有需要重新生成的课件。';
     }
     await loadFonts({ preserveStatus: true });
+    if (all && !failedItems.length && !remaining) {
+      toast(total ? `全站已重新生成 ${total} 个课件` : '全站没有需要重新生成的课件', 'success');
+    }
   } catch (error) {
     status.textContent = error.message;
     status.classList.add('is-error');
@@ -1144,6 +1215,7 @@ $('#fontUploadForm').addEventListener('submit', async event => {
   $('#fontUploadResults').replaceChildren();
   $('#fontStatus').classList.remove('is-error');
   $('#fontRegenerateStatus').textContent = '';
+  $('#fontAllRegenerateStatus').textContent = '';
   let succeeded = 0;
   let failed = 0;
   try {

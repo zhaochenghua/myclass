@@ -60,6 +60,28 @@ test('each teacher only sees their own courseware; administrators also see share
   assert.equal(admin.fonts.some(font => font.titles.includes('语文课件') || font.titles.includes('数学课件')), false);
 });
 
+test('administrators can request a site-wide summary of every account', () => {
+  const known = new Set([normalizeFontFamily('Calibri')]);
+  const all = summarizeMissingFonts(items, known, { isAdmin: true, includeAllUsers: true, titleLimit: 0 });
+  assert.equal(all.coursewareCount, 7);
+  const fangzheng = all.fonts.find(font => font.family === '方正小标宋简体');
+  assert.equal(fangzheng.coursewareCount, 3);
+  assert.deepEqual(fangzheng.titles, [], 'the site-wide list does not expose courseware titles');
+  assert.equal(fangzheng.owners.find(owner => owner.id === 'alice').coursewareCount, 2);
+  assert.equal(fangzheng.owners.find(owner => owner.id === 'bob').coursewareCount, 1);
+  assert.deepEqual(all.fonts.find(font => font.family === 'Source Han Serif').owners,
+    [{ id: 'admin', coursewareCount: 1 }]);
+  assert.deepEqual(all.fonts.find(font => font.family === 'Legacy Font').owners,
+    [{ id: 'legacy', coursewareCount: 1 }]);
+  assert.deepEqual(all.fonts.find(font => font.family === 'Unowned Font').owners,
+    [{ id: '', coursewareCount: 1 }]);
+
+  // includeAllUsers must never widen an ordinary teacher's scope.
+  const alice = summarizeMissingFonts(items, known, { userId: 'alice', includeAllUsers: true });
+  assert.equal(alice.coursewareCount, 2);
+  assert.deepEqual(alice.fonts.map(font => font.family), ['方正小标宋简体']);
+});
+
 test('an item needs regeneration only when a recorded missing font is now installed', () => {
   const known = new Set([normalizeFontFamily('Calibri')]);
   assert.equal(needsRegeneration(items[0], known), true);

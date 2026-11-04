@@ -25,7 +25,12 @@ function setup({ families = new Set([normalizeFontFamily('Calibri')]), limit = 1
     }
   };
   const fontStore = { knownFamilies: async () => families };
-  const service = createFontRegeneration({ fontStore, coursewareStore, limit, scanLimit });
+  const listUsers = async () => [
+    { id: 'alice', username: '爱丽丝' },
+    { id: 'bob', username: '鲍勃' },
+    { id: 'root', username: '管理员' }
+  ];
+  const service = createFontRegeneration({ fontStore, coursewareStore, limit, scanLimit, listUsers });
   return { items, calls, service, coursewareStore, fontStore };
 }
 
@@ -47,6 +52,35 @@ test('missing-font state and pending work are scoped per teacher; admins also se
   assert.equal(admin.missingCourseware, 2);
   assert.deepEqual(admin.missingFonts.map(font => font.family).sort(), ['Legacy Font', 'Shared Font'].sort());
   assert.equal(admin.pendingRegeneration, 1, 'only the admin-owned document needs regeneration');
+});
+
+test('administrators get a site-wide missing-font overview across every account', async () => {
+  const { service } = setup();
+  const admin = await service.state({ id: 'root', role: 'admin' });
+  assert.equal(admin.allMissingCourseware, 4);
+  assert.equal(admin.allPendingRegeneration, 3);
+  const remaining = Object.fromEntries(admin.allMissingFonts.map(font => [font.family, font]));
+  assert.equal(remaining['方正小标宋简体'].coursewareCount, 2);
+  assert.deepEqual(Object.fromEntries(remaining['方正小标宋简体'].owners.map(owner => [owner.name, owner.coursewareCount])),
+    { 爱丽丝: 1, 鲍勃: 1 });
+  assert.deepEqual(remaining['Shared Font'].owners, [{ name: '共享课件', coursewareCount: 1 }]);
+  assert.deepEqual(remaining['Legacy Font'].owners, [{ name: '旧版课件', coursewareCount: 1 }]);
+
+  const alice = await service.state({ id: 'alice', role: 'user' });
+  assert.equal('allMissingFonts' in alice, false, 'ordinary teachers never receive the site-wide overview');
+});
+
+test('administrators can re-generate every account explicitly; teachers cannot widen the scope', async () => {
+  const teacher = setup();
+  const alice = await teacher.service.regenerate({ scope: 'all', user: { id: 'alice', role: 'user' } });
+  assert.deepEqual(alice.regenerated.map(item => item.id), ['a', 'c']);
+  assert.deepEqual(teacher.calls.regenerated, ['a', 'c']);
+
+  const admin = setup();
+  const all = await admin.service.regenerate({ scope: 'all', user: { id: 'root', role: 'admin' } });
+  assert.deepEqual(all.regenerated.map(item => item.id), ['a', 'c', 'f']);
+  assert.equal(all.remaining, 0);
+  assert.deepEqual(admin.calls.regenerated, ['a', 'c', 'f']);
 });
 
 test('unsupported font platforms report nothing and never scan courseware', async () => {

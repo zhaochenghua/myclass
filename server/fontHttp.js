@@ -23,8 +23,15 @@ function mountFontRoutes(app, { prefix, requireAuth, store, tempRoot, missingSta
     // courseware whose missing fonts were just installed.
     app.post(`${prefix}/api/fonts/regenerate`, requireAuth, async (req, res, next) => {
       res.setHeader('Cache-Control', 'no-store');
-      try { res.json(await regenerate({ force: req.query.force === '1', user: req.user })); }
-      catch (error) { next(error); }
+      try {
+        // scope=all is the administrator's explicit "fix every account" action;
+        // the regeneration service ignores it for ordinary teachers.
+        res.json(await regenerate({
+          force: req.query.force === '1',
+          scope: req.query.scope === 'all' ? 'all' : 'own',
+          user: req.user
+        }));
+      } catch (error) { next(error); }
     });
   }
   app.post(`${prefix}/api/fonts`, requireAuth, (req, res, next) => {

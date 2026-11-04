@@ -22,6 +22,42 @@ test('production font routes require login and are available to ordinary teacher
   assert.equal(typeof data.pendingRegeneration, 'number');
 });
 
+test('administrators receive the site-wide overview and can request an all-account regeneration', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'myclass-font-admin-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const app = express();
+  let seenScope = '';
+  mountFontRoutes(app, {
+    prefix: '/myclass', tempRoot: root,
+    requireAuth: (req, _res, next) => { req.user = { id: 'root', role: 'admin' }; next(); },
+    store: { list: async () => ({ supported: true, maxBytes: 64, items: [] }) },
+    missingState: async () => ({
+      missingFonts: [], missingCourseware: 0, pendingRegeneration: 0, scanPending: 0,
+      allMissingFonts: [{ family: 'Lack', coursewareCount: 2, owners: [{ name: '张三', coursewareCount: 1 }] }],
+      allMissingCourseware: 2,
+      allPendingRegeneration: 1
+    }),
+    regenerate: async ({ force, scope, user }) => {
+      seenScope = scope;
+      assert.equal(user.role, 'admin');
+      return { supported: true, regenerated: [], failed: [], remaining: 0, force };
+    }
+  });
+  app.use((error, _req, res, _next) => res.status(error.status || 500).json({ error: error.message }));
+  const server = await new Promise(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}/myclass/api/fonts`;
+
+  const list = await (await fetch(base)).json();
+  assert.equal(list.allMissingFonts[0].family, 'Lack');
+  assert.equal(list.allMissingCourseware, 2);
+  assert.equal(list.allPendingRegeneration, 1);
+
+  const regen = await fetch(`${base}/regenerate?scope=all&force=1`, { method: 'POST' });
+  assert.equal(regen.status, 200);
+  assert.equal(seenScope, 'all');
+});
+
 test('multipart font upload reports installs/duplicates/errors and always removes temporary files', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'myclass-font-http-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));

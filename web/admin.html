@@ -176,6 +176,15 @@
           <h2>服务器字体</h2>
           <button class="btn-secondary" id="refreshFontsButton" type="button">刷新</button>
         </div>
+        <section class="font-missing-panel" id="fontAllMissingPanel" hidden aria-live="polite">
+          <div class="font-missing-header">
+            <h3>全站缺少字体（所有账号） <span id="fontAllMissingCount" class="font-missing-count"></span></h3>
+            <button class="btn-secondary" id="regenerateAllFontsButton" type="button" hidden>重新生成全站待更新课件</button>
+          </div>
+          <p class="class-help" id="fontAllMissingHelp">下列字体在所有账号上传的课件中缺失。上传字体后，可点击右侧按钮一次性重新生成全站相关课件。</p>
+          <ul id="fontAllMissingList" class="font-missing-list"></ul>
+          <p class="class-help" id="fontAllRegenerateStatus" role="status"></p>
+        </section>
         <section class="font-missing-panel" id="fontMissingPanel" hidden aria-live="polite">
           <div class="font-missing-header">
             <h3>当前账号课件缺少的字体 <span id="fontMissingCount" class="font-missing-count"></span></h3>
