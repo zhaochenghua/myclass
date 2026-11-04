@@ -8,7 +8,7 @@ const { XMLParser } = require('fast-xml-parser');
 const { fontFamilyAliases, normalizeFontFamily } = require('./fontNames');
 
 const MAX_FONT_BYTES = 64 * 1024 * 1024;
-const FORMAT = '<font><file>%{file|xmlescape}</file><family>%{family|xmlescape}</family><style>%{style|xmlescape}</style></font>';
+const FORMAT = '<font><file>%{file|xmlescape}</file><family>%{family|xmlescape}</family><style>%{style|xmlescape}</style><weight>%{weight|xmlescape}</weight><slant>%{slant|xmlescape}</slant></font>';
 const execute = promisify(execFile);
 const parser = new XMLParser({ parseTagValue: false, processEntities: true });
 
@@ -19,6 +19,53 @@ function fontError(status, message) {
 function parseFonts(output) {
   const fonts = parser.parse(`<fonts>${output}</fonts>`).fonts?.font || [];
   return (Array.isArray(fonts) ? fonts : [fonts]).filter(font => typeof font.family === 'string' && font.family.trim());
+}
+
+// fontconfig stores every localized alias in %{style}, e.g.
+// "Bold,Negreta,tučné,fed,Fett,...". Only the first value is the font's own
+// style name; the rest are translations. Some families (Adobe) use one-letter
+// codes ("R"/"L"), and a few fonts carry the weight only in %{weight}; derive a
+// readable canonical label instead of showing the whole localized list.
+const STYLE_ABBREVIATIONS = new Map([
+  ['r', 'Regular'], ['l', 'Light'], ['b', 'Bold'], ['i', 'Italic'],
+  ['bi', 'Bold Italic'], ['ib', 'Bold Italic'], ['ri', 'Italic'], ['ir', 'Italic'],
+  ['li', 'Light Italic'], ['il', 'Light Italic'], ['m', 'Medium'], ['sb', 'SemiBold'],
+  ['eb', 'ExtraBold'], ['h', 'Heavy']
+]);
+
+function weightName(weight) {
+  const raw = String(weight ?? '').trim();
+  if (!raw) return '';
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return '';
+  if (value >= 210) return 'Black';
+  if (value >= 205) return 'ExtraBold';
+  if (value >= 200) return 'Bold';
+  if (value >= 180) return 'SemiBold';
+  if (value >= 100) return 'Medium';
+  if (value >= 80) return 'Regular';
+  if (value >= 75) return 'Book';
+  if (value >= 55) return 'DemiLight';
+  if (value >= 50) return 'Light';
+  if (value >= 40) return 'ExtraLight';
+  return 'Thin';
+}
+
+function slantName(slant) {
+  const raw = String(slant ?? '').trim();
+  if (!raw) return '';
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 100) return '';
+  return value >= 110 ? 'Oblique' : 'Italic';
+}
+
+function normalizeFontStyle(style, weight, slant) {
+  const first = String(style ?? '').split(',').map(value => value.trim()).find(Boolean) || '';
+  const name = STYLE_ABBREVIATIONS.get(first.toLowerCase().replace(/\s+/g, ' ')) || first ||
+    [weightName(weight), slantName(slant)].filter(Boolean).join(' ');
+  if (!name) return 'Regular';
+  const slantLabel = slantName(slant);
+  return slantLabel && !/italic|oblique/i.test(name) ? `${name} ${slantLabel}` : name;
 }
 
 async function run(command, args) {
@@ -64,7 +111,7 @@ function createFontStore({ root = path.join(process.env.XDG_DATA_HOME || path.jo
       const source = path.dirname(path.resolve(font.file || '')) === root ? 'uploaded' : 'system';
       const key = `${family}\0${source}`;
       if (!grouped.has(key)) grouped.set(key, { family, styles: new Set(), source });
-      grouped.get(key).styles.add(font.style || 'Regular');
+      grouped.get(key).styles.add(normalizeFontStyle(font.style, font.weight, font.slant));
     }
     return { supported: true, maxBytes: MAX_FONT_BYTES,
       items: [...grouped.values()].map(item => ({ ...item, styles: [...item.styles].sort() })).sort((a, b) => a.family.localeCompare(b.family, 'zh-CN')) };
@@ -119,7 +166,9 @@ function createFontStore({ root = path.join(process.env.XDG_DATA_HOME || path.jo
         throw error;
       }
       await updateRevision();
-      return { duplicate, faces: faces.map(({ family, style }) => ({ family, style: style || 'Regular' })) };
+      return { duplicate, faces: faces.map(({ family, style, weight, slant }) => ({
+        family, style: normalizeFontStyle(style, weight, slant)
+      })) };
     });
     queue = operation;
     return operation;
@@ -128,4 +177,4 @@ function createFontStore({ root = path.join(process.env.XDG_DATA_HOME || path.jo
   return { initialize, list, install, knownFamilies, revision: () => revision };
 }
 
-module.exports = { createFontStore, MAX_FONT_BYTES };
+module.exports = { createFontStore, MAX_FONT_BYTES, normalizeFontStyle };

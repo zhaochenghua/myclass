@@ -981,6 +981,49 @@ function renderFontMissing() {
   updateFontTabBadge();
 }
 
+// The admin page may be served over plain HTTP on the campus network, where
+// navigator.clipboard is unavailable. Fall back to the textarea+execCommand
+// path so copying still works there.
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* fall through */ }
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-1000px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+    const copied = document.execCommand('copy');
+    textarea.remove();
+    return copied;
+  } catch { return false; }
+}
+
+function createFontCopyButton(family) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'font-copy-button';
+  button.textContent = '复制';
+  button.title = '复制字体名称，方便上网搜索';
+  button.setAttribute('aria-label', `复制字体名称：${family}`);
+  button.addEventListener('click', async () => {
+    if (!await copyText(family)) {
+      toast('复制失败，请手动选中字体名称', 'error');
+      return;
+    }
+    button.textContent = '已复制';
+    button.disabled = true;
+    setTimeout(() => { button.textContent = '复制'; button.disabled = false; }, 1500);
+    toast(`已复制字体名称：${family}`, 'success');
+  });
+  return button;
+}
+
 function renderAccountFontMissing() {
   const list = $('#fontMissingList');
   list.replaceChildren();
@@ -992,6 +1035,7 @@ function renderAccountFontMissing() {
     count.className = 'font-missing-count';
     count.textContent = ` ${item.coursewareCount} 个课件`;
     row.append(name, count);
+    row.appendChild(createFontCopyButton(item.family));
     if (item.titles?.length) {
       const titles = document.createElement('div');
       titles.className = 'font-missing-titles';
@@ -1033,6 +1077,7 @@ function renderAllFontMissing() {
     count.className = 'font-missing-count';
     count.textContent = ` ${item.coursewareCount} 个课件`;
     row.append(name, count);
+    row.appendChild(createFontCopyButton(item.family));
     if (item.owners?.length) {
       const owners = document.createElement('div');
       owners.className = 'font-missing-titles';

@@ -34,9 +34,16 @@ const TEST_SECRET = 'isolated-roster-validation-secret';
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.addInitScript(() => localStorage.setItem('admin_token', 'admin-test-token'));
+    await page.addInitScript(() => {
+      localStorage.setItem('admin_token', 'admin-test-token');
+      window.__copiedFont = '';
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async text => { window.__copiedFont = text; } }
+      });
+    });
 
-    const fontItems = [{ family: '思源黑体 CN', styles: ['Regular'], source: 'system' }];
+    const fontItems = [{ family: '思源黑体 CN', styles: ['Bold', 'Regular'], source: 'system' }];
     let ownMissing = [
       { family: '方正小标宋简体', coursewareCount: 2, titles: ['语文课件', '数学课件'] }
     ];
@@ -84,6 +91,7 @@ const TEST_SECRET = 'isolated-roster-validation-secret';
     await page.waitForFunction(() => !document.getElementById('fontAllMissingPanel').hidden);
 
     assert.match(await fontTab.innerText(), /字体管理（缺 3 种）/, 'the tab must use the site-wide count for administrators');
+    assert.match(await page.locator('#fontTableBody').innerText(), /Bold \/ Regular/, 'the table must show the server-provided canonical styles');
     assert.match(await page.locator('#fontAllMissingCount').innerText(), /3 种，影响 5 个课件/);
     const allText = await page.locator('#fontAllMissingList').innerText();
     assert.match(allText, /方正小标宋简体/);
@@ -91,6 +99,27 @@ const TEST_SECRET = 'isolated-roster-validation-secret';
     assert.match(allText, /Calibri/);
     assert.match(allText, /涉及账号：张老师 2 个、李老师 1 个/);
     assert.match(allText, /共享课件 1 个/);
+    assert.equal(await page.locator('#fontAllMissingList .font-copy-button').count(), 3);
+    assert.equal(await page.locator('#fontMissingList .font-copy-button').count(), 1);
+    await page.locator('#fontAllMissingList .font-copy-button').first().click();
+    await page.waitForFunction(() => window.__copiedFont === '方正小标宋简体');
+    await page.waitForFunction(() => document.querySelector('#fontAllMissingList .font-copy-button').textContent === '已复制');
+    assert.equal(await page.locator('#fontAllMissingList .font-copy-button').first().innerText(), '已复制');
+
+    // The campus admin page is served over plain HTTP, where navigator.clipboard
+    // is unavailable; the textarea + execCommand fallback must still copy.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+      window.__copiedFallback = '';
+      document.execCommand = command => {
+        if (command !== 'copy') return false;
+        const textareas = [...document.querySelectorAll('textarea')];
+        window.__copiedFallback = textareas.at(-1)?.value || '';
+        return true;
+      };
+    });
+    await page.locator('#fontAllMissingList .font-copy-button').nth(1).click();
+    await page.waitForFunction(() => window.__copiedFallback === 'Ink Free');
     assert.equal(await page.locator('#fontMissingPanel').isVisible(), true, 'the per-account panel stays available');
     assert.match(await page.locator('#regenerateAllFontsButton').innerText(), /重新生成全站待更新课件（2）/);
     await page.screenshot({ path: path.join(output, 'fonts-missing-all.png'), fullPage: true });

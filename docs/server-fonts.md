@@ -10,6 +10,8 @@
 - 上传支持 TTF、OTF、TTC，单个文件不超过 64MB；页面支持选择多个文件逐个安装并显示各自结果。
 - 字体存放在 `${XDG_DATA_HOME:-$HOME/.local/share}/fonts/myclass-uploaded/`，不进入 Git，也不对外提供下载。文件名采用内容 SHA-256，原文件名不作为路径。
 - 上传先校验字体签名并通过 `fc-scan` 解析，再安装和刷新字体缓存。内容重复不会新增文件；缓存刷新失败时回滚新文件并返回错误。
+- “字重 / 样式”只显示 fontconfig 返回的首个规范样式名（如 `Bold`、`Light`、`ExtraLight`），不再拼接 `Negreta`、`tučné` 等本地化别名；字体自身没有提供样式名时按 `weight` / `slant` 推断。
+- 缺少字体旁的“复制”按钮会复制字体名称，方便直接到网上检索字体文件。
 - 非 Linux 环境显示暂不支持安装；缺少 fontconfig 时显示安装依赖错误。
 
 只上传有权在服务器使用的字体。系统中的思源黑体、思源宋体、霞鹜文楷等公开授权字体由运维安装；方正及其他专有字体应使用具有相应授权的文件。不同字体名称不自动互相替代。
@@ -54,6 +56,8 @@ node scripts/test-admin-fonts.cjs
 node scripts/test-admin-font-missing.cjs
 node scripts/test-admin-font-missing-all.cjs
 ```
+
+`test-admin-font-missing-all.cjs` 同时检查全站面板、复制按钮和 `scope=all` 重新生成。
 
 ## 部署
 

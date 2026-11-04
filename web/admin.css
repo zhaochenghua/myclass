@@ -396,6 +396,21 @@
 .font-missing-count { color: var(--muted); font-size: 0.9rem; font-weight: 400; }
 .font-missing-list { margin: 0.6rem 0 0; padding-left: 1.2rem; line-height: 1.7; overflow-wrap: anywhere; max-height: 340px; overflow: auto; }
 .font-missing-titles { color: var(--muted); font-size: 0.9rem; }
+.font-copy-button {
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.78rem;
+  line-height: 1.6;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.font-copy-button:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }
+.font-copy-button:disabled { opacity: 0.7; cursor: default; }
 .font-missing-panel .class-help { margin: 0.4rem 0 0; }
 #fontRegenerateStatus:not(:empty) { margin-top: 0.6rem; }
 #fontRegenerateStatus.is-error { color: var(--alert); }

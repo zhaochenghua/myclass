@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { createFontStore } = require('./fontStore');
+const { createFontStore, normalizeFontStyle } = require('./fontStore');
 const { createCoursewareStore } = require('./coursewareStore');
 
 async function fixture(t) {
@@ -35,6 +35,7 @@ test('font installs validate content, serialize duplicates and preserve revision
   assert.equal(results.filter(result => !result.duplicate).length, 1);
   const first = results.find(result => !result.duplicate);
   assert.equal(first.faces[0].family, 'Demo & Font,示例字体');
+  assert.equal(first.faces[0].style, 'Bold');
   assert.equal(scans, 2);
   assert.equal(caches, 2);
   assert.match(store.revision(), /^[a-f0-9]{12}$/);
@@ -66,15 +67,31 @@ test('damaged fonts and cache failure never publish an installed font or change 
   assert.equal(store.revision(), '');
 });
 
+test('font styles use one canonical label instead of fontconfig localized aliases', () => {
+  assert.equal(normalizeFontStyle('Bold,Negreta,tučné,fed,Fett', '200', '0'), 'Bold');
+  assert.equal(normalizeFontStyle('Regular,Normal,obyčejné,Standard', '80', '0'), 'Regular');
+  assert.equal(normalizeFontStyle('L,Regular', '50', '0'), 'Light');
+  assert.equal(normalizeFontStyle('R,Regular', '80', '0'), 'Regular');
+  assert.equal(normalizeFontStyle('Light,Regular', '49.5', '0'), 'Light');
+  assert.equal(normalizeFontStyle('SemiCondensed Bold,Bold', '200', '0'), 'SemiCondensed Bold');
+  assert.equal(normalizeFontStyle('', '200', '0'), 'Bold');
+  assert.equal(normalizeFontStyle('', '80', '0'), 'Regular');
+  assert.equal(normalizeFontStyle('Regular', '80', '100'), 'Regular Italic');
+  assert.equal(normalizeFontStyle('Italic', '80', '100'), 'Italic');
+});
+
 test('font listing groups collection styles, identifies uploads and never exposes filesystem paths', async t => {
   const { root } = await fixture(t);
   const store = createFontStore({ root, supported: true, runner: async () =>
-    `<font><file>${root}/a.ttf</file><family>Demo</family><style>Regular</style></font>` +
-    `<font><file>${root}/b.ttf</file><family>Demo</family><style>Bold</style></font>` +
-    '<font><file>/system/fonts/serif.ttc</file><family>Serif</family><style>Regular</style></font>' });
+    `<font><file>${root}/a.ttf</file><family>Demo</family><style>Regular</style><weight>80</weight><slant>0</slant></font>` +
+    `<font><file>${root}/b.ttf</file><family>Demo</family><style>Bold,Negreta,tučné</style><weight>200</weight><slant>0</slant></font>` +
+    '<font><file>/system/fonts/serif.ttc</file><family>Serif</family><style>Regular</style><weight>80</weight><slant>0</slant></font>' +
+    '<font><file>/system/fonts/light.ttf</file><family>Serif</family><style>L,Regular</style><weight>50</weight><slant>0</slant></font>' });
   const { items } = await store.list();
   assert.equal(items.length, 2);
   assert.deepEqual(items.find(item => item.source === 'uploaded').styles, ['Bold', 'Regular']);
+  assert.deepEqual(items.find(item => item.source === 'system').styles, ['Light', 'Regular']);
+  assert.equal(JSON.stringify(items).includes('tučné'), false);
   assert.equal(JSON.stringify(items).includes(root), false);
   const unsupported = createFontStore({ root, supported: false });
   assert.equal((await unsupported.list()).supported, false);
