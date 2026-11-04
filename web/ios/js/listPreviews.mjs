@@ -17,6 +17,114 @@ export function playbackProgress(item) {
 }
 
 const cache = new Map();
+// 缩略图落 IndexedDB：列表关掉再打开、甚至整页刷新后都能立刻出图，不必重新渲染 PDF
+const THUMB_DB = 'myclass-thumbs';
+const THUMB_STORE = 'thumbs';
+const THUMB_LIMIT = 200;
+let thumbDbPromise = null;
+let thumbWrites = 0;
+
+function openThumbDb() {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (!thumbDbPromise) {
+    thumbDbPromise = new Promise((resolve) => {
+      try {
+        const request = indexedDB.open(THUMB_DB, 1);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains(THUMB_STORE)) {
+            const store = db.createObjectStore(THUMB_STORE, { keyPath: 'key' });
+            store.createIndex('at', 'at');
+          }
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+  return thumbDbPromise;
+}
+
+async function readThumb(key) {
+  const db = await openThumbDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const request = db.transaction(THUMB_STORE, 'readonly').objectStore(THUMB_STORE).get(key);
+      request.onsuccess = () => {
+        const record = request.result;
+        resolve(record && record.blob instanceof Blob ? record.blob : null);
+      };
+      request.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function writeThumb(key, blob) {
+  if (!(blob instanceof Blob)) return;
+  const db = await openThumbDb();
+  if (!db) return;
+  try {
+    const store = db.transaction(THUMB_STORE, 'readwrite').objectStore(THUMB_STORE);
+    store.put({ key, at: Date.now(), blob });
+    thumbWrites += 1;
+    if (thumbWrites % 20 === 0) pruneThumbs(db);
+  } catch {
+    /* 存不下就算了，下次重新渲染 */
+  }
+}
+
+/** 超出上限时按写入时间清掉最旧的，避免长期占用存储 */
+function pruneThumbs(db) {
+  try {
+    const store = db.transaction(THUMB_STORE, 'readwrite').objectStore(THUMB_STORE);
+    const countRequest = store.count();
+    countRequest.onsuccess = () => {
+      const extra = countRequest.result - THUMB_LIMIT;
+      if (extra <= 0) return;
+      let removed = 0;
+      const cursorRequest = store.index('at').openCursor();
+      cursorRequest.onsuccess = () => {
+        const cursor = cursorRequest.result;
+        if (!cursor || removed >= extra) return;
+        cursor.delete();
+        removed += 1;
+        cursor.continue();
+      };
+    };
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 取缩略图：内存 → IndexedDB → 现渲染。objectURL 跟着内存缓存一起复用，重开列表不用重新解码 */
+async function resolveThumb(item, key, signal) {
+  const hit = cache.get(key);
+  if (hit) {
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }
+  let blob = await readThumb(key);
+  if (!blob) {
+    blob = await thumbnail(item, signal);
+    if (blob) writeThumb(key, blob);
+  }
+  if (!blob || signal.aborted) return null;
+  const entry = { blob, url: URL.createObjectURL(blob) };
+  cache.set(key, entry);
+  while (cache.size > 80) {
+    const [oldKey, oldEntry] = cache.entries().next().value;
+    URL.revokeObjectURL(oldEntry.url);
+    cache.delete(oldKey);
+  }
+  return entry;
+}
+
 const fileKeys = new WeakMap();
 let fileSequence = 0;
 function keyFor(item) {
@@ -132,12 +240,11 @@ export class ListPreviews {
       const key = keyFor(state.item);
       (async () => {
         try {
-          const blob = cache.get(key) || await thumbnail(state.item, signal);
-          if (this.closed || signal.aborted || !blob) return;
-          cache.delete(key); cache.set(key, blob);
-          while (cache.size > 80) cache.delete(cache.keys().next().value);
-          state.url = URL.createObjectURL(blob);
-          const image = new Image(); image.alt = ''; image.src = state.url;
+          const entry = await resolveThumb(state.item, key, signal);
+          if (this.closed || signal.aborted || !entry) return;
+          // objectURL 由模块级缓存管理，这里只引用，不再单独 revoke
+          state.url = entry.url;
+          const image = new Image(); image.alt = ''; image.src = entry.url;
           node.replaceChildren(image);
         } catch (error) {
           node.title = '缩略图暂不可用，仍可打开文件';
@@ -152,7 +259,7 @@ export class ListPreviews {
   }
   destroy() {
     this.closed = true; this.observer?.disconnect(); this.root.removeEventListener('scroll', this.fallback);
-    for (const state of this.entries.values()) { state.controller?.abort(); if (state.url) URL.revokeObjectURL(state.url); }
+    for (const state of this.entries.values()) state.controller?.abort();
     this.entries.clear();
   }
 }

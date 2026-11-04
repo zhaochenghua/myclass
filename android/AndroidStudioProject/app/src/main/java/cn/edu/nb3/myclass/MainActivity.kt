@@ -2,6 +2,7 @@ package cn.edu.nb3.myclass
 
 import android.Manifest
 import android.app.Activity
+import android.app.DownloadManager
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -23,7 +24,9 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
@@ -86,6 +89,14 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 
+/** 白板进入时默认放大倍数：四周留出平移余量，写满也能继续往边上挪 */
+private const val MICRO_LESSON_WHITEBOARD_ZOOM = 2f
+
+/** 微课保存后自动上传课件列表的状态 */
+private const val UPLOAD_RUNNING = 0
+private const val UPLOAD_DONE = 1
+private const val UPLOAD_FAILED = 2
+
 class MainActivity : AppCompatActivity(), SignalingClient.Callback {
     private enum class Screen {
         Auth,
@@ -94,7 +105,8 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         Menu,
         Camera,
         ScreenShare,
-        Courseware
+        Courseware,
+        Recording
     }
 
     private enum class CoursewareSubScreen {
@@ -105,7 +117,10 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         ServerList,
         ServerMediaList,
         MediaQueue,
-        Playback
+        Playback,
+        MicroLessonList,
+        MicroLesson,
+        MicroLessonSaved
     }
 
     private enum class PresentationMode {
@@ -524,6 +539,21 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                         isUploading = coursewareUploadInProgress
                     )
                     CoursewareSubScreen.None -> {}
+                    // 微课页走 Screen.Recording，这里只是保证 when 分支完整
+                    CoursewareSubScreen.MicroLessonList,
+                    CoursewareSubScreen.MicroLesson,
+                    CoursewareSubScreen.MicroLessonSaved -> {}
+                }
+            }
+            Screen.Recording -> {
+                val session = microLessonSession
+                when {
+                    coursewareSubScreen == CoursewareSubScreen.MicroLessonSaved -> showSavedMicroLessonList()
+                    session != null && coursewareSubScreen == CoursewareSubScreen.MicroLesson -> {
+                        microLessonStage?.let { session.pageStrokes[session.page] = it.currentStrokes() }
+                        showMicroLessonScreen()
+                    }
+                    else -> showMicroLessonList(microLessonListItems, microLessonListMessage)
                 }
             }
         }
@@ -538,6 +568,11 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
     override fun onResume() {
         super.onResume()
         appInForeground = true
+        // 微课页回到前台：恢复计时刷新（录制本身在 onPause 里已暂停，等老师点"继续录制"）
+        if (currentScreen == Screen.Recording && microLessonRefresh != null) {
+            microLessonHandler.removeCallbacks(microLessonTicker)
+            microLessonHandler.postDelayed(microLessonTicker, 300)
+        }
         window.decorView.post { checkClipboardLink() }
         ImportUploadService.observe(this)
         refreshListAfterImport()
@@ -614,8 +649,23 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
     private val coursewarePickerLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        uri ?: return@registerForActivityResult
-        uploadCourseware(uri)
+        val forMicroLesson = microLessonUploadPending
+        microLessonUploadPending = false
+        if (uri == null) return@registerForActivityResult
+        if (forMicroLesson) uploadMicroLessonCourseware(uri) else uploadCourseware(uri)
+    }
+
+    /** Android 9 及以下保存到系统“下载”目录前需要存储权限，授权后接着下载。 */
+    private var pendingCoursewareDownload: StoredCoursewareItem? = null
+    private val coursewareDownloadPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val item = pendingCoursewareDownload
+        pendingCoursewareDownload = null
+        when {
+            granted && item != null -> startCoursewareDownload(item)
+            !granted -> toast("需要存储权限才能保存课件")
+        }
     }
 
     private val screenCaptureLauncher = registerForActivityResult(
@@ -642,6 +692,16 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             signalingClient?.close()
             signalingClient = null
         }
+        // 微课录制不跟着退到后台：画面已经看不见了，继续编码只是在白白占电和存储。
+        // 回来时老师点"继续录制"接着录，时间轴不留空白。
+        if (currentScreen == Screen.Recording) {
+            val recorder = microLessonRecorder
+            if (recorder != null && recorder.isRecording) {
+                recorder.pause()
+                microLessonRefresh?.invoke()
+            }
+            microLessonHandler.removeCallbacks(microLessonTicker)
+        }
         super.onPause()
     }
 
@@ -661,6 +721,15 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         orientationListener?.disable()
         releaseCamera()
         signalingClient?.close()
+        // 没走"完成"就离开（被系统回收 / 换设备）时丢弃未成片的录制，避免留下无法播放的半成品
+        microLessonHandler.removeCallbacks(microLessonTicker)
+        microLessonRecorder?.cancel()
+        microLessonRecorder = null
+        microLessonSession?.close()
+        microLessonSession = null
+        microLessonStage = null
+        microLessonRefresh = null
+        microLessonShowPage = null
         super.onDestroy()
     }
 
@@ -705,6 +774,9 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 }
                 Screen.Courseware -> {
                     closeCoursewareAndReturnMenu()
+                }
+                Screen.Recording -> {
+                    confirmExitMicroLesson()
                 }
                 Screen.Menu -> {
                     signalingClient?.close()
@@ -1306,15 +1378,16 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
     private fun showUserManagementDialog() {
         AlertDialog.Builder(this)
             .setTitle("用户管理")
-            .setItems(arrayOf("课件管理", "后台管理", "剪贴板链接", "切换用户")) { _, which ->
+            .setItems(arrayOf("录制微课", "课件管理", "后台管理", "剪贴板链接", "切换用户")) { _, which ->
                 when (which) {
-                    0 -> showCoursewareManagement()
-                    1 -> openAdminConsole()
-                    2 -> {
+                    0 -> openMicroLesson()
+                    1 -> showCoursewareManagement()
+                    2 -> openAdminConsole()
+                    3 -> {
                         clipboardManualRequested = true
                         window.decorView.post { checkClipboardLink() }
                     }
-                    3 -> confirmSwitchUser()
+                    4 -> confirmSwitchUser()
                 }
             }
             .setNegativeButton("取消", null)
@@ -1497,7 +1570,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         }.start()
     }
 
-    /** 从删除按钮向上找到所属 ScrollView，记录刷新前的滚动位置。 */
+    /** 从行内按钮向上找到所属 ScrollView，记录刷新前的滚动位置。 */
     private fun rememberCoursewareListScroll(view: View) {
         var parent = view.parent
         while (parent is View) {
@@ -1555,11 +1628,31 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         // 离开拍照页（内容视图不再是它）时释放相机，避免相机被一直占用
         val captureRoot = captureUiRoot
         if (captureRoot != null && captureRoot !== view) releaseCaptureCamera()
+        // 兜底：切到别的页面时如果还在录制（断线、被系统弹到别的页等），直接丢弃这段录制，
+        // 免得更新的控件树已经不在屏幕上、编码线程还在空转。
+        if (currentScreen != Screen.Recording) {
+            microLessonRecorder?.cancel()
+            microLessonRecorder = null
+            microLessonHandler.removeCallbacks(microLessonTicker)
+        }
         setContentView(view)
         applyImmersiveFullscreen(
-            currentScreen == Screen.Courseware &&
-                coursewareSubScreen == CoursewareSubScreen.Playback
+            (currentScreen == Screen.Recording && coursewareSubScreen == CoursewareSubScreen.MicroLesson) ||
+                (currentScreen == Screen.Courseware &&
+                    coursewareSubScreen == CoursewareSubScreen.Playback)
         )
+        if (currentScreen == Screen.Recording && coursewareSubScreen != CoursewareSubScreen.MicroLesson) {
+            val left = view.paddingLeft
+            val top = view.paddingTop
+            val right = view.paddingRight
+            val bottom = view.paddingBottom
+            ViewCompat.setOnApplyWindowInsetsListener(view) { target, insets ->
+                val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                target.setPadding(left + safe.left, top + safe.top, right + safe.right, bottom + safe.bottom)
+                insets
+            }
+            ViewCompat.requestApplyInsets(view)
+        }
     }
 
     private fun buildOrientationSelector(): LinearLayout {
@@ -1681,7 +1774,10 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
 
             val rightPanel = baseColumn().apply {
                 gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
             }
             rightPanel.addView(cameraBtn)
             rightPanel.addView(mediaBtn)
@@ -1689,8 +1785,13 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             rightPanel.addView(coursewareBtn)
             rightPanel.addView(disconnectBtn)
 
+            // 矮横屏（手机横过来）按钮可能比可视高度还高，套一层滚动容器避免被裁掉
             root.addView(leftPanel)
-            root.addView(rightPanel)
+            root.addView(ScrollView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                isFillViewport = true
+                addView(rightPanel)
+            })
             showScreenView(root)
         } else {
             // 竖屏：垂直结构
@@ -3323,6 +3424,1533 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         }.start()
     }
 
+    // ---------------------------------------------------------------- 录制微课
+
+    /**
+     * 录制微课：功能菜单进入 → 选课件（列表首位固定是"白板"）→ 全屏边讲边写。
+     *
+     * 成片不是录屏：画面由「课件位图 + 笔迹层」按固定帧率重画后交给系统编码器，
+     * 麦克风单独采集，两路在 MicroLessonRecorder 里合成 MP4。所以录制时被工具栏、
+     * 通知栏遮挡都不影响成片，也不受系统录屏权限限制。
+     */
+    private var microLessonSession: MicroLessonSession? = null
+    private var microLessonRecorder: MicroLessonRecorder? = null
+    private var microLessonStage: ZoomableImageView? = null
+    private var microLessonRefresh: (() -> Unit)? = null
+    private var microLessonShowPage: (() -> Unit)? = null
+    private var microLessonPageLoading = 0
+    private var microLessonPageError: String? = null
+    /** 录制取景范围（内容显示矩形，控件像素坐标） */
+    private var microLessonFrameRect: android.graphics.RectF? = null
+    private var microLessonListItems: List<StoredCoursewareItem> = emptyList()
+    private var microLessonListMessage = ""
+    private var microLessonSaving = false
+    private var microLessonPendingStart = false
+    /** 本次文件选择是"录制微课列表里上传课件"，回调时要走上传后直接开录的路径 */
+    private var microLessonUploadPending = false
+    private val microLessonHandler = Handler(Looper.getMainLooper())
+
+    private val microLessonAudioLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            if (microLessonPendingStart) {
+                microLessonPendingStart = false
+                beginMicroLessonRecording()
+            }
+        } else {
+            microLessonPendingStart = false
+            toast("需要麦克风权限才能录制微课")
+        }
+    }
+
+    private val microLessonTicker = object : Runnable {
+        override fun run() {
+            val refresh = microLessonRefresh
+            if (refresh == null || currentScreen != Screen.Recording ||
+                coursewareSubScreen != CoursewareSubScreen.MicroLesson
+            ) {
+                return
+            }
+            refresh()
+            microLessonHandler.postDelayed(this, 500)
+        }
+    }
+
+    /**
+     * 打开录制微课：入口在主页「用户管理」，不需要连接课堂。
+     * 录完（或退出）回到连接页，不打断老师在大屏前的操作。
+     */
+    private fun openMicroLesson() {
+        showMicroLessonList(emptyList(), "正在加载服务器课件…")
+        Thread {
+            runCatching {
+                fetchServerCoursewareListBlocking(if (studentSelectionConfirmed) selectedTeachingClassId else "")
+            }.onSuccess { items ->
+                runOnUiThread {
+                    if (currentScreen != Screen.Recording ||
+                        coursewareSubScreen != CoursewareSubScreen.MicroLessonList
+                    ) return@runOnUiThread
+                    showMicroLessonList(items, "")
+                }
+            }.onFailure { error ->
+                runOnUiThread {
+                    if (currentScreen != Screen.Recording ||
+                        coursewareSubScreen != CoursewareSubScreen.MicroLessonList
+                    ) return@runOnUiThread
+                    // 没连课堂/服务器不可达时依然能用白板和已存微课，不把老师堵在这里
+                    showMicroLessonList(
+                        emptyList(),
+                        error.message ?: "服务器课件加载失败，可直接用白板录制"
+                    )
+                }
+            }
+        }.start()
+    }
+
+    /** 离开录制微课：回到连接页（入口本来就在主页） */
+    private fun leaveMicroLesson() {
+        closeMicroLessonSession()
+        showConnectScreen()
+    }
+
+    /** 课件列表：白板固定排第一，后面列可录制的 PDF 课件与图片（视频/网页/链接没有"页"的概念） */
+    private fun showMicroLessonList(items: List<StoredCoursewareItem>, message: String) {
+        currentScreen = Screen.Recording
+        coursewareSubScreen = CoursewareSubScreen.MicroLessonList
+        microLessonListItems = items
+        microLessonListMessage = message
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val recordable = items.filter { isMicroLessonRecordable(it) }
+
+        val listColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        listColumn.addView(
+            microLessonListRow(null, "白板", "空白背景，没有课件时也能边写边讲") {
+                startMicroLesson(null)
+            }
+        )
+        if (recordable.isEmpty()) {
+            listColumn.addView(bodyText("还没有课件，可以点“上传课件”把题目或学生发来的图片传上来。").apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(12) }
+            })
+        } else {
+            recordable.forEach { item ->
+                listColumn.addView(
+                    microLessonListRow(item, item.title, microLessonSubtitle(item)) {
+                        startMicroLesson(item)
+                    }
+                )
+            }
+        }
+        val listScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+            addView(listColumn)
+        }
+        val uploadButton = primaryButton("上传课件").apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(52)
+            ).apply { topMargin = dp(12) }
+            setOnClickListener { launchMicroLessonUpload() }
+        }
+        val savedListButton = secondaryButton("已存微课").apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(52)
+            ).apply { topMargin = dp(8) }
+            setOnClickListener { showSavedMicroLessonList() }
+        }
+        val backButton = secondaryButton("返回").apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(52)
+            ).apply { topMargin = dp(8) }
+            setOnClickListener { leaveMicroLesson() }
+        }
+        val hint = bodyText(
+            message.ifBlank { "选一个课件开始录制；没有课件时选“白板”，全屏空白背景可以直接写。笔迹会随麦克风声音一起录进视频。" }
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+
+        if (isLandscape) {
+            val root = landscapeRoot().apply {
+                setPadding(dp(24), dp(16), dp(24), dp(16))
+            }
+            val leftPanel = baseColumn().apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(20)
+                }
+            }
+            leftPanel.addView(titleText("录制微课", 22f))
+            leftPanel.addView(hint)
+            leftPanel.addView(uploadButton)
+            leftPanel.addView(savedListButton)
+            leftPanel.addView(backButton)
+            leftPanel.addView(versionLabel())
+            val rightPanel = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            }
+            rightPanel.addView(listScroll)
+            root.addView(leftPanel)
+            root.addView(rightPanel)
+            showScreenView(root)
+        } else {
+            val root = baseColumn().apply {
+                setPadding(dp(20), dp(24), dp(20), dp(20))
+            }
+            root.addView(titleText("录制微课", 24f))
+            root.addView(hint)
+            root.addView(listScroll)
+            root.addView(uploadButton)
+            root.addView(savedListButton)
+            root.addView(backButton)
+            showScreenView(root)
+        }
+    }
+
+    private fun isMicroLessonRecordable(item: StoredCoursewareItem): Boolean {
+        if (item.kind == "html" || item.linkUrl.isNotBlank()) return false
+        return mediaKindOf(item.url) in listOf(CastMediaKind.Pdf, CastMediaKind.Image)
+    }
+
+    // ---- 已存微课：列表 / 播放 / 删除 / 转发 ----
+
+    private fun showSavedMicroLessonList() {
+        currentScreen = Screen.Recording
+        coursewareSubScreen = CoursewareSubScreen.MicroLessonSaved
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val items = MicroLessonStore.load(this)
+
+        val listColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        if (items.isEmpty()) {
+            listColumn.addView(bodyText("还没有保存过微课。录完点“完成 → 保存”就会出现在这里。").apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(16) }
+            })
+        } else {
+            items.forEach { item -> listColumn.addView(savedMicroLessonRow(item)) }
+        }
+        val listScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            addView(listColumn)
+        }
+        val backButton = secondaryButton("返回").apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(52)
+            ).apply { topMargin = dp(8) }
+            setOnClickListener { showMicroLessonList(microLessonListItems, microLessonListMessage) }
+        }
+        val hint = bodyText(
+            if (items.isEmpty()) "已存的微课会一直留在这里，直到你手动删除。" else "点标题播放，可删除或转发给其他人。"
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+
+        if (isLandscape) {
+            val root = landscapeRoot().apply { setPadding(dp(24), dp(16), dp(24), dp(16)) }
+            val leftPanel = baseColumn().apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(20)
+                }
+            }
+            leftPanel.addView(titleText("已存微课", 22f))
+            leftPanel.addView(hint)
+            leftPanel.addView(backButton)
+            leftPanel.addView(versionLabel())
+            val rightPanel = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            }
+            rightPanel.addView(listScroll)
+            root.addView(leftPanel)
+            root.addView(rightPanel)
+            showScreenView(root)
+        } else {
+            val root = baseColumn().apply { setPadding(dp(20), dp(24), dp(20), dp(20)) }
+            root.addView(titleText("已存微课", 24f))
+            root.addView(hint)
+            root.addView(listScroll)
+            root.addView(backButton)
+            showScreenView(root)
+        }
+    }
+
+    private fun savedMicroLessonRow(item: SavedMicroLesson): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        // 标题里已经带了时间，这里只补大小和时长，避免同一行日期出现两次
+        val meta = "${formatCoursewareSize(item.sizeBytes)} · ${formatMicroLessonTime(item.durationMs)}"
+        row.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            isAllCaps = false
+            text = "${item.title}\n$meta"
+            textSize = 14f
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            textAlignment = View.TEXT_ALIGNMENT_GRAVITY
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            cornerRadius = dp(8)
+            insetTop = 0
+            insetBottom = 0
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f)
+            setOnClickListener { playSavedMicroLesson(item) }
+        })
+        row.addView(annotationToolButton("转发").apply {
+            layoutParams = LinearLayout.LayoutParams(dp(60), dp(52)).apply { marginStart = dp(6) }
+            setOnClickListener { shareSavedMicroLesson(item) }
+        })
+        row.addView(deleteButton("删除").apply {
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginStart = dp(6) }
+            setOnClickListener { confirmDeleteSavedMicroLesson(item) }
+        })
+        return row
+    }
+
+    private fun playSavedMicroLesson(item: SavedMicroLesson) {
+        val file = MicroLessonStore.videoFile(this, item)
+        if (!file.exists()) {
+            toast("这段微课的录像文件已经不在了")
+            return
+        }
+        // 旧版本在部分设备上录出过"只有声音"的废片：先看文件里到底有没有视频轨，
+        // 有的话再播；没有就如实说明，别让老师对着黑屏等
+        if (!microLessonFileHasPicture(file)) {
+            AlertDialog.Builder(this)
+                .setTitle("这段微课没有画面")
+                .setMessage(
+                    "文件里只有声音、没有视频画面，通常是用旧版本在部分设备上录出来的。删掉重新录一段就好。"
+                )
+                .setPositiveButton("关闭", null)
+                .setNeutralButton("删除这段") { _, _ ->
+                    MicroLessonStore.remove(this, item)
+                    showSavedMicroLessonList()
+                }
+                .show()
+            return
+        }
+        val dialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
+        }
+        // 用 TextureView 而不是 VideoView：SurfaceView 在某些平板/对话框窗口里
+        // 只出声音不出画面（解码器已挂上但不显示），TextureView 走普通视图合成，稳定得多。
+        val texture = android.view.TextureView(this).apply {
+            // TextureView 不支持背景 drawable，底色由外层黑色容器给
+            isOpaque = true
+        }
+        root.addView(texture, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(16))
+        }
+        bar.addView(bodyText(item.title).apply {
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        bar.addView(primaryButton("分享").apply {
+            layoutParams = LinearLayout.LayoutParams(dp(84), dp(46)).apply { marginEnd = dp(8) }
+            setOnClickListener { shareSavedMicroLesson(item) }
+        })
+        bar.addView(secondaryButton("关闭").apply {
+            layoutParams = LinearLayout.LayoutParams(dp(84), dp(46))
+            setOnClickListener { dialog.dismiss() }
+        })
+        root.addView(bar)
+        // 底部手势条/任务栏可能盖在按钮上：把导航栏的高度加进按钮栏的下内边距
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val nav = insets.getInsetsIgnoringVisibility(
+                WindowInsetsCompat.Type.navigationBars()
+            ).bottom
+            bar.setPadding(dp(16), dp(10), dp(16), dp(16) + nav)
+            insets
+        }
+        dialog.setContentView(root)
+
+        val player = android.media.MediaPlayer()
+        var videoWidth = 0
+        var videoHeight = 0
+        fun applyAspect() {
+            if (videoWidth <= 0 || videoHeight <= 0) return
+            val viewWidth = texture.width.toFloat()
+            val viewHeight = texture.height.toFloat()
+            if (viewWidth <= 0f || viewHeight <= 0f) return
+            val viewRatio = viewWidth / viewHeight
+            val videoRatio = videoWidth.toFloat() / videoHeight.toFloat()
+            var scaleX = 1f
+            var scaleY = 1f
+            if (videoRatio > viewRatio) scaleY = viewRatio / videoRatio else scaleX = videoRatio / viewRatio
+            val matrix = android.graphics.Matrix()
+            matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
+            texture.setTransform(matrix)
+        }
+        texture.surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, width: Int, height: Int) {
+                runCatching {
+                    player.setSurface(android.view.Surface(st))
+                    player.prepareAsync()
+                }.onFailure {
+                    android.util.Log.w("MicroLesson", "prepare failed: ${it.message}")
+                }
+            }
+
+            override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, width: Int, height: Int) {
+                applyAspect()
+            }
+
+            override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
+                runCatching { player.release() }
+                return true
+            }
+
+            override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) = Unit
+        }
+        runCatching {
+            player.setDataSource(file.absolutePath)
+            player.setOnPreparedListener {
+                it.isLooping = false
+                it.start()
+            }
+            player.setOnVideoSizeChangedListener { _, width, height ->
+                videoWidth = width
+                videoHeight = height
+                android.util.Log.i("MicroLesson", "playback video size ${width}x$height")
+                applyAspect()
+            }
+            player.setOnErrorListener { _, what, extra ->
+                android.util.Log.w("MicroLesson", "micro lesson play error what=$what extra=$extra")
+                runCatching { dialog.dismiss() }
+                AlertDialog.Builder(this)
+                    .setTitle("这台设备解不了这段视频")
+                    .setMessage("可以换个播放器打开，或者把微课转发出去用别的应用看。")
+                    .setPositiveButton("用其他应用打开") { _, _ -> openSavedMicroLessonExternally(item) }
+                    .setNegativeButton("关闭", null)
+                    .show()
+                true
+            }
+        }.onFailure { toast("视频打不开：${it.message ?: "未知错误"}") }
+        dialog.setOnDismissListener { runCatching { player.release() } }
+        dialog.show()
+    }
+
+    /** 文件里有没有能显示的画面（视频轨 + 有效宽高） */
+    private fun microLessonFileHasPicture(file: File): Boolean = runCatching {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            val hasVideo = retriever.extractMetadata(
+                android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO
+            ) == "yes"
+            val width = retriever.extractMetadata(
+                android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH
+            )?.toIntOrNull() ?: 0
+            hasVideo && width > 0
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrDefault(true)
+
+    /** 交给系统播放器（相册 / 视频 / 第三方播放器）打开 */
+    private fun openSavedMicroLessonExternally(item: SavedMicroLesson) {
+        val uri = MicroLessonStore.shareUri(this, item)
+        if (uri == null) {
+            toast("视频文件已经不在了")
+            return
+        }
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "video/mp4")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+        }.onFailure { toast("没有可用的播放器") }
+    }
+
+    private fun confirmDeleteSavedMicroLesson(item: SavedMicroLesson) {
+        AlertDialog.Builder(this)
+            .setTitle("删除微课")
+            .setMessage("删除《${item.title}》？删除后不能恢复。")
+            .setPositiveButton("删除") { _, _ ->
+                MicroLessonStore.remove(this, item)
+                toast("已删除")
+                showSavedMicroLessonList()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 列表里上传课件：传完直接刷新列表并打开它，图片还能接着用上一页/下一页翻同组图片 */
+    private fun launchMicroLessonUpload() {
+        if (authToken == null) {
+            toast("请先登录后再上传")
+            return
+        }
+        microLessonUploadPending = true
+        coursewarePickerLauncher.launch("*/*")
+    }
+
+    private fun uploadMicroLessonCourseware(uri: Uri) {
+        val fileName = displayNameForUri(uri)
+        showMicroLessonList(microLessonListItems, "正在上传课件：$fileName …")
+        Thread {
+            runCatching { uploadCoursewareBlocking(uri, fileName, reportProgress = false) }
+                .onSuccess { result ->
+                    runOnUiThread {
+                        if (currentScreen != Screen.Recording) return@runOnUiThread
+                        toast("课件已上传")
+                        openUploadedMicroLesson(result.url)
+                    }
+                }
+                .onFailure { error ->
+                    runOnUiThread {
+                        if (currentScreen != Screen.Recording) return@runOnUiThread
+                        toast(coursewareUploadErrorMessage(error))
+                        showMicroLessonList(microLessonListItems, "")
+                    }
+                }
+        }.start()
+    }
+
+    private fun openUploadedMicroLesson(uploadedUrl: String) {
+        showMicroLessonList(microLessonListItems, "正在刷新课件列表…")
+        Thread {
+            runCatching {
+                fetchServerCoursewareListBlocking(if (studentSelectionConfirmed) selectedTeachingClassId else "")
+            }.onSuccess { items ->
+                runOnUiThread {
+                    if (currentScreen != Screen.Recording) return@runOnUiThread
+                    microLessonListItems = items
+                    val target = items.firstOrNull { it.url == uploadedUrl }
+                    if (target != null) {
+                        startMicroLesson(target)
+                    } else {
+                        showMicroLessonList(items, "课件已上传，可在列表里选择")
+                    }
+                }
+            }.onFailure {
+                runOnUiThread {
+                    if (currentScreen != Screen.Recording) return@runOnUiThread
+                    showMicroLessonList(microLessonListItems, "课件已上传，刷新列表失败，请点“返回菜单”重进")
+                }
+            }
+        }.start()
+    }
+
+    /** 图片模式翻页后标题要跟着换，白板/课件用同一份标题 */
+    private fun microLessonDisplayTitle(session: MicroLessonSession): String {
+        if (!session.isImage) return session.title
+        val images = microLessonListItems.filter { mediaKindOf(it.url) == CastMediaKind.Image }
+        return images.getOrNull(session.page - 1)?.title ?: session.title
+    }
+
+    private fun microLessonSubtitle(item: StoredCoursewareItem): String = when {        mediaKindOf(item.url) == CastMediaKind.Image -> "图片"
+        item.savedPageCount > 0 -> "课件 · ${item.savedPageCount} 页"
+        else -> "课件"
+    }
+
+    private fun microLessonListRow(
+        item: StoredCoursewareItem?,
+        title: String,
+        subtitle: String,
+        onClick: () -> Unit
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        val thumbnail: View = if (item == null) {
+            coursewareThumbnailPlaceholder("白板", 0xfff1f5f9.toInt()).apply {
+                setTextColor(0xff0f172a.toInt())
+                contentDescription = "白板缩略图"
+            }
+        } else {
+            val absolute = absoluteCoursewareUrl(item.url)
+            if (absolute != null) {
+                // 只有 PDF 才按"第几页"取缩略图；图片直接拿整张，否则会去找不存在的 PDF 页
+                val thumbnailPage = if (mediaKindOf(item.url) == CastMediaKind.Pdf) {
+                    item.lastPage.coerceAtLeast(1)
+                } else {
+                    null
+                }
+                CoursewareThumbnail(this, absolute, dp(240), thumbnailPage, false).apply {
+                    contentDescription = "预览：$title"
+                    layoutParams = LinearLayout.LayoutParams(dp(96), dp(72)).apply { marginEnd = dp(8) }
+                }
+            } else {
+                coursewareThumbnailPlaceholder("PDF", 0xffc62828.toInt())
+            }
+        }
+        row.addView(thumbnail)
+        row.addView(
+            MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                isAllCaps = false
+                text = "$title\n$subtitle"
+                textSize = 14f
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                textAlignment = View.TEXT_ALIGNMENT_GRAVITY
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                cornerRadius = dp(8)
+                insetTop = 0
+                insetBottom = 0
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                layoutParams = LinearLayout.LayoutParams(0, dp(72), 1f)
+                setOnClickListener { onClick() }
+            }
+        )
+        return row
+    }
+
+    private fun startMicroLesson(item: StoredCoursewareItem?) {
+        closeMicroLessonSession()
+        microLessonSession = when {
+            item == null -> MicroLessonSession("白板", "", MicroLessonSession.KIND_WHITEBOARD)
+            mediaKindOf(item.url) == CastMediaKind.Image -> {
+                // 图片模式：把服务器里的图片按列表顺序串成"页"，上一页/下一页就是在图片之间切换
+                val images = microLessonListItems.filter { mediaKindOf(it.url) == CastMediaKind.Image }
+                val urls = images.mapNotNull { absoluteCoursewareUrl(it.url) }
+                val index = images.indexOfFirst { it.url == item.url }.coerceAtLeast(0)
+                MicroLessonSession(
+                    item.title,
+                    item.url,
+                    MicroLessonSession.KIND_IMAGE,
+                    urls
+                ).apply {
+                    pageCount = urls.size.coerceAtLeast(1)
+                    page = (index + 1).coerceIn(1, pageCount)
+                }
+            }
+            else -> MicroLessonSession(item.title, item.url, MicroLessonSession.KIND_PDF)
+        }
+        showMicroLessonScreen()
+    }
+
+    private fun microLessonPdfCacheKey(url: String): String {
+        val raw = url.substringBefore('?').substringAfterLast('/').substringBeforeLast('.')
+        return raw.filter { it.isLetterOrDigit() || it == '_' || it == '-' }
+            .ifBlank { "micro${url.hashCode().toString().replace('-', 'n')}" }
+    }
+
+    /** 后台：打开课件/图片并准备某一页（1 基）。同一时刻只跑一页，避免来回翻页把内存打满 */
+    private fun loadMicroLessonPage(session: MicroLessonSession, page: Int) {
+        if (microLessonPageLoading == page) return
+        microLessonPageLoading = page
+        microLessonPageError = null
+        Thread {
+            var bitmap: Bitmap? = null
+            var pageCount = session.pageCount
+            try {
+                if (session.isImage) {
+                    val url = session.imageUrls.getOrNull(page - 1)
+                        ?: throw IllegalStateException("图片不存在")
+                    bitmap = decodeBitmapFromUrl(url)
+                        ?: throw IllegalStateException("图片加载失败，请检查校园网络")
+                    pageCount = session.imageUrls.size.coerceAtLeast(1)
+                } else {
+                    val absolute = absoluteCoursewareUrl(session.url)
+                        ?: throw IllegalStateException("课件地址无效")
+                    val pdf = session.pdf ?: CoursewarePdfRenderer(this, CoursewareApi.client)
+                        .openBlocking(absolute, microLessonPdfCacheKey(session.url))
+                        .also { session.pdf = it }
+                    pageCount = pdf.pageCount.coerceAtLeast(1)
+                    bitmap = pdf.renderPage((page - 1).coerceIn(0, pageCount - 1), 1600)
+                }
+            } catch (error: Throwable) {
+                microLessonPageError = error.message ?: "课件打开失败"
+            }
+            runOnUiThread {
+                if (microLessonPageLoading == page) microLessonPageLoading = 0
+                if (microLessonSession !== session) {
+                    bitmap?.recycle()
+                    return@runOnUiThread
+                }
+                session.pageCount = pageCount
+                if (bitmap == null) {
+                    toast(microLessonPageError ?: "课件打开失败")
+                    microLessonRefresh?.invoke()
+                    return@runOnUiThread
+                }
+                session.page = session.page.coerceIn(1, session.pageCount)
+                session.rememberPage(page, bitmap)
+                microLessonShowPage?.invoke()
+                microLessonRefresh?.invoke()
+            }
+        }.start()
+    }
+
+    private fun showMicroLessonScreen() {
+        val session = microLessonSession ?: return
+        currentScreen = Screen.Recording
+        coursewareSubScreen = CoursewareSubScreen.MicroLesson
+        // 录制中画面比例必须稳定：进入微课时锁定当前方向，退出时恢复用户设置
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
+
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val sideRail = isLandscape && resources.configuration.smallestScreenWidthDp < 600
+        // 够宽的横屏（平板 / 大屏平板）把工具栏压成两排，画板能多出约一排的高度
+        val wideLandscape = isLandscape && !sideRail &&
+            resources.configuration.screenWidthDp >= 720
+        val whiteboard = session.isWhiteboard
+        val stageColor = if (whiteboard) Color.WHITE else Color.BLACK
+
+        val root = LinearLayout(this).apply {
+            orientation = if (sideRail) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
+        }
+        val stageHost = FrameLayout(this).apply {
+            setBackgroundColor(stageColor)
+            layoutParams = if (sideRail) {
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            } else {
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            }
+        }
+        val zoomable = ZoomableImageView(this).apply {
+            mode = ImageCastMode.Pen
+            fitMode = ImageFitMode.Contain
+            penColorHex = imageCastPenColor
+            penEraser = imageCastPenEraser
+            setBackgroundColor(stageColor)
+        }
+        stageHost.addView(
+            zoomable,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        val hint = TextView(this).apply {
+            text = "正在打开课件…"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        }
+        stageHost.addView(hint)
+        microLessonStage = zoomable
+
+        val timerText = TextView(this).apply {
+            text = "00:00"
+            textSize = 15f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(58), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val statusLabel = TextView(this).apply {
+            text = "未开始"
+            textSize = 12f
+            setTextColor(Color.argb(200, 255, 255, 255))
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val backButton = compactButton(secondaryButton("返回"), 12f).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(64), dp(36))
+            setOnClickListener { confirmExitMicroLesson() }
+        }
+        val titleView = TextView(this).apply {
+            text = session.title
+            textSize = 15f
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        // ---- 工具按钮 ----
+        var recordButton: MaterialButton? = null
+        var restartButton: MaterialButton? = null
+        var finishButton: MaterialButton? = null
+        var undoButton: MaterialButton? = null
+        var clearButton: MaterialButton? = null
+        var prevButton: MaterialButton? = null
+        var nextButton: MaterialButton? = null
+        var pageLabel: TextView? = null
+        val colorDots = mutableListOf<MaterialButton>()
+        val penModeButton = annotationToolButton("画笔").apply {
+            setOnClickListener {
+                zoomable.mode = if (zoomable.mode == ImageCastMode.Pen) ImageCastMode.Gesture
+                else ImageCastMode.Pen
+                imageCastPenMode = zoomable.mode == ImageCastMode.Pen
+                updateCastModeButton(this, imageCastPenMode)
+                microLessonRefresh?.invoke()
+            }
+        }
+        updateCastModeButton(penModeButton, true)
+        val penWidthButton = PenWidthButton(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(42))
+            level = PenSettings.index
+            onCycle = {
+                PenSettings.cycle()
+                level = PenSettings.index
+                getSharedPreferences("myclass_ui", MODE_PRIVATE).edit()
+                    .putInt("penWidth", PenSettings.index).apply()
+                microLessonRefresh?.invoke()
+            }
+        }
+        val eraserButton = annotationToolButton("板擦").apply {
+            setOnClickListener {
+                zoomable.penEraser = !zoomable.penEraser
+                imageCastPenEraser = zoomable.penEraser
+                imageCastPenColor = zoomable.penColorHex
+                microLessonRefresh?.invoke()
+            }
+        }
+        // 旋转：学生发来的照片经常是横躺的，按 90° 转正后再讲（每张图各自记住角度）
+        val rotateButton = annotationToolButton("旋转").apply {
+            visibility = if (session.isImage) View.VISIBLE else View.GONE
+            setOnClickListener {
+                session.pageRotation[session.page] = zoomable.rotateBy(90)
+                refreshMicroLessonFrameRect(zoomable)
+                microLessonRefresh?.invoke()
+            }
+        }
+        undoButton = annotationToolButton("撤销").apply {
+            setOnClickListener {
+                zoomable.undoAnnotation()
+                microLessonRefresh?.invoke()
+            }
+        }
+        clearButton = annotationToolButton("清空").apply {
+            setOnClickListener {
+                zoomable.clearAnnotations()
+                microLessonRefresh?.invoke()
+            }
+        }
+        val colorRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        // 横屏竖栏只有 214dp，色点收小；竖屏/平板横屏保持原尺寸
+        val dotSize = when {
+            sideRail -> dp(28)
+            isLandscape -> dp(34)
+            else -> dp(40)
+        }
+        val dotMargin = if (sideRail) dp(3) else dp(6)
+        AnnotationPalette.COLORS.forEach { colorHex ->
+            val dot = MaterialButton(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dotSize, dotSize).apply { marginEnd = dotMargin }
+                cornerRadius = dotSize / 2
+                insetTop = 0
+                insetBottom = 0
+                minWidth = 0
+                minimumWidth = 0
+                minHeight = 0
+                minimumHeight = 0
+                setPadding(0, 0, 0, 0)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor(colorHex))
+                strokeColor = ColorStateList.valueOf(Color.WHITE)
+                setOnClickListener {
+                    zoomable.penColorHex = colorHex
+                    zoomable.penEraser = false
+                    imageCastPenColor = colorHex
+                    imageCastPenEraser = false
+                    microLessonRefresh?.invoke()
+                }
+            }
+            colorDots.add(dot)
+            colorRow.addView(dot)
+        }
+        prevButton = compactButton(secondaryButton("上一页"), 13f).apply {
+            setOnClickListener { microLessonGoToPage(-1) }
+        }
+        nextButton = compactButton(secondaryButton("下一页"), 13f).apply {
+            setOnClickListener { microLessonGoToPage(1) }
+        }
+        pageLabel = TextView(this).apply {
+            text = "第 1 / 1 ${session.pageUnit}"
+            textSize = 13f
+            setSingleLine(true)
+            gravity = Gravity.CENTER
+            setTextColor(Color.argb(210, 255, 255, 255))
+            layoutParams = LinearLayout.LayoutParams(dp(96), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        recordButton = compactButton(primaryButton("开始录制"), 14f).apply {
+            setOnClickListener { microLessonToggleRecording() }
+        }
+        restartButton = compactButton(secondaryButton("重新录制"), 13f).apply {
+            setOnClickListener { microLessonRestartRecording() }
+        }
+        finishButton = compactButton(secondaryButton("完成"), 14f).apply {
+            setOnClickListener { microLessonAskFinish() }
+        }
+
+        fun toolRow(vararg views: View, height: Int = dp(42)): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(3) }
+            views.forEachIndexed { index, view ->
+                view.layoutParams = LinearLayout.LayoutParams(0, height, 1f).apply {
+                    if (index > 0) marginStart = dp(4)
+                }
+                addView(view)
+            }
+        }
+
+        val toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            // 底栏给个深色背景：系统栏显示时多出来的这条会被它吃掉，不会露成黑边
+            setBackgroundColor(Color.parseColor("#111827"))
+            layoutParams = if (sideRail) {
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            } else {
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+        }
+        if (sideRail) {
+            // 横屏竖栏只有 214dp：3 个一行、色点缩小，保证不左右溢出
+            toolbar.addView(toolRow(penModeButton, penWidthButton, eraserButton, height = dp(36)))
+            toolbar.addView(toolRow(rotateButton, undoButton, clearButton, height = dp(36)))
+            toolbar.addView(colorRow)
+            toolbar.addView(toolRow(prevButton, nextButton, height = dp(36)))
+            val pageRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                addView(pageLabel)
+            }
+            toolbar.addView(pageRow)
+            toolbar.addView(toolRow(recordButton, restartButton, height = dp(38)))
+            toolbar.addView(toolRow(finishButton, height = dp(38)))
+        } else if (wideLandscape) {
+            // 平板横屏：压成两排（工具 + 颜色 / 翻页 + 录制），把高度还给画板
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
+            val toolsRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            listOf(penModeButton, eraserButton, rotateButton, undoButton, clearButton).forEach { view ->
+                view.layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(4) }
+                toolsRow.addView(view)
+            }
+            topRow.addView(toolsRow, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            colorRow.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(10) }
+            topRow.addView(colorRow)
+            penWidthButton.layoutParams = LinearLayout.LayoutParams(dp(44), dp(40)).apply { marginStart = dp(8) }
+            topRow.addView(penWidthButton)
+            toolbar.addView(topRow)
+
+            val bottomRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(6) }
+            }
+            bottomRow.addView(prevButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(4) })
+            bottomRow.addView(pageLabel, LinearLayout.LayoutParams(dp(116), dp(44)))
+            bottomRow.addView(nextButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(16) })
+            bottomRow.addView(recordButton, LinearLayout.LayoutParams(0, dp(44), 1.4f).apply { marginEnd = dp(6) })
+            bottomRow.addView(restartButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(6) })
+            bottomRow.addView(finishButton, LinearLayout.LayoutParams(0, dp(44), 1f))
+            toolbar.addView(bottomRow)
+        } else {
+            toolbar.addView(toolRow(penModeButton, eraserButton, rotateButton, undoButton, clearButton))
+            colorRow.addView(penWidthButton)
+            toolbar.addView(colorRow)
+            val pageRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(4) }
+            }
+            pageRow.addView(prevButton, LinearLayout.LayoutParams(0, dp(40), 1f))
+            pageRow.addView(pageLabel, LinearLayout.LayoutParams(dp(104), dp(40)))
+            pageRow.addView(nextButton, LinearLayout.LayoutParams(0, dp(40), 1f))
+            toolbar.addView(pageRow)
+            toolbar.addView(toolRow(recordButton, restartButton, finishButton))
+        }
+
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(statusLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(timerText)
+        }
+
+        var headerView: LinearLayout? = null
+        var railColumnView: LinearLayout? = null
+        if (sideRail) {
+            root.addView(stageHost)
+            val rail = ScrollView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(214), ViewGroup.LayoutParams.MATCH_PARENT)
+                setBackgroundColor(Color.parseColor("#111827"))
+            }
+            val railColumn = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(8), dp(8), dp(8), dp(12))
+            }
+            railColumnView = railColumn
+            railColumn.addView(backButton)
+            titleView.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+            titleView.gravity = Gravity.START
+            railColumn.addView(titleView)
+            railColumn.addView(statusRow)
+            railColumn.addView(toolbar)
+            rail.addView(railColumn)
+            root.addView(rail)
+        } else {
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setBackgroundColor(Color.parseColor("#111827"))
+            }
+            headerView = header
+            header.addView(backButton)
+            header.addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(10)
+                marginEnd = dp(10)
+            })
+            header.addView(statusRow)
+            root.addView(header)
+            root.addView(stageHost)
+            root.addView(toolbar)
+        }
+
+        // ---- 页面 / 白板 ----
+        var appliedPage = 0
+        var whiteboardKey = ""
+        fun applyPage() {
+            val page = session.page
+            val bitmap = session.pageBitmaps[page]
+            if (bitmap == null) {
+                hint.visibility = View.VISIBLE
+                hint.text = if (session.isImage) "正在打开第 $page 张图片…"
+                else "正在打开第 $page 页…"
+                zoomable.visibility = View.INVISIBLE
+                loadMicroLessonPage(session, page)
+            } else {
+                hint.visibility = View.GONE
+                zoomable.visibility = View.VISIBLE
+                zoomable.setImage(bitmap)
+                zoomable.clearedHistory = session.pageClearHistory.getOrPut(page) { mutableListOf() }
+                zoomable.replaceStrokes(session.pageStrokes[page].orEmpty())
+                // 每张图片各自的旋转角度：翻回上一张时还是它转正后的样子
+                val desired = session.pageRotation[page] ?: 0
+                val delta = ((desired - zoomable.rotationDegrees) % 360 + 360) % 360
+                if (delta != 0) zoomable.rotateBy(delta)
+                refreshMicroLessonFrameRect(zoomable)
+            }
+        }
+        microLessonShowPage = { applyPage() }
+        fun ensureStageContent() {
+            if (zoomable.width <= 0 || zoomable.height <= 0) return
+            if (whiteboard) {
+                val key = "${zoomable.width}x${zoomable.height}"
+                if (key == whiteboardKey) return
+                whiteboardKey = key
+                val strokes = zoomable.currentStrokes()
+                // 白板位图按录制帧尺寸（长边 1280、16 对齐）建，比例与成片完全一致，缩放后正好铺满
+                val size = MicroLessonRecorder.frameSizeFor(zoomable.width, zoomable.height)
+                zoomable.setImage(MicroLessonStore.whiteboardBitmap(size[0], size[1]))
+                zoomable.replaceStrokes(strokes)
+                hint.visibility = View.GONE
+                // 默认放大 2 倍：四周留出平移余量，否则写满整屏就没法再往边上挪
+                zoomable.post { zoomable.setZoom(MICRO_LESSON_WHITEBOARD_ZOOM) }
+                refreshMicroLessonFrameRect(zoomable)
+                return
+            }
+            if (appliedPage == session.page) return
+            appliedPage = session.page
+            applyPage()
+        }
+        zoomable.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> ensureStageContent() }
+        zoomable.onAnnotationCountChanged = { microLessonRefresh?.invoke() }
+        bindMicroLessonFrameSource(zoomable, whiteboard)
+        refreshMicroLessonFrameRect(zoomable)
+
+        fun refreshControls() {
+            val recorder = microLessonRecorder
+            val recording = recorder?.isRecording == true
+            val paused = recorder?.isPaused == true
+            val active = recording || paused
+            // 图片模式下翻页等于换图片，标题跟着当前这张走
+            titleView.text = microLessonDisplayTitle(session)
+            timerText.text = formatMicroLessonTime(recorder?.durationMs ?: 0L)
+            recordButton?.text = when {
+                recording -> "暂停录制"
+                paused -> "继续录制"
+                else -> "开始录制"
+            }
+            recordButton?.isEnabled = !microLessonSaving
+            restartButton?.isEnabled = active && !microLessonSaving
+            finishButton?.isEnabled = active && !microLessonSaving
+            statusLabel.text = when {
+                microLessonSaving -> "正在保存…"
+                recording -> "● 录制中"
+                paused -> "已暂停"
+                else -> "未开始"
+            }
+            statusLabel.setTextColor(
+                if (recording) Color.parseColor("#F87171") else Color.argb(200, 255, 255, 255)
+            )
+            undoButton?.isEnabled = zoomable.canUndoAnnotation
+            clearButton?.isEnabled = zoomable.annotationCount > 0
+            undoButton?.alpha = if (undoButton?.isEnabled == true) 1f else 0.4f
+            clearButton?.alpha = if (clearButton?.isEnabled == true) 1f else 0.4f
+            prevButton?.isEnabled = session.page > 1
+            nextButton?.isEnabled = session.page < session.pageCount
+            prevButton?.alpha = if (session.page > 1) 1f else 0.4f
+            nextButton?.alpha = if (session.page < session.pageCount) 1f else 0.4f
+            pageLabel?.text = "第 ${session.page} / ${session.pageCount} ${session.pageUnit}"
+            eraserButton.backgroundTintList = ColorStateList.valueOf(
+                if (zoomable.penEraser) Color.argb(0.22f, 1f, 1f, 1f) else Color.TRANSPARENT
+            )
+            colorDots.forEach { dot ->
+                val selected = !zoomable.penEraser &&
+                    dot.backgroundTintList?.defaultColor == Color.parseColor(zoomable.penColorHex)
+                dot.strokeWidth = if (selected) dp(2) else dp(1)
+                dot.strokeColor = ColorStateList.valueOf(
+                    if (selected) Color.parseColor("#4DA6FF") else Color.argb(0.6f, 1f, 1f, 1f)
+                )
+            }
+            penWidthButton.level = PenSettings.index
+            updateCastModeButton(penModeButton, zoomable.mode == ImageCastMode.Pen)
+        }
+        microLessonRefresh = { refreshControls() }
+        refreshControls()
+        microLessonHandler.removeCallbacks(microLessonTicker)
+        microLessonHandler.postDelayed(microLessonTicker, 500)
+
+        showScreenView(root)
+        // 沉浸式：内容会顶到状态栏/手势条，按 Android 15 的要求一并收系统栏
+        applyMicroLessonInsets(root, headerView, railColumnView, toolbar)
+        root.requestApplyInsets()
+        zoomable.post { ensureStageContent() }
+    }
+
+    /**
+     * 录制页的边距处理。
+     *
+     * 系统栏隐藏时（真机沉浸式）什么都不加，白板/课件铺满整屏；
+     * 系统栏真的显示时，只把这段高度加进**顶栏**和**底栏**自己的内边距里（两块都是深色背景），
+     * 让画面左右顶边、顶底栏贴着屏幕边缘，不会出现上下两条黑边。
+     */
+    private fun applyMicroLessonInsets(
+        root: View,
+        header: View?,
+        rail: View?,
+        toolbar: View
+    ) {
+        val headerTop = dp(6)
+        val headerSide = dp(10)
+        val headerBottom = dp(6)
+        val toolbarSide = dp(8)
+        val toolbarTop = dp(6)
+        val toolbarBottom = dp(6)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars())
+            // 只留横向（刘海/圆角），纵向交给顶栏和底栏吃掉
+            view.setPadding(safe.left, 0, safe.right, 0)
+            header?.setPadding(headerSide, headerTop + safe.top, headerSide, headerBottom)
+            rail?.setPadding(dp(8), dp(8) + safe.top, dp(8), dp(12) + safe.bottom)
+            toolbar.setPadding(toolbarSide, toolbarTop, toolbarSide, toolbarBottom + safe.bottom)
+            insets
+        }
+    }
+
+    /** 录制取帧：只取内容（课件页/白板）实际占用的那块显示区域，视频里不出现上下黑边 */
+    private fun bindMicroLessonFrameSource(stage: ZoomableImageView, whiteboard: Boolean) {
+        val recorder = microLessonRecorder ?: return
+        val background = if (whiteboard) Color.WHITE else Color.BLACK
+        recorder.drawFrame = { canvas ->
+            val rect = microLessonFrameRect
+            canvas.drawColor(background)
+            if (rect != null && rect.width() >= 4f && rect.height() >= 4f) {
+                // 按等比缩放放进固定画幅：同一份课件换页后比例不同也不会被拉变形
+                val scale = minOf(
+                    recorder.frameWidth.toFloat() / rect.width(),
+                    recorder.frameHeight.toFloat() / rect.height()
+                )
+                canvas.save()
+                canvas.translate(
+                    (recorder.frameWidth - rect.width() * scale) / 2f,
+                    (recorder.frameHeight - rect.height() * scale) / 2f
+                )
+                canvas.scale(scale, scale)
+                canvas.translate(-rect.left, -rect.top)
+                stage.draw(canvas)
+                canvas.restore()
+            }
+        }
+    }
+
+    /** 内容显示矩形跟着当前页 / 白板尺寸刷新；录制中翻页时视频画面按新页重新取景 */
+    /**
+     * 录制取景 = 舞台上**可见且可书写**的整块区域。
+     *
+     * 早先只取课件页面本身的显示矩形，好处是成片没有黑边，但老师在页面四周
+     * （黑边区域也能落笔）写的字不会出现在视频里。现在按"所见即所录"取整块舞台：
+     * 屏幕上能画的每一处都会进画面，成片比例与舞台一致。
+     */
+    private fun refreshMicroLessonFrameRect(stage: ZoomableImageView) {
+        stage.post {
+            val width = stage.width
+            val height = stage.height
+            if (width >= 8 && height >= 8) {
+                microLessonFrameRect = android.graphics.RectF(
+                    0f, 0f, width.toFloat(), height.toFloat()
+                )
+            }
+        }
+    }
+
+    private fun microLessonGoToPage(delta: Int) {
+        val session = microLessonSession ?: return
+        val stage = microLessonStage ?: return
+        val target = (session.page + delta).coerceIn(1, session.pageCount)
+        if (target == session.page) return
+        session.pageStrokes[session.page] = stage.currentStrokes()
+        session.page = target
+        microLessonShowPage?.invoke()
+        microLessonRefresh?.invoke()
+    }
+
+    private fun microLessonToggleRecording() {
+        val recorder = microLessonRecorder
+        if (recorder == null) {
+            microLessonStartRecording()
+            return
+        }
+        if (recorder.isPaused) recorder.resume() else recorder.pause()
+        microLessonRefresh?.invoke()
+    }
+
+    private fun microLessonStartRecording() {
+        if (microLessonSaving) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            beginMicroLessonRecording()
+            return
+        }
+        microLessonPendingStart = true
+        microLessonAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    private fun beginMicroLessonRecording() {
+        val session = microLessonSession ?: return
+        val stage = microLessonStage ?: return
+        if (stage.width <= 0 || stage.height <= 0) {
+            toast("画面还没有准备好")
+            return
+        }
+        val whiteboard = session.isWhiteboard
+        if (microLessonFrameRect == null) refreshMicroLessonFrameRect(stage)
+        val rect = microLessonFrameRect ?: android.graphics.RectF(
+            0f, 0f, stage.width.toFloat(), stage.height.toFloat()
+        )
+        val recorder = MicroLessonRecorder(
+            MicroLessonStore.newRecordingFile(this),
+            rect.width().toInt().coerceAtLeast(16),
+            rect.height().toInt().coerceAtLeast(16),
+            if (whiteboard) Color.WHITE else Color.BLACK
+        )
+        microLessonRecorder = recorder
+        bindMicroLessonFrameSource(stage, whiteboard)
+        if (!recorder.start()) {
+            microLessonRecorder = null
+            toast(recorder.takeFailure() ?: "无法开始录制")
+            microLessonRefresh?.invoke()
+            return
+        }
+        microLessonRefresh?.invoke()
+    }
+
+    private fun microLessonRestartRecording() {
+        val recorder = microLessonRecorder ?: return
+        if (microLessonSaving) return
+        recorder.pause()
+        microLessonRefresh?.invoke()
+        AlertDialog.Builder(this)
+            .setTitle("重新录制")
+            .setMessage("当前这段录制会被丢弃，从现在的画面重新开始。")
+            .setPositiveButton("重新录制") { _, _ ->
+                recorder.cancel()
+                microLessonRecorder = null
+                beginMicroLessonRecording()
+            }
+            .setNegativeButton("取消") { _, _ ->
+                recorder.resume()
+                microLessonRefresh?.invoke()
+            }
+            .setOnCancelListener {
+                recorder.resume()
+                microLessonRefresh?.invoke()
+            }
+            .show()
+    }
+
+    /** 完成：先暂停录音，再问保存还是丢弃 */
+    private fun microLessonAskFinish() {
+        val recorder = microLessonRecorder
+        if (recorder == null) {
+            microLessonExitToList()
+            return
+        }
+        if (microLessonSaving) return
+        recorder.pause()
+        microLessonRefresh?.invoke()
+        AlertDialog.Builder(this)
+            .setTitle("保存微课")
+            .setMessage("已录制 ${formatMicroLessonTime(recorder.durationMs)}，要保存这段微课吗？")
+            .setPositiveButton("保存") { _, _ -> microLessonSave(recorder) }
+            .setNegativeButton("不保存") { _, _ -> microLessonDiscard() }
+            .setOnCancelListener {
+                recorder.resume()
+                microLessonRefresh?.invoke()
+            }
+            .show()
+    }
+
+    private fun microLessonSave(recorder: MicroLessonRecorder) {
+        if (microLessonSaving) return
+        microLessonSaving = true
+        microLessonRefresh?.invoke()
+        val session = microLessonSession
+        val sourceTitle = if (session != null) microLessonDisplayTitle(session) else "课件"
+        // 默认名称：微课 + 课件名 + 日期时间，传上去后课件列表里也是同一个名字
+        val title = "微课 $sourceTitle ${microLessonTitleStamp()}"
+        val durationMs = recorder.durationMs
+        recorder.stop { file ->
+            if (file == null) {
+                microLessonSaving = false
+                microLessonRefresh?.invoke()
+                // 把编码器给出的具体原因（比如"没有输出视频画面"）如实告诉老师
+                toast(recorder.takeFailure() ?: "微课合成失败，请重试")
+                return@stop
+            }
+            Thread {
+                // 成片里连视频轨都没有就别存了：交出去只会是一段"只有声音"的废片
+                if (!microLessonFileHasPicture(file)) {
+                    runCatching { file.delete() }
+                    runOnUiThread {
+                        microLessonSaving = false
+                        microLessonRefresh?.invoke()
+                        toast("这段微课没有录到画面，已经丢弃了，请重试一次")
+                    }
+                    return@Thread
+                }
+                // 先落进应用自己的索引（一定能播能转），再尽力导出一份到相册
+                val item = MicroLessonStore.register(this, file, title, durationMs)
+                val exported = item?.let { MicroLessonStore.exportToGallery(this, it) } != null
+                runOnUiThread {
+                    microLessonSaving = false
+                    microLessonRecorder = null
+                    if (item == null) {
+                        microLessonRefresh?.invoke()
+                        toast("微课保存失败，请重试")
+                    } else {
+                        val dialog = microLessonShowSavedDialog(item, exported)
+                        // 同时往服务器传一份，传完在课件列表里就能直接播放
+                        uploadMicroLessonToCourseware(item, exported, dialog)
+                    }
+                }
+            }.start()
+        }
+    }
+
+    private fun microLessonTitleStamp(): String =
+        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+
+    private fun microLessonSavedMessage(exported: Boolean, upload: Int): String {
+        val base = if (exported) {
+            "已存到「已存微课」，手机相册的 Movies/MyClass 里也放了一份。"
+        } else {
+            "已存到「已存微课」。相册导出没成功（老设备常见），用“分享”可以直接发出去。"
+        }
+        return base + when (upload) {
+            UPLOAD_DONE -> "\n\n已上传到课件列表，连上大屏就能直接播放。"
+            UPLOAD_FAILED -> "\n\n上传课件列表没成功，可稍后在课件管理里用“本地上传”补传。"
+            else -> "\n\n正在上传到课件列表…"
+        }
+    }
+
+    private fun microLessonShowSavedDialog(item: SavedMicroLesson, exported: Boolean): AlertDialog? {
+        if (isDestroyed || isFinishing) return null
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("微课已保存")
+            .setMessage(microLessonSavedMessage(exported, UPLOAD_RUNNING))
+            .setPositiveButton("分享") { _, _ ->
+                shareSavedMicroLesson(item)
+                microLessonExitToList()
+            }
+            .setNegativeButton("完成") { _, _ -> microLessonExitToList() }
+            .setCancelable(false)
+            .create()
+        dialog.show()
+        return dialog
+    }
+
+    /**
+     * 微课自动传一份到服务器课件列表。
+     *
+     * 服务器按上传文件名取标题，所以这里直接用微课标题当文件名（"微课 白板 2026-11-02 09:05.mp4"），
+     * 课件列表里显示的就是同一个名字，录完不用再手动上传。
+     */
+    private fun uploadMicroLessonToCourseware(item: SavedMicroLesson, exported: Boolean, dialog: AlertDialog?) {
+        val token = authToken
+        if (token == null) {
+            dialog?.takeIf { it.isShowing }?.setMessage(microLessonSavedMessage(exported, UPLOAD_FAILED))
+            return
+        }
+        val file = MicroLessonStore.videoFile(this, item)
+        if (!file.exists()) {
+            dialog?.takeIf { it.isShowing }?.setMessage(microLessonSavedMessage(exported, UPLOAD_FAILED))
+            return
+        }
+        Thread {
+            val uploaded = runCatching {
+                CoursewareApi.upload(
+                    applicationContext,
+                    Uri.fromFile(file),
+                    "${item.title}.mp4",
+                    token
+                )
+                true
+            }.getOrDefault(false)
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                dialog?.takeIf { it.isShowing }
+                    ?.setMessage(microLessonSavedMessage(exported, if (uploaded) UPLOAD_DONE else UPLOAD_FAILED))
+                toast(if (uploaded) "微课已上传到课件列表" else "微课上传没成功，可稍后在课件管理里补传")
+            }
+        }.start()
+    }
+
+    private fun shareSavedMicroLesson(item: SavedMicroLesson) {
+        val uri = MicroLessonStore.shareUri(this, item) ?: run {
+            toast("视频文件已经不在了，无法分享")
+            return
+        }
+        runCatching {
+            startActivity(Intent.createChooser(MicroLessonStore.shareIntent(uri, item.title), "分享微课"))
+        }.onFailure { toast("没有可分享的应用") }
+    }
+
+    private fun microLessonDiscard() {
+        val recorder = microLessonRecorder
+        microLessonRecorder = null
+        recorder?.cancel()
+        microLessonExitToList()
+    }
+
+    private fun confirmExitMicroLesson() {
+        if (coursewareSubScreen == CoursewareSubScreen.MicroLessonSaved) {
+            showMicroLessonList(microLessonListItems, microLessonListMessage)
+            return
+        }
+        val session = microLessonSession
+        if (session == null) {
+            leaveMicroLesson()
+            return
+        }
+        if (microLessonRecorder != null) {
+            microLessonAskFinish()
+            return
+        }
+        microLessonExitToList()
+    }
+
+    private fun microLessonExitToList() {
+        closeMicroLessonSession()
+        showMicroLessonList(microLessonListItems, microLessonListMessage)
+    }
+
+    private fun closeMicroLessonSession() {
+        microLessonHandler.removeCallbacks(microLessonTicker)
+        microLessonRefresh = null
+        microLessonShowPage = null
+        microLessonPageLoading = 0
+        microLessonSaving = false
+        microLessonStage?.let { stage -> runCatching { stage.releaseAnnotationLayer() } }
+        microLessonStage = null
+        microLessonFrameRect = null
+        microLessonSession?.close()
+        microLessonSession = null
+        applyOrientationPreference()
+    }
+
+    private fun formatMicroLessonTime(ms: Long): String {
+        val total = (ms / 1000L).coerceAtLeast(0L)
+        val minutes = total / 60
+        val seconds = total % 60
+        val mm = if (minutes < 10) "0$minutes" else "$minutes"
+        val ss = if (seconds < 10) "0$seconds" else "$seconds"
+        return "$mm:$ss"
+    }
+
     private fun showCoursewareListLoadingScreen() {
         currentScreen = Screen.Courseware
         coursewareSubScreen = CoursewareSubScreen.ListLoading
@@ -3479,12 +5107,9 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                             true
                         }
                     })
-                    row.addView(deleteButton("删除").apply {
-                        setOnClickListener {
-                            rememberCoursewareListScroll(row)
-                            if (management) confirmDeleteManagementCourseware(item)
-                            else confirmDeleteServerCourseware(item)
-                        }
+                    row.addView(coursewareRowActions(item) {
+                        if (management) confirmDeleteManagementCourseware(item)
+                        else confirmDeleteServerCourseware(item)
                     })
                     listColumn.addView(row)
                 }
@@ -3579,12 +5204,9 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                             true
                         }
                     })
-                    row.addView(deleteButton("删除").apply {
-                        setOnClickListener {
-                            rememberCoursewareListScroll(row)
-                            if (management) confirmDeleteManagementCourseware(item)
-                            else confirmDeleteServerCourseware(item)
-                        }
+                    row.addView(coursewareRowActions(item) {
+                        if (management) confirmDeleteManagementCourseware(item)
+                        else confirmDeleteServerCourseware(item)
                     })
                     listColumn.addView(row)
                 }
@@ -7917,6 +9539,138 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 iconTint = textColors
             }
         }
+
+    /**
+     * 课件列表行右侧的“下载 / 删除”按钮组：两枚按钮均分缩略图高度（72dp），
+     * 宽度仍沿用原来的单个删除按钮，不挤占中间的文件名区域。
+     */
+    private fun coursewareRowActions(item: StoredCoursewareItem, onDelete: () -> Unit): LinearLayout {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(72))
+        }
+        val canDownload = item.linkUrl.isBlank()
+        column.addView(coursewareRowActionButton("下载", R.color.myclass_primary).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+            isEnabled = canDownload
+            if (!canDownload) {
+                alpha = 0.4f
+                contentDescription = "链接课件没有可下载的文件"
+            }
+            setOnClickListener { downloadCourseware(item) }
+        })
+        column.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(2)
+            )
+        })
+        column.addView(coursewareRowActionButton("删除", R.color.myclass_alert).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+            setOnClickListener {
+                rememberCoursewareListScroll(column)
+                onDelete()
+            }
+        })
+        return column
+    }
+
+    private fun coursewareRowActionButton(textValue: String, colorRes: Int): MaterialButton =
+        MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = textValue
+            textSize = 13f
+            setSingleLine(true)
+            maxLines = 1
+            includeFontPadding = false
+            cornerRadius = dp(8)
+            strokeWidth = dp(1)
+            val color = ContextCompat.getColor(this@MainActivity, colorRes)
+            setStrokeColor(ColorStateList.valueOf(color))
+            setTextColor(color)
+            insetTop = 0
+            insetBottom = 0
+            minHeight = 0
+            minimumHeight = 0
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(2), 0, dp(2), 0)
+        }
+
+    /**
+     * 下载课件原文件到系统“下载”目录。PPT / Word 等转换过的课件优先取原文件，
+     * 老师拿到的是可继续编辑的版本；链接课件没有实体文件，按钮为灰色不可点。
+     */
+    private fun downloadCourseware(item: StoredCoursewareItem) {
+        if (item.linkUrl.isNotBlank()) {
+            toast("链接课件没有可下载的文件")
+            return
+        }
+        // Android 10 起 DownloadManager 写公共“下载”目录不再需要存储权限；
+        // 9 及以下先申请，避免用户点了按钮却静默失败。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingCoursewareDownload = item
+            coursewareDownloadPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
+        startCoursewareDownload(item)
+    }
+
+    private fun startCoursewareDownload(item: StoredCoursewareItem) {
+        val source = if (item.originalUrl.isNotBlank()) item.originalUrl else item.url
+        val absolute = absoluteCoursewareUrl(source)
+        if (absolute.isNullOrBlank()) {
+            toast("下载地址无效")
+            return
+        }
+        val request = DownloadManager.Request(Uri.parse(absolute))
+            .setTitle(item.title.ifBlank { "课件" })
+            .setDescription("课件下载")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalPublicDir(
+                Environment.DIRECTORY_DOWNLOADS,
+                coursewareDownloadName(item, source)
+            )
+            .setAllowedOverMetered(true)
+            .setAllowedOverRoaming(true)
+        runCatching {
+            (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
+        }.onSuccess {
+            toast("已开始下载，完成后可在系统“下载”中查看")
+        }.onFailure {
+            toast(it.message ?: "下载失败")
+        }
+    }
+
+    private fun coursewareDownloadName(item: StoredCoursewareItem, source: String): String {
+        val extension = source.substringBefore('?').substringBefore('#')
+            .substringAfterLast('.', "")
+            .takeIf { it.matches(Regex("[A-Za-z0-9]{1,6}")) }
+            .orEmpty()
+        val base = item.title.ifBlank { "课件" }
+            .replace(Regex("[\\\\/:*?\"<>|\\r\\n]"), "_")
+            .trim()
+            .trimEnd('.')
+            .take(80)
+            .ifBlank { "课件" }
+        return if (extension.isNotBlank() && !base.endsWith(".$extension", ignoreCase = true)) {
+            "$base.$extension"
+        } else {
+            base
+        }
+    }
 
     private fun deleteButton(textValue: String): MaterialButton =
         MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {

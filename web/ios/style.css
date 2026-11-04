@@ -660,6 +660,51 @@ button.file-thumbnail { cursor: pointer; }
   cursor: pointer;
 }
 
+/* 课件列表右侧：下载 / 删除竖排。整组高度与 96×72 缩略图一致，
+   宽度沿用原来的删除键，不挤占中间的文件名区域。 */
+.cw-item-actions {
+  flex: 0 0 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 48px;
+  height: 72px;
+}
+
+.cw-item-actions > .cw-item-dl,
+.cw-item-actions > .cw-item-del {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  line-height: 1;
+}
+
+.cw-item-dl {
+  font-weight: 700;
+  color: var(--accent);
+  background: rgba(101, 240, 200, 0.12);
+  border: 1px solid rgba(101, 240, 200, 0.42);
+  cursor: pointer;
+}
+
+.cw-item-dl:active:not(:disabled) {
+  opacity: 0.7;
+}
+
+.cw-item-dl:disabled {
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--line);
+  cursor: default;
+  opacity: 0.55;
+}
+
 .list-empty {
   padding: 2.5rem 1rem;
   text-align: center;
@@ -851,6 +896,313 @@ button.file-thumbnail { cursor: pointer; }
   flex-direction: column;
   gap: 0.4rem;
   min-height: 0;
+}
+
+/* ---------- 录制微课 ---------- */
+/* 列表页与课件列表同一套骨架，只换标题和行内信息 */
+#viewRecordList {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 全屏画板：标题 / 画板 / 工具栏三行，画板行可收缩，工具栏按内容贴底 */
+#viewRecord {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.record-stage {
+  position: relative;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  margin: 0.5rem 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #000;
+}
+
+/* 白板：铺满整个画板，笔迹坐标正好覆盖整块背景 */
+.record-board {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+}
+
+.record-board[hidden] {
+  display: none;
+}
+
+/* 列表里的白板缩略图用白底，和课件缩略图区分开 */
+.file-thumbnail.is-whiteboard {
+  background: #fff;
+  color: #0f172a;
+  font-weight: 700;
+}
+
+/* 课件页按「整页放得下」显示：宽高都受画板限制，多余空间留黑边 */
+#recordPageCanvas {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  background: #fff;
+}
+
+#recordPageCanvas[hidden] {
+  display: none;
+}
+
+/* 图片页：按「整页放得下」画进画布，旋转在画布里完成（不用 CSS transform，
+   这样标注画布拿到的内容矩形永远是正的，笔迹坐标不会错位） */
+#recordImageCanvas {
+  display: block;
+  background: #fff;
+}
+
+#recordImageCanvas[hidden] {
+  display: none;
+}
+
+.record-saved-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+
+/* 录制微课列表底部只有"上传课件"一个按钮，占满整行更好点 */
+#viewRecordList .list-footer .btn {
+  width: 100%;
+}
+
+/* 已存微课：列表 + 播放器 */
+.record-library-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 55vh;
+  overflow-y: auto;
+  margin: 0.2rem 0 0.6rem;
+}
+
+.record-library-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(12, 28, 32, 0.7);
+}
+
+.record-library-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0;
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: 0;
+  font: inherit;
+}
+
+.record-library-main:active {
+  opacity: 0.7;
+}
+
+.record-library-title {
+  font-weight: 700;
+  font-size: 0.92rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.record-library-meta {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.record-library-row .tool {
+  flex: 0 0 auto;
+  min-width: 3.4rem;
+  padding: 0.4rem 0.5rem;
+  font-size: 0.76rem;
+}
+
+.record-library-video {
+  display: block;
+  width: 100%;
+  max-height: 48vh;
+  margin-bottom: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #000;
+}
+
+.record-library-video[hidden] {
+  display: none;
+}
+
+/* 平板横屏：工具栏压成两排（颜色 + 工具 / 翻页 + 录制），把高度还给画板 */
+@media (orientation: landscape) and (min-width: 60rem) {
+  #viewRecord .record-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    grid-template-areas: 'pen pen' 'page actions';
+    gap: 0.35rem;
+    align-items: center;
+  }
+
+  #viewRecord .record-pen-bar {
+    grid-area: pen;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  #viewRecord .record-pen-bar .annotation-colors {
+    flex: 0 0 auto;
+  }
+
+  #viewRecord .record-pen-bar .annotation-actions {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+  }
+
+  #viewRecord #recordPageRow {
+    grid-area: page;
+    margin: 0;
+  }
+
+  #viewRecord #recordActions {
+    grid-area: actions;
+    margin: 0;
+  }
+
+  #viewRecord #recordActions .tool {
+    flex: 1 1 0;
+  }
+}
+
+.record-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* .page-row / .annotation-bar 自带 display:flex，会盖掉 [hidden] 的 UA 规则 */
+#viewRecord [hidden] {
+  display: none !important;
+}
+
+.record-pen-bar {
+  gap: 0.3rem;
+  padding: 0;
+}
+
+/* 竖屏一行放得下 5 个色点 + 5 个工具；窄屏由下面的媒体查询收窄 */
+.record-pen-bar .annotation-colors {
+  gap: 0.7rem;
+}
+
+#recordPageLabel {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+#recordToggle.is-recording {
+  color: var(--alert);
+  border-color: var(--alert);
+}
+
+#recordTimer.is-recording {
+  color: var(--alert);
+}
+
+/* 手机横屏：画板给足高度，工具收进右侧竖栏（与课件播放页同一套思路） */
+@media (orientation: landscape) and (max-height: 30rem) {
+  #viewRecord {
+    grid-template-columns: minmax(0, 1fr) 10.5rem;
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: 'head head' 'stage side';
+    column-gap: 0.4rem;
+  }
+
+  #viewRecord .list-header {
+    grid-area: head;
+  }
+
+  #viewRecord .record-stage {
+    grid-area: stage;
+    margin: 0.25rem 0;
+  }
+
+  #viewRecord .record-tools {
+    grid-area: side;
+    min-height: 0;
+    overflow-y: auto;
+    gap: 0.25rem;
+    padding-bottom: 0;
+  }
+
+  #viewRecord .record-pen-bar {
+    gap: 0.25rem;
+  }
+
+  #viewRecord .annotation-colors {
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+
+  #viewRecord .annotation-color {
+    width: 1.55rem;
+    height: 1.55rem;
+  }
+
+  #viewRecord .annotation-actions {
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
+  #viewRecord .annotation-actions .tool {
+    flex: 1 1 4.4rem;
+    min-width: 4.4rem;
+    padding: 0.3rem 0.2rem;
+    font-size: 0.68rem;
+  }
+
+  #viewRecord .page-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.25rem;
+  }
+
+  #viewRecord #recordPageLabel {
+    grid-column: 1 / -1;
+    order: 3;
+    padding: 0.2rem 0.4rem;
+    font-size: 0.7rem;
+  }
+
+  #viewRecord .tool-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.25rem;
+  }
+
+  #viewRecord #recordFinish {
+    grid-column: 1 / -1;
+  }
 }
 
 /* ---------- 画笔标注 ---------- */

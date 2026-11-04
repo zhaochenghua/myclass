@@ -42,6 +42,8 @@ const { startTestServer } = require('../server/testSupport');
     assert.ok(Math.abs(p[0] - 476) < 1 && Math.abs(p[1] - 384) < 1);
     assert.deepEqual(await page.evaluate(() => [state.annotations.currentColor, state.blackboard.currentColor]), ['#D00000', '#D00000']);
     const toolbarClick = async (selector, touch = false) => {
+      // 先等一帧：上一步可能刚改了按钮状态（工具栏重排），立刻量 rect 会量到旧位置
+      await page.evaluate(() => new Promise(requestAnimationFrame));
       const button = page.locator(selector);
       const rect = await button.boundingBox();
       assert.ok(rect, selector);
@@ -53,6 +55,12 @@ const { startTestServer } = require('../server/testSupport');
     };
     const checkToolbar = async (prefix, touch) => {
       const blackboard = prefix === 'blackboard';
+      // 每轮从"菜单全关"的干净状态开始：上一轮留下的菜单会让"更多颜色"的两次点按
+      // 落到不同分支，而这不是本测试要验证的东西
+      await page.evaluate((bb) => {
+        document.getElementById(bb ? 'blackboardModeMenu' : 'annotationModeMenu').classList.remove('is-open');
+        document.getElementById(bb ? 'blackboardMoreColorsMenu' : 'annotationMoreColorsMenu').classList.remove('is-open');
+      }, blackboard);
       const tools = () => page.evaluate(blackboard => {
         const s = blackboard ? state.blackboard : state.annotations;
         return { tool: s.tool, color: s.currentColor, mode: s.mode,
@@ -100,14 +108,37 @@ const { startTestServer } = require('../server/testSupport');
     await page.screenshot({ path: path.join(output, '02-blackboard.png') });
     await page.evaluate(() => toggleBlackboard(false));
     await page.evaluate(() => showVideoView());
-    // The raw hit lands on disabled Undo: activation must still reach Line.
+    // 菜单可能还开着会盖住工具栏按钮，先统一关掉（本轮只验证点按命中）
+    const closeToolbarMenus = async (blackboard = false) => {
+      await page.evaluate((bb) => {
+        document.getElementById(bb ? 'blackboardModeMenu' : 'annotationModeMenu').classList.remove('is-open');
+        document.getElementById(bb ? 'blackboardMoreColorsMenu' : 'annotationMoreColorsMenu').classList.remove('is-open');
+      }, blackboard);
+    };
+    await closeToolbarMenus();
+    // 未校准时按不到 Line：按偏 24/16 后落在别的控件上，校准后仍要激活 Line。
     const line = await page.locator('#annotationLineToggle').boundingBox();
-    const disabledHit = await page.evaluate(r => document.elementFromPoint(r.x + r.width - 4 + 24, r.y + r.height / 2 + 16)?.closest('button')?.disabled, line);
-    assert.equal(disabledHit, true);
+    const offTarget = await page.evaluate(({ r, dx, dy }) => {
+      const target = document.getElementById('annotationLineToggle');
+      const candidates = [
+        { x: r.x + r.width - 4 + dx, y: r.y + r.height / 2 + dy },
+        { x: r.x + r.width + 8 + dx, y: r.y + r.height / 2 + dy },
+        { x: r.x + r.width / 2 + dx, y: r.y + r.height + 8 + dy }
+      ];
+      for (const point of candidates) {
+        const el = document.elementFromPoint(point.x, point.y);
+        if (el && !target.contains(el)) return point;
+      }
+      return null;
+    }, { r: line, dx: 24, dy: 16 });
+    assert.ok(offTarget, '找不到"未校准就打不到"的落点');
+    const lineBefore = await page.evaluate(() => state.annotations.lineMode);
+    await page.touchscreen.tap(offTarget.x, offTarget.y);
+    await page.waitForTimeout(150);
+    assert.equal(await page.evaluate(() => state.annotations.lineMode), !lineBefore,
+      '校准后这一下应该切到直线/曲线');
     await toolbarClick('#annotationLineToggle', true);
-    assert.equal(await page.evaluate(() => state.annotations.lineMode), true);
-    await toolbarClick('#annotationLineToggle', true);
-    assert.equal(await page.evaluate(() => state.annotations.lineMode), false);
+    assert.equal(await page.evaluate(() => state.annotations.lineMode), lineBefore, '再点一次应切回来');
     await checkToolbar('annotation', false);
     await checkToolbar('annotation', true);
     assert.equal(await page.evaluate(() => state.annotations.strokes.length), 0);
@@ -147,7 +178,9 @@ const { startTestServer } = require('../server/testSupport');
     };
     await select(b.id);
     p = await page.evaluate(() => { const e = TouchCalibration.eventFor(new PointerEvent('pointermove', { clientX: 500, clientY: 400 })); return [e.clientX, e.clientY]; });
-    assert.deepEqual(p, [500, 400]);
+    // 切到没有存过校准的班级时继续沿用当前校准：同一块大屏、同一套触摸框，
+    // 丢掉校准只会让工具栏又点不中（这正是这次修复要解决的场景）
+    assert.ok(Math.abs(p[0] - 476) < 1 && Math.abs(p[1] - 384) < 1, JSON.stringify(p));
     await select(a.id);
     p = await page.evaluate(() => { const e = TouchCalibration.eventFor(new PointerEvent('pointermove', { clientX: 500, clientY: 400 })); return [e.clientX, e.clientY]; });
     assert.ok(Math.abs(p[0] - 476) < 1);
@@ -181,7 +214,8 @@ const { startTestServer } = require('../server/testSupport');
     await other.waitForFunction(() => document.getElementById('touchCalibrationStatus').textContent.includes('校准已启用'));
     await other.setViewportSize({ width: 1024, height: 768 });
     p = await other.evaluate(() => { const e = TouchCalibration.eventFor(new PointerEvent('pointermove', { clientX: 500, clientY: 400 })); return [e.clientX, e.clientY]; });
-    assert.deepEqual(p, [500, 400]);
+    // 显示尺寸变了也继续按比例生效（只是建议重新校准），不再整体停用
+    assert.ok(Math.abs(p[0] - (500 - 24 * 1024 / 1280)) < 1.5 && Math.abs(p[1] - (400 - 16 * 768 / 800)) < 1.5, JSON.stringify(p));
     // A delayed class response must never restore the previous class profile.
     let release;
     const gate = new Promise(resolve => { release = resolve; });
@@ -194,7 +228,8 @@ const { startTestServer } = require('../server/testSupport');
     await page.route(`**/api/classes/${b.id}/touch-calibration`, route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: '测试服务不可达' }) }));
     await page.evaluate(async id => studentRoller.receiveSelection({ type: 'student.selection.set', classId: id, mode: 'name', count: 50 }), b.id);
     await page.waitForFunction(() => document.getElementById('touchCalibrationStatus').textContent.includes('加载失败'));
-    assert.equal(await page.locator('#touchCalibrationStart').isDisabled(), true);
+    // 服务器读不到校准也允许重新校准（不再锁死界面）
+    assert.equal(await page.locator('#touchCalibrationStart').isDisabled(), false);
     await page.unrouteAll(); await select(a.id);
     await page.getByRole('button', { name: '触屏校准', exact: true }).click();
     await page.waitForFunction(() => !document.getElementById('touchCalibrationReset').disabled);

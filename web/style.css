@@ -698,10 +698,27 @@ video {
   gap: 3px;
 }
 
+/* 收起按钮固定在工具栏右下角：不管别的按钮出现/消失、工具栏换行与否，
+   它的屏幕位置都不变（以前会随"结束投屏"槽位的显隐左右跳 96px，看起来像点不中） */
+.annotation-toolbar {
+  padding-right: 56px;
+}
+
 .toolbar-collapse {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
   width: 44px;
+  height: 44px;
   padding: 0;
   font-size: 1.1rem;
+}
+
+/* 收起后只剩这一个按钮：盒子保持一个完整触摸尺寸 */
+.annotation-toolbar.is-collapsed {
+  padding-right: 6px;
+  min-width: 56px;
+  min-height: 56px;
 }
 
 .annotation-toolbar.is-collapsed > :not(.toolbar-end) {

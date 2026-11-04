@@ -4,4 +4,12 @@
     <cache-path name="apk_updates" path="apk_updates/" />
     <!-- 拍照投屏：相机拍下的照片先落在这里，上传后即可清理 -->
     <cache-path name="captures" path="captures/" />
+    <!-- 微课成片本体：录制时就落在这里，「已存微课」播放和「转发」都靠这条映射 -->
+    <external-files-path name="micro_recordings" path="Movies/micro-lessons/" />
+    <!-- 微课成片拷到相册的那份（Android 10 以下） -->
+    <external-files-path name="micro_lessons" path="Movies/MyClass/" />
+    <!-- 兜底：外部目录不可用时成片会落到内部 filesDir -->
+    <files-path name="micro_recordings_internal" path="micro-lessons/" />
+    <!-- 分享前临时拷一份到这里，确保任何机型都能拿到可分享的 uri -->
+    <cache-path name="micro_share" path="micro-lessons/" />
 </paths>

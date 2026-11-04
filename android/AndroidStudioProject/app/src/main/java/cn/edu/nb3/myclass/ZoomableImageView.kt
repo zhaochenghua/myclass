@@ -252,6 +252,25 @@ class ZoomableImageView(context: Context) : View(context) {
     }
 
     /**
+     * 设定缩放倍数（1f = 适应控件），并把页面中心对准视口中心。
+     *
+     * 白板用：进入时默认放大 2 倍，四周留出平移余量——否则写满整屏后
+     * 没有可平移的空间，想往边上再写就写不动了。
+     * 控件还没量出尺寸时直接忽略，调用方在 post 里调用即可。
+     */
+    fun setZoom(scale: Float) {
+        measureFit()
+        if (fitWidth <= 0f || fitHeight <= 0f) return
+        userScale = scale.coerceIn(1f, MAX_SCALE)
+        translateX = 0f
+        translateY = 0f
+        clampTranslation()
+        markAnnotationDirty()
+        notifyViewport(force = true)
+        invalidate()
+    }
+
+    /**
      * 顺时针旋转 90°（可指定步长）。旋转后重新按旋转后的画面尺寸适应屏幕，
      * 并复位缩放/平移，保证大屏与手机端看到同一区域。
      * @return 旋转后的角度（0 / 90 / 180 / 270）
@@ -583,6 +602,12 @@ class ZoomableImageView(context: Context) : View(context) {
         return RectF(image.left + rect.left * image.width(), image.top + rect.top * image.height(),
             image.left + rect.right * image.width(), image.top + rect.bottom * image.height())
     }
+
+    /**
+     * 内容（课件页 / 白板）在控件里实际占用的显示矩形。
+     * 录制微课时按这个矩形取景：课件页铺满整个视频画面，不会被上下黑边压缩。
+     */
+    fun contentRectInView(): RectF? = imageDisplayRect()?.let { RectF(it) }
 
     /** 当前手持设备实际能看到的课件范围，使用课件归一化坐标。 */
     fun visiblePageRect(): RectF? {

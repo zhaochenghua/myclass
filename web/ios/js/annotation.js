@@ -155,6 +155,9 @@ export class AnnotationBoard {
     this.strokes = [];
     this.remoteStrokes = new Map();
     this.activeStroke = null;
+    // 录制合成用：这一笔新增的屏幕区域（客户端坐标），以及"整块变了"标记
+    this.inkDirty = null;
+    this.inkFull = true;
     this.activePointerId = null;
     // 待定落点：按下时先只记录位置，确认为绘制（移动超过阈值）才真正起笔。
     // 这样双指缩放/平移时第二指落下可直接丢弃落点，不会留下孤立的小点。
@@ -221,6 +224,7 @@ export class AnnotationBoard {
     this.pendingPoints = [];
     this.lastSyncedPoint = null;
     this.dirty = true;
+    this.requestFullRedraw();
     this.invalidate();
     this.onChange();
   }
@@ -230,6 +234,7 @@ export class AnnotationBoard {
     this.strokes = Array.isArray(list) ? list.map((stroke) => ({ ...stroke, points: stroke.points.slice() })) : [];
     this.remoteStrokes.clear();
     this.dirty = true;
+    this.requestFullRedraw();
     this.invalidate();
     this.onChange();
   }
@@ -249,6 +254,7 @@ export class AnnotationBoard {
     if (this.strokes.length === 0) return false;
     this.strokes.pop();
     this.dirty = true;
+    this.requestFullRedraw();
     this.invalidate();
     this.onChange();
     this.emit({ action: 'undo' });
@@ -261,6 +267,7 @@ export class AnnotationBoard {
     if (this.strokes.length === 0) return false;
     this.strokes = [];
     this.dirty = true;
+    this.requestFullRedraw();
     this.invalidate();
     this.onChange();
     this.emit({ action: 'clear' });
@@ -401,6 +408,52 @@ export class AnnotationBoard {
       this.frame = 0;
       this.render();
     });
+  }
+
+  /** 是否还有一帧笔迹没画完（录制合成要等它画完再贴，避免贴到旧像素） */
+  hasPendingRender() {
+    return Boolean(this.frame);
+  }
+
+  /** 这一笔落在哪：按位置增量重画录制画面用 */
+  markInkDirty(clientX, clientY) {
+    if (this.eraser) {
+      this.inkFull = true;
+      return;
+    }
+    const radius = Math.max(8, this.penWidth / 2) + 20;
+    const box = this.inkDirty;
+    if (!box) {
+      this.inkDirty = {
+        left: clientX - radius,
+        top: clientY - radius,
+        right: clientX + radius,
+        bottom: clientY + radius
+      };
+      return;
+    }
+    if (clientX - radius < box.left) box.left = clientX - radius;
+    if (clientY - radius < box.top) box.top = clientY - radius;
+    if (clientX + radius > box.right) box.right = clientX + radius;
+    if (clientY + radius > box.bottom) box.bottom = clientY + radius;
+  }
+
+  /** 取走待重画的笔迹区域：'full' 整块重画，null 表示没变化 */
+  takeInkDirty() {
+    if (this.inkFull) {
+      this.inkFull = false;
+      this.inkDirty = null;
+      return 'full';
+    }
+    const box = this.inkDirty;
+    this.inkDirty = null;
+    return box;
+  }
+
+  /** 撤销 / 清空 / 换页这类整块变化：下一帧整屏重画 */
+  requestFullRedraw() {
+    this.inkFull = true;
+    this.inkDirty = null;
   }
 
   render() {
@@ -587,6 +640,8 @@ export class AnnotationBoard {
         }
         this.lastPressure = eventPressure(sample);
         this.#extendStroke(sample.clientX, sample.clientY, sample.timeStamp);
+        // 录制时按这一小段的位置增量合成画面，不必整屏重画
+        this.markInkDirty(sample.clientX, sample.clientY);
       }
     });
 

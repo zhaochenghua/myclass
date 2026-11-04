@@ -86,7 +86,9 @@ export function showView(name) {
     'MediaQueue',
     'CoursewareSource',
     'CoursewareList',
-    'CoursewarePlay'
+    'CoursewarePlay',
+    'RecordList',
+    'Record'
   ];
   for (const viewName of views) {
     const node = $(`view${viewName}`);

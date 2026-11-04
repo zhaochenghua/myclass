@@ -33,13 +33,15 @@ import { MediaPipeline } from './pipeline.js?v=20260920a';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261031-classprogress';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261022-start';
+import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261104-release';
+import { MicroLessonRecorder, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261104-release';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261029-pdfcompat';
-import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261029-pdfcompat';
+import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261103-thumbcache';
 import { createCoursewareLinks } from './coursewareLinks.mjs?v=20261022-reader';
 
 let mediaListPreviews = null;
 let coursewareListPreviews = null;
+let recordListPreviews = null;
 let coursewareLinkControls = null;
 let documentPreview = null;
 let quickPagePicker = null;
@@ -48,7 +50,18 @@ function showView(name) {
   quickPagePicker?.close();
   if (name !== 'MediaQueue') { mediaListPreviews?.destroy(); mediaListPreviews = null; }
   if (name !== 'CoursewareList') { coursewareListPreviews?.destroy(); coursewareListPreviews = null; }
+  if (name !== 'RecordList') { recordListPreviews?.destroy(); recordListPreviews = null; }
+  // 兜底：切走录制页时如果还在录（断线、被跳回别的页），直接丢弃这一段，避免后台空转
+  if (name !== 'Record' && recordSession.recorder) stopRecordForNavigation();
   showBaseView(name);
+}
+
+/** 离开录制页时统一收尾：丢弃未保存的录制并停掉计时 */
+function stopRecordForNavigation() {
+  recordSession.recorder?.cancel();
+  recordSession.recorder = null;
+  stopRecordTimer();
+  recordSession.busy = false;
 }
 
 // 摄像头采集与推流参数。原先由功能菜单里的「画质」选项切换，实际只影响
@@ -3098,15 +3111,27 @@ function renderCoursewareList(items, forManage, className = '') {
       openCourseware(item);
     });
 
+    const actions = document.createElement('div');
+    actions.className = 'cw-item-actions';
+
+    const dl = document.createElement('button');
+    dl.type = 'button';
+    dl.className = 'cw-item-dl';
+    dl.textContent = '下载';
+    dl.disabled = Boolean(item.linkUrl);
+    dl.title = dl.disabled ? '链接课件没有可下载的文件' : '下载到本机';
+    dl.addEventListener('click', () => downloadCourseware(item));
+
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'cw-item-del';
     del.textContent = '删除';
     del.addEventListener('click', () => confirmDeleteCourseware(item));
 
+    actions.append(dl, del);
     row.appendChild(thumbnail);
     row.appendChild(main);
-    row.appendChild(del);
+    row.appendChild(actions);
     body.appendChild(row);
   }
 }
@@ -3128,6 +3153,42 @@ async function confirmDeleteCourseware(item) {
   } catch (error) {
     toast(error.message || '删除失败', { warn: true });
   }
+}
+
+/** 下载课件原文件；iOS 会落到「文件」的下载项，链接课件没有实体文件。 */
+function downloadCourseware(item) {
+  if (!item || item.linkUrl) {
+    toast('链接课件没有可下载的文件', { warn: true });
+    return;
+  }
+  const source = item.originalUrl || item.url || '';
+  if (!source) {
+    toast('下载地址无效', { warn: true });
+    return;
+  }
+  const link = document.createElement('a');
+  link.href = new URL(source, window.location.href).href;
+  link.download = coursewareDownloadName(item, source);
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  toast('已开始下载');
+}
+
+function coursewareDownloadName(item, source) {
+  const extensionPart = String(source).split('?')[0].split('#')[0].split('.').pop();
+  const extension = extensionPart && /^[A-Za-z0-9]{1,6}$/.test(extensionPart) ? extensionPart : '';
+  const base = (String(item.title || item.fileName || '课件')
+    .replace(/[\\/:*?"<>|\r\n]/g, '_')
+    .trim()
+    .replace(/\.+$/, '')
+    .slice(0, 80)) || '课件';
+  if (extension && !base.toLowerCase().endsWith(`.${extension.toLowerCase()}`)) {
+    return `${base}.${extension}`;
+  }
+  return base;
 }
 
 function pickCoursewareFile() {
@@ -3284,6 +3345,1111 @@ function openCourseware(item) {
   // 本地渲染课件页面，供 iPad 上直接标注（失败不影响大屏播放）
   prepareCoursewarePreview().catch(() => {});
   toast(state.courseware.linkUrl ? '链接课件已推送到大屏' : '课件已打开');
+}
+
+// ------------------------------------------------- 录制微课
+// 与安卓端同口径：从功能菜单进入 → 选课件（列表首位固定「白板」）→ 全屏边讲边写。
+// 成片不是录屏：把「课件页 + 笔迹层」逐帧重画到合成画布，再和麦克风一起交给系统
+// MediaRecorder 编码（见 microLesson.js）。所以工具栏、系统弹窗都不会进画面。
+
+const RECORD_FPS = 15;
+const RECORD_IMAGE_PATTERN = /\.(jpe?g|png|gif|webp|bmp)(\?|$)/i;
+
+/** 最近一次拉到的课件列表：图片模式要按列表顺序把整组图片串成"页" */
+let recordListItems = [];
+
+const recordSession = {
+  active: false,
+  item: null,
+  // whiteboard | pdf | image
+  kind: 'whiteboard',
+  pdf: null,
+  page: 1,
+  pageCount: 1,
+  imageUrls: [],
+  imageTitles: [],
+  images: new Map(),
+  // 每张图片各自的旋转角度（学生发来的照片经常有横躺的）
+  rotate: new Map(),
+  strokes: new Map(),
+  board: null,
+  recorder: null,
+  compose: null,
+  composeCtx: null,
+  savedFile: null,
+  rendering: false,
+  busy: false,
+  // 录制合成画布是否需要重画：只有笔迹/翻页/缩放变化时才画，空闲时不占主线程
+  composeDirty: true,
+  lastComposeAt: 0,
+  timerId: 0
+};
+
+/** 标记合成画面变了（下个动画帧重画），供录制帧循环判断 */
+function markRecordDirty() {
+  recordSession.composeDirty = true;
+}
+
+function recordComposeNeeded() {
+  // 笔迹层还没画完这一帧就先等等：否则会把旧像素贴进成片，那一笔就漏了
+  if (recordSession.board?.hasPendingRender?.()) return false;
+  if (recordSession.composeDirty) return true;
+  return performance.now() - (recordSession.lastComposeAt || 0) > 400;
+}
+
+async function openMicroLessonList() {
+  if (!state.coursewareClient) return;
+  state.screen = 'RecordList';
+  showView('RecordList');
+  $('recordListBody').innerHTML = '<p class="list-empty">正在加载服务器课件...</p>';
+  let items = [];
+  let message = '';
+  try {
+    items = await state.coursewareClient.list(classroom.currentClassId());
+    if (state.screen !== 'RecordList') return;
+  } catch (error) {
+    if (state.screen !== 'RecordList') return;
+    message = error.message || '课件列表加载失败，可直接用白板录制';
+  }
+  renderRecordList(items, message);
+}
+
+/** 微课能用的只有 PDF（有页）和图片（一页一张）；视频、网页、链接进不了画板 */
+function recordCoursewareKind(item) {
+  if (!item || !item.url) return '';
+  if (item.linkUrl || item.kind === 'html') return '';
+  if (/\.html?(\?|$)/i.test(item.url)) return '';
+  if (/\.pdf(\?|$)/i.test(item.url)) return 'pdf';
+  if (RECORD_IMAGE_PATTERN.test(item.url)) return 'image';
+  return '';
+}
+
+function recordableCourseware(item) {
+  return recordCoursewareKind(item) !== '';
+}
+
+function renderRecordList(items, message) {
+  const body = $('recordListBody');
+  recordListItems = Array.isArray(items) ? items : [];
+  // 和课件列表一样用懒加载缩略图：PDF 渲染首页、图片直接出图
+  recordListPreviews?.destroy();
+  recordListPreviews = new ListPreviews(body);
+  body.innerHTML = '';
+  if (message) body.insertAdjacentHTML('beforeend', `<p class="list-scope">${message}</p>`);
+  body.appendChild(recordListRow(null, '白板', '空白背景，没有课件时也能边写边讲'));
+  const recordable = recordListItems.filter(recordableCourseware);
+  if (recordable.length === 0 && !message) {
+    body.insertAdjacentHTML('beforeend',
+      '<p class="list-empty">还没有课件，点下面的「上传课件」把题目或学生发来的图片传上来</p>');
+  }
+  for (const item of recordable) {
+    const kind = recordCoursewareKind(item);
+    const pages = Number(item.playbackProgress?.pageCount) || 0;
+    let subtitle = '课件';
+    if (kind === 'image') subtitle = '图片';
+    else if (pages > 0) subtitle = `课件 · ${pages} 页`;
+    body.appendChild(recordListRow(item, item.title || item.fileName || '未命名课件', subtitle));
+  }
+}
+
+function recordListRow(item, title, subtitle) {
+  const row = document.createElement('div');
+  row.className = 'cw-item';
+  const kind = item ? recordCoursewareKind(item) : '';
+  let thumb = null;
+  if (item && recordListPreviews) {
+    thumb = recordListPreviews.add(item, kind === 'image' ? '图片' : 'PDF');
+  }
+  if (!thumb) {
+    thumb = document.createElement('div');
+    thumb.className = 'file-thumbnail';
+    thumb.textContent = item ? (kind === 'image' ? '图片' : 'PDF') : '白板';
+    if (!item) thumb.classList.add('is-whiteboard');
+  }
+  const main = document.createElement('button');
+  main.type = 'button';
+  main.className = 'cw-item-main';
+  main.innerHTML = `
+    <span class="cw-item-text">
+      <span class="cw-item-title"><span class="cw-item-name"></span></span>
+      <span class="cw-item-meta"></span>
+    </span>
+  `;
+  main.querySelector('.cw-item-name').textContent = title;
+  main.querySelector('.cw-item-meta').textContent = subtitle;
+  main.addEventListener('click', () => {
+    startMicroLesson(item).catch((error) => toast(error.message || '课件打开失败', { warn: true }));
+  });
+  row.appendChild(thumb);
+  row.appendChild(main);
+  return row;
+}
+
+async function startMicroLesson(item) {
+  if (!microLessonRecordingSupported()) {
+    toast('当前浏览器不支持录制微课，请升级系统后重试', { warn: true });
+    return;
+  }
+  const session = recordSession;
+  session.item = item || null;
+  session.kind = item ? recordCoursewareKind(item) : 'whiteboard';
+  session.page = 1;
+  session.pageCount = 1;
+  session.imageUrls = [];
+  session.imageTitles = [];
+  session.images.clear();
+  session.rotate.clear();
+  session.strokes.clear();
+  session.busy = false;
+  session.savedFile = null;
+  if (session.pdf) destroyPdfDocument(session.pdf);
+  session.pdf = null;
+
+  state.screen = 'Record';
+  showView('Record');
+  $('recordTimer').textContent = '00:00';
+  $('recordTimer').classList.remove('is-recording');
+  $('recordHint').hidden = false;
+  $('recordHint').textContent = item ? '正在打开课件...' : '';
+  $('recordPageCanvas').hidden = true;
+  $('recordImageCanvas').hidden = true;
+  $('recordBoard').hidden = true;
+  $('recordRotateButton').hidden = session.kind !== 'image';
+  ensureRecordBoard();
+
+  if (session.kind === 'whiteboard') {
+    $('recordTitle').textContent = '白板';
+    $('recordHint').hidden = true;
+    $('recordBoard').hidden = false;
+    session.board.setEnabled(true);
+    session.board.replaceStrokes([]);
+    session.board.render();
+    updateRecordPageBar();
+    return;
+  }
+
+  if (session.kind === 'image') {
+    // 图片模式：服务器里的图片按列表顺序串成"页"，上一页/下一页就是在图片之间切换
+    const images = recordListItems.filter((it) => recordCoursewareKind(it) === 'image');
+    session.imageUrls = images.map((it) => it.url);
+    session.imageTitles = images.map((it) => it.title || it.fileName || '图片');
+    session.pageCount = Math.max(1, session.imageUrls.length);
+    session.page = clamp(images.findIndex((it) => it.url === item.url) + 1, 1, session.pageCount);
+    $('recordTitle').textContent = session.imageTitles[session.page - 1] || '图片';
+    await renderRecordPage(session.page);
+    return;
+  }
+
+  $('recordTitle').textContent = item.title || item.fileName || '课件';
+  try {
+    const doc = await openPdfDocument(item.url);
+    if (state.screen !== 'Record' || session.item !== item) {
+      destroyPdfDocument(doc);
+      return;
+    }
+    session.pdf = doc;
+    session.pageCount = Math.max(1, doc.numPages || 1);
+    await renderRecordPage(1);
+  } catch (error) {
+    $('recordHint').hidden = false;
+    $('recordHint').textContent = `课件打开失败：${error.message || '未知错误'}`;
+  }
+}
+
+function ensureRecordBoard() {
+  const session = recordSession;
+  if (session.board) {
+    session.board.reset();
+    session.board.setEnabled(true);
+    session.board.setPenWidth(state.penWidth);
+    session.board.setPenMode(true);
+    syncRecordCanvas();
+    refreshRecordBar();
+    return;
+  }
+  const board = new AnnotationBoard({
+    canvas: $('recordAnnotationCanvas'),
+    getSurface: recordSurface,
+    getZoom: () => 1,
+    emit: () => {},
+    onChange: () => refreshRecordBar()
+  });
+  board.setPenWidth(state.penWidth);
+  board.setEnabled(true);
+  board.setPenMode(true);
+  session.board = board;
+  syncRecordCanvas();
+  refreshRecordBar();
+}
+
+/** 当前要取景的内容元素：课件页画布、图片画布，或白板背景 */
+function recordSurface() {
+  const session = recordSession;
+  if (session.kind === 'image') {
+    const canvas = $('recordImageCanvas');
+    return canvas.hidden ? null : canvas;
+  }
+  if (session.item) {
+    const canvas = $('recordPageCanvas');
+    return canvas.hidden ? null : canvas;
+  }
+  const board = $('recordBoard');
+  return board.hidden ? null : board;
+}
+
+/** 元素相对画板的位置与尺寸（取景与合成都按这个口径） */
+function recordRelativeRect(element) {
+  const stage = $('recordStage');
+  if (!element || !stage) return null;
+  const stageRect = layoutRect(stage);
+  const rect = layoutRect(element);
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  return {
+    left: rect.left - stageRect.left,
+    top: rect.top - stageRect.top,
+    width: rect.width,
+    height: rect.height
+  };
+}
+
+async function renderRecordPage(page) {
+  const session = recordSession;
+  if (session.rendering) return;
+  session.rendering = true;
+  try {
+    if (session.kind === 'image') {
+      const image = await loadRecordImage(page);
+      if (state.screen !== 'Record' || session.page !== page) return;
+      $('recordPageCanvas').hidden = true;
+      $('recordBoard').hidden = true;
+      $('recordHint').hidden = true;
+      $('recordImageCanvas').hidden = false;
+      renderRecordImageCanvas(image);
+      session.board.setEnabled(true);
+      session.board.replaceStrokes(session.strokes.get(page) || []);
+      session.board.render();
+      markRecordBaseDirty();
+      return;
+    }
+    if (!session.pdf) return;
+    const canvas = $('recordPageCanvas');
+    await renderPdfPage(session.pdf, page, canvas, 1600);
+    if (state.screen !== 'Record') return;
+    canvas.hidden = false;
+    $('recordImageCanvas').hidden = true;
+    $('recordBoard').hidden = true;
+    $('recordHint').hidden = true;
+    session.board.setEnabled(true);
+    session.board.replaceStrokes(session.strokes.get(page) || []);
+    session.board.render();
+    markRecordBaseDirty();
+  } catch (error) {
+    $('recordHint').hidden = false;
+    $('recordHint').textContent = session.kind === 'image'
+      ? `第 ${page} 张图片加载失败：${error.message || '未知错误'}`
+      : `第 ${page} 页渲染失败`;
+  } finally {
+    session.rendering = false;
+    updateRecordPageBar();
+  }
+}
+
+/** 拉取（并缓存）第 page 张图片 */
+function loadRecordImage(page) {
+  const session = recordSession;
+  const cached = session.images.get(page);
+  if (cached) return Promise.resolve(cached);
+  const url = session.imageUrls[page - 1];
+  if (!url) return Promise.reject(new Error('图片不存在'));
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      session.images.set(page, image);
+      resolve(image);
+    };
+    image.onerror = () => reject(new Error('图片加载失败，请检查校园网络'));
+    image.src = url;
+  });
+}
+
+/**
+ * 把当前图片按"整页放得下"画进画布，旋转在画布里完成。
+ * 用画布而不是 CSS transform，是为了让标注画布拿到的内容矩形始终是正的。
+ */
+function renderRecordImageCanvas(image) {
+  const session = recordSession;
+  const canvas = $('recordImageCanvas');
+  const stageRect = layoutRect($('recordStage'));
+  if (!stageRect.width || !image.naturalWidth) return;
+  const degrees = (((session.rotate.get(session.page) || 0) % 360) + 360) % 360;
+  const sideways = degrees === 90 || degrees === 270;
+  const contentWidth = sideways ? image.naturalHeight : image.naturalWidth;
+  const contentHeight = sideways ? image.naturalWidth : image.naturalHeight;
+  const scale = Math.min(stageRect.width / contentWidth, stageRect.height / contentHeight);
+  const displayWidth = Math.max(1, Math.round(contentWidth * scale));
+  const displayHeight = Math.max(1, Math.round(contentHeight * scale));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(displayWidth * dpr);
+  canvas.height = Math.round(displayHeight * dpr);
+  canvas.style.width = `${displayWidth}px`;
+  canvas.style.height = `${displayHeight}px`;
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, displayWidth, displayHeight);
+  // 旋转前的绘制盒子：转 90/270 时宽高互换
+  const preWidth = sideways ? displayHeight : displayWidth;
+  const preHeight = sideways ? displayWidth : displayHeight;
+  ctx.save();
+  ctx.translate(displayWidth / 2, displayHeight / 2);
+  ctx.rotate((degrees * Math.PI) / 180);
+  ctx.drawImage(image, -preWidth / 2, -preHeight / 2, preWidth, preHeight);
+  ctx.restore();
+}
+
+/** 旋转图片：笔迹跟着一起转，避免写过的字贴在错的方位 */
+function rotateRecordImage() {
+  const session = recordSession;
+  if (session.kind !== 'image') return;
+  const degrees = (((session.rotate.get(session.page) || 0) + 90) % 360);
+  session.rotate.set(session.page, degrees);
+  rotateRecordStrokes(degrees % 180 === 90);
+  const image = session.images.get(session.page);
+  if (image) {
+    renderRecordImageCanvas(image);
+    session.board.render();
+  }
+  markRecordBaseDirty();
+}
+
+/** 归一化坐标绕中心旋转 90°（顺时针 / 逆时针） */
+function rotateRecordStrokes(clockwise) {
+  const board = recordSession.board;
+  if (!board || board.count === 0) return;
+  const transformed = board.currentStrokes().map((stroke) => ({
+    ...stroke,
+    points: stroke.points.map((point) => (clockwise
+      ? { ...point, x: 1 - point.y, y: point.x }
+      : { ...point, x: point.y, y: 1 - point.x }))
+  }));
+  board.replaceStrokes(transformed);
+}
+
+function updateRecordPageBar() {
+  const session = recordSession;
+  const unit = session.kind === 'image' ? '张' : '页';
+  $('recordPageLabel').textContent = `第 ${session.page} / ${session.pageCount} ${unit}`;
+  $('recordPrevPage').disabled = session.page <= 1;
+  $('recordNextPage').disabled = session.page >= session.pageCount;
+  $('recordPageRow').hidden = session.pageCount <= 1;
+  $('recordRotateButton').hidden = session.kind !== 'image';
+  if (session.kind === 'image') {
+    $('recordTitle').textContent = session.imageTitles[session.page - 1] || '图片';
+  }
+}
+
+function recordGoToPage(delta) {
+  const session = recordSession;
+  if (session.rendering) return;
+  if (!session.pdf && session.kind !== 'image') return;
+  const target = clamp(session.page + delta, 1, session.pageCount);
+  if (target === session.page) return;
+  const saved = session.board.currentStrokes();
+  if (saved.length > 0) session.strokes.set(session.page, saved);
+  else session.strokes.delete(session.page);
+  session.page = target;
+  renderRecordPage(target);
+}
+
+/** 合成画布尺寸：按内容显示区域的宽高比，长边不超过 1280 */
+/**
+ * 录制取景 = 舞台上**可见且可书写**的整块区域。
+ * 只取课件页面本身的话，页面四周（同样能落笔）的字不会进画面；
+ * 现在按"所见即所录"，屏幕上能画的每一处都会被录进去。
+ */
+function recordFrameRect() {
+  return recordRelativeRect($('recordStage'));
+}
+
+/**
+ * 合成一帧录制画面。
+ *
+ * 老设备（如 iPad mini 4）上，每帧"清屏 + 页面 + 笔迹"三块整屏绘制太贵，会把主线程占满、
+ * 写字发涩。这里改成增量合成：
+ * - 背景层（底色 + 课件页 / 图片）只在换页、旋转、开始录制时重建并整屏画一次；
+ * - 之后每帧只把「这一笔新增的那一小块」从笔迹层补画到成片上（几十像素见方），
+ *   开销从整屏 3 次降到两小块贴图；
+ * - 撤销 / 清空 / 橡皮这类"整块变了"的操作让笔迹层要求整屏重画。
+ */
+function drawRecordFrame() {
+  const session = recordSession;
+  const canvas = session.compose;
+  const ctx = session.composeCtx;
+  if (!canvas || !ctx) return;
+  const stage = $('recordStage');
+  const content = recordRelativeRect(stage);
+  if (!content) return;
+  const scale = Math.min(canvas.width / content.width, canvas.height / content.height);
+  const offsetX = (canvas.width - content.width * scale) / 2;
+  const offsetY = (canvas.height - content.height * scale) / 2;
+  const annotation = $('recordAnnotationCanvas');
+
+  if (session.baseDirty || !session.baseCanvas) {
+    rebuildRecordBase(session, content, scale, offsetX, offsetY);
+  }
+
+  const board = session.board;
+  const ink = board?.takeInkDirty ? board.takeInkDirty() : 'full';
+  if (ink === null) {
+    // 画面没变（例如只是按了一下还没落笔）：不合成，视频轨沿用上一帧。
+    // 但每 300ms 整屏重贴一次，保证录制器一直有新帧、成片时间轴不卡住。
+    const now = performance.now();
+    if (now - (session.lastIdlePaintAt || 0) >= 300) {
+      session.lastIdlePaintAt = now;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(session.baseCanvas, 0, 0, canvas.width, canvas.height);
+      if (annotation) ctx.drawImage(annotation, 0, 0, canvas.width, canvas.height);
+    }
+    session.composeDirty = false;
+    session.lastComposeAt = now;
+    return;
+  }
+
+  const full = ink === 'full' || session.baseFullDraw;
+  if (full) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(session.baseCanvas, 0, 0, canvas.width, canvas.height);
+    if (annotation) {
+      ctx.drawImage(annotation, 0, 0, canvas.width, canvas.height);
+    }
+    session.baseFullDraw = false;
+  } else {
+    const stageRect = layoutRect(stage);
+    const annRel = recordRelativeRect(annotation);
+    if (!annRel || annRel.width <= 0 || annRel.height <= 0) {
+      session.composeDirty = false;
+      session.lastComposeAt = performance.now();
+      return;
+    }
+    const annScaleX = annotation.width / annRel.width;
+    const annScaleY = annotation.height / annRel.height;
+    const relLeft = ink.left - stageRect.left - annRel.left;
+    const relTop = ink.top - stageRect.top - annRel.top;
+    const relWidth = ink.right - ink.left;
+    const relHeight = ink.bottom - ink.top;
+    let dx = Math.floor(relLeft * scale + offsetX) - 2;
+    let dy = Math.floor(relTop * scale + offsetY) - 2;
+    let dw = Math.ceil(relWidth * scale) + 4;
+    let dh = Math.ceil(relHeight * scale) + 4;
+    dx = Math.max(0, Math.min(canvas.width - 1, dx));
+    dy = Math.max(0, Math.min(canvas.height - 1, dy));
+    dw = Math.max(1, Math.min(canvas.width - dx, dw));
+    dh = Math.max(1, Math.min(canvas.height - dy, dh));
+    // 先把这一小块背景补回来（橡皮会擦掉笔迹，必须盖回底色/页面），再贴这一小块笔迹
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(session.baseCanvas, dx, dy, dw, dh, dx, dy, dw, dh);
+    ctx.drawImage(
+      annotation,
+      Math.max(0, relLeft * annScaleX),
+      Math.max(0, relTop * annScaleY),
+      Math.min(annotation.width, relWidth * annScaleX),
+      Math.min(annotation.height, relHeight * annScaleY),
+      dx, dy, dw, dh
+    );
+  }
+  // 这一帧已经合成完：清掉脏标记，下一帧只有在画面真的变了时才重画
+  session.composeDirty = false;
+  session.lastComposeAt = performance.now();
+}
+
+/** 重建录制背景层：底色 + 当前课件页 / 图片（不含笔迹） */
+function rebuildRecordBase(session, content, scale, offsetX, offsetY) {
+  const canvas = session.compose;
+  if (!canvas) return;
+  if (!session.baseCanvas) {
+    session.baseCanvas = document.createElement('canvas');
+    session.baseCtx = session.baseCanvas.getContext('2d', { alpha: false });
+  }
+  const base = session.baseCanvas;
+  if (base.width !== canvas.width || base.height !== canvas.height) {
+    base.width = canvas.width;
+    base.height = canvas.height;
+  }
+  const ctx = session.baseCtx;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = session.item ? '#000000' : '#ffffff';
+  ctx.fillRect(0, 0, base.width, base.height);
+  ctx.save();
+  ctx.translate(offsetX, offsetY);
+  ctx.scale(scale, scale);
+  ctx.translate(-content.left, -content.top);
+  const page = $('recordPageCanvas');
+  const pageRect = recordRelativeRect(page);
+  if (pageRect && !page.hidden) ctx.drawImage(page, pageRect.left, pageRect.top, pageRect.width, pageRect.height);
+  const imageCanvas = $('recordImageCanvas');
+  const imageRect = recordRelativeRect(imageCanvas);
+  if (imageRect && !imageCanvas.hidden) {
+    ctx.drawImage(imageCanvas, imageRect.left, imageRect.top, imageRect.width, imageRect.height);
+  }
+  ctx.restore();
+  session.baseDirty = false;
+  session.baseFullDraw = true;
+}
+
+/** 背景层需要重建（换页、旋转、开始录制、画面尺寸变化） */
+function markRecordBaseDirty() {
+  recordSession.baseDirty = true;
+  recordSession.composeDirty = true;
+}
+
+async function startRecordRecording() {
+  const session = recordSession;
+  if (session.recorder || session.busy) return;
+  const content = recordFrameRect();
+  if (!content) {
+    toast('画面还没有准备好，请稍后再试', { warn: true });
+    return;
+  }
+  const size = recordFrameSize(content.width, content.height);
+  const canvas = document.createElement('canvas');
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  session.compose = canvas;
+  session.composeCtx = ctx;
+  session.baseCanvas = null;
+  session.baseDirty = true;
+  session.baseFullDraw = true;
+  session.composeDirty = true;
+  session.lastComposeAt = 0;
+  session.busy = true;
+  refreshRecordBar();
+  try {
+    const stream = canvas.captureStream(RECORD_FPS);
+    const recorder = new MicroLessonRecorder({
+      canvas,
+      stream,
+      drawFrame: drawRecordFrame,
+      shouldDraw: recordComposeNeeded,
+      fps: RECORD_FPS
+    });
+    const audio = await recorder.start();
+    if (state.screen !== 'Record') {
+      recorder.cancel();
+      return;
+    }
+    session.recorder = recorder;
+    if (!audio) toast('没有麦克风权限，这段微课只有画面', { warn: true });
+    startRecordTimer();
+  } catch (error) {
+    toast(error.message || '无法开始录制', { warn: true });
+  } finally {
+    session.busy = false;
+    refreshRecordBar();
+  }
+}
+
+function startRecordTimer() {
+  stopRecordTimer();
+  const tick = () => {
+    const ms = recordSession.recorder?.durationMs || 0;
+    $('recordTimer').textContent = formatRecordTime(ms);
+  };
+  tick();
+  recordSession.timerId = window.setInterval(tick, 500);
+}
+
+function stopRecordTimer() {
+  if (recordSession.timerId) {
+    window.clearInterval(recordSession.timerId);
+    recordSession.timerId = 0;
+  }
+}
+
+function formatRecordTime(ms) {
+  const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  const minutes = String(Math.floor(total / 60)).padStart(2, '0');
+  const seconds = String(total % 60).padStart(2, '0');
+  return `${minutes}:${seconds}`;
+}
+
+function refreshRecordBar() {
+  const session = recordSession;
+  const board = session.board;
+  const recorder = session.recorder;
+  const recording = recorder?.recording === true;
+  const paused = recorder?.paused === true;
+  const active = recording || paused;
+  $('recordToggle').textContent = recording ? '暂停录制' : paused ? '继续录制' : '开始录制';
+  $('recordToggle').classList.toggle('is-recording', recording);
+  $('recordToggle').disabled = session.busy;
+  $('recordRestart').disabled = !active || session.busy;
+  $('recordFinish').disabled = !active || session.busy;
+  $('recordTimer').classList.toggle('is-recording', recording);
+  if (board) {
+    $('recordColors')
+      .querySelectorAll('.annotation-color')
+      .forEach((dot) => dot.classList.toggle('is-active', !board.eraser && dot.dataset.color === board.color));
+    $('recordEraserButton').classList.toggle('is-active', board.eraser);
+    const hasStrokes = board.count > 0;
+    $('recordUndoButton').disabled = !hasStrokes;
+    $('recordClearButton').disabled = !hasStrokes;
+    const penMode = board.penMode;
+    $('recordPenButton').textContent = penMode ? '手势' : '画笔';
+    $('recordPenButton').setAttribute('aria-pressed', String(penMode));
+    $('recordPenButton').classList.toggle('is-active', penMode);
+    syncRecordCanvas();
+  }
+}
+
+function syncRecordCanvas() {
+  const board = recordSession.board;
+  const canvas = $('recordAnnotationCanvas');
+  if (!board || !canvas) return;
+  canvas.hidden = !(board.penMode || board.count > 0);
+  canvas.classList.toggle('is-pen', board.penMode);
+}
+
+async function finishRecord() {
+  const session = recordSession;
+  const recorder = session.recorder;
+  if (!recorder) {
+    exitRecord();
+    return;
+  }
+  if (session.busy) return;
+  recorder.pause();
+  refreshRecordBar();
+  const save = window.confirm(
+    `已录制 ${formatRecordTime(recorder.durationMs)}，要保存这段微课吗？\n\n点「取消」则不保存。`
+  );
+  if (!save) {
+    discardRecord();
+    return;
+  }
+  session.busy = true;
+  refreshRecordBar();
+  const result = await recorder.stop();
+  session.recorder = null;
+  stopRecordTimer();
+  session.busy = false;
+  if (!result || !result.blob || result.blob.size === 0) {
+    toast('微课生成失败，请重试', { warn: true });
+    refreshRecordBar();
+    return;
+  }
+  // 先落盘（下载到「文件」+ 存进浏览器自己的微课库），再弹窗给「分享到其他软件」的入口
+  const file = buildRecordFile(result);
+  session.savedFile = file;
+  const saved = saveRecordRecording(file);
+  await rememberRecordInLibrary(file, result);
+  showRecordSavedDialog(file, result, saved);
+  // 同时往服务器传一份，传完课件列表里就能直接播放
+  uploadRecordSilently(file);
+}
+
+/** 后台静默上传成片到课件列表（不弹进度遮罩，失败也不打断老师） */
+async function uploadRecordSilently(file) {
+  if (!state.coursewareClient || !state.token) return;
+  const info = $('recordSavedInfo');
+  const appendInfo = (text) => {
+    if (info && !$('recordSavedDialog').hidden) info.textContent = `${info.textContent}\n${text}`;
+  };
+  try {
+    await state.coursewareClient.upload(file);
+    appendInfo('已上传到课件列表，连上大屏就能直接播放。');
+    toast('微课已上传到课件列表');
+  } catch (error) {
+    console.warn('微课上传失败', error);
+    appendInfo('上传课件列表没成功，可稍后在课件管理里用「本地上传」补传。');
+  }
+}
+/** 微课默认名称：微课 + 课件名（白板 / 图片名）+ 日期时间 */
+function recordEntryTitle() {
+  const session = recordSession;
+  let source = '白板';
+  if (session.kind === 'image') source = session.imageTitles[session.page - 1] || '图片';
+  else if (session.item) source = session.item.title || session.item.fileName || '课件';
+  const stamp = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `微课 ${source} ${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())}`
+    + ` ${pad(stamp.getHours())}:${pad(stamp.getMinutes())}`;
+}
+
+async function rememberRecordInLibrary(file, result) {
+  if (!microLessonLibrary.supported()) return;
+  try {
+    await microLessonLibrary.add({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      title: recordEntryTitle(),
+      name: file.name,
+      size: file.size,
+      durationMs: result.durationMs,
+      createdAt: Date.now(),
+      blob: file
+    });
+  } catch (error) {
+    toast(`本地微课库保存失败：${error.message || '存储空间不足'}`, { warn: true, duration: 3500 });
+  }
+}
+
+function buildRecordFile(result) {
+  const extension = /mp4/i.test(result.mimeType) ? 'mp4' : 'webm';
+  // 文件名就是微课名称（服务器按它给课件列表取标题），和本地微课库里的标题一致
+  const name = `${recordEntryTitle()}.${extension}`;
+  return new File([result.blob], name, { type: result.mimeType });
+}
+
+/** 保存成片：走浏览器下载（iOS 上落到「文件」的下载项），不经过服务器 */
+function saveRecordRecording(file) {
+  try {
+    downloadRecordFile(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function downloadRecordFile(file) {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = file.name;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+/** 保存完成后的小窗：可直接分享到微信等其他软件，点「完成」回列表 */
+function showRecordSavedDialog(file, result, saved) {
+  $('recordSavedInfo').textContent =
+    `${formatRecordTime(result.durationMs)} · ${formatBytes(file.size)}`
+    + (result.audioEnabled ? ' · 含麦克风声音' : ' · 只有画面')
+    + (saved ? '' : ' · 未能自动保存，请用「分享」选择保存位置');
+  $('recordSavedDialog').hidden = false;
+  $('recordShareButton').hidden = !recordCanShareFiles();
+}
+
+function hideRecordSavedDialog() {
+  $('recordSavedDialog').hidden = true;
+}
+
+function recordCanShareFiles() {
+  if (typeof navigator.share !== 'function') return false;
+  try {
+    return typeof navigator.canShare !== 'function'
+      || navigator.canShare({ files: [recordSession.savedFile] });
+  } catch {
+    return false;
+  }
+}
+
+/** 分享到其他软件：系统分享面板（微信 / 网盘 / 存储到文件…） */
+async function shareRecordFile() {
+  const file = recordSession.savedFile;
+  if (!file) {
+    hideRecordSavedDialog();
+    exitRecord();
+    return;
+  }
+  if (recordCanShareFiles()) {
+    try {
+      await navigator.share({ files: [file], title: file.name });
+      return;
+    } catch (error) {
+      if (error?.name === 'AbortError') return;
+      toast(error.message || '分享失败，可先保存到手机', { warn: true });
+      return;
+    }
+  }
+  downloadRecordFile(file);
+  toast('当前浏览器不支持直接分享，已保存到手机');
+}
+
+// ------------------------------------------------- "已存微课"：播放 / 删除 / 转发
+
+let recordLibraryUrl = '';
+
+async function openRecordLibrary() {
+  $('recordLibraryDialog').hidden = false;
+  const list = $('recordLibraryList');
+  list.innerHTML = '<p class="list-empty">正在读取…</p>';
+  $('recordLibraryHint').textContent = '点标题播放，可删除或转发给其他人。';
+  resetRecordLibraryPlayer();
+  try {
+    const entries = await microLessonLibrary.list();
+    renderRecordLibrary(entries);
+  } catch (error) {
+    list.innerHTML = `<p class="list-empty">${error.message || '读取微课库失败'}</p>`;
+  }
+}
+
+function closeRecordLibrary() {
+  $('recordLibraryDialog').hidden = true;
+  resetRecordLibraryPlayer();
+}
+
+function resetRecordLibraryPlayer() {
+  const video = $('recordLibraryVideo');
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+  video.hidden = true;
+  if (recordLibraryUrl) {
+    URL.revokeObjectURL(recordLibraryUrl);
+    recordLibraryUrl = '';
+  }
+}
+
+function renderRecordLibrary(entries) {
+  const list = $('recordLibraryList');
+  list.innerHTML = '';
+  if (!entries || entries.length === 0) {
+    list.innerHTML = '<p class="list-empty">还没有保存过微课。录完点「完成 → 保存」就会出现在这里。</p>';
+    $('recordLibraryHint').textContent = '已存的微课会一直留在这里，直到你手动删除。';
+    return;
+  }
+  entries.forEach((entry) => {
+    const row = document.createElement('div');
+    row.className = 'record-library-row';
+    const main = document.createElement('button');
+    main.type = 'button';
+    main.className = 'record-library-main';
+    main.innerHTML = '<span class="record-library-title"></span><span class="record-library-meta"></span>';
+    main.querySelector('.record-library-title').textContent = entry.title || '微课';
+    main.querySelector('.record-library-meta').textContent =
+      `${formatBytes(entry.size)} · ${formatRecordTime(entry.durationMs)} · ${formatDate(entry.createdAt)}`;
+    main.addEventListener('click', () => playRecordLibraryEntry(entry));
+    const share = document.createElement('button');
+    share.type = 'button';
+    share.className = 'tool';
+    share.textContent = '转发';
+    share.addEventListener('click', () => shareRecordLibraryEntry(entry));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'tool';
+    remove.textContent = '删除';
+    remove.addEventListener('click', () => deleteRecordLibraryEntry(entry));
+    row.append(main, share, remove);
+    list.appendChild(row);
+  });
+}
+
+function playRecordLibraryEntry(entry) {
+  const video = $('recordLibraryVideo');
+  resetRecordLibraryPlayer();
+  recordLibraryUrl = URL.createObjectURL(entry.blob);
+  video.src = recordLibraryUrl;
+  video.hidden = false;
+  video.play().catch(() => {});
+}
+
+async function shareRecordLibraryEntry(entry) {
+  const file = new File([entry.blob], entry.name || '微课.mp4',
+    { type: entry.blob?.type || 'video/mp4' });
+  if (typeof navigator.share === 'function') {
+    let canShare = true;
+    try {
+      canShare = typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] });
+    } catch {
+      canShare = false;
+    }
+    if (canShare) {
+      try {
+        await navigator.share({ files: [file], title: entry.title || file.name });
+        return;
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+      }
+    }
+  }
+  downloadRecordFile(file);
+  toast('已保存到手机，当前浏览器不支持直接分享文件');
+}
+
+async function deleteRecordLibraryEntry(entry) {
+  if (!window.confirm(`删除《${entry.title || '微课'}》？删除后不能恢复。`)) return;
+  try {
+    await microLessonLibrary.remove(entry.id);
+    const entries = await microLessonLibrary.list();
+    renderRecordLibrary(entries);
+    toast('已删除');
+  } catch (error) {
+    toast(error.message || '删除失败', { warn: true });
+  }
+}
+
+async function restartRecordRecording() {
+  const session = recordSession;
+  const recorder = session.recorder;
+  if (!recorder || session.busy) return;
+  recorder.pause();
+  refreshRecordBar();
+  if (!window.confirm('重新录制会丢弃当前这段，从现在的画面重新开始。')) {
+    recorder.resume();
+    refreshRecordBar();
+    return;
+  }
+  recorder.cancel();
+  session.recorder = null;
+  stopRecordTimer();
+  $('recordTimer').textContent = '00:00';
+  await startRecordRecording();
+}
+
+function discardRecord() {
+  recordSession.recorder?.cancel();
+  recordSession.recorder = null;
+  stopRecordTimer();
+  toast('已放弃这段录制');
+  exitRecord();
+}
+
+function exitRecord() {
+  const session = recordSession;
+  hideRecordSavedDialog();
+  session.recorder?.cancel();
+  session.recorder = null;
+  stopRecordTimer();
+  session.board?.reset();
+  session.board?.setEnabled(false);
+  if (session.pdf) destroyPdfDocument(session.pdf);
+  session.pdf = null;
+  session.strokes.clear();
+  session.images.clear();
+  session.rotate.clear();
+  session.imageUrls = [];
+  session.imageTitles = [];
+  session.savedFile = null;
+  session.item = null;
+  session.kind = 'whiteboard';
+  session.page = 1;
+  session.pageCount = 1;
+  session.compose = null;
+  session.composeCtx = null;
+  session.busy = false;
+  $('recordPageCanvas').hidden = true;
+  $('recordImageCanvas').hidden = true;
+  $('recordBoard').hidden = true;
+  $('recordTimer').textContent = '00:00';
+  openMicroLessonList();
+}
+
+function bindRecordTools() {
+  const session = recordSession;
+  // 任何落笔/拖动都算画面变了：录制时按这个标记重画合成帧，
+  // 没在写的时候不再每 67ms 合成一次，主线程专心处理笔迹。
+  const stage = $('recordStage');
+  if (stage) {
+    ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'].forEach((type) => {
+      stage.addEventListener(type, markRecordDirty, { capture: true, passive: true });
+    });
+  }
+  $('recordColors')
+    .querySelectorAll('.annotation-color')
+    .forEach((dot) => {
+      dot.addEventListener('click', () => {
+        session.board?.setColor(dot.dataset.color);
+        refreshRecordBar();
+      });
+    });
+  $('recordPenButton').addEventListener('click', () => {
+    const board = session.board;
+    if (!board) return;
+    board.setPenMode(!board.penMode);
+    refreshRecordBar();
+  });
+  $('recordEraserButton').addEventListener('click', () => {
+    const board = session.board;
+    if (!board) return;
+    board.setEraser(!board.eraser);
+    refreshRecordBar();
+  });
+  $('recordRotateButton').addEventListener('click', () => {
+    rotateRecordImage();
+    refreshRecordBar();
+  });
+  $('recordWidthButton').addEventListener('click', () => {
+    cycleAnnotationPenWidth();
+    session.board?.setPenWidth(state.penWidth);
+    refreshRecordBar();
+  });
+  $('recordUndoButton').addEventListener('click', () => {
+    if (!session.board?.undo()) toast('没有可撤销的笔迹');
+    markRecordDirty();
+    refreshRecordBar();
+  });
+  $('recordClearButton').addEventListener('click', () => {
+    if (!session.board?.clear()) toast('没有可清空的笔迹');
+    markRecordDirty();
+    refreshRecordBar();
+  });
+  $('recordListUpload').addEventListener('click', () => {
+    const input = $('recordListFileInput');
+    input.value = '';
+    input.click();
+  });
+  $('recordListFileInput').addEventListener('change', () => {
+    const file = $('recordListFileInput').files?.[0];
+    if (file) uploadRecordCourseware(file);
+  });
+  $('recordSavedDone').addEventListener('click', () => {
+    hideRecordSavedDialog();
+    exitRecord();
+  });
+  $('recordShareButton').addEventListener('click', () => shareRecordFile());
+  $('recordListLibrary').addEventListener('click', () => openRecordLibrary());
+  $('recordLibraryClose').addEventListener('click', () => closeRecordLibrary());
+  $('recordLibraryDialog').addEventListener('click', (event) => {
+    if (event.target === $('recordLibraryDialog')) closeRecordLibrary();
+  });
+  $('userMenuRecord').addEventListener('click', () => {
+    closeUserMenu({ restoreFocus: false });
+    openMicroLessonList();
+  });
+}
+
+/** 录制微课列表里上传课件：传完刷新列表并直接开录（图片会带上整组图片一起翻页） */
+async function uploadRecordCourseware(file) {
+  if (!file || !state.coursewareClient) return;
+  if (recordCoursewareKind({ url: file.name }) === '' && !/\.(pdf|jpe?g|png|gif|webp|bmp)$/i.test(file.name)) {
+    toast('微课只支持 PDF 课件和图片', { warn: true });
+    return;
+  }
+  const controller = new AbortController();
+  state.uploadAbort = controller;
+  showOverlay(`正在上传：${file.name}`, { progress: true, onCancel: () => controller.abort() });
+  try {
+    const result = await state.coursewareClient.upload(
+      file,
+      (ratio) => {
+        setOverlayProgress(ratio);
+        setOverlayText(`正在上传：${file.name}\n${Math.round(ratio * 100)}%（${formatBytes(file.size)}）`);
+      },
+      controller.signal
+    );
+    setOverlayText('上传完成，服务器正在处理...');
+    setOverlayProgress(1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    hideOverlay();
+    toast('课件已上传');
+    if (state.screen !== 'RecordList') return;
+    const items = await state.coursewareClient.list(classroom.currentClassId());
+    if (state.screen !== 'RecordList') return;
+    const target = items.find((item) => item.url === result.url)
+      || { id: result.id, url: result.url, title: result.title || file.name };
+    renderRecordList(items, '');
+    await startMicroLesson(target);
+  } catch (error) {
+    hideOverlay();
+    if (error.message !== '__ABORTED__') {
+      toast(error.message || '课件上传失败', { warn: true, duration: 3500 });
+    }
+  } finally {
+    state.uploadAbort = null;
+  }
 }
 
 function updateCoursewareStatus() {
@@ -3640,6 +4806,27 @@ function bindStaticEvents() {
   $('menuCamera').addEventListener('click', () => openCameraLive());
   $('menuMedia').addEventListener('click', () => showMediaSource());
   $('menuCourseware').addEventListener('click', () => showCoursewareSource());
+  $('recordListBack').addEventListener('click', () => showMenu());
+  $('recordListRefresh').addEventListener('click', () => openMicroLessonList());
+  $('recordToggle').addEventListener('click', () => {
+    const recorder = recordSession.recorder;
+    if (!recorder) {
+      startRecordRecording();
+      return;
+    }
+    if (recorder.paused) recorder.resume();
+    else recorder.pause();
+    refreshRecordBar();
+  });
+  $('recordRestart').addEventListener('click', () => restartRecordRecording());
+  $('recordFinish').addEventListener('click', () => finishRecord());
+  $('recordBack').addEventListener('click', () => {
+    if (recordSession.recorder) finishRecord();
+    else exitRecord();
+  });
+  $('recordPrevPage').addEventListener('click', () => recordGoToPage(-1));
+  $('recordNextPage').addEventListener('click', () => recordGoToPage(1));
+  bindRecordTools();
   $('menuDisconnect').addEventListener('click', () => disconnectAndBack());
   $('updateLater').addEventListener('click', () => dismissUpdateDialog());
   $('updateReload').addEventListener('click', () => applyUpdate({ clearCache: false }));

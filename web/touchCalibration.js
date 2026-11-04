@@ -16,8 +16,25 @@
   const canvas = byId('touchCalibrationPreview');
   const correctedEvents = new WeakSet();
   const toolbarPointers = new Map();
-  const completedPointers = new Set();
+  // 转发过一次点按后，浏览器随后还会派发一次"原生 click"（落在原始坐标那道控件上）。
+  // 以前用 pointerId 精确匹配来吞掉它，但 click 在部分浏览器里不是 PointerEvent（没有
+  // pointerId），而且连续快速点按时上一拍的 click 可能晚于下一拍的 pointerdown 到达，
+  // 于是原生 click 漏出去：既触发了旁边按钮的动作，又把刚打开的菜单关掉。
+  // 现在改成"转发一次 → 期待吞掉一次 click"的计数，并加 700ms 兜底清零。
+  let pendingClickSuppress = 0;
+  let clickSuppressTimer = 0;
+  function expectClickSuppression() {
+    pendingClickSuppress = Math.min(2, pendingClickSuppress + 1);
+    clearTimeout(clickSuppressTimer);
+    clickSuppressTimer = setTimeout(() => { pendingClickSuppress = 0; }, 700);
+  }
+  // 校准要覆盖整个界面：除了原生表单控件（<select>/<input> 必须由浏览器自己派发才有效）
+  // 和校准面板本身，其余按钮、菜单、弹窗、画布一律按校准点命中。
+  // 画布事件用 correctedEvents 标记，转发过去不会被二次校准。
+  // 工具栏内的控件始终走转发路径（历史行为），其余界面只在位置确有偏差时接管。
   const toolbarSelector = '#annotationToolbar, .blackboard-toolbar';
+  const nativeSelector = 'input, select, textarea, option';
+  const calibrationSurface = '#touchCalibrationOverlay';
   let context = { token: null, classId: '', name: '' };
   let generation = 0, profile = null, revision = 0, loading = false, saving = false, loadError = false;
   let candidate = null, samples = [], phase = 'idle', capture = null, previous = null, measured = null;
@@ -28,7 +45,7 @@
   }
   function renderStatus() {
     const scope = context.classId ? `班级「${context.name}」· 服务器保存` : '未选择班级 · 仅保存到此浏览器';
-    const state = loadError ? '加载失败，请关闭后重新打开重试' : loading ? '正在加载' : profile ? matches(profile) ? '校准已启用' : '显示尺寸或全屏状态已改变，请恢复原显示方式或重新校准' : '尚未校准';
+    const state = loadError ? '加载失败，暂用本机校准数据' : loading ? '正在加载' : profile ? (matches(profile) ? '校准已启用' : '校准已启用（显示尺寸或全屏状态与校准时不同，建议重新校准）') : '尚未校准';
     status.textContent = `${scope}；${state}`;
     byId('touchCalibrationButton').title = status.textContent;
     startButton.disabled = resetButton.disabled = loading || saving;
@@ -52,30 +69,37 @@
   }
   async function load() {
     const current = ++generation;
-    profile = null; revision = 0; loading = !!context.classId; loadError = false; renderStatus();
+    // 服务器拿不到时继续沿用本机已知的校准：宁可数据旧一点，也不能让校准悄悄失效
+    // （以前这里先把 profile 清成 null，选班级时只要接口稍慢或失败，工具栏立刻又点不中）
+    const fallback = profile || readLocal();
+    revision = 0; loading = !!context.classId; loadError = false; renderStatus();
     try {
       if (context.classId) {
         const data = await request({ ...context });
         if (current !== generation) return;
-        profile = math.validateProfile(data.profile) ? data.profile : null; revision = data.revision;
+        profile = math.validateProfile(data.profile) ? data.profile : fallback; revision = data.revision;
       } else profile = readLocal();
     } catch (error) {
-      if (current === generation) {
-        loadError = true;
-        message.textContent = `${error.message}。请关闭后重新打开重试，当前未应用班级校准。`;
-        // Keep saving disabled when the current server revision is unknown.
-        return;
-      }
-    } finally { if (current === generation) { renderStatus(); } }
-    if (current === generation) { loading = false; renderStatus(); }
+      if (current !== generation) return;
+      loadError = true;
+      profile = fallback;
+      message.textContent = `${error.message}。暂时沿用本机已有的校准数据。`;
+      return;
+    } finally {
+      if (current === generation) { loading = false; renderStatus(); }
+    }
+    if (current === generation) renderStatus();
   }
   function setContext(next) {
     if (next.token === context.token && next.classId === context.classId) return;
     context = next; saving = false; idle('班级或教师已切换，请重新开始校准。');
     void load();
   }
+  // 只要当前有校准数据就应用（矩阵是按 0..1 归一化拟合的，分辨率/全屏状态变了也按比例生效）。
+  // 以前这里要求"显示尺寸、全屏状态与校准时完全一致"才生效，老师一进全屏或换个模式
+  // 校准就悄悄失效，工具栏自然又点不到了。
   function correctedPoint(event, selected = profile) {
-    if (!matches(selected)) return { x: event.clientX, y: event.clientY };
+    if (!selected) return { x: event.clientX, y: event.clientY };
     const p = math.apply(selected.matrix, { x: event.clientX / innerWidth, y: event.clientY / innerHeight });
     return { x: p.x * innerWidth, y: p.y * innerHeight };
   }
@@ -96,27 +120,34 @@
     correctedEvents.add(corrected);
     return corrected;
   }
-  function inToolbar(element) { return !!element?.closest(toolbarSelector); }
   const controlFor = element => element?.closest('button, a, input, select, [role="button"]');
+  const rewritable = element => !!element && !element.closest(nativeSelector) && !element.closest(calibrationSurface);
+  const sameTarget = (a, b) => !!a && !!b && (a === b || a.contains(b) || b.contains(a));
   function routeToolbarEvent(event) {
     if (correctedEvents.has(event) || !event.isTrusted) return;
     // Activation is delivered on pointerup even when the raw hit is disabled.
     // Swallow its native follow-up click, including after a view/fullscreen change.
     if (event.type === 'click') {
-      if (event.detail !== 0 && completedPointers.has(event.pointerId)) {
-        completedPointers.delete(event.pointerId);
+      if (event.detail !== 0 && pendingClickSuppress > 0) {
+        pendingClickSuppress -= 1;
         event.preventDefault(); event.stopImmediatePropagation();
       }
       return;
     }
-    if (!overlay.hidden || !matches(profile)) return;
+    if (!overlay.hidden || !profile) return;
     const p = correctedPoint(event);
-    const hit = document.elementFromPoint(p.x, p.y);
+    const hit = document.elementFromPoint(
+      Math.min(innerWidth - 1, Math.max(0, p.x)),
+      Math.min(innerHeight - 1, Math.max(0, p.y))
+    );
     let gesture = toolbarPointers.get(event.pointerId);
     if (event.type === 'pointerdown') {
       toolbarPointers.delete(event.pointerId);
-      completedPointers.delete(event.pointerId);
-      if (!inToolbar(hit) && !inToolbar(event.target)) return;
+      // 工具栏内保持原来的处理方式（菜单显隐逻辑依赖这次转发）；
+      // 工具栏以外只有校准点确实换了控件才接管，避免影响滚动和画布拖动。
+      const same = sameTarget(hit, event.target);
+      if (same && !(hit && hit.closest(toolbarSelector))) return;
+      if (!rewritable(hit) || !rewritable(event.target)) return;
       gesture = { target: hit, control: controlFor(hit) };
       toolbarPointers.set(event.pointerId, gesture);
     } else if (!gesture) return;
@@ -127,8 +158,8 @@
     const finished = event.type === 'pointerup' || event.type === 'pointercancel';
     if (finished) {
       toolbarPointers.delete(event.pointerId);
-      completedPointers.add(event.pointerId);
-      setTimeout(() => completedPointers.delete(event.pointerId), 1000);
+      // 这一次点按我们已经转发过了：原生 click 必须吞掉，否则会落到原始坐标的邻居控件上
+      expectClickSuppression();
     }
     if (!gesture.target) return;
     const init = {
@@ -149,7 +180,9 @@
     dispatch(gesture.target, event.type);
     if (event.type === 'pointerup' && event.button === 0 && event.isPrimary && gesture.control &&
         gesture.control === controlFor(hit) && !gesture.control.closest(':disabled')) {
-      gesture.control.focus({ preventScroll: true });
+      // 不要在这里 focus：脚本聚焦会让浏览器把 :focus-visible 判为真，
+      // 于是每点一个按钮外面就套一圈主题色描边（老师会以为界面出问题了）。
+      // click 本身不需要焦点，键盘用户走的是真实 click，不经过这条转发路径。
       dispatch(gesture.control, 'click', 1);
     }
   }

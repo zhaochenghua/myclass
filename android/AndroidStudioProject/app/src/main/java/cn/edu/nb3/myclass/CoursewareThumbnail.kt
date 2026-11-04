@@ -19,7 +19,14 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** Visible rows only; bounded downloads, sampled decoding, and shared HTTP/bitmap caches. */
+/**
+ * 课件列表缩略图：内存 → 持久磁盘缓存 → 现渲染。
+ *
+ * 列表每进一次都会重建 ImageView，所以命中缓存时必须“一打开就有图”：既不请求网络，
+ * 也不重新渲染 PDF。课件 URL 带 uuid、内容不会原地变化，不需要像网页那样反复做
+ * HEAD / ETag 校验；只有确实没有缓存时才下载并渲染一次，结果立刻回写磁盘，
+ * 之后重开列表、重启 App 都直接出图。
+ */
 class CoursewareThumbnail(context: Context, private val url: String, private val targetPixels: Int,
     private val pdfPage: Int? = null, private val video: Boolean = false,
     private val allowZoom: Boolean = false) : AppCompatImageView(context) {
@@ -27,7 +34,13 @@ class CoursewareThumbnail(context: Context, private val url: String, private val
     private var loaded = false
     @Volatile private var call: Call? = null
     @Volatile private var generation = 0
-    private val key = "final-slide-v2:$url@$targetPixels:page=$pdfPage:video=$video"
+    // 同一课件走内网 / 公网入口时只有协议和主机不同；缓存按路径归一化，换网络也不用重画。
+    private val identity = cacheIdentity(url)
+    private val key = "$CACHE_VERSION:$identity@$targetPixels:page=$pdfPage:video=$video"
+    private val latestKey = "$CACHE_VERSION-latest:$identity@$targetPixels:video=$video"
+    // 1.9.x 及更早版本按完整 URL 命名缓存文件：读到旧缓存时顺手按新名字再存一份。
+    private val legacyKey = if (identity == url) null else
+        "$CACHE_VERSION:$url@$targetPixels:page=$pdfPage:video=$video"
     private var observedTree: ViewTreeObserver? = null
     private val scrollListener = ViewTreeObserver.OnScrollChangedListener { loadIfVisible() }
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { loadIfVisible() }
@@ -58,7 +71,9 @@ class CoursewareThumbnail(context: Context, private val url: String, private val
     init {
         scaleType = if (allowZoom) ScaleType.MATRIX else ScaleType.FIT_CENTER
         setBackgroundColor(0xffeeeeee.toInt())
-        setImageResource(android.R.drawable.ic_menu_gallery)
+        // 列表重建时先把内存里的图贴上，第一帧就不是占位图，不会闪一下再加载。
+        val remembered = bitmaps.get(key) ?: latestCache.get(latestKey)
+        if (remembered != null) showBitmap(remembered) else setImageResource(android.R.drawable.ic_menu_gallery)
     }
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -74,140 +89,169 @@ class CoursewareThumbnail(context: Context, private val url: String, private val
         if (isAttachedToWindow && isShown && !loading && !loaded && getLocalVisibleRect(Rect())) load()
     }
     private fun load() {
-        bitmaps.get(key)?.let { showBitmap(it) }
+        val remembered = bitmaps.get(key) ?: latestCache.get(latestKey)
+        if (remembered != null) showBitmap(remembered)
         loading = true
         val version = generation
         val app = context.applicationContext
-        executor.execute {
+        cacheExecutor.execute {
             if (version != generation) return@execute
-            val cached = bitmaps.get(key) ?: diskBitmap(app)
+            val cached = memoryOrDisk(app)
             if (cached != null) {
                 bitmaps.put(key, cached)
-                post { if (version == generation && isAttachedToWindow) showBitmap(cached) }
-            }
-            val fresh = System.currentTimeMillis() - cacheFile(app).lastModified() < TimeUnit.MINUTES.toMillis(5)
-            if (cached != null && fresh) {
-                post { if (version == generation) { loading = false; loaded = true } }
-                return@execute
-            }
-            // Revalidate cheaply: unchanged files do not need another PDF/video download.
-            val remoteStamp = runCatching {
-                val request = http(app).newCall(Request.Builder().url(url).head()
-                    .cacheControl(okhttp3.CacheControl.FORCE_NETWORK).build())
-                call = request
-                if (version != generation) request.cancel()
-                request.execute().use { response ->
-                    check(response.isSuccessful)
-                    response.header("ETag") ?: response.header("Last-Modified")?.let {
-                        "$it:${response.header("Content-Length")}"
+                latestCache.put(latestKey, cached)
+                post {
+                    if (version == generation) {
+                        loading = false
+                        loaded = true
+                        if (isAttachedToWindow) showBitmap(cached)
                     }
                 }
-            }.getOrNull()
-            val stampFile = File(cacheFile(app).path + ".stamp")
-            if (cached != null && remoteStamp != null &&
-                runCatching { stampFile.readText() }.getOrNull() == remoteStamp) {
-                cacheFile(app).setLastModified(System.currentTimeMillis())
-                post { if (version == generation) { loading = false; loaded = true } }
                 return@execute
             }
-            val bitmap = runCatching {
-                if (video) return@runCatching renderVideo(app, version)
-                val pdfFile = if (pdfPage != null) File(app.cacheDir, "courseware-thumbnail-pdfs").let { directory ->
-                    directory.mkdirs()
-                    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
-                    File(directory, digest.joinToString("") { "%02x".format(it) } + ".pdf")
-                } else null
-                if (cached == null && pdfFile != null && pdfFile.length() > 0 &&
-                    System.currentTimeMillis() - pdfFile.lastModified() < TimeUnit.MINUTES.toMillis(5)) {
-                    return@runCatching renderPdf(pdfFile)
-                }
-                val request = http(app).newCall(Request.Builder().url(url)
-                    .cacheControl(okhttp3.CacheControl.FORCE_NETWORK).build())
-                call = request
-                if (version != generation) { request.cancel(); return@runCatching null }
-                request.execute().use { response ->
-                    if (!response.isSuccessful) return@use null
-                    val body = response.body ?: return@use null
-                    val maxBytes = if (pdfPage != null) MAX_PDF_BYTES else MAX_BYTES
-                    if (body.contentLength() > maxBytes) return@use null
-                    val temporary = File.createTempFile("thumbnail-", ".image", app.cacheDir)
-                    try {
-                        body.byteStream().use { input -> temporary.outputStream().use { output ->
-                            val buffer = ByteArray(32 * 1024)
-                            var count = 0L
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read < 0) break
-                                count += read
-                                if (count > maxBytes) throw java.io.IOException("File too large for preview")
-                                output.write(buffer, 0, read)
-                            }
-                        } }
-                        if (pdfFile != null) {
-                            val rendered = renderPdf(temporary)
-                            // Unique temporary files keep simultaneous preview downloads independent.
-                            temporary.renameTo(pdfFile)
-                            var total = pdfFile.parentFile?.listFiles()?.sumOf { it.length() } ?: 0L
-                            pdfFile.parentFile?.listFiles()?.sortedBy { it.lastModified() }?.forEach { cached ->
-                                if (total > MAX_PDF_BYTES && cached != pdfFile) {
-                                    val size = cached.length()
-                                    if (cached.delete()) total -= size
-                                }
-                            }
-                            return@use rendered
-                        }
-                        ImageBitmapDecoder.decode(targetPixels * 2) { temporary.inputStream() }
-                    } finally { temporary.delete() }
-                }
-            }.getOrNull()
-            if (bitmap != null) {
-                bitmaps.put(key, bitmap)
-                saveDiskBitmap(app, bitmap)
-                if (remoteStamp != null) runCatching { stampFile.writeText(remoteStamp) }
+            // 保存页变了、当前页还没画过时，先把同一课件上一次的缩略图顶上，列表不会空一格。
+            val previous = latestCache.get(latestKey) ?: readDisk(app, latestKey)
+            if (previous != null) {
+                latestCache.put(latestKey, previous)
+                post { if (version == generation && isAttachedToWindow) showBitmap(previous) }
             }
-            post {
-                if (version == generation && isAttachedToWindow) {
-                    loading = false
-                    loaded = true
-                    if (bitmap != null) showBitmap(bitmap)
-                    else if (cached == null) contentDescription = "$contentDescription（预览不可用）"
+            // 现渲染放到独立线程池：磁盘命中的缩略图不会被 PDF 下载堵在后面。
+            renderExecutor.execute {
+                if (version != generation) return@execute
+                val bitmap = runCatching { render(app, version) }.getOrNull()
+                if (bitmap != null) {
+                    bitmaps.put(key, bitmap)
+                    latestCache.put(latestKey, bitmap)
+                    save(app, bitmap)
+                }
+                post {
+                    if (version == generation) {
+                        loading = false
+                        loaded = true
+                        if (bitmap != null) {
+                            if (isAttachedToWindow) showBitmap(bitmap)
+                        } else if (previous == null) {
+                            contentDescription = "$contentDescription（预览不可用）"
+                        }
+                    }
                 }
             }
         }
     }
 
-    private fun cacheFile(app: Context): File {
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
-        val name = digest.joinToString("") { "%02x".format(it) }
-        return File(app.cacheDir, "courseware-thumbnail-bitmaps/$name.png")
+    /** 精确命中（当前保存页）才算完成；旧版完整 URL 命中的顺手搬到新命名。 */
+    private fun memoryOrDisk(app: Context): Bitmap? {
+        bitmaps.get(key)?.let { return it }
+        readDisk(app, key)?.let { return it }
+        val legacy = legacyKey ?: return null
+        return readDisk(app, legacy)?.also { save(app, it) }
     }
 
-    private fun diskBitmap(app: Context): Bitmap? = runCatching {
-        cacheFile(app).takeIf { it.length() > 0 }?.let { BitmapFactory.decodeFile(it.absolutePath) }
+    private fun readDisk(app: Context, cacheKey: String): Bitmap? = runCatching {
+        val file = fileFor(bitmapDirectory(app), cacheKey)
+        if (file.length() <= 0L) return@runCatching null
+        BitmapFactory.decodeFile(file.absolutePath)?.also {
+            // 按“最近使用”排序，空间不足时先删真正不再看的缩略图。
+            file.setLastModified(System.currentTimeMillis())
+        }
     }.getOrNull()
 
-    private fun saveDiskBitmap(app: Context, bitmap: Bitmap) {
+    /** 缩略图落盘：当前页一份 + 同一课件最近一份（翻页过渡用），总量按 64MB 回收。 */
+    private fun save(app: Context, bitmap: Bitmap) {
         runCatching {
-            val file = cacheFile(app)
-            file.parentFile?.mkdirs()
-            val temporary = File.createTempFile("thumb-", ".part", file.parentFile)
-            try {
-                temporary.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 90, it)) }
-                check(temporary.renameTo(file))
-            } finally { temporary.delete() }
-            var bytes = file.parentFile?.listFiles()?.sumOf { it.length() } ?: 0L
-            file.parentFile?.listFiles()?.filter { it.extension == "png" && it != file }
-                ?.sortedBy { it.lastModified() }?.forEach {
-                    if (bytes > 48L * 1024 * 1024) {
-                        val size = it.length()
-                        if (it.delete()) {
-                            bytes -= size
-                            File(it.path + ".stamp").delete()
-                        }
-                    }
-                }
+            val directory = bitmapDirectory(app)
+            writePng(fileFor(directory, key), bitmap)
+            writePng(fileFor(directory, latestKey), bitmap)
+            pruneBitmaps(directory)
         }
     }
+
+    private fun writePng(file: File, bitmap: Bitmap) {
+        file.parentFile?.mkdirs()
+        val temporary = File.createTempFile("thumb-", ".part", file.parentFile)
+        try {
+            temporary.outputStream().use { output -> check(bitmap.compress(Bitmap.CompressFormat.PNG, 90, output)) }
+            check(temporary.renameTo(file))
+        } finally { temporary.delete() }
+    }
+
+    private fun pruneBitmaps(directory: File) {
+        val files = directory.listFiles()?.filter { it.isFile && it.extension == "png" } ?: return
+        var bytes = files.sumOf { it.length() }
+        if (bytes <= MAX_BITMAP_BYTES) return
+        files.sortedBy { it.lastModified() }.forEach { cached ->
+            if (bytes <= MAX_BITMAP_BYTES) return
+            val size = cached.length()
+            if (cached.delete()) bytes -= size
+        }
+    }
+
+    private fun fileFor(directory: File, cacheKey: String) = File(directory, sha256(cacheKey) + ".png")
+
+    private fun render(app: Context, version: Int): Bitmap? {
+        if (video) return renderVideo(app, version)
+        val pdfFile = if (pdfPage != null) pdfCacheFile(app) else null
+        if (pdfFile != null && pdfFile.length() > 0L) {
+            // PDF 已下载过就直接复用（同一 URL 内容不会变），翻到新的一页也只渲染不再下载。
+            pdfFile.setLastModified(System.currentTimeMillis())
+            return renderPdf(pdfFile)
+        }
+        val request = http(app).newCall(Request.Builder().url(url)
+            .cacheControl(okhttp3.CacheControl.FORCE_NETWORK).build())
+        call = request
+        if (version != generation) { request.cancel(); return null }
+        return request.execute().use { response ->
+            if (!response.isSuccessful) return null
+            val body = response.body ?: return null
+            val maxBytes = if (pdfPage != null) MAX_PDF_BYTES else MAX_BYTES
+            if (body.contentLength() > maxBytes) return null
+            val temporary = File.createTempFile("thumbnail-", ".image", app.cacheDir)
+            try {
+                body.byteStream().use { input -> temporary.outputStream().use { output ->
+                    val buffer = ByteArray(32 * 1024)
+                    var count = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        count += read
+                        if (count > maxBytes) throw java.io.IOException("File too large for preview")
+                        output.write(buffer, 0, read)
+                    }
+                } }
+                if (pdfFile != null) {
+                    val rendered = renderPdf(temporary)
+                    // Unique temporary files keep simultaneous preview downloads independent.
+                    temporary.renameTo(pdfFile)
+                    prunePdfs(pdfFile)
+                    return rendered
+                }
+                ImageBitmapDecoder.decode(targetPixels * 2) { temporary.inputStream() }
+            } finally { temporary.delete() }
+        }
+    }
+
+    private fun pdfCacheFile(app: Context): File {
+        val directory = File(app.cacheDir, PDF_DIRECTORY).apply { mkdirs() }
+        val current = File(directory, sha256(identity) + ".pdf")
+        if (current.length() <= 0L && identity != url) {
+            val legacy = File(directory, sha256(url) + ".pdf")
+            if (legacy.length() > 0L) legacy.renameTo(current)
+        }
+        return current
+    }
+
+    private fun prunePdfs(keep: File) {
+        val directory = keep.parentFile ?: return
+        var total = directory.listFiles()?.sumOf { it.length() } ?: 0L
+        if (total <= MAX_PDF_BYTES) return
+        directory.listFiles()?.sortedBy { it.lastModified() }?.forEach { cached ->
+            if (total > MAX_PDF_BYTES && cached != keep) {
+                val size = cached.length()
+                if (cached.delete()) total -= size
+            }
+        }
+    }
+
     private fun showBitmap(bitmap: Bitmap) {
         if (!allowZoom) {
             setImageBitmap(bitmap)
@@ -415,16 +459,63 @@ class CoursewareThumbnail(context: Context, private val url: String, private val
         super.onDetachedFromWindow()
     }
     companion object {
+        private const val CACHE_VERSION = "final-slide-v2"
+        private const val THUMBNAIL_DIRECTORY = "courseware-thumbnail-bitmaps"
+        private const val PDF_DIRECTORY = "courseware-thumbnail-pdfs"
         private const val MAX_BYTES = 32L * 1024 * 1024
         private const val MAX_PDF_BYTES = 256L * 1024 * 1024
-        private val executor = Executors.newFixedThreadPool(2)
-        private val bitmaps = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        private const val MAX_BITMAP_BYTES = 64L * 1024 * 1024
+        // 读缓存与现渲染分开：磁盘命中的缩略图不必排在 PDF 下载后面。
+        private val cacheExecutor = Executors.newFixedThreadPool(2)
+        private val renderExecutor = Executors.newFixedThreadPool(2)
+        private val bitmaps = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
             override fun sizeOf(key: String, value: Bitmap) = value.byteCount
         }
+        // 同一课件最近一次显示的缩略图：保存页变了、新页还没画好时先顶上。
+        private val latestCache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+            override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+        }
+        @Volatile private var storageReady = false
+        private val storageLock = Any()
         private var client: OkHttpClient? = null
         @Synchronized private fun http(context: Context): OkHttpClient = client ?: OkHttpClient.Builder()
             .cache(Cache(File(context.cacheDir, "courseware-thumbnails"), 48L * 1024 * 1024))
             .connectTimeout(8, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS)
             .build().also { client = it }
+
+        /** 只保留协议 + 主机以外的部分，内网 / 公网入口共用同一份缓存。 */
+        private fun cacheIdentity(value: String): String = runCatching {
+            val parsed = value.toHttpUrl()
+            buildString {
+                append(parsed.encodedPath)
+                parsed.encodedQuery?.let { append('?').append(it) }
+            }
+        }.getOrDefault(value)
+
+        private fun sha256(value: String): String =
+            java.security.MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+
+        /**
+         * 缩略图放 filesDir 而不是 cacheDir：系统清理缓存时不会把老师攒下的缩略图一并删掉，
+         * 只有 App 卸载 / 清除数据才会消失。旧版本的 cacheDir 目录在升级后一次性搬过来。
+         */
+        private fun bitmapDirectory(app: Context): File {
+            val directory = File(app.filesDir, THUMBNAIL_DIRECTORY)
+            if (storageReady) return directory
+            synchronized(storageLock) {
+                if (!storageReady) {
+                    if (!directory.exists()) {
+                        val legacy = File(app.cacheDir, THUMBNAIL_DIRECTORY)
+                        if (legacy.isDirectory) legacy.renameTo(directory)
+                    }
+                    directory.mkdirs()
+                    // 旧版本在缩略图旁写过 ETag 校验文件，现在不再使用。
+                    directory.listFiles()?.forEach { if (it.extension == "stamp") it.delete() }
+                    storageReady = true
+                }
+            }
+            return directory
+        }
     }
 }

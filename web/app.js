@@ -564,6 +564,11 @@ async function bootstrap() {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         if (btn === elements.blackboardMoreColorsButton) {
+          // 与画笔工具栏一致：调色板开着时再点一次就是收起，避免菜单状态错位后点不动
+          if (elements.blackboardMoreColorsMenu.classList.contains('is-open')) {
+            setBlackboardMoreColorsOpen(false);
+            return;
+          }
           const modeOpen = elements.blackboardModeMenu.classList.contains('is-open');
           setBlackboardColor(btn.dataset.color);
           if (modeOpen) {
@@ -676,14 +681,22 @@ async function bootstrap() {
       button.addEventListener('click', (e) => {
         e.stopPropagation();
         if (button === elements.annotationMoreColorsButton) {
-          const modeOpen = elements.annotationModeMenu.classList.contains('is-open');
+          const modeMenu = elements.annotationModeMenu;
+          // 调色板已经开着时，再点一次就是收起——不再去切模式菜单。
+          // 以前只看模式菜单状态，两个菜单状态一错位，就会出现"点了没反应"或
+          // "调色板关不掉"，校准转发下更容易被放大。
+          if (elements.annotationMoreColorsMenu.classList.contains('is-open')) {
+            setMoreColorsOpen(false);
+            return;
+          }
+          const modeOpen = modeMenu.classList.contains('is-open');
           setAnnotationColor(button.dataset.color);
           if (modeOpen) {
-            elements.annotationModeMenu.classList.remove('is-open');
+            modeMenu.classList.remove('is-open');
             setMoreColorsOpen(true);
           } else {
             setMoreColorsOpen(false);
-            elements.annotationModeMenu.classList.add('is-open');
+            modeMenu.classList.add('is-open');
           }
           return;
         }
@@ -4749,16 +4762,59 @@ function setupToolbarMenus() {
 /** 工具栏最右侧的“>”按钮：暂时收起工具栏，避免挡住投屏画面 */
 function setupToolbarCollapse(toolbar, button) {
   if (!toolbar || !button) return;
-  button.addEventListener('click', () => {
+  const toggle = () => {
     const collapsed = toolbar.classList.toggle('is-collapsed');
     button.textContent = collapsed ? '<' : '>';
     button.setAttribute('aria-expanded', String(!collapsed));
     const label = collapsed ? '展开工具栏' : '收起工具栏';
     button.setAttribute('aria-label', label);
     button.title = label;
+  };
+  // 触屏（尤其教室大屏用的红外触摸框）上 click 常常不可靠：
+  // 手指轻微滑移被当成滚动、红外框多报一个触点变成"捏合"，浏览器就不再派发 click，
+  // 于是要连点好几次。这里完全自己判定一次"短按":
+  //   · 只认第一个按下去的手指（后面多出来的触点忽略，不当作捏合取消）；
+  //   · 位移不超过 32px、按下不超过 1.5s 就算一次有效点按；
+  //   · 抬起丢了（pointercancel）也照算，红外框偶尔会吞掉抬起事件。
+  // 不做时间防抖：人手"收起后又马上展开"是正常操作，不能被吞掉。
+  let downId = null;
+  let downX = 0;
+  let downY = 0;
+  let downAt = 0;
+  let moved = false;
+  button.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (downId !== null) return;
+    downId = event.pointerId;
+    downX = event.clientX;
+    downY = event.clientY;
+    downAt = performance.now();
+    moved = false;
+    try { button.setPointerCapture(event.pointerId); } catch { /* 不支持就算了 */ }
+  });
+  button.addEventListener('pointermove', (event) => {
+    if (downId === null || event.pointerId !== downId || moved) return;
+    if (Math.hypot(event.clientX - downX, event.clientY - downY) > 32) moved = true;
+  });
+  const finishPointer = (event, cancelled) => {
+    if (downId === null || event.pointerId !== downId) return;
+    const elapsed = performance.now() - downAt;
+    downId = null;
+    if (moved || elapsed > 1500) return;
+    if (!cancelled) {
+      if (Math.hypot(event.clientX - downX, event.clientY - downY) > 32) return;
+      event.preventDefault();
+    }
+    toggle();
+  };
+  button.addEventListener('pointerup', (event) => finishPointer(event, false));
+  button.addEventListener('pointercancel', (event) => finishPointer(event, true));
+  button.addEventListener('click', (event) => {
+    // 键盘（Enter / 空格）触发时 detail 为 0；不支持 PointerEvent 的旧浏览器也走这里。
+    if (event.detail !== 0 && window.PointerEvent) return;
+    toggle();
   });
 }
-
 function setupEraserSizeMenu(button, settings, selectEraser, cursor) {
   const wrapper = document.createElement('div');
   wrapper.className = 'toolbar-dropdown eraser-size-dropdown';
