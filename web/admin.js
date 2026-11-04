@@ -1036,7 +1036,7 @@ function renderAllFontMissing() {
     if (item.owners?.length) {
       const owners = document.createElement('div');
       owners.className = 'font-missing-titles';
-      owners.textContent = `涉及账号：${item.owners.map(owner => `${owner.name}（${owner.coursewareCount}）`).join('、')}`;
+      owners.textContent = `涉及账号：${item.owners.map(owner => `${owner.name} ${owner.coursewareCount} 个`).join('、')}`;
       row.appendChild(owners);
     }
     list.appendChild(row);
