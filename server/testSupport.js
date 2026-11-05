@@ -16,6 +16,9 @@ async function startTestServer({ port = 0, withWeb = false, env = {}, seed } = {
     await fs.copyFile(path.join(__dirname, name), path.join(serverRoot, name));
   }
   await fs.cp(path.join(__dirname, 'vendor'), path.join(serverRoot, 'vendor'), { recursive: true });
+  for (const name of ['pptxCompatibility.js', 'pptxCompatibility.py']) {
+    await fs.copyFile(path.join(__dirname, name), path.join(serverRoot, name));
+  }
   await fs.mkdir(path.join(directory, 'web'), { recursive: true });
   await fs.copyFile(path.join(__dirname, '..', 'web', 'touchCalibrationMath.js'), path.join(directory, 'web', 'touchCalibrationMath.js'));
   await fs.copyFile(path.join(__dirname, '..', 'web', 'studentRoster.js'), path.join(directory, 'web', 'studentRoster.js'));

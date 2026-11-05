@@ -3,8 +3,9 @@ const path = require('node:path');
 const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { spawn } = require('node:child_process');
+const { prepareCompatibilityCopy } = require('./pptxCompatibility');
 
-const PROFILE = 'expand-animations-v2';
+const PROFILE = 'expand-animations-v3';
 const VENDOR = path.join(__dirname, 'vendor', 'expand-animations');
 
 function publicError(message, statusCode = 500) {
@@ -75,6 +76,7 @@ async function expandAnimations(input, ext, output, { executable,
     const pdf = path.join(job, 'result.pdf');
     const result = path.join(job, 'result.txt');
     await fs.copyFile(input, source);
+    await prepareCompatibilityCopy(source, ext);
     const profileArg = `-env:UserInstallation=${pathToFileURL(profile).href}`;
     const started = Date.now();
     await runner(executable, [profileArg, '--headless', '--nologo', '--nofirststartwizard', '--terminate_after_init'], { timeoutMs, env: { ...process.env } });

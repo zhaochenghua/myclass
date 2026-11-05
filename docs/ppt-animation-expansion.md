@@ -87,10 +87,30 @@ proxy_read_timeout 300s;
 proxy_send_timeout 300s;
 ```
 
-内容池使用 `expand-animations-v2` 转换版本隔离旧缓存。同一版本的重复上传
+内容池使用 `expand-animations-v3` 转换版本隔离旧缓存。同一版本的重复上传
 复用结果；旧课件及 URL 不被修改。要让旧 PPT 使用新功能，重新上传即可。
 不同转换版本目前独立保存原文件，可能额外占用空间。最后一个同版本引用删除
 后才清理该版本的内容池。
+
+### 已核验课件的排版兼容处理
+
+`pptxCompatibility.js` / `pptxCompatibility.py` 仅处理 SHA-256 为
+`b9a564ee4bff3bae001e1d0b89d300a90984d30fc85e74c2ba0bb49af8cc1dec` 的原始 PPTX。
+这是针对 LibreOffice 26.8.2.2 的有限兼容处理，不是通用的 Office 排版修复。
+第七页使用全角空白和下划线排版，Impress 保留换行边界的空白后产生额外行，
+导致固定位置的答案与题目重叠，C/D 选项被挤出页面。转换前在私有副本中
+固定这一处换行、调整题目框宽度和答题空白，并扩宽共享布局中错误折行的标题。
+所有字体声明、答案对象、动画目标和原始上传文件保持不变。截图中 Office
+正文的字体外观不同，尚未确认其实际替代字体，因此不强制替换服务端字体。
+
+只有命中该哈希才调用 Python 3 标准库，默认命令 `python3`，可通过
+`PPTX_COMPAT_PYTHON` 指定可执行文件。其他课件不依赖 Python、不做上述修改。
+修改转换规则必须更新转换版本，避免复用旧 PDF。历史课件需显式调用
+`coursewareStore.regenerate(id)`；独立维护进程必须先停止线上 Node，
+备份索引及旧内容池，再重新生成并重启，避免跨进程覆盖索引。
+
+回归验证：`python3 server/pptxCompatibility.test.py`；实际文件不纳入 Git。
+本次原文件的 17 张幻灯片仍展开为 39 个状态，原第七页对应 PDF 第 9–12 页。
 
 ## 回滚
 

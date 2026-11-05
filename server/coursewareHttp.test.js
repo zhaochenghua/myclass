@@ -16,6 +16,9 @@ test('HTTP upload/list/download/range/delete work on a separate storage root', {
   for (const name of ['server.js', 'coursewareStore.js', 'expandAnimations.js', 'classStore.js', 'userStore.js', 'websocket.js', 'roomManager.js', 'presentationState.js', 'annotationStore.js', 'pptxVideos.js', 'pptxNotes.js', 'usageStore.js', 'fontStore.js', 'fontHttp.js', 'fontNames.js', 'documentFonts.js', 'missingFonts.js', 'fontRegeneration.js']) {
     await fs.copyFile(path.join(__dirname, name), path.join(serverRoot, name));
   }
+  for (const name of ['pptxCompatibility.js', 'pptxCompatibility.py']) {
+    await fs.copyFile(path.join(__dirname, name), path.join(serverRoot, name));
+  }
   await fs.writeFile(path.join(serverRoot, 'data', 'users.json'), JSON.stringify([
     { id: 'alice', username: 'alice', token: 'alice-test-token', role: 'user', lastLoginAt: new Date().toISOString() },
     { id: 'bob', username: 'bob', token: 'bob-test-token', role: 'user', lastLoginAt: new Date().toISOString() }
