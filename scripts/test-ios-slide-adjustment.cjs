@@ -28,13 +28,37 @@ const vendor=path.dirname(require.resolve('pdfjs-dist/package.json'));
   await page.waitForFunction(()=>document.querySelector('.adjust-status')?.textContent.includes('识别到')||document.querySelector('.adjust-status')?.textContent.includes('暂不'),null,{timeout:60000});
   const status=await page.locator('.adjust-status').textContent();console.log(status);assert.match(status,/识别到/);
   const candidates=page.locator('.adjust-objects button'),count=await candidates.count();assert(count>0);
+  const simultaneous=process.argv.includes('--simultaneous');
+  if(simultaneous){
+    assert.equal(count,2,'letter and graphic tick in one transition become two independent regions');
+    assert((await candidates.allTextContents()).every(t=>t.includes('状态 2 起')));
+    await candidates.first().click();
+    const tickPixels=await page.evaluate(()=>{const c=document.querySelector('.slide-adjust canvas');return Array.from(c.getContext('2d').getImageData(Math.floor(c.width*.55),Math.floor(c.height*.4),Math.floor(c.width*.15),Math.floor(c.height*.25)).data);});
+    await page.getByRole('button',{name:'微调←',exact:true}).click();
+    const afterTick=await page.evaluate(()=>{const c=document.querySelector('.slide-adjust canvas');return Array.from(c.getContext('2d').getImageData(Math.floor(c.width*.55),Math.floor(c.height*.4),Math.floor(c.width*.15),Math.floor(c.height*.25)).data);});
+    assert.deepEqual(afterTick,tickPixels,'moving A leaves the check mark unchanged');
+    await page.getByRole('button',{name:'保存预览草稿',exact:true}).click();
+    const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k=>k.startsWith('myclass.test.slide-adjust.v2:')))));
+    assert.deepEqual(saved.positions,[[-2,0],[0,0]],'only the selected region offset changes');
+    await page.getByRole('button',{name:'恢复本页',exact:true}).click();await page.getByRole('button',{name:'保存预览草稿',exact:true}).click();
+    await page.evaluate(()=>{const key=Object.keys(localStorage).find(k=>k.startsWith('myclass.test.slide-adjust.v2:'));localStorage.setItem(key.replace('.v2:','.v1:'),JSON.stringify({version:1,positions:[[12,4]]}));localStorage.removeItem(key);});
+    await page.getByRole('button',{name:'返回预览',exact:true}).click();
+    await page.getByRole('button',{name:`调整第 ${slide} 页`,exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('.adjust-status')?.textContent.includes('识别到'),null,{timeout:60000});
+    await candidates.first().click();await page.getByRole('button',{name:'微调←',exact:true}).click();
+    await page.getByRole('button',{name:'保存预览草稿',exact:true}).click();
+    const migrated=await page.evaluate(()=>JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k=>k.startsWith('myclass.test.slide-adjust.v2:')))));
+    assert.deepEqual(migrated.positions,[[10,4],[12,4]],'old group offset is inherited by both independently movable parts');
+    await page.getByRole('button',{name:'恢复本页',exact:true}).click();await page.getByRole('button',{name:'保存预览草稿',exact:true}).click();
+    await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('myclass.test.slide-adjust.v1:')).forEach(k=>localStorage.removeItem(k)));
+  }
   await candidates.last().click();
   // Compare the last addition against the preceding state, then drag it away
   // from overlapping black text and verify the old location is restored.
   await page.getByRole('button',{name:'查看原图',exact:true}).click();
   await page.evaluate(()=>{const c=document.querySelector('.slide-adjust canvas');window.afterPixels=c.getContext('2d').getImageData(0,0,c.width,c.height);});
   await page.getByRole('button',{name:'上一状态',exact:true}).click();
-  const region=await page.evaluate(()=>{const c=document.querySelector('.slide-adjust canvas'),b=c.getContext('2d').getImageData(0,0,c.width,c.height);window.beforePixels=b;let x0=c.width,y0=c.height,x1=0,y1=0;for(let i=0;i<b.data.length;i+=4){if(Math.max(...[0,1,2].map(k=>Math.abs(b.data[i+k]-afterPixels.data[i+k])))<20)continue;const x=i/4%c.width,y=Math.floor(i/4/c.width);x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}window.changedRegion={x0,y0,x1,y1};const r=c.getBoundingClientRect(),s=Math.min(r.width/c.width,r.height/c.height);return{x:r.left+(r.width-c.width*s)/2+(x0+x1)/2*s,y:r.top+(r.height-c.height*s)/2+(y0+y1)/2*s,scale:s};});
+  const region=await page.evaluate(simultaneous=>{const c=document.querySelector('.slide-adjust canvas'),b=c.getContext('2d').getImageData(0,0,c.width,c.height);window.beforePixels=b;let x0=c.width,y0=c.height,x1=0,y1=0;for(let i=0;i<b.data.length;i+=4){if(simultaneous&&i/4%c.width<c.width*.5)continue;if(Math.max(...[0,1,2].map(k=>Math.abs(b.data[i+k]-afterPixels.data[i+k])))<20)continue;const x=i/4%c.width,y=Math.floor(i/4/c.width);x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}window.changedRegion={x0,y0,x1,y1};const r=c.getBoundingClientRect(),s=Math.min(r.width/c.width,r.height/c.height);return{x:r.left+(r.width-c.width*s)/2+(x0+x1)/2*s,y:r.top+(r.height-c.height*s)/2+(y0+y1)/2*s,scale:s};},simultaneous);
   await page.getByRole('button',{name:'下一状态',exact:true}).click();
   await page.getByRole('button',{name:'返回调整效果',exact:true}).click();
   await page.mouse.move(region.x,region.y);await page.mouse.down();await page.mouse.move(region.x+150*region.scale,region.y-60*region.scale,{steps:8});await page.mouse.up();

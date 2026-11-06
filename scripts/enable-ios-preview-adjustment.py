@@ -14,7 +14,7 @@ root = repo / 'web' / 'ios-test'
 assert root.is_dir(), 'Existing iOS test installation required'
 for name in ['documentPreview.mjs', 'slideAdjustment.mjs']:
     assert (root / 'js' / name).is_file(), name
-version = '20261106-preview-adjust1'
+version = '20261106-preview-adjust2'
 edits = {}
 for name, pattern, replacement in [
     ('js/app.js', r"(\./documentPreview\.mjs\?v=)[^'\"]+", r'\g<1>' + version),
