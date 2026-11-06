@@ -1,8 +1,9 @@
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261029-pdfcompat';
 import { loadPageMapping, slideEntries } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutRect } from './orientation.mjs?v=20261022-reader';
+import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261107-release';
 
-export function createDocumentPreview(root) {
+export function createDocumentPreview(root, {getSession, onSaved} = {}) {
   let closeCurrent = null;
   async function open(item) {
     closeCurrent?.();
@@ -20,14 +21,15 @@ export function createDocumentPreview(root) {
     list.setAttribute('aria-label', '课件连续预览');
     header.append(back, title, status); modal.append(header, list); root.append(modal); back.focus();
     const controller = new AbortController();
-    let pdf = null, observer = null, closed = false, busy = false;
+    let pdf = null, observer = null, closed = false, busy = false, adjustment = null, openingAdjustment = false, generation = 0;
     let rows = [], cachedBytes = 0;
     const cache = new Map();
     const local = item.preparedFile || item.file;
-    const url = local ? URL.createObjectURL(local) : item.url;
+    let url = local ? URL.createObjectURL(local) : item.url;
     function close() {
       if (closed) return;
       closed = true; controller.abort(); observer?.disconnect();
+      adjustment?.close();
       modal.querySelector('video')?.pause();
       destroyPdfDocument(pdf);
       rows.forEach(row => { row.canvas.width = row.canvas.height = 0; });
@@ -37,6 +39,7 @@ export function createDocumentPreview(root) {
       if (closeCurrent === close) closeCurrent = null;
     }
     function keydown(event) {
+      if (adjustment) return;
       if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); close(); }
       if (event.key === 'Tab') {
         const buttons = [...modal.querySelectorAll('button, video, .document-pages')].filter(node => !node.disabled && node.getClientRects().length && !node.hidden);
@@ -60,16 +63,17 @@ export function createDocumentPreview(root) {
       const row = rows.find(row => row.visible && !row.ready && !row.failed);
       if (!row) return;
       busy = true;
+      const renderGeneration = generation;
       try {
         await renderPdfPage(pdf, row.page.last, row.canvas, 2048);
-        if (closed) { row.canvas.width = row.canvas.height = 0; return; }
+        if (closed || renderGeneration !== generation) { row.canvas.width = row.canvas.height = 0; return; }
         row.node.style.aspectRatio = `${row.canvas.width} / ${row.canvas.height}`;
         row.canvas.setAttribute('aria-label', `第 ${row.page.slide} 页预览`);
         row.ready = true; row.retry.hidden = true;
         const bytes = row.canvas.width * row.canvas.height * 4;
         cache.set(row, bytes); cachedBytes += bytes; evict();
       } catch {
-        if (!closed) { row.failed = true; row.retry.hidden = false; }
+        if (!closed && renderGeneration === generation) { row.failed = true; row.retry.hidden = false; }
       } finally { busy = false; if (!closed) pump(); }
     }
     function updateVisible() {
@@ -102,7 +106,23 @@ export function createDocumentPreview(root) {
             const retry = document.createElement('button'); retry.textContent = '加载失败，点击重试'; retry.hidden = true;
             const row = { node, canvas, retry, page, ready: false, failed: false, visible: false };
             retry.onclick = () => { row.failed = false; retry.hidden = true; pump(); };
-            node.append(canvas, retry); list.append(node); return row;
+            const edit = document.createElement('button'); edit.textContent = '调整';
+            edit.className = 'slide-adjust-entry';
+            edit.setAttribute('aria-label', `调整第 ${page.slide} 页`);
+            edit.style.cssText = 'position:absolute;right:4px;bottom:4px;top:auto;left:auto;transform:none;background:#ffffffc9;color:#526b80;border:1px solid #c3ced8;border-radius:5px;padding:3px 6px;z-index:2;font:11px system-ui;min-height:24px;min-width:34px';
+            edit.hidden = Boolean(local || !item.id || !getSession);
+            edit.onclick = async () => {
+              if (adjustment || openingAdjustment) return;
+              openingAdjustment=true;edit.disabled=true;let saved=false;
+              try {
+                const editor=await startSavedAdjustment({root,item,entry:page,session:getSession(),
+                  onSaved:result=>{saved=true;url=new URL(result.url,location.href).href;item.url=url;onSaved?.(item,result);},
+                  onClose:async()=>{adjustment=null;if(closed)return;if(saved){generation++;observer?.disconnect();rows.forEach(r=>{r.canvas.width=r.canvas.height=0;});cache.clear();cachedBytes=0;await destroyPdfDocument(pdf);pdf=null;await load();}else edit.focus();}});
+                if(closed)editor.close();else adjustment=editor;
+              }catch(error){if(!closed)alert(error.message);}
+              finally{openingAdjustment=false;edit.disabled=false;}
+            };
+            node.style.position='relative';node.append(canvas, retry, edit); list.append(node); return row;
           });
           observer = new IntersectionObserver(updateVisible, { root: list });
           rows.forEach(row => observer.observe(row.node)); updateVisible();

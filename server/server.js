@@ -11,6 +11,7 @@ const QRCode = require('qrcode');
 const setupWebSocket = require('./websocket');
 const { RoomManager } = require('./roomManager');
 const { createCoursewareStore } = require('./coursewareStore');
+const { createCoursewareAdjustments } = require('./coursewareAdjustments');
 const { expandAnimations, PROFILE: ANIMATION_PROFILE, STATIC_PROFILE } = require('./expandAnimations');
 const { createClassStore } = require('./classStore');
 const { createUsageStore, chinaDay } = require('./usageStore');
@@ -154,6 +155,7 @@ const publicRoot = path.join(webRoot, 'public');
 const apkPath = path.join(publicRoot, 'myclass.apk');
 const windowsInstallerPath = path.join(publicRoot, 'myclass-windows.exe');
 const coursewareRoot = path.resolve(process.env.COURSEWARE_ROOT || path.join(publicRoot, 'courseware'));
+const coursewareAdjustments = createCoursewareAdjustments(coursewareRoot);
 const tempRoot = path.join(__dirname, 'tmp', 'courseware');
 const COURSEWARE_MAX_BYTES = Number(process.env.COURSEWARE_MAX_BYTES || 2 * 1024 * 1024 * 1024);
 const COURSEWARE_REQUEST_TIMEOUT_MS = Number(
@@ -223,6 +225,7 @@ server.timeout = COURSEWARE_REQUEST_TIMEOUT_MS;
 server.headersTimeout = Math.min(120000, COURSEWARE_REQUEST_TIMEOUT_MS);
 
 app.disable('x-powered-by');
+app.use(`${PATH_PREFIX}/api/courseware/:id/adjustments`, requireAuth, express.json({ limit: '16mb' }));
 app.use(express.json({ limit: '256kb' }));
 
 app.use((req, res, next) => {
@@ -652,7 +655,7 @@ app.get(`${PATH_PREFIX}/api/courseware`, requireAuth, async (req, res, next) => 
       res.status(400).json({ error: '无效班级' });
       return;
     }
-    const items = await listStoredCourseware(userId, classId);
+    const items = await Promise.all((await listStoredCourseware(userId, classId)).map(item => coursewareAdjustments.decorate(item)));
     if (req.query.all === 'true' && isAdmin) {
       const users = await readUsers();
       const userMap = Object.fromEntries(users.map(u => [u.id, u.username]));
@@ -675,6 +678,7 @@ app.delete(`${PATH_PREFIX}/api/courseware/:id`, requireAuth, async (req, res, ne
       res.status(404).json({ error: '课件不存在或无权删除' });
       return;
     }
+    await coursewareAdjustments.remove(req.params.id);
     res.json({ ok: true });
   } catch (error) {
     next(error);
@@ -694,6 +698,24 @@ async function findVisibleCourseware(user, id) {
   const item = (await readCoursewareIndex()).find(entry => entry.id === id);
   return canReadCourseware(user, item) ? item : null;
 }
+
+app.get(`${PATH_PREFIX}/api/courseware/:id/adjustments`, requireAuth, async (req, res, next) => {
+  try {
+    const item = await findVisibleCourseware(req.user, req.params.id);
+    if (!item) return res.status(404).json({ error: '课件不存在或无权查看' });
+    const editable = req.user.role === 'admin' || item.userId === req.user.id;
+    res.set('Cache-Control', 'no-store').json({ ...(await coursewareAdjustments.read(item)), editable });
+  } catch (error) { next(error); }
+});
+app.put(`${PATH_PREFIX}/api/courseware/:id/adjustments`, requireAuth, async (req, res, next) => {
+  try {
+    const item = await findVisibleCourseware(req.user, req.params.id);
+    if (!item || (req.user.role !== 'admin' && item.userId !== req.user.id)) {
+      return res.status(403).json({ error: '只能调整自己上传的课件' });
+    }
+    res.json(await coursewareAdjustments.save(item, req.body || {}));
+  } catch (error) { next(error); }
+});
 
 app.get(`${PATH_PREFIX}/api/courseware/:id/notes`, requireAuth, async (req, res, next) => {
   try {
@@ -906,6 +928,16 @@ app.get(`${PATH_PREFIX}/public/courseware/:file.video/:index`, async (req, res, 
     const video = videos[Number(req.params.index)];
     if (!video || !(await readCoursewareIndex()).some(entry => entry.id === item.id)) return res.sendStatus(404);
     res.sendFile(path.join(directory, video.file), { dotfiles: 'allow', acceptRanges: true });
+  } catch (error) { next(error); }
+});
+app.get(`${PATH_PREFIX}/public/courseware/:file.pdf`, async (req, res, next) => {
+  if (!req.query.adjustment) return next();
+  try {
+    const url = `${PATH_PREFIX}/public/courseware/${req.params.file}.pdf`;
+    const item = (await readCoursewareIndex()).find(entry => entry.url === url);
+    if (!item) return res.sendStatus(404);
+    const file = await coursewareAdjustments.revisionFile(item, req.query.adjustment);
+    res.sendFile(file, { dotfiles: 'allow', maxAge: '1y', immutable: true });
   } catch (error) { next(error); }
 });
 app.use(`${PATH_PREFIX}/public/courseware`, (req, res, next) => {

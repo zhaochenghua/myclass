@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.ImageView
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.MediaController
@@ -39,8 +40,14 @@ internal class CoursewarePreviewDialog(
     private val url: String,
     private val isPdf: Boolean,
     private val isVideo: Boolean,
+    private val coursewareId: String = "",
+    private val token: String = "",
+    private val baseUrl: String = CoursewareApi.serverBaseUrl,
     private val onDismiss: () -> Unit
 ) {
+    private var currentUrl = url
+    private var editor: CoursewareAdjustmentDialog? = null
+    private var generation = 0
     private val http = client.newBuilder().dispatcher(Dispatcher()).callTimeout(30, TimeUnit.SECONDS).build()
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -77,7 +84,10 @@ internal class CoursewarePreviewDialog(
             view.position = position
             view.ratio = page.height.toFloat() / page.width
             view.contentDescription = "第 ${position + 1} 页"
-            view.setImageBitmap(bitmaps.get(position))
+            view.image.setImageBitmap(bitmaps.get(position))
+            view.edit.visibility = if (isPdf && coursewareId.isNotBlank() && token.isNotBlank()) View.VISIBLE else View.GONE
+            view.edit.contentDescription = "调整第 ${position + 1} 页"
+            view.edit.setOnClickListener { adjust(position) }
             view.requestLayout()
             view.setOnClickListener {
                 if (failed.remove(position)) { status.text = "正在重新加载…"; scheduleVisible() }
@@ -124,6 +134,7 @@ internal class CoursewarePreviewDialog(
             setContentView(root)
             setOnDismissListener {
                 closed = true
+                editor?.dismiss()
                 http.dispatcher.cancelAll()
                 video?.stopPlayback()
                 list.adapter = null
@@ -167,9 +178,9 @@ internal class CoursewarePreviewDialog(
         worker.execute {
             val result = runCatching {
                 if (isPdf) {
-                    val key = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
+                    val key = MessageDigest.getInstance("SHA-256").digest(currentUrl.toByteArray())
                         .joinToString("") { "%02x".format(it) }
-                    val opened = pdf ?: CoursewarePdfRenderer(activity, http).openBlocking(url, "preview-$key").also { pdf = it }
+                    val opened = pdf ?: CoursewarePdfRenderer(activity, http).openBlocking(currentUrl, "preview-$key").also { pdf = it }
                     val indices = opened.pages?.finalStateIndices() ?: (0 until opened.pageCount).toList()
                     indices.map { index ->
                         if (closed) throw IOException("预览已关闭")
@@ -212,6 +223,7 @@ internal class CoursewarePreviewDialog(
         val target = views.firstOrNull { bitmaps.get(it.position) == null && it.position !in failed } ?: return
         val position = target.position
         val page = pages[position]
+        val renderGeneration = generation
         val edge = (list.width * maxOf(1f, page.height.toFloat() / page.width)).toInt().coerceIn(1024, 2048)
         rendering = true
         worker.execute {
@@ -219,10 +231,11 @@ internal class CoursewarePreviewDialog(
             main.post {
                 rendering = false
                 if (closed) { result.getOrNull()?.recycle(); return@post }
+                if (renderGeneration != generation) { result.getOrNull()?.recycle(); scheduleVisible(); return@post }
                 result.onSuccess { bitmap ->
                     bitmaps.put(position, bitmap)
                     for (i in 0 until list.childCount) {
-                        (list.getChildAt(i) as? PageView)?.takeIf { it.position == position }?.setImageBitmap(bitmap)
+                        (list.getChildAt(i) as? PageView)?.takeIf { it.position == position }?.image?.setImageBitmap(bitmap)
                     }
                 }.onFailure {
                     failed.add(position)
@@ -233,13 +246,53 @@ internal class CoursewarePreviewDialog(
         }
     }
 
-    private inner class PageView : androidx.appcompat.widget.AppCompatImageView(activity) {
+    private fun adjust(position: Int) {
+        if (closed || editor != null || loading) return
+        val mapping = pdf?.pages
+        val last = pages[position].pdfIndex + 1
+        val first = if (position == 0) 1 else pages[position - 1].pdfIndex + 2
+        val slide = mapping?.slide(last) ?: (position + 1)
+        editor = CoursewareAdjustmentDialog(activity, coursewareId, title, slide, first, last, token, baseUrl) { revision ->
+            editor = null
+            if (!closed && revision != null) {
+                currentUrl = Uri.parse(url).buildUpon().clearQuery().appendQueryParameter("adjustment", revision).build().toString()
+                generation++
+                loading = true
+                bitmaps.evictAll()
+                failed.clear()
+                worker.execute {
+                    pdf?.close(); pdf = null
+                    main.post { if (!closed) { loading = false; load() } }
+                }
+                adapter.notifyDataSetChanged()
+            }
+        }.also { it.show() }
+    }
+
+    private inner class PageView : FrameLayout(activity) {
         var ratio = 1f
         var position = -1
-        init { scaleType = ImageView.ScaleType.FIT_XY; setBackgroundColor(Color.WHITE) }
+        val image = androidx.appcompat.widget.AppCompatImageView(activity).apply { scaleType = ImageView.ScaleType.FIT_XY }
+        val edit = TextView(activity).apply {
+            text = "调整"; textSize = 10f; gravity = Gravity.CENTER
+            setTextColor(Color.rgb(82, 107, 128))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xccffffff.toInt()); cornerRadius = dp(4).toFloat(); setStroke(dp(1), Color.rgb(195, 206, 216))
+            }
+        }
+        init {
+            setBackgroundColor(Color.WHITE)
+            addView(image, LayoutParams(-1, -1))
+            addView(edit, LayoutParams(dp(34), dp(24), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(4), dp(4)) })
+            // Enlarge the invisible touch target without covering more slide content.
+            edit.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                val rect = android.graphics.Rect(); edit.getHitRect(rect); rect.inset(-dp(7), -dp(10))
+                touchDelegate = android.view.TouchDelegate(rect, edit)
+            }
+        }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val width = View.MeasureSpec.getSize(widthMeasureSpec)
-            setMeasuredDimension(width, (width * ratio).toInt().coerceAtLeast(1))
+            super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec((width * ratio).toInt().coerceAtLeast(1), View.MeasureSpec.EXACTLY))
         }
     }
 

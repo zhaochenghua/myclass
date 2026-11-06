@@ -1513,7 +1513,8 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         managementPreview?.dismiss()
         managementPreview = CoursewarePreviewDialog(this, coursewareHttpClient, item.title, absolute,
             kind == CastMediaKind.Pdf,
-            kind == CastMediaKind.Video, onDismiss = { managementPreview = null }).also { it.show() }
+            kind == CastMediaKind.Video, coursewareId = item.id, token = authToken.orEmpty(), baseUrl = serverBaseUrl(),
+            onDismiss = { managementPreview = null; if (currentScreen == Screen.CoursewareManagement) showCoursewareManagement() }).also { it.show() }
     }
 
     private fun uploadFromManagement() {
@@ -6062,7 +6063,8 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             .substringAfterLast('/')
             .substringBeforeLast('.')
         val safe = raw.filter { it.isLetterOrDigit() || it == '_' || it == '-' }
-        return safe.ifBlank { "cw${coursewareUrl.hashCode().toString().replace('-', 'n')}" }
+        val revision = Uri.parse(coursewareUrl).getQueryParameter("adjustment").orEmpty().filter { it.isLetterOrDigit() || it == '-' }
+        return safe.ifBlank { "cw${coursewareUrl.hashCode().toString().replace('-', 'n')}" } + if (revision.isBlank()) "" else "-$revision"
     }
 
     /** 图片投屏界面：手机端用经典图片控件查看（双指缩放/拖动），并把视口同步到大屏 */

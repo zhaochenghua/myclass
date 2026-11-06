@@ -5,7 +5,7 @@ let presenterControls = null;
 import { setupClipboardLink } from './clipboardLink.mjs?v=20261014-clipboard';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261022-reader';
-import { createDocumentPreview } from './documentPreview.mjs?v=20261029-pdfcompat';
+import { createDocumentPreview } from './documentPreview.mjs?v=20261107-release';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261029-pdfcompat';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：
@@ -4712,7 +4712,13 @@ function pinDocumentSoon() {
 }
 
 function bindStaticEvents() {
-  documentPreview = createDocumentPreview($('orientationRoot'));
+  documentPreview = createDocumentPreview($('orientationRoot'), {
+    getSession: () => ({ apiBase: state.apiBase, token: state.token }),
+    onSaved: (item, result) => {
+      // List entries are reused when the teacher starts the next lesson.
+      item.url = result.url;
+    }
+  });
   quickPagePicker = createQuickPagePicker({ root: $('orientationRoot'),
     getCourseware: () => state.courseware,
     getPdf: () => state.cwPdf.url === state.courseware?.url ? state.cwPdf.doc : null,

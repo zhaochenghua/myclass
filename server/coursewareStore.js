@@ -587,7 +587,9 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
         page < 1 || pageCount < page || pageCount > 100000) return Promise.resolve(false);
     return mutate(async () => {
       const items = await readIndex();
-      const item = items.find(entry => entry.url === url);
+      let pathname;
+      try { pathname = new URL(url, 'http://local').pathname; } catch { return false; }
+      const item = items.find(entry => entry.url === pathname);
       if (!item || (item.userId && !['admin', 'legacy', userId].includes(item.userId))) return false;
       const progress = { page, pageCount, updatedAt: new Date().toISOString() };
       if (classIdKey) {

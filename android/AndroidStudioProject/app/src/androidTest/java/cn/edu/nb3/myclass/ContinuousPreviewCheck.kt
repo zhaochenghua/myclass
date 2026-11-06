@@ -63,10 +63,11 @@ object ContinuousPreviewCheck {
             }
             fun preview(): Any? = field(activity, "managementPreview")
             fun reader(): ListView = field(preview()!!, "list") as ListView
+            fun pageImage(view: View): ImageView = (view as ViewGroup).getChildAt(0) as ImageView
             fun ready(count: Int) {
                 await("Reader not fully rendered") {
                     preview() != null && reader().count == count && reader().childCount >= 1 &&
-                        (0 until reader().childCount).all { (reader().getChildAt(it) as ImageView).drawable != null }
+                        (0 until reader().childCount).all { pageImage(reader().getChildAt(it)).drawable != null }
                 }
             }
             fun capture(phase: String) {
@@ -106,7 +107,7 @@ object ContinuousPreviewCheck {
                 check(list.childCount >= 3) { "Slides do not fill the portrait viewport continuously" }
                 check(list.width == activity.resources.displayMetrics.widthPixels) { "Reader retains dialog insets" }
                 for (i in 0 until list.childCount) {
-                    val image = list.getChildAt(i) as ImageView
+                    val image = pageImage(list.getChildAt(i))
                     check(image.width == list.width)
                     check(kotlin.math.abs(image.height - image.width * 9f / 16f) <= 1)
                     val bitmap = (image.drawable as android.graphics.drawable.BitmapDrawable).bitmap
