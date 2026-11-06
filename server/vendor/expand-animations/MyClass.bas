@@ -15,8 +15,8 @@ Sub Convert
     doc = StarDesktop.loadComponentFromURL(ConvertToURL(Environ("MYCLASS_ANIMATION_INPUT")), "_blank", 0, props())
     If IsNull(doc) Or IsEmpty(doc) Then Error 1001
     If Not doc.supportsService("com.sun.star.presentation.PresentationDocument") Then Error 1002
-    ' Only disable automatic Asian/Latin spacing. Keep literal spaces, fonts,
-    ' paragraph line spacing and document punctuation compression unchanged.
+    ' Disable automatic Asian/Latin spacing and conservatively compact CJK
+    ' punctuation bearings. Never enable global punctuation compression.
     NormalizePages doc.getMasterPages()
     NormalizePages doc.getDrawPages()
 
@@ -94,6 +94,10 @@ Sub NormalizeShape(shape As Object)
         Next rowIndex
     ElseIf HasUnoInterfaces(shape, "com.sun.star.text.XText") Then
         NormalizeText shape
+        ' Text-path and vertical layout need different advance directions.
+        If shape.getPropertySetInfo().hasPropertyByName("WritingMode") Then
+            If shape.WritingMode = 0 Then CompactPunctuation shape
+        End If
     End If
 End Sub
 
@@ -105,6 +109,71 @@ Sub NormalizeText(text As Object)
         cursor.setPropertyValue("ParaIsCharacterDistance", False)
     End If
 End Sub
+
+Sub CompactPunctuation(text As Object)
+    Dim paragraphs As Object, paragraph As Object, portions As Object, portion As Object, pair As Object
+    Dim value As String, leftChar As String, rightChar As String, safe As Boolean, position As Long, compactPair As Boolean
+    Dim tracking As Variant, height As Variant
+    paragraphs = text.createEnumeration()
+    Do While paragraphs.hasMoreElements()
+        paragraph = paragraphs.nextElement()
+        value = paragraph.getString()
+        ' Do not disturb whitespace-positioned answers, fields or explicit
+        ' tracking. Work on paragraph ranges, never offsets across paragraphs.
+        safe = Len(value) > 1 And Len(value) < 4096
+        If InStr(value, Chr(9)) > 0 Or InStr(value, "   ") > 0 Or InStr(value, Chr(12288)) > 0 Then safe = False
+        If InStr(value, Chr(10)) > 0 Or InStr(value, Chr(13)) > 0 Then safe = False
+        If paragraph.ParaAdjust = 2 Or paragraph.ParaAdjust = 4 Then safe = False
+        portions = paragraph.createEnumeration()
+        Do While portions.hasMoreElements()
+            portion = portions.nextElement()
+            If portion.getPropertySetInfo().hasPropertyByName("TextField") Then
+                If Not IsNull(portion.getPropertyValue("TextField")) And Not IsEmpty(portion.getPropertyValue("TextField")) Then safe = False
+            End If
+        Loop
+        If safe Then
+            For position = 1 To Len(value) - 1
+                leftChar = Mid(value, position, 1)
+                rightChar = Mid(value, position + 1, 1)
+                ' Side bearings: opening punctuation has space on the left;
+                ' closing punctuation has space on the right. Exclude ASCII,
+                ' quotes (font-dependent width), ellipses and dashes.
+                compactPair = IsClosingPunctuation(leftChar) Or IsOpeningPunctuation(rightChar)
+                ' A shared two-character tracking range must not tighten the
+                ' inside of an empty bracket pair, such as repeated （）（）.
+                If IsOpeningPunctuation(rightChar) And position + 1 < Len(value) Then
+                    If IsClosingPunctuation(Mid(value, position + 2, 1)) Then compactPair = False
+                End If
+                If compactPair Then
+                    If (Asc(leftChar) < 0 Or Asc(leftChar) >= 32) And (Asc(rightChar) < 0 Or Asc(rightChar) >= 32) Then
+                        pair = text.createTextCursorByRange(paragraph.getStart())
+                        pair.goRight(position - 1, False)
+                        pair.goRight(2, True)
+                        tracking = pair.CharKerning
+                        height = pair.CharHeightAsian
+                        If Not IsNull(tracking) And Not IsEmpty(tracking) And Not IsNull(height) And Not IsEmpty(height) Then
+                            If tracking = 0 And height > 0 And height <= 200 Then
+                                ' Small advance correction only; glyph scale,
+                                ' font size, line spacing and auto-fit untouched.
+                                ' Impress needs a two-character range for the
+                                ' inter-character adjustment to take effect.
+                                pair.CharKerning = -CInt(height * 35.2778 * 0.1)
+                            End If
+                        End If
+                    End If
+                End If
+            Next position
+        End If
+    Loop
+End Sub
+
+Function IsOpeningPunctuation(value As String) As Boolean
+    IsOpeningPunctuation = InStr("（［｛〈《「『【〔", value) > 0
+End Function
+
+Function IsClosingPunctuation(value As String) As Boolean
+    IsClosingPunctuation = InStr("）］｝〉》」』】〕，。、；：！？", value) > 0
+End Function
 
 Sub WriteReport(message As String)
     channel = FreeFile

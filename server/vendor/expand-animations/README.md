@@ -25,3 +25,12 @@ text, groups and tables before either static PDF export or animation expansion.
 It preserves literal spaces, line spacing and document punctuation settings.
 Static export uses the same isolated macro entry point and emits STATIC rather
 than animation-state metadata. Conversion profiles are versioned separately.
+
+## CJK punctuation compatibility (v6)
+
+MyClass.bas applies small negative tracking to eligible horizontal text pairs
+around fullwidth opening/closing punctuation. Glyph scale, font size, line spacing
+and auto-fit remain unchanged. Explicit tracking, fields, justified paragraphs,
+tabs, fullwidth blanks and alignment padding are excluded. Tables are not compacted.
+The global CharacterCompressionType setting is not enabled: it caused overlapping
+characters and changed vertical spacing on real teacher decks in LibreOffice 26.8.2.2.
