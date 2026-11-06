@@ -15,6 +15,16 @@ Sub Convert
     doc = StarDesktop.loadComponentFromURL(ConvertToURL(Environ("MYCLASS_ANIMATION_INPUT")), "_blank", 0, props())
     If IsNull(doc) Or IsEmpty(doc) Then Error 1001
     If Not doc.supportsService("com.sun.star.presentation.PresentationDocument") Then Error 1002
+    ' Only disable automatic Asian/Latin spacing. Keep literal spaces, fonts,
+    ' paragraph line spacing and document punctuation compression unchanged.
+    NormalizePages doc.getMasterPages()
+    NormalizePages doc.getDrawPages()
+
+    If Environ("MYCLASS_PRESENTATION_STATIC") = "1" Then
+        ExpandAnimations.exportToPDF(doc, ConvertToURL(Environ("MYCLASS_ANIMATION_OUTPUT")))
+        WriteReport "STATIC"
+        GoTo Finished
+    End If
 
     ExpandAnimations.initializeAnimationTypes()
     slideCount = doc.getDrawPages().getCount()
@@ -59,6 +69,41 @@ Finished:
     On Error Resume Next
     doc.close(True)
     StarDesktop.terminate()
+End Sub
+
+Sub NormalizePages(pages As Object)
+    For pageIndex = 0 To pages.getCount() - 1
+        page = pages.getByIndex(pageIndex)
+        For shapeIndex = 0 To page.getCount() - 1
+            NormalizeShape page.getByIndex(shapeIndex)
+        Next shapeIndex
+    Next pageIndex
+End Sub
+
+Sub NormalizeShape(shape As Object)
+    If shape.supportsService("com.sun.star.drawing.GroupShape") Then
+        For childIndex = 0 To shape.getCount() - 1
+            NormalizeShape shape.getByIndex(childIndex)
+        Next childIndex
+    ElseIf shape.supportsService("com.sun.star.drawing.TableShape") Then
+        table = shape.Model
+        For rowIndex = 0 To table.getRows().getCount() - 1
+            For columnIndex = 0 To table.getColumns().getCount() - 1
+                NormalizeText table.getCellByPosition(columnIndex, rowIndex)
+            Next columnIndex
+        Next rowIndex
+    ElseIf HasUnoInterfaces(shape, "com.sun.star.text.XText") Then
+        NormalizeText shape
+    End If
+End Sub
+
+Sub NormalizeText(text As Object)
+    cursor = text.createTextCursor()
+    cursor.gotoStart(False)
+    cursor.gotoEnd(True)
+    If cursor.getPropertySetInfo().hasPropertyByName("ParaIsCharacterDistance") Then
+        cursor.setPropertyValue("ParaIsCharacterDistance", False)
+    End If
 End Sub
 
 Sub WriteReport(message As String)

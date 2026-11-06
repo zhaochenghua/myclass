@@ -19,3 +19,9 @@ The server generates an isolated Basic library/profile per job; there is no
 global extension installation and no need to lower the user's macro security.
 Keep this source and license with server deployments. On updates, retain the
 local changes and bump the conversion profile to invalidate cached previews.
+
+2026-11-06: MyClass adapter disables ParaIsCharacterDistance in slide/master
+text, groups and tables before either static PDF export or animation expansion.
+It preserves literal spaces, line spacing and document punctuation settings.
+Static export uses the same isolated macro entry point and emits STATIC rather
+than animation-state metadata. Conversion profiles are versioned separately.

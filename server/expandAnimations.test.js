@@ -48,3 +48,20 @@ test('converter bounds hanging processes and reports missing executables', { tim
     timeoutMs: 1000, env: process.env
   }), /未找到 LibreOffice/);
 });
+
+test('static presentations use the same safe macro without animation metadata', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'presentation-static-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const input = path.join(root, 'input.ppt');
+  await fs.writeFile(input, 'original');
+  const output = path.join(root, 'output.pdf');
+  const runner = async (exe, args, { env }) => {
+    if (!env.MYCLASS_ANIMATION_RESULT) return;
+    assert.equal(env.MYCLASS_PRESENTATION_STATIC, '1');
+    await fs.writeFile(env.MYCLASS_ANIMATION_RESULT, 'STATIC');
+    await fs.writeFile(env.MYCLASS_ANIMATION_OUTPUT, '%PDF-1.7\nstatic');
+  };
+  assert.equal(await expandAnimations(input, '.ppt', output, { executable: 'test', staticOnly: true, runner, tempRoot: root }), undefined);
+  assert.equal(await fs.readFile(input, 'utf8'), 'original');
+  assert.equal(await fs.readFile(output, 'utf8'), '%PDF-1.7\nstatic');
+});

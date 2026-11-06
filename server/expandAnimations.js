@@ -5,7 +5,8 @@ const { pathToFileURL } = require('node:url');
 const { spawn } = require('node:child_process');
 const { prepareCompatibilityCopy } = require('./pptxCompatibility');
 
-const PROFILE = 'expand-animations-v4';
+const PROFILE = 'expand-animations-v5';
+const STATIC_PROFILE = 'office-presentation-v5';
 const VENDOR = path.join(__dirname, 'vendor', 'expand-animations');
 
 function publicError(message, statusCode = 500) {
@@ -64,7 +65,7 @@ function runOffice(executable, args, { env, timeoutMs }) {
 }
 
 async function expandAnimations(input, ext, output, { executable,
-  timeoutMs = 180000, maxStates = 500, tempRoot = os.tmpdir(), runner = runOffice } = {}) {
+  timeoutMs = 180000, maxStates = 500, tempRoot = os.tmpdir(), runner = runOffice, staticOnly = false } = {}) {
   if (!['.ppt', '.pptx'].includes(ext)) throw new Error('Animation expansion requires PPT/PPTX');
   if (!executable || !Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 ||
       !Number.isSafeInteger(maxStates) || maxStates < 1 || maxStates > 10000) throw new Error('Invalid animation converter options');
@@ -87,7 +88,8 @@ async function expandAnimations(input, ext, output, { executable,
       '--nodefault', '--nofirststartwizard', '--norestore', 'macro:///Standard.MyClass.Convert'], {
       timeoutMs: remaining, env: { ...process.env, MYCLASS_ANIMATION_INPUT: source,
         MYCLASS_ANIMATION_OUTPUT: pdf, MYCLASS_ANIMATION_RESULT: result,
-        MYCLASS_ANIMATION_ODP: path.join(job, 'expanded.odp'), MYCLASS_ANIMATION_MAX_STATES: String(maxStates) }
+        MYCLASS_ANIMATION_ODP: path.join(job, 'expanded.odp'), MYCLASS_ANIMATION_MAX_STATES: String(maxStates),
+        MYCLASS_PRESENTATION_STATIC: staticOnly ? '1' : '0' }
     });
     let report;
     try { report = (await fs.readFile(result, 'utf8')).trim().split(/\r?\n/); }
@@ -95,13 +97,13 @@ async function expandAnimations(input, ext, output, { executable,
       if (error.code !== 'ENOENT') throw error;
       throw publicError('LibreOffice 未完成动画展开，请检查是否安装 Impress 与 Basic 脚本组件');
     }
-    if (report[0] !== 'OK') throw publicError(`PPT 动画展开失败：${report.slice(1).join(' ').slice(0, 500)}`);
+    if (report[0] !== (staticOnly ? 'STATIC' : 'OK')) throw publicError(`PPT 转换失败：${report.slice(1).join(' ').slice(0, 500)}`);
     const [slideCount, stateCount, unsupportedSlides] = report.slice(1).map(Number);
     const statePages = (report[4] || '').split(',').map(Number);
-    if (!Number.isSafeInteger(slideCount) || slideCount < 1 || !Number.isSafeInteger(stateCount) ||
+    if (!staticOnly && (!Number.isSafeInteger(slideCount) || slideCount < 1 || !Number.isSafeInteger(stateCount) ||
         stateCount < 1 || stateCount > maxStates || !Number.isSafeInteger(unsupportedSlides) || unsupportedSlides < 0 ||
         statePages.length !== stateCount || statePages.some((page, i) => !Number.isSafeInteger(page) ||
-          page < 1 || page > slideCount || (i > 0 && page < statePages[i - 1]))) {
+          page < 1 || page > slideCount || (i > 0 && page < statePages[i - 1])))) {
       throw publicError('PPT 动画展开结果无效');
     }
     const file = await fs.open(pdf, 'r');
@@ -111,10 +113,11 @@ async function expandAnimations(input, ext, output, { executable,
       if (signature.toString() !== '%PDF-') throw publicError('PPT 动画展开未生成有效 PDF');
     } finally { await file.close(); }
     await fs.copyFile(pdf, output);
+    if (staticOnly) return undefined;
     return { mode: 'animation-states', profile: PROFILE, slideCount, stateCount, unsupportedSlides, statePages };
   } finally {
     await fs.rm(job, { recursive: true, force: true });
   }
 }
 
-module.exports = { expandAnimations, PROFILE, runOffice };
+module.exports = { expandAnimations, PROFILE, STATIC_PROFILE, runOffice };

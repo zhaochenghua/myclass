@@ -11,8 +11,7 @@ const QRCode = require('qrcode');
 const setupWebSocket = require('./websocket');
 const { RoomManager } = require('./roomManager');
 const { createCoursewareStore } = require('./coursewareStore');
-const { expandAnimations, PROFILE: ANIMATION_PROFILE } = require('./expandAnimations');
-const { prepareCompatibilityCopy } = require('./pptxCompatibility');
+const { expandAnimations, PROFILE: ANIMATION_PROFILE, STATIC_PROFILE } = require('./expandAnimations');
 const { createClassStore } = require('./classStore');
 const { createUsageStore, chinaDay } = require('./usageStore');
 const { createFontStore } = require('./fontStore');
@@ -197,7 +196,7 @@ const coursewareStore = createCoursewareStore({
   detectMissingFonts,
   fontDetectionVersion: FONT_DETECTION_VERSION,
   officeProfile: ext => {
-    const base = PPT_ANIMATION_MODE === 'expand' && ['.ppt', '.pptx'].includes(ext) ? ANIMATION_PROFILE : (ext === '.pptx' ? 'office-pptx-v4' : '');
+    const base = ['.ppt', '.pptx'].includes(ext) ? (PPT_ANIMATION_MODE === 'expand' ? ANIMATION_PROFILE : STATIC_PROFILE) : '';
     return fontStore.revision() ? `${base || 'office'}-f${fontStore.revision()}` : base;
   },
   listLimit: Number(process.env.COURSEWARE_LIST_LIMIT || 0)
@@ -1064,9 +1063,9 @@ async function publishCourseware(file, fields = {}, userId, uploadRequestId = ''
 }
 
 async function convertOfficeToPdf(inputPath, ext, outputPdfPath, id) {
-  if (PPT_ANIMATION_MODE === 'expand' && ['.ppt', '.pptx'].includes(ext)) {
+  if (['.ppt', '.pptx'].includes(ext)) {
     return expandAnimations(inputPath, ext, outputPdfPath, {
-      executable: libreOfficeExecutable(), tempRoot,
+      executable: libreOfficeExecutable(), tempRoot, staticOnly: PPT_ANIMATION_MODE !== 'expand',
       timeoutMs: Number(process.env.PPT_ANIMATION_TIMEOUT_MS || 180000),
       maxStates: Number(process.env.PPT_ANIMATION_MAX_STATES || 500)
     });
@@ -1076,7 +1075,6 @@ async function convertOfficeToPdf(inputPath, ext, outputPdfPath, id) {
   await fs.promises.mkdir(outputDir, { recursive: true });
   try {
     await fs.promises.copyFile(inputPath, sourcePath);
-    await prepareCompatibilityCopy(sourcePath, ext);
     await runLibreOffice([
       '--headless',
       '--nologo',

@@ -87,7 +87,7 @@ proxy_read_timeout 300s;
 proxy_send_timeout 300s;
 ```
 
-内容池使用 `expand-animations-v4` 转换版本隔离旧缓存。同一版本的重复上传
+内容池使用 `expand-animations-v5` 转换版本隔离旧缓存。同一版本的重复上传
 复用结果；旧课件及 URL 不被修改。要让旧 PPT 使用新功能，重新上传即可。
 不同转换版本目前独立保存原文件，可能额外占用空间。最后一个同版本引用删除
 后才清理该版本的内容池。
@@ -107,12 +107,25 @@ PPTX 在私有转换副本上经过 `pptxCompatibility.py`，动画展开和静�
 
 依赖 Python 3 标准库，Linux 默认 `python3`，Windows 默认 `py`；可通过
 `PPTX_COMPAT_PYTHON` 指定。`npm test` 包含 Python 回归套件。静态 PPTX
-缓存版本为 `office-pptx-v4`。旧课件可由维护程序调用 `regenerate(id)` 更新，
+缓存版本从 v5 起为 `office-presentation-v5`（PPT/PPTX）。旧课件可由维护程序调用 `regenerate(id)` 更新，
 无需老师改课件；已经打开的旧 PDF 需要重新加载。
 
 实测《4.1 设计中的人机关系》：28 页仍展开成 63 个状态，映射不变；
 只改第七页四个答题区，PDF 第 9–13 页修复，其他 58 页在 400px 渲染下
 逐像素一致。这是针对特定空白结构的兼容处理，不保证所有 Office 排版一致。
+
+### 禁用自动中西文间距
+
+`MyClass.bas` 在导入 PPT/PPTX 后、展开动画或静态导出前，将文字段落的
+UNO 属性 `ParaIsCharacterDistance` 设为 `False`，对应 ODF 的
+`style:text-autospace="none"`。覆盖母版、页面文本、嵌套组合及表格单元格。
+这一设置只关闭引擎自动添加的中西文间距，不删除实际输入的空格、不改字体、
+行距、标点压缩或亚洲标点字距设置。两种转换模式共用隔离的安全宏入口；
+文档宏和链接更新仍禁用。原始上传文件不变。
+
+《第一节 电阻器》第八页实测第一题和页眉恢复单行；第三题仍有换行，
+不启用曾导致纵向行距变化的标点压缩来掩盖它。此规则改善中西文混排，
+不保证所有 Office 布局一致。该页 150% 行距与实际答题空格均保持。
 
 ### 既有单文件兼容规则
 
@@ -136,7 +149,7 @@ PPTX 在私有转换副本上经过 `pptxCompatibility.py`，动画展开和静�
 ## 回滚
 
 最快方式：设置 `PPT_ANIMATION_MODE=static` 并重启 Node，后续上传恢复原有
-LibreOffice 直接转 PDF。已经展开的课件仍可正常播放，原始 PPT 保持可下载。
+静态 PDF（仍应用尾部空格及自动间距兼容规则）。已经展开的课件仍可正常播放，原始 PPT 保持可下载。
 
 代码回滚使用对应 Git 提交的 `git revert <提交号>`，避免覆盖其他改动。
 不要用旧版 `coursewareStore.js` 直接管理新的带版本内容池：它不认识新存储键。

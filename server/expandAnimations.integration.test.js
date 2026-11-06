@@ -38,6 +38,9 @@ test('real LibreOffice: direct PDF versus click states for PPTX and PPT', {
     assert.deepEqual(await pages(expanded), expected.map(page => [...page].sort()), `${ext}: every state must match`);
     await convert(input, 'pdf', path.join(directory, `direct-${ext}`));
     const direct = await pages(path.join(directory, `direct-${ext}`, 'fixture.pdf'));
+    const staticPdf = path.join(directory, `static-${ext}.pdf`);
+    assert.equal(await expandAnimations(input, `.${ext}`, staticPdf, { executable, staticOnly: true }), undefined);
+    assert.deepEqual(await pages(staticPdf), direct, `${ext}: static conversion retains every slide without expanding animations`);
     assert.equal(direct.length, 10, 'ordinary PDF export does not expand animation clicks');
     assert(direct[1].includes('Apple'), 'ordinary PDF reveals an entrance object immediately');
     assert(direct[2].includes('Banana'), 'ordinary PDF never removes an exit object');
