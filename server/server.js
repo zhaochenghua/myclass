@@ -12,6 +12,7 @@ const setupWebSocket = require('./websocket');
 const { RoomManager } = require('./roomManager');
 const { createCoursewareStore } = require('./coursewareStore');
 const { expandAnimations, PROFILE: ANIMATION_PROFILE } = require('./expandAnimations');
+const { prepareCompatibilityCopy } = require('./pptxCompatibility');
 const { createClassStore } = require('./classStore');
 const { createUsageStore, chinaDay } = require('./usageStore');
 const { createFontStore } = require('./fontStore');
@@ -196,7 +197,7 @@ const coursewareStore = createCoursewareStore({
   detectMissingFonts,
   fontDetectionVersion: FONT_DETECTION_VERSION,
   officeProfile: ext => {
-    const base = PPT_ANIMATION_MODE === 'expand' && ['.ppt', '.pptx'].includes(ext) ? ANIMATION_PROFILE : '';
+    const base = PPT_ANIMATION_MODE === 'expand' && ['.ppt', '.pptx'].includes(ext) ? ANIMATION_PROFILE : (ext === '.pptx' ? 'office-pptx-v4' : '');
     return fontStore.revision() ? `${base || 'office'}-f${fontStore.revision()}` : base;
   },
   listLimit: Number(process.env.COURSEWARE_LIST_LIMIT || 0)
@@ -1075,6 +1076,7 @@ async function convertOfficeToPdf(inputPath, ext, outputPdfPath, id) {
   await fs.promises.mkdir(outputDir, { recursive: true });
   try {
     await fs.promises.copyFile(inputPath, sourcePath);
+    await prepareCompatibilityCopy(sourcePath, ext);
     await runLibreOffice([
       '--headless',
       '--nologo',

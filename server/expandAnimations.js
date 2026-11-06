@@ -5,7 +5,7 @@ const { pathToFileURL } = require('node:url');
 const { spawn } = require('node:child_process');
 const { prepareCompatibilityCopy } = require('./pptxCompatibility');
 
-const PROFILE = 'expand-animations-v3';
+const PROFILE = 'expand-animations-v4';
 const VENDOR = path.join(__dirname, 'vendor', 'expand-animations');
 
 function publicError(message, statusCode = 500) {
