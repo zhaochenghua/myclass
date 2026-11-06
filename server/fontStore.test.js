@@ -91,11 +91,54 @@ test('font listing groups collection styles, identifies uploads and never expose
   assert.equal(items.length, 2);
   assert.deepEqual(items.find(item => item.source === 'uploaded').styles, ['Bold', 'Regular']);
   assert.deepEqual(items.find(item => item.source === 'system').styles, ['Light', 'Regular']);
+  assert.equal(items.find(item => item.source === 'uploaded').fileCount, 2);
+  assert.equal(items.find(item => item.source === 'system').fileCount, 2);
   assert.equal(JSON.stringify(items).includes('tučné'), false);
   assert.equal(JSON.stringify(items).includes(root), false);
   const unsupported = createFontStore({ root, supported: false });
   assert.equal((await unsupported.list()).supported, false);
   await assert.rejects(unsupported.install('unused', 'demo.ttf'), { status: 503 });
+  await assert.rejects(unsupported.familyFiles('Demo', 'uploaded'), { status: 503 });
+});
+
+test('font downloads resolve a listed family to files within the requested origin', async t => {
+  const { directory, root } = await fixture(t);
+  await fs.mkdir(root, { recursive: true });
+  const system = path.join(directory, 'system');
+  await fs.mkdir(system, { recursive: true });
+  const upload = path.join(root, 'a.ttf');
+  const regular = path.join(system, 'regular.otf');
+  const bold = path.join(system, 'bold.ttf');
+  const collection = path.join(system, 'collection.ttc');
+  await Promise.all([upload, regular, bold, collection].map((file, index) =>
+    fs.writeFile(file, Buffer.alloc(16 + index, index))));
+  const store = createFontStore({ root, supported: true, runner: async () =>
+    `<font><file>${upload}</file><family>Demo</family><style>Regular</style></font>` +
+    `<font><file>${regular}</file><family>Demo</family><style>Regular</style></font>` +
+    `<font><file>${bold}</file><family>Demo</family><style>Bold</style></font>` +
+    `<font><file>${collection}</file><family>Serif</family><style>Regular</style></font>` +
+    `<font><file>${collection}</file><family>Serif</family><style>Bold</style></font>` });
+  const { items } = await store.list();
+  assert.equal(items.find(item => item.family === 'Serif').fileCount, 1);
+
+  const uploaded = await store.familyFiles('Demo', 'uploaded');
+  assert.deepEqual(uploaded.map(file => file.path), [upload]);
+  assert.deepEqual(uploaded[0].styles, ['Regular']);
+  assert.equal(uploaded[0].ext, '.ttf');
+  assert.equal(uploaded[0].size, 16);
+
+  const installed = await store.familyFiles('Demo', 'system');
+  assert.deepEqual(installed.map(file => file.path).sort(), [bold, regular].sort());
+  assert.deepEqual(installed.find(file => file.path === bold).styles, ['Bold']);
+  assert.equal(installed.find(file => file.path === regular).ext, '.otf');
+
+  // A font collection is one file even though fontconfig reports several faces.
+  const serif = await store.familyFiles('Serif', 'system');
+  assert.equal(serif.length, 1);
+  assert.deepEqual(serif[0].styles, ['Bold', 'Regular']);
+  assert.deepEqual(await store.familyFiles('Missing', 'system'), []);
+  await assert.rejects(store.familyFiles('Demo', 'elsewhere'), { status: 400 });
+  await assert.rejects(store.familyFiles('', 'system'), { status: 400 });
 });
 
 test('known font families include fontconfig aliases and refresh after install', async t => {

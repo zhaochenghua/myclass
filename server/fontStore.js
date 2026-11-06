@@ -9,8 +9,18 @@ const { fontFamilyAliases, normalizeFontFamily } = require('./fontNames');
 
 const MAX_FONT_BYTES = 64 * 1024 * 1024;
 const FORMAT = '<font><file>%{file|xmlescape}</file><family>%{family|xmlescape}</family><style>%{style|xmlescape}</style><weight>%{weight|xmlescape}</weight><slant>%{slant|xmlescape}</slant></font>';
+const FONT_EXTENSION = /\.(ttf|otf|ttc|otc|woff2?|pcf\.gz|pfa|pfb)$/i;
 const execute = promisify(execFile);
 const parser = new XMLParser({ parseTagValue: false, processEntities: true });
+
+// fontconfig may report compressed bitmap fonts such as "font.pcf.gz"; keep the
+// whole suffix so a download is named correctly and the browser does not treat
+// it as a plain gzip archive.
+function fontExtension(file) {
+  const name = path.basename(file || '').toLowerCase();
+  const match = FONT_EXTENSION.exec(name);
+  return match ? `.${match[1]}` : path.extname(name).toLowerCase() || '.font';
+}
 
 function fontError(status, message) {
   return Object.assign(new Error(message), { status, publicMessage: message });
@@ -101,20 +111,58 @@ function createFontStore({ root = path.join(process.env.XDG_DATA_HOME || path.jo
     revision = names.length ? crypto.createHash('sha256').update(names.join('\n')).digest('hex').slice(0, 12) : '';
   }
 
-  async function list() {
-    await initialize();
-    if (!supported) return { supported: false, maxBytes: MAX_FONT_BYTES, items: [], message: '当前服务器暂不支持字体安装，需要 Linux 和 fontconfig' };
+  // Group every fontconfig face by family + origin. The public list only gets
+  // styles and file counts; familyFiles() keeps the filesystem paths server-side
+  // so the download route never accepts or returns a path from the client.
+  async function collectFamilies() {
     const fonts = parseFonts(await runner('fc-list', ['--format', FORMAT]));
     const grouped = new Map();
     for (const font of fonts) {
+      if (typeof font.family !== 'string') continue;
       const family = font.family.trim();
-      const source = path.dirname(path.resolve(font.file || '')) === root ? 'uploaded' : 'system';
+      if (!family) continue;
+      const file = font.file ? path.resolve(font.file) : '';
+      const source = file && path.dirname(file) === root ? 'uploaded' : 'system';
       const key = `${family}\0${source}`;
-      if (!grouped.has(key)) grouped.set(key, { family, styles: new Set(), source });
-      grouped.get(key).styles.add(normalizeFontStyle(font.style, font.weight, font.slant));
+      if (!grouped.has(key)) grouped.set(key, { family, source, styles: new Set(), files: new Map() });
+      const group = grouped.get(key);
+      const style = normalizeFontStyle(font.style, font.weight, font.slant);
+      group.styles.add(style);
+      if (!file) continue;
+      if (!group.files.has(file)) group.files.set(file, { path: file, ext: fontExtension(file), styles: new Set() });
+      group.files.get(file).styles.add(style);
     }
+    return grouped;
+  }
+
+  async function list() {
+    await initialize();
+    if (!supported) return { supported: false, maxBytes: MAX_FONT_BYTES, items: [], message: '当前服务器暂不支持字体安装，需要 Linux 和 fontconfig' };
+    const grouped = await collectFamilies();
     return { supported: true, maxBytes: MAX_FONT_BYTES,
-      items: [...grouped.values()].map(item => ({ ...item, styles: [...item.styles].sort() })).sort((a, b) => a.family.localeCompare(b.family, 'zh-CN')) };
+      items: [...grouped.values()].map(item => ({
+        family: item.family, source: item.source,
+        styles: [...item.styles].sort(), fileCount: item.files.size
+      })).sort((a, b) => a.family.localeCompare(b.family, 'zh-CN')) };
+  }
+
+  // Resolve a listed family back to its actual files for an authenticated
+  // download. Returns metadata only; callers stream the files themselves.
+  async function familyFiles(family, source) {
+    await initialize();
+    if (!supported) throw fontError(503, '当前服务器暂不支持字体安装，需要 Linux 和 fontconfig');
+    const name = String(family ?? '').trim();
+    if (!name || name.length > 200) throw fontError(400, '字体名称无效');
+    if (source !== 'uploaded' && source !== 'system') throw fontError(400, '字体来源无效');
+    const group = (await collectFamilies()).get(`${name}\0${source}`);
+    if (!group) return [];
+    const files = [];
+    for (const file of group.files.values()) {
+      const stat = await fs.stat(file.path).catch(() => null);
+      if (!stat?.isFile()) continue;
+      files.push({ path: file.path, ext: file.ext, size: stat.size, styles: [...file.styles].sort((a, b) => a.localeCompare(b, 'zh-CN')) });
+    }
+    return files.sort((a, b) => a.path.localeCompare(b.path));
   }
 
   // Normalized family names (including fontconfig aliases) used by courseware
@@ -174,7 +222,7 @@ function createFontStore({ root = path.join(process.env.XDG_DATA_HOME || path.jo
     return operation;
   }
 
-  return { initialize, list, install, knownFamilies, revision: () => revision };
+  return { initialize, list, familyFiles, install, knownFamilies, revision: () => revision };
 }
 
 module.exports = { createFontStore, MAX_FONT_BYTES, normalizeFontStyle };

@@ -4,8 +4,33 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const express = require('express');
+const yauzl = require('yauzl');
 const { mountFontRoutes } = require('./fontHttp');
 const { startTestServer } = require('./testSupport');
+
+function readZip(buffer) {
+  return new Promise((resolve, reject) => {
+    yauzl.fromBuffer(buffer, { lazyEntries: true }, (error, zip) => {
+      if (error) return reject(error);
+      const entries = new Map();
+      zip.on('error', reject);
+      zip.on('end', () => resolve(entries));
+      zip.on('entry', entry => {
+        zip.openReadStream(entry, (streamError, stream) => {
+          if (streamError) return reject(streamError);
+          const chunks = [];
+          stream.on('data', chunk => chunks.push(chunk));
+          stream.on('error', reject);
+          stream.on('end', () => {
+            entries.set(entry.fileName, Buffer.concat(chunks));
+            zip.readEntry();
+          });
+        });
+      });
+      zip.readEntry();
+    });
+  });
+}
 
 test('production font routes require login and are available to ordinary teachers', async t => {
   const server = await startTestServer();
@@ -13,6 +38,7 @@ test('production font routes require login and are available to ordinary teacher
   assert.equal((await fetch(`${server.base}/api/fonts`)).status, 401);
   assert.equal((await fetch(`${server.base}/api/fonts`, { method: 'POST' })).status, 401);
   assert.equal((await fetch(`${server.base}/api/fonts/regenerate`, { method: 'POST' })).status, 401);
+  assert.equal((await fetch(`${server.base}/api/fonts/download?family=Demo&source=system`)).status, 401);
   const response = await server.api('/fonts');
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'no-store');
@@ -89,6 +115,63 @@ test('multipart font upload reports installs/duplicates/errors and always remove
   // The response may arrive just before the handler's finally finishes.
   for (let retry = 0; retry < 20 && (await fs.readdir(root)).length; retry++) await new Promise(resolve => setTimeout(resolve, 10));
   assert.deepEqual(await fs.readdir(root), []);
+});
+
+test('font downloads stream a single file or ZIP multiple faces with safe names', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'myclass-font-download-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const single = path.join(root, 'single.ttf');
+  const regular = path.join(root, 'regular.ttf');
+  const bold = path.join(root, 'bold.otf');
+  await fs.writeFile(single, 'single-font');
+  await fs.writeFile(regular, 'regular-font');
+  await fs.writeFile(bold, 'bold-font');
+  const family = '思源黑体 CN';
+  const app = express();
+  mountFontRoutes(app, {
+    prefix: '/myclass', tempRoot: root,
+    requireAuth: (_req, _res, next) => next(),
+    store: {
+      familyFiles: async (name, source) => {
+        if (source !== 'uploaded') return [];
+        if (name === family) return [
+          { path: regular, ext: '.ttf', size: 12, styles: ['Regular'] },
+          { path: bold, ext: '.otf', size: 9, styles: ['Bold'] }
+        ];
+        if (name === 'Single') return [{ path: single, ext: '.ttf', size: 11, styles: ['Regular'] }];
+        return [];
+      }
+    }
+  });
+  app.use((error, _req, res, _next) => res.status(error.status || 500).json({ error: error.message }));
+  const server = await new Promise(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}/myclass/api/fonts/download`;
+
+  const one = await fetch(`${base}?${new URLSearchParams({ family: 'Single', source: 'uploaded' })}`);
+  assert.equal(one.status, 200);
+  assert.equal(one.headers.get('cache-control'), 'no-store');
+  assert.equal(one.headers.get('content-type'), 'font/ttf');
+  assert.equal(one.headers.get('content-length'), '11');
+  assert.match(one.headers.get('content-disposition'), /filename="font\.ttf"/);
+  assert.equal(decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(one.headers.get('content-disposition'))[1]), 'Single.ttf');
+  assert.equal(await one.text(), 'single-font');
+
+  const many = await fetch(`${base}?${new URLSearchParams({ family, source: 'uploaded' })}`);
+  assert.equal(many.status, 200);
+  assert.equal(many.headers.get('content-type'), 'application/zip');
+  const encodedName = decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(many.headers.get('content-disposition'))[1]);
+  assert.equal(encodedName, `${family}.zip`);
+  const archive = Buffer.from(await many.arrayBuffer());
+  assert.equal(Number(many.headers.get('content-length')), archive.length);
+  const entries = await readZip(archive);
+  assert.deepEqual([...entries.keys()].sort(), [`${family} - Bold.otf`, `${family} - Regular.ttf`].sort());
+  assert.equal(entries.get(`${family} - Regular.ttf`).toString(), 'regular-font');
+  assert.equal(entries.get(`${family} - Bold.otf`).toString(), 'bold-font');
+
+  const missing = await fetch(`${base}?${new URLSearchParams({ family: 'Missing', source: 'uploaded' })}`);
+  assert.equal(missing.status, 404);
+  assert.match((await missing.json()).error, /未找到/);
 });
 
 test('missing-font state is merged into the list and regeneration is exposed as a separate action', async t => {

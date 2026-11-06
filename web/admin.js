@@ -948,7 +948,10 @@ async function uploadCourseware(file) {
 // --- 服务器字体 ---
 function renderFonts() {
   const query = $('#fontSearch').value.trim().toLocaleLowerCase();
-  const matches = fontItems.filter(item => `${item.family} ${item.styles.join(' ')}`.toLocaleLowerCase().includes(query));
+  const matches = fontItems.filter(item => {
+    const source = item.source === 'uploaded' ? '教师上传' : '系统字体';
+    return `${item.family} ${item.styles.join(' ')} ${source}`.toLocaleLowerCase().includes(query);
+  });
   const pageSize = 100;
   fontPage = Math.max(0, Math.min(fontPage, Math.ceil(matches.length / pageSize) - 1));
   const rows = matches.slice(fontPage * pageSize, (fontPage + 1) * pageSize);
@@ -961,12 +964,24 @@ function renderFonts() {
       cell.textContent = value;
       row.appendChild(cell);
     }
+    const fileCount = Number(item.fileCount) || 0;
+    const action = document.createElement('td');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn-secondary font-download-button';
+    button.textContent = '下载';
+    button.title = fileCount > 1 ? `该字体系列有 ${fileCount} 个文件，将打包为 ZIP 下载` : '下载字体文件';
+    button.setAttribute('aria-label', `下载字体：${item.family}`);
+    button.disabled = !fontSupported;
+    button.addEventListener('click', () => downloadFont(item, button));
+    action.appendChild(button);
+    row.appendChild(action);
     body.appendChild(row);
   }
   if (!rows.length) {
     const row = body.insertRow();
     const cell = row.insertCell();
-    cell.colSpan = 3;
+    cell.colSpan = 4;
     cell.textContent = query ? '没有匹配的字体' : '暂无字体';
   }
   $('#fontCount').textContent = matches.length ? `${fontPage * pageSize + 1} - ${Math.min((fontPage + 1) * pageSize, matches.length)} / ${matches.length} 个字体系列` : '0 个字体系列';
@@ -1128,6 +1143,66 @@ async function fontApi(route = '', options = {}) {
   if (response.status === 401) { token = ''; localStorage.removeItem('admin_token'); showLogin(); }
   if (!response.ok) throw new Error(data.error || '字体操作失败');
   return data;
+}
+
+function downloadFileName(header) {
+  if (!header) return '';
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (encoded) {
+    try { return decodeURIComponent(encoded[1].trim()); } catch { /* fall through to ASCII name */ }
+  }
+  const plain = /filename="([^"]+)"/i.exec(header) || /filename=([^;]+)/i.exec(header);
+  return plain ? plain[1].trim() : '';
+}
+
+// Downloads go through fetch so the bearer token is sent; a plain <a href>
+// link cannot authenticate. The server returns either the font file or a ZIP,
+// and Content-Disposition carries the correct name and extension.
+async function downloadFont(item, button) {
+  if (!item || button.disabled) return;
+  const requestToken = token;
+  const previousText = button.textContent;
+  button.disabled = true;
+  button.textContent = '准备中…';
+  try {
+    const params = new URLSearchParams({ family: item.family, source: item.source });
+    const response = await fetch(`${API_BASE}/fonts/download?${params}`, {
+      cache: 'no-store', headers: { Authorization: `Bearer ${token}` }
+    });
+    if (requestToken !== token) throw new Error('登录用户已改变，请重试');
+    if (response.status === 401) {
+      token = '';
+      localStorage.removeItem('admin_token');
+      showLogin();
+      throw new Error('登录已过期，请重新登录');
+    }
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || '字体下载失败');
+    }
+    const blob = await response.blob();
+    if (!blob.size) throw new Error('字体文件为空');
+    const type = response.headers.get('content-type') || '';
+    const fileName = downloadFileName(response.headers.get('content-disposition')) ||
+      `${item.family}${type === 'application/zip' ? '.zip' : ''}`;
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = fileName;
+    anchor.rel = 'noopener';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast(`已开始下载：${item.family}`, 'success');
+  } catch (error) {
+    if (requestToken === token) toast(error.message, 'error');
+  } finally {
+    if (requestToken === token) {
+      button.textContent = previousText;
+      button.disabled = false;
+    }
+  }
 }
 
 async function loadFonts({ preserveStatus = false, autoScan = false } = {}) {
