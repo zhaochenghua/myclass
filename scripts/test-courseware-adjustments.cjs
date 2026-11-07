@@ -30,7 +30,7 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
     browser = process.env.MYCLASS_WEBKIT ? await webkit.launch() : await chromium.launch({channel:'msedge',headless:true});
     const page = await browser.newPage({viewport:{width:1000,height:850},serviceWorkers:'block'}), errors=[];
     page.on('pageerror',e=>errors.push(e.message));
-    await page.route('**/ios/adjust.html',route=>route.fulfill({contentType:'text/html',body:`<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="./style.css"><main id="root"></main><script type="module">import {createDocumentPreview} from './js/documentPreview.mjs?v=20261107-release';window.preview=createDocumentPreview(document.getElementById('root'),{getSession:()=>({apiBase:location.origin+'/myclass/api',token:'alice-test-token'})});preview.open({id:'lesson',title:'动画位置调整验证',url:'/myclass/public/courseware/lesson.pdf'});</script>`}));
+    await page.route('**/ios/adjust.html',route=>route.fulfill({contentType:'text/html',body:`<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="./style.css"><main id="root"></main><script type="module">import {createDocumentPreview} from './js/documentPreview.mjs?v=20261107-objects';window.preview=createDocumentPreview(document.getElementById('root'),{getSession:()=>({apiBase:location.origin+'/myclass/api',token:'alice-test-token'})});preview.open({id:'lesson',title:'动画位置调整验证',url:'/myclass/public/courseware/lesson.pdf'});</script>`}));
     await page.goto(server.base+'/ios/adjust.html');
     await page.getByRole('button',{name:'调整第 1 页',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('.adjust-status')?.textContent.includes('识别到'),null,{timeout:60000});
@@ -97,6 +97,31 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
     await page.waitForFunction(()=>document.querySelector('.slide-adjust-entry')?.getClientRects().length>0 && document.querySelector('.document-page canvas')?.width>0);
     const size=await entry.evaluate(e=>({width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height}));assert(size.width<50&&size.height<=26,'small corner button');
     await page.screenshot({path:path.join(output,'small-entry.png')});
+    assert.deepEqual(errors,[]);
+    // Old red-engine manifests must remain editable after the new object engine
+    // ships. Build one through the original pixel separator, not new IDs.
+    const legacyBody=await page.evaluate(async()=>{
+      const {openPdfDocument,renderPdfPage}=await import('./js/pdfview.js?v=20261029-pdfcompat');
+      const {separateAddition,splitAddition}=await import('./js/slideAdjustment.mjs?v=20261107-objects');
+      const pdf=await openPdfDocument('/myclass/public/courseware/lesson.pdf');
+      const a=document.createElement('canvas'),b=document.createElement('canvas');
+      await renderPdfPage(pdf,1,a,1000);await renderPdfPage(pdf,2,b,1000);
+      const addition=separateAddition(a.getContext('2d').getImageData(0,0,a.width,a.height).data,b.getContext('2d').getImageData(0,0,b.width,b.height).data,a.width,a.height);
+      return {slide:1,width:a.width,height:a.height,layers:splitAddition(addition,a.width,a.height).map((part,i)=>{
+        const c=document.createElement('canvas');c.width=part.bounds.width;c.height=part.bounds.height;
+        c.getContext('2d').putImageData(new ImageData(part.pixels,c.width,c.height),0,0);
+        return {id:JSON.stringify([2,...Object.values(part.bounds)]),start:1,bounds:part.bounds,dx:i?0:8,dy:0,png:c.toDataURL().split(',')[1]};
+      })};
+    });
+    const beforeLegacy=await(await server.api('/courseware/lesson/adjustments')).json();
+    assert.equal((await server.api('/courseware/lesson/adjustments','alice','PUT',{...legacyBody,sourceVersion:beforeLegacy.sourceVersion,revision:beforeLegacy.revision})).status,200);
+    await entry.click();
+    await page.waitForFunction(()=>document.querySelector('.adjust-status')?.textContent.includes('识别到'));
+    assert.equal(await page.getByRole('button',{name:'恢复本页',exact:true}).isDisabled(),false);
+    await page.getByRole('button',{name:'恢复本页',exact:true}).click();
+    await page.getByRole('button',{name:'保存调整',exact:true}).click();
+    await page.getByText('已保存到课件，预览和下次播放将使用此调整。',{exact:true}).waitFor();
+    assert.deepEqual((await(await server.api('/courseware/lesson/adjustments')).json()).slides,{});
     assert.deepEqual(errors,[]);
     console.log('PASS: ownership, auth, stale-write conflict, invalid data, independent letter/tick, real saved PDF, original preservation, animation mapping, reopen/reset, small entry.',JSON.stringify(diff));
     console.log('Evidence:',output);

@@ -1,4 +1,7 @@
-// Experimental additive red-ink separation. Never move rectangular screenshots:
+import { capturePdfState, extractPdfAddition } from './pdfAddition.mjs?v=20261107-objects';
+import { loadPdfJs } from './pdfview.js?v=20261029-pdfcompat';
+
+// Compatibility for saved adjustments made by the original red-ink engine.
 // solve after = alpha * ink + (1-alpha) * before at each changed pixel.
 export function separateAddition(before, after, width, height) {
   if (before.length !== after.length || before.length !== width * height * 4) throw Error('画面尺寸不一致');
@@ -136,7 +139,7 @@ export function openSlideAdjustment({root, pdf, entry, item, renderPdfPage, onCl
   const style=document.createElement('style');style.textContent=css;panel.append(style);
   const make=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
   const header=make('header'),title=make('h2','',`调整第 ${entry.slide} 页${persistence?'':' · 测试'}`),close=make('button','','返回预览');header.append(title,close);panel.append(header);
-  panel.append(make('p','adjust-warning',persistence?'拖动红色新增内容调整位置，保存后用于预览和下次播放。可恢复本页；重叠边缘请放大检查。':'本机预览草稿，不改变原课件和正式投屏。当前仅尝试分离逐步新增的红色内容；重叠边缘请放大检查。'));
+  panel.append(make('p','adjust-warning',persistence?'拖动新增文字或图片调整位置，保存后用于预览和下次播放。可恢复本页；重叠边缘请放大检查。':'本机预览草稿，不改变原课件和正式投屏。可分离逐步新增的文字或图片；重叠边缘请放大检查。'));
   const status=make('p','adjust-status','正在读取本页动画画面…');status.setAttribute('role','status');panel.append(status);
   const stage=make('div','adjust-stage'),canvas=make('canvas');canvas.width=canvas.height=0;stage.append(canvas);panel.append(stage);
   const objects=make('div','adjust-objects');objects.setAttribute('aria-label','可调整内容');panel.append(objects);
@@ -193,36 +196,45 @@ export function openSlideAdjustment({root, pdf, entry, item, renderPdfPage, onCl
     try{
       if(count<2)throw Error('本页只有一个画面，没有可用于分离的动画前后对照。');
       if(count>16)throw Error('本页动画状态超过上限（16 个），暂不处理。');
-      let previousText=[],legacyGroup=0;
+      let previousText=[],legacyGroup=0,previousState=null;
+      const legacy=Boolean(persistence?.saved && !persistence.saved.layers[0]?.id.startsWith('pdf2:'));
+      const {OPS}=legacy?{}:await loadPdfJs();
       for(let page=entry.first;page<=entry.last;page++){
         if(closed)return;status.textContent=`读取动画画面 ${page-entry.first+1} / ${count}…`;
-        const c=document.createElement('canvas');await renderPdfPage(pdf,page,c,1000);if(closed){c.width=c.height=0;return;}snapshots.push(c);
-        if(c.width!==snapshots[0].width||c.height!==snapshots[0].height)throw Error('动画画面尺寸不一致，暂不处理');
-        const pdfPage=await pdf.getPage(page);let currentText=[],hints=[];
+        const c=document.createElement('canvas'),pdfPage=await pdf.getPage(page);let currentText=[],hints=[],state,addition;
         try{
+          if(legacy)await renderPdfPage(pdf,page,c,1000);
+          else state=await capturePdfState(pdfPage,c,OPS);
+          if(closed){c.width=c.height=0;return;}snapshots.push(c);
+          if(c.width!==snapshots[0].width||c.height!==snapshots[0].height)throw Error('动画画面尺寸不一致，暂不处理');
           currentText=(await pdfPage.getTextContent()).items.filter(t=>t.str?.trim()&&Array.isArray(t.transform));
           const size=pdfPage.getViewport({scale:1});
           const viewport=pdfPage.getViewport({scale:Math.min(1000/Math.max(size.width,size.height),4)});
           hints=addedTextItems(previousText,currentText).map(t=>textHint(t,viewport)).filter(Boolean);
+          if(snapshots.length>1){
+            if(legacy){
+              const before=snapshots.at(-2).getContext('2d').getImageData(0,0,c.width,c.height).data;
+              const after=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+              addition=separateAddition(before,after,c.width,c.height);
+            }else addition=await extractPdfAddition(previousState,state);
+          }
         }finally{pdfPage.cleanup();}
         if(closed)return;
         previousText=currentText;
+        previousState=state;
         if(snapshots.length>1){
-          const before=snapshots.at(-2).getContext('2d').getImageData(0,0,c.width,c.height).data;
-          const after=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
-          const addition=separateAddition(before,after,c.width,c.height);
           if(addition){
-            for(const part of splitAddition(addition,c.width,c.height,hints)){
+            for(const part of splitAddition(addition,c.width,c.height,[...hints,...(addition.imageHints||[])])){
               const ink=document.createElement('canvas');ink.width=part.bounds.width;ink.height=part.bounds.height;
               ink.getContext('2d').putImageData(new ImageData(part.pixels,ink.width,ink.height),0,0);
               layers.push({canvas:ink,bounds:part.bounds,start:page-entry.first,dx:0,dy:0,label:part.label,legacyGroup,
-                id:JSON.stringify([page,...Object.values(part.bounds)])});
+                id:(legacy?'':'pdf2:')+JSON.stringify([page,...Object.values(part.bounds)])});
             }
             legacyGroup++;
           }
         }
       }
-      if(!layers.length)throw Error('没有识别到可分离的红色新增内容。');
+      if(!layers.length)throw Error('没有识别到可分离的新增文字或图片。');
       base=snapshots[0];canvas.width=base.width;canvas.height=base.height;current=count-1;selected=0;
       if(persistence){
         const saved=persistence.saved;
@@ -240,7 +252,7 @@ export function openSlideAdjustment({root, pdf, entry, item, renderPdfPage, onCl
         }
       }catch{}
       layers.forEach((l,i)=>{const b=make('button','',`${l.label||`新增内容 ${i+1}`} · 状态 ${l.start+1} 起`);b.onclick=()=>{selected=i;current=Math.max(current,l.start);original=false;draw();};objects.append(b);});
-      ready=true;compare.disabled=zoomButton.disabled=false;status.textContent=`识别到 ${layers.length} 个红色可调区域。同一步出现但相互分离的内容可分别拖动；贴连的内容仍会合并。`;draw();
+      ready=true;compare.disabled=zoomButton.disabled=false;status.textContent=`识别到 ${layers.length} 个可调区域。同一步出现但相互分离的内容可分别拖动；贴连的内容仍会合并。`;draw();
     }catch(error){if(!closed){status.textContent=error.message||'读取失败，请返回重试';snapshots.forEach(c=>{c.width=c.height=0;});layers.forEach(l=>{l.canvas.width=l.canvas.height=0;});}}
   })();
   return {close:finish};

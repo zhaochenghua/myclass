@@ -106,12 +106,18 @@ function createCoursewareAdjustments(root) {
         const contents = page.node.Contents();
         if (contents instanceof PDFArray) page.node.set(PDFName.of('Contents'), contents.clone(out.context));
         const { data, images, state } = replacement, size = page.getSize();
+        // Object extraction renders with a uniform PDF.js scale. The shorter
+        // canvas side is floored to a pixel; stretching it back to page height
+        // shifts even untouched objects. Keep the original uniform scale.
+        const objectScale = data.layers.every(l => l.id.startsWith('pdf2:'))
+          ? Math.min(1000 / Math.max(size.width, size.height), 4) : null;
         data.layers.forEach((l, i) => {
           if (l.start > state) return;
           const b = l.bounds;
-          page.drawImage(images[i], { x: (b.x + l.dx) / data.width * size.width,
-            y: size.height - (b.y + l.dy + b.height) / data.height * size.height,
-            width: b.width / data.width * size.width, height: b.height / data.height * size.height });
+          page.drawImage(images[i], { x: objectScale ? (b.x + l.dx) / objectScale : (b.x + l.dx) / data.width * size.width,
+            y: size.height - (objectScale ? (b.y + l.dy + b.height) / objectScale : (b.y + l.dy + b.height) / data.height * size.height),
+            width: objectScale ? b.width / objectScale : b.width / data.width * size.width,
+            height: objectScale ? b.height / objectScale : b.height / data.height * size.height });
         });
       }
       const outputBytes = await out.save();
