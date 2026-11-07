@@ -1,7 +1,7 @@
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261029-pdfcompat';
 import { loadPageMapping, slideEntries } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutRect } from './orientation.mjs?v=20261022-reader';
-import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261107-release';
+import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261107-redink';
 
 export function createDocumentPreview(root, {getSession, onSaved} = {}) {
   let closeCurrent = null;

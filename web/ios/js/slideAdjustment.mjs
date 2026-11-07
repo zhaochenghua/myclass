@@ -13,9 +13,19 @@ export function separateAddition(before, after, width, height) {
     }
   }
   if (changed < 4) return null;
-  const dominant = [...histogram].sort((a,b) => b[1]-a[1])[0];
+  // Thin glyphs can contain more antialiased pink pixels than solid red ones.
+  // Those pinks already include the background; treating the most common one
+  // as ink makes the darker strokes impossible to reconstruct. Pick the mode
+  // near the strongest red chroma instead, keeping the residual checks below.
+  const candidates = [...histogram].map(([key,count]) => {
+    const rgb = key.split(',').map(Number);
+    return { key, count, chroma: rgb[0] - Math.max(rgb[1],rgb[2]) };
+  });
+  const strongest = candidates.reduce((max,c) => Math.max(max,c.chroma),0);
+  const dominant = candidates.filter(c => c.chroma >= strongest * .95)
+    .sort((a,b) => b.count-a.count)[0];
   if (!dominant) throw Error('包含非红色新增内容、消失或移动，暂不能可靠分离');
-  const color = dominant[0].split(',').map(Number);
+  const color = dominant.key.split(',').map(Number);
   const pixels = new Uint8ClampedArray(before.length);
   let bad = 0, x0 = width, y0 = height, x1 = 0, y1 = 0;
   for (let i = 0; i < before.length; i += 4) {

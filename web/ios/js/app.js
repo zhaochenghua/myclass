@@ -5,7 +5,7 @@ let presenterControls = null;
 import { setupClipboardLink } from './clipboardLink.mjs?v=20261014-clipboard';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261022-reader';
-import { createDocumentPreview } from './documentPreview.mjs?v=20261107-release';
+import { createDocumentPreview } from './documentPreview.mjs?v=20261107-redink';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261029-pdfcompat';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：

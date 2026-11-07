@@ -1,4 +1,4 @@
-import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261107-release';
+import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261107-redink';
 window.startAdjustment = async options => {
   const status = document.getElementById('status');
   try {
