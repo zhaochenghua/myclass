@@ -30,7 +30,7 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
     browser = process.env.MYCLASS_WEBKIT ? await webkit.launch() : await chromium.launch({channel:'msedge',headless:true});
     const page = await browser.newPage({viewport:{width:1000,height:850},serviceWorkers:'block'}), errors=[];
     page.on('pageerror',e=>errors.push(e.message));
-    await page.route('**/ios/adjust.html',route=>route.fulfill({contentType:'text/html',body:`<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="./style.css"><main id="root"></main><script type="module">import {createDocumentPreview} from './js/documentPreview.mjs?v=20261107-objects';window.preview=createDocumentPreview(document.getElementById('root'),{getSession:()=>({apiBase:location.origin+'/myclass/api',token:'alice-test-token'})});preview.open({id:'lesson',title:'动画位置调整验证',url:'/myclass/public/courseware/lesson.pdf'});</script>`}));
+    await page.route('**/ios/adjust.html',route=>route.fulfill({contentType:'text/html',body:`<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="./style.css"><main id="root"></main><script type="module">import {createDocumentPreview} from './js/documentPreview.mjs?v=20261107-legacyworker';window.preview=createDocumentPreview(document.getElementById('root'),{getSession:()=>({apiBase:location.origin+'/myclass/api',token:'alice-test-token'})});preview.open({id:'lesson',title:'动画位置调整验证',url:'/myclass/public/courseware/lesson.pdf'});</script>`}));
     await page.goto(server.base+'/ios/adjust.html');
     await page.getByRole('button',{name:'调整第 1 页',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('.adjust-status')?.textContent.includes('识别到'),null,{timeout:60000});
@@ -50,7 +50,7 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
     assert.equal((await server.api('/courseware/other/adjustments','bob')).status,200);
     assert.equal((await (await server.api('/courseware/other/adjustments','bob')).json()).revision,'');
     const diff=await page.evaluate(async url=>{
-      const {openPdfDocument,renderPdfPage,destroyPdfDocument}=await import('./js/pdfview.js?v=20261029-pdfcompat');
+      const {openPdfDocument,renderPdfPage,destroyPdfDocument}=await import('./js/pdfview.js?v=20261107-legacyworker');
       const original=await openPdfDocument('/myclass/public/courseware/lesson.pdf'),adjusted=await openPdfDocument(url);
       const differences=[];
       for(let p=1;p<=6;p++){
@@ -101,8 +101,8 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
     // Old red-engine manifests must remain editable after the new object engine
     // ships. Build one through the original pixel separator, not new IDs.
     const legacyBody=await page.evaluate(async()=>{
-      const {openPdfDocument,renderPdfPage}=await import('./js/pdfview.js?v=20261029-pdfcompat');
-      const {separateAddition,splitAddition}=await import('./js/slideAdjustment.mjs?v=20261107-objects');
+      const {openPdfDocument,renderPdfPage}=await import('./js/pdfview.js?v=20261107-legacyworker');
+      const {separateAddition,splitAddition}=await import('./js/slideAdjustment.mjs?v=20261107-legacyworker');
       const pdf=await openPdfDocument('/myclass/public/courseware/lesson.pdf');
       const a=document.createElement('canvas'),b=document.createElement('canvas');
       await renderPdfPage(pdf,1,a,1000);await renderPdfPage(pdf,2,b,1000);

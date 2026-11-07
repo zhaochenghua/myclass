@@ -1,5 +1,5 @@
-import { capturePdfState, extractPdfAddition } from './pdfAddition.mjs?v=20261107-objects';
-import { loadPdfJs } from './pdfview.js?v=20261029-pdfcompat';
+import { capturePdfState, extractPdfAddition } from './pdfAddition.mjs?v=20261107-legacyworker';
+import { loadPdfJs } from './pdfview.js?v=20261107-legacyworker';
 
 // Compatibility for saved adjustments made by the original red-ink engine.
 // solve after = alpha * ink + (1-alpha) * before at each changed pixel.
@@ -154,7 +154,7 @@ export function openSlideAdjustment({root, pdf, entry, item, renderPdfPage, onCl
   const key='myclass.test.slide-adjust.v2:'+identity;
   function finish(){if(closed)return;closed=true;document.removeEventListener('keydown',keydown,true);panel.remove();snapshots.forEach(c=>{c.width=c.height=0;});layers.forEach(l=>{l.canvas.width=l.canvas.height=0;});canvas.width=canvas.height=0;onClose?.();}
   close.onclick=()=>{if(saving)return;if(!dirty||confirm('放弃尚未保存的预览调整？'))finish();};
-  function keydown(e){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close.click();}if(e.key==='Tab'){const all=[...panel.querySelectorAll('button')].filter(b=>!b.disabled);const first=all[0],last=all.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}}
+  function keydown(e){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close.click();}if(e.key==='Tab'){const all=[...panel.querySelectorAll('button')].filter(b=>!b.disabled);const first=all[0],last=all[all.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}}
   document.addEventListener('keydown',keydown,true);
   const positions=()=>layers.map(l=>[l.dx,l.dy]);
   function remember(){history.push(positions());if(history.length>40)history.shift();dirty=true;}
@@ -213,7 +213,7 @@ export function openSlideAdjustment({root, pdf, entry, item, renderPdfPage, onCl
           hints=addedTextItems(previousText,currentText).map(t=>textHint(t,viewport)).filter(Boolean);
           if(snapshots.length>1){
             if(legacy){
-              const before=snapshots.at(-2).getContext('2d').getImageData(0,0,c.width,c.height).data;
+              const before=snapshots[snapshots.length-2].getContext('2d').getImageData(0,0,c.width,c.height).data;
               const after=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
               addition=separateAddition(before,after,c.width,c.height);
             }else addition=await extractPdfAddition(previousState,state);

@@ -1,6 +1,6 @@
 # 课件预览位置调整
 
-正式入口：iOS 网页版、Android「课件管理 → 预览」，每页右下角的小「调整」按钮。播放界面不提供编辑入口。Android 版本 1.10.24-2026110701，iOS 版本 1.6.15-2026110703。本次通过共享网页编辑器更新，Android 无需重新安装。
+正式入口：iOS 网页版、Android「课件管理 → 预览」，每页右下角的小「调整」按钮。播放界面不提供编辑入口。Android 版本 1.10.24-2026110701，iOS 版本 1.6.16-2026110704。本次通过共享网页编辑器更新，Android 无需重新安装。
 
 支持分离同一逻辑页多个动画画面中逐步新增的文字、矢量图形和图片，颜色不限，保留彩色图片的白色区域及透明度。新增内容覆盖文字或背景时，移开后露出原来的背景。同一步出现但彼此分离的字母、勾号可分别拖动，也可用方向按钮微调；贴连区域仍可能合并，一张图片按整体调整。没有账号、课件名称或页码特判。
 
@@ -24,3 +24,11 @@
 Android 已使用 Pixel_7_API36 模拟器通过验证「预览 → 调整 → 选择区域 → 微调 → 保存 → 重开」，按 .codebuddy/skills/android-emulator-test/SKILL.md 取证。测试课件由代码生成，不使用真实老师的账号数据。蓝字、黑字、图片、绿色图形共 4 个区域可分别选择；图片右移 20 像素后保存并重开，位移保持，无崩溃或 ANR。截图及日志位于临时目录 myclass-multicolor-adjustments。
 
 ios-test 保留原有本地草稿原型，正式持久保存功能使用 /ios/。
+
+## Android 9 / 旧 WebView 的 PDF worker 兼容
+
+旧入口误把 PDF.js 的普通 UMD 构建当作兼容构建，另一候选路径返回 404。改为优先加载真正的 `pdfjs/legacy/build/pdf.min.js` 与同目录、同版本 worker（3.11.174）。该 legacy worker 初始化仍使用 `Array.at`，旧 WebView 的主线程必须在加载库前补齐这个接口，保证独立 worker 失败时的 fake worker 能执行；legacy 库自身补齐 structuredClone。编辑器内两处数组末项读取改用下标。现代引擎失败后，整个会话保持使用兼容引擎，包括用于对象提取的 OPS。
+
+`node scripts/test-multicolor-adjustments.cjs --legacy-fake-worker` 删除 Promise.withResolvers、Array.at、structuredClone 并禁用 Worker，验证打开、四种内容分离、保存和重开。`--legacy-worker` 验证独立 worker 启动异常后回退；`--modern --worker-fallback` 验证现代 worker 失败后切换整个会话；`--modern` 验证现代引擎回归。Edge/WebKit 均通过，保存后的背景与无关页面保持不变。
+
+Android Pixel_7_API36 模拟器在隔离测试页注入同样的缺失 API / 禁用 worker 条件，增量构建后通过预览 → 调整 → 图片微调 → 保存 → 重开，保存清单确认图片 dx=2，应用进程无崩溃或 ANR。截图位于临时目录 myclass-multicolor-adjustments/Android-legacy-*.png。测试使用 Android 16 模拟器加兼容条件注入，未在实际三星 Android 9 设备运行。

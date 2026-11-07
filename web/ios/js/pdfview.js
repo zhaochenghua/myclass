@@ -5,21 +5,22 @@
 // 服务端若只提供了旧版 UMD 构建，则自动回退。
 
 const PDFJS_VERSION = '?v=5.4.530';
+const PDFJS_LEGACY_VERSION = '?v=3.11.174-legacy1';
 const PDFJS_MJS = '../vendor/pdfjs/build/pdf.min.mjs';
 const PDFJS_WORKER_MJS = '../vendor/pdfjs/build/pdf.worker.min.mjs';
 const PDFJS_UMD_CANDIDATES = [
-  '../vendor/pdfjs/build/pdf.min.js',
-  '../vendor/vendor-backup/pdfjs/legacy/build/pdf.min.js'
+  '../vendor/pdfjs/legacy/build/pdf.min.js',
+  '../vendor/pdfjs/build/pdf.min.js'
 ];
 const PDFJS_UMD_WORKER = [
-  '../vendor/pdfjs/build/pdf.worker.min.js',
-  '../vendor/vendor-backup/pdfjs/legacy/build/pdf.worker.min.js'
+  '../vendor/pdfjs/legacy/build/pdf.worker.min.js',
+  '../vendor/pdfjs/build/pdf.worker.min.js'
 ];
 
 let pdfJsPromise = null;
 let legacyPromise = null;
 let fallbackIndex = -1;
-let legacyRetryUsed = false;
+let legacyLibrary = null;
 const documentTasks = new WeakMap();
 
 // pdf.js 4.x/5.x 的 worker 在独立线程里运行，页面里的 Promise.withResolvers
@@ -43,6 +44,23 @@ function ensurePromiseWithResolvers() {
   };
 }
 
+// PDF.js 3's legacy worker still calls Array.at during initialization. When
+// an old WebView cannot start that worker, PDF.js loads it on the main thread;
+// install this missing API before either the library or fake worker executes.
+function ensureLegacyArrayAt() {
+  if (typeof Array.prototype.at === 'function') return;
+  Object.defineProperty(Array.prototype, 'at', {
+    configurable: true, writable: true,
+    value: function at(index) {
+      const length = this.length;
+      const number = Number(index) || 0;
+      const offset = number < 0 ? Math.ceil(number) : Math.floor(number);
+      const position = offset < 0 ? length + offset : offset;
+      return position < 0 || position >= length ? undefined : this[position];
+    }
+  });
+}
+
 function loadScript(src) {
   return new Promise((resolve, reject) => {
     const script = document.createElement('script');
@@ -56,14 +74,19 @@ function loadScript(src) {
 
 function loadLegacyPdfJs() {
   if (legacyPromise) return legacyPromise;
+  ensureLegacyArrayAt();
   legacyPromise = (async () => {
     for (let index = 0; index < PDFJS_UMD_CANDIDATES.length; index += 1) {
       try {
-        await loadScript(`${PDFJS_UMD_CANDIDATES[index]}${PDFJS_VERSION}`);
+        // UMD describes the module format, not browser compatibility. Use the
+        // actual legacy build and its matching worker on older WebViews.
+        const previous = window.pdfjsLib;
+        await loadScript(`${PDFJS_UMD_CANDIDATES[index]}${PDFJS_LEGACY_VERSION}`);
         const lib = window.pdfjsLib;
-        if (!lib) continue;
+        if (!lib?.getDocument || lib === previous) continue;
         fallbackIndex = index;
-        lib.GlobalWorkerOptions.workerSrc = `${PDFJS_UMD_WORKER[index]}${PDFJS_VERSION}`;
+        lib.GlobalWorkerOptions.workerSrc = `${PDFJS_UMD_WORKER[index]}${PDFJS_LEGACY_VERSION}`;
+        legacyLibrary = lib;
         return lib;
       } catch {
         /* 尝试下一个候选 */
@@ -102,14 +125,17 @@ export function pdfJsUsesLegacyBuild() {
 }
 
 export async function openPdfDocument(url, { signal } = {}) {
+  const lib = await loadPdfJs();
   try {
-    return await openWith(await loadPdfJs(), url, signal);
+    return await openWith(lib, url, signal);
   } catch (error) {
     // 现代构建在个别浏览器上仍可能起不来（worker 初始化失败等）。
     // 整个会话退回旧版 UMD 构建再试一次，避免整块课件都打不开。
-    if (signal?.aborted || legacyRetryUsed || !nativeWorkerSupport) throw error;
-    legacyRetryUsed = true;
-    return openWith(await loadLegacyPdfJs(), url, signal);
+    if (signal?.aborted || lib === legacyLibrary) throw error;
+    // Subsequent documents and callers reading OPS must use the same engine
+    // as the recovered document, rather than returning the failed modern one.
+    pdfJsPromise = loadLegacyPdfJs();
+    return openWith(await pdfJsPromise, url, signal);
   }
 }
 

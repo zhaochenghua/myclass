@@ -1,5 +1,5 @@
-import { openPdfDocument, destroyPdfDocument, renderPdfPage } from './pdfview.js?v=20261029-pdfcompat';
-import { openSlideAdjustment } from './slideAdjustment.mjs?v=20261107-objects';
+import { openPdfDocument, destroyPdfDocument, renderPdfPage } from './pdfview.js?v=20261107-legacyworker';
+import { openSlideAdjustment } from './slideAdjustment.mjs?v=20261107-legacyworker';
 
 // Both iOS and Android use this editor and the same authenticated save path.
 // Authentication stays in memory; it is never included in a URL or local draft.

@@ -1,4 +1,4 @@
-import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261107-objects';
+import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261107-legacyworker';
 window.startAdjustment = async options => {
   const status = document.getElementById('status');
   try {

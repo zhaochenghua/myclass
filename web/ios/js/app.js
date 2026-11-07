@@ -1,12 +1,12 @@
 import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261029-videopreview';
 let embeddedVideoControls = null;
-import { createPresenter } from './presenter.mjs?v=20261029-ipad-layout';
+import { createPresenter } from './presenter.mjs?v=20261107-legacyworker';
 let presenterControls = null;
 import { setupClipboardLink } from './clipboardLink.mjs?v=20261014-clipboard';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261022-reader';
-import { createDocumentPreview } from './documentPreview.mjs?v=20261107-objects';
-import { createQuickPagePicker } from './quickPage.mjs?v=20261029-pdfcompat';
+import { createDocumentPreview } from './documentPreview.mjs?v=20261107-legacyworker';
+import { createQuickPagePicker } from './quickPage.mjs?v=20261107-legacyworker';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：
 //   auth -> connect -> menu -> (live | coursewareSource -> coursewareList -> coursewarePlay)
@@ -35,8 +35,8 @@ import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
 import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261104-release';
 import { MicroLessonRecorder, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261104-release';
-import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261029-pdfcompat';
-import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261103-thumbcache';
+import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
+import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261107-legacyworker';
 import { createCoursewareLinks } from './coursewareLinks.mjs?v=20261022-reader';
 
 let mediaListPreviews = null;

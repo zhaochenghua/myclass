@@ -15,10 +15,33 @@ const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=r
       const browser=await type.launch(opts);
       try{
         const page=await browser.newPage({viewport:{width:1000,height:850},serviceWorkers:'block'}),errors=[];
+        const fakeWorker=process.argv.includes('--legacy-fake-worker');
+        const oldWorker=process.argv.includes('--legacy-worker');
+        const legacy=fakeWorker||oldWorker;
+        const fallback=process.argv.includes('--worker-fallback');
+        const resources=[];
+        page.on('request',request=>{if(request.url().includes('/vendor/pdfjs/'))resources.push(new URL(request.url()).pathname);});
+        if(legacy)await page.addInitScript(forceFake=>{
+          // Old WebViews lack these APIs. Force PDF.js's main-thread worker
+          // fallback too: the reported failure occurs on this exact path.
+          delete Promise.withResolvers;delete Array.prototype.at;delete window.structuredClone;
+          if(forceFake)window.Worker=function(){throw new Error('Worker unavailable in compatibility test');};
+        },fakeWorker);
+        if(fallback){
+          await page.addInitScript(()=>{window.Worker=function(){throw new Error('Worker unavailable in compatibility test');};});
+        }
         if(process.argv.includes('--modern'))await page.route('**/vendor/pdfjs/**',async route=>{
           const resource=new URL(route.request().url());
           const response=await route.fetch({url:'http://10.30.13.1'+resource.pathname+resource.search});
           await route.fulfill({response});
+        });
+        if(fallback)await page.route('**/pdf.worker.min.mjs*',route=>route.fulfill({contentType:'text/javascript',body:'throw new Error("Modern worker unsupported in compatibility test")'}));
+        if(oldWorker)await page.route('**/legacy/build/pdf.worker.min.js*',async route=>{
+          const response=await route.fetch();
+          // Worker globals are isolated from the page's compatibility patches.
+          // Keep the same missing APIs in the real worker; its failure must
+          // recover using the polyfilled main-thread worker.
+          await route.fulfill({response,body:'if(typeof document==="undefined"){delete Array.prototype.at;delete self.structuredClone;throw new Error("Compatibility test: worker lacks Array.at");}\n'+await response.text()});
         });
         page.on('pageerror',e=>errors.push(e.message));await page.goto(server.base+'/ios/adjust.html');
         await page.evaluate(async base=>{
@@ -26,8 +49,22 @@ const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=r
           window.MyClassAdjustment={saved(){},close(){}};
           await startAdjustment({item:{id:'colors',title:'多色文字与透明图片验证'},entry:{slide:1,first:1,last:5},session:{apiBase:base+'/api',token:'alice-test-token'}});
         },server.base);
-        await page.waitForFunction(()=>document.querySelector('.adjust-status')?.textContent.includes('识别到'),null,{timeout:60000});
+        await page.waitForFunction(()=>document.querySelector('.adjust-status')?.textContent.includes('识别到'),null,{timeout:60000}).catch(async error=>{
+          await page.screenshot({path:path.join(output,name+'-failed.png')});
+          console.error({errors,resources,body:await page.locator('body').innerText()});throw error;
+        });
         const labels=await page.locator('.adjust-objects button').allTextContents();console.log(name,labels);assert.equal(labels.length,4);
+        if(legacy||fallback){
+          const engine=await page.evaluate(async()=>{
+            const {loadPdfJs,pdfJsUsesLegacyBuild}=await import('./js/pdfview.js?v=20261107-legacyworker');
+            const lib=await loadPdfJs();return {version:lib.version,legacy:pdfJsUsesLegacyBuild(),worker:lib.GlobalWorkerOptions.workerSrc};
+          });
+          console.log(name,'compatibility engine',engine);
+          assert.equal(engine.version,'3.11.174');assert.equal(engine.legacy,true);
+          assert(engine.worker.includes('/legacy/build/pdf.worker.min.js'));
+          assert(resources.some(url=>url.endsWith('/legacy/build/pdf.worker.min.js')));
+          assert(!resources.some(url=>url.endsWith('/pdfjs/build/pdf.min.js')));
+        }
         await page.locator('.adjust-objects button').filter({hasText:/^BLUE /}).click();
         await page.getByRole('button',{name:'微调↑',exact:true}).evaluate(b=>{for(let i=0;i<10;i++)b.click();});
         await page.locator('.adjust-objects button').filter({hasText:/^图片 /}).click();
@@ -39,7 +76,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=r
         assert(saved.slides[1].layers.some(l=>l.dx===200));assert(saved.slides[1].layers.some(l=>l.dy===-20));
         const url=(await(await server.api('/courseware')).json()).items[0].url;
         const checks=await page.evaluate(async url=>{
-          const {openPdfDocument,renderPdfPage}=await import('./js/pdfview.js?v=20261029-pdfcompat');
+          const {openPdfDocument,renderPdfPage}=await import('./js/pdfview.js?v=20261107-legacyworker');
           const original=await openPdfDocument('/myclass/public/courseware/colors.pdf'),adjusted=await openPdfDocument(url);
           const base=document.createElement('canvas');await renderPdfPage(original,1,base,1000);
           const basePixels=base.getContext('2d').getImageData(0,0,base.width,base.height).data;
@@ -75,7 +112,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=r
         await page.evaluate(async base=>startAdjustment({item:{id:'colors'},entry:{slide:3,first:7,last:8},session:{apiBase:base+'/api',token:'alice-test-token'}}),server.base);
         await page.waitForFunction(()=>document.querySelector('.adjust-status')?.textContent.includes('原有内容移动'));
         assert.equal(await page.getByRole('button',{name:'保存调整',exact:true}).isDisabled(),true);
-        assert.deepEqual(errors,[]);
+        assert.deepEqual(errors.filter(message=>!(oldWorker&&message==='Compatibility test: worker lacks Array.at')),[]);
         assert.equal((await server.api('/courseware/colors/adjustments','alice','PUT',{slide:1,reset:true,sourceVersion:saved.sourceVersion,revision:saved.revision})).status,200);
       }finally{await browser.close();}
     }
