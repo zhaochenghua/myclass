@@ -19,6 +19,7 @@ let fontAllMissingCourseware = 0;
 let fontAllPending = 0;
 let fontRegeneratePending = 0;
 let fontRegenerating = false;
+let fontDeleting = false;
 let fontScanPending = 0;
 let fontScanTimer = null;
 let fontScanRounds = 0;
@@ -966,6 +967,8 @@ function renderFonts() {
     }
     const fileCount = Number(item.fileCount) || 0;
     const action = document.createElement('td');
+    const actions = document.createElement('div');
+    actions.className = 'font-row-actions';
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'btn-secondary font-download-button';
@@ -974,7 +977,9 @@ function renderFonts() {
     button.setAttribute('aria-label', `下载字体：${item.family}`);
     button.disabled = !fontSupported;
     button.addEventListener('click', () => downloadFont(item, button));
-    action.appendChild(button);
+    actions.appendChild(button);
+    if (item.canDelete) actions.appendChild(createFontDeleteButton(item));
+    action.appendChild(actions);
     row.appendChild(action);
     body.appendChild(row);
   }
@@ -1133,6 +1138,9 @@ function setFontControls() {
   $('#refreshFontsButton').disabled = locked;
   $('#regenerateFontsButton').disabled = locked;
   $('#regenerateAllFontsButton').disabled = locked;
+  for (const button of document.querySelectorAll('.font-delete-button')) {
+    button.disabled = locked || fontDeleting || !fontSupported;
+  }
 }
 
 async function fontApi(route = '', options = {}) {
@@ -1202,6 +1210,53 @@ async function downloadFont(item, button) {
       button.textContent = previousText;
       button.disabled = false;
     }
+  }
+}
+
+function createFontDeleteButton(item) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn-secondary font-delete-button';
+  button.textContent = '删除';
+  button.title = '从服务器删除该字体';
+  button.setAttribute('aria-label', `删除字体：${item.family}`);
+  button.addEventListener('click', () => deleteFont(item, button));
+  return button;
+}
+
+// The server decides canDelete: administrators may remove every uploaded
+// family, teachers only the files they uploaded themselves. A confirmation is
+// still required because a removed font cannot be restored from this page.
+async function deleteFont(item, button) {
+  if (!item?.canDelete || fontDeleting) return;
+  if (!window.confirm(`确定从服务器删除字体“${item.family}”吗？\n\n删除后不可撤销；引用该字体的课件下次转换时可能缺少字体，已生成的 PDF 不会自动改写。`)) return;
+  const requestToken = token;
+  const previousText = button.textContent;
+  fontDeleting = true;
+  button.disabled = true;
+  button.textContent = '删除中…';
+  setFontControls();
+  try {
+    const params = new URLSearchParams({ family: item.family, source: item.source });
+    const data = await fontApi(`?${params}`, { method: 'DELETE' });
+    if (requestToken !== token) return;
+    $('#fontStatus').classList.remove('is-error');
+    $('#fontStatus').textContent = `已删除字体：${item.family}（${Number(data.files) || 0} 个文件）。`;
+    toast(`已删除字体：${item.family}`, 'success');
+    await loadFonts({ preserveStatus: true });
+  } catch (error) {
+    if (requestToken === token) {
+      $('#fontStatus').textContent = error.message;
+      $('#fontStatus').classList.add('is-error');
+      toast(error.message, 'error');
+    }
+  } finally {
+    fontDeleting = false;
+    if (button.isConnected) {
+      button.textContent = previousText;
+      button.disabled = false;
+    }
+    setFontControls();
   }
 }
 

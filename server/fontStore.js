@@ -92,10 +92,47 @@ async function run(command, args) {
 function createFontStore({ root = path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'fonts', 'myclass-uploaded'), runner = run,
   supported = process.platform === 'linux' } = {}) {
   root = path.resolve(root);
+  const metadataPath = path.join(root, '.myclass-fonts.json');
   let revision = '';
   let queue = Promise.resolve();
   let ready;
   let familyCache = { revision: null, names: null };
+
+  async function readMetadata() {
+    let data;
+    try {
+      data = JSON.parse(await fs.readFile(metadataPath, 'utf8'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') console.warn('读取字体归属信息失败:', error.message);
+      return { version: 1, fonts: {} };
+    }
+    if (!data || typeof data !== 'object' || !data.fonts || typeof data.fonts !== 'object' || Array.isArray(data.fonts)) {
+      return { version: 1, fonts: {} };
+    }
+    return { version: 1, fonts: data.fonts };
+  }
+
+  // The ownership file lives next to the uploaded fonts but is never served.
+  // Write through a temporary file so a crash cannot leave half a JSON document.
+  async function writeMetadata(metadata) {
+    const temporary = path.join(root, `.metadata-${crypto.randomUUID()}`);
+    try {
+      await fs.writeFile(temporary, JSON.stringify(metadata));
+      try {
+        await fs.rename(temporary, metadataPath);
+      } catch (error) {
+        if (error.code !== 'EEXIST' && error.code !== 'EPERM') throw error;
+        await fs.rm(metadataPath, { force: true });
+        await fs.rename(temporary, metadataPath);
+      }
+    } finally {
+      await fs.rm(temporary, { force: true }).catch(() => {});
+    }
+  }
+
+  function ownerOf(metadata, file) {
+    return String(metadata.fonts[path.basename(file)]?.ownerId || '');
+  }
 
   async function initialize() {
     if (!ready) ready = (async () => {
@@ -135,15 +172,22 @@ function createFontStore({ root = path.join(process.env.XDG_DATA_HOME || path.jo
     return grouped;
   }
 
-  async function list() {
+  async function list(user) {
     await initialize();
     if (!supported) return { supported: false, maxBytes: MAX_FONT_BYTES, items: [], message: '当前服务器暂不支持字体安装，需要 Linux 和 fontconfig' };
     const grouped = await collectFamilies();
+    const metadata = await readMetadata();
     return { supported: true, maxBytes: MAX_FONT_BYTES,
-      items: [...grouped.values()].map(item => ({
-        family: item.family, source: item.source,
-        styles: [...item.styles].sort(), fileCount: item.files.size
-      })).sort((a, b) => a.family.localeCompare(b.family, 'zh-CN')) };
+      items: [...grouped.values()].map(item => {
+        const files = [...item.files.keys()];
+        const owners = files.map(file => ownerOf(metadata, file));
+        const canDelete = item.source === 'uploaded' && files.length > 0 &&
+          (user?.role === 'admin' || (user?.id && owners.every(owner => owner === user.id)));
+        return {
+          family: item.family, source: item.source,
+          styles: [...item.styles].sort(), fileCount: files.length, canDelete
+        };
+      }).sort((a, b) => a.family.localeCompare(b.family, 'zh-CN')) };
   }
 
   // Resolve a listed family back to its actual files for an authenticated
@@ -165,6 +209,69 @@ function createFontStore({ root = path.join(process.env.XDG_DATA_HOME || path.jo
     return files.sort((a, b) => a.path.localeCompare(b.path));
   }
 
+  // Remove every uploaded file for one family. Administrators may remove any
+  // uploaded family; an ordinary teacher only when this account uploaded all
+  // files in the series. System fonts are never touched because they belong to
+  // the operating system, not to MyClass.
+  async function removeFamily(family, source, user) {
+    await initialize();
+    if (!supported) throw fontError(503, '当前服务器暂不支持字体管理，需要 Linux 和 fontconfig');
+    const name = String(family ?? '').trim();
+    if (!name || name.length > 200) throw fontError(400, '字体名称无效');
+    if (source !== 'uploaded') throw fontError(400, '系统字体不能通过管理页删除');
+    const operation = queue.catch(() => {}).then(async () => {
+      const grouped = await collectFamilies();
+      const targetKey = `${name}\0uploaded`;
+      const group = grouped.get(targetKey);
+      const filePaths = group ? [...group.files.keys()] : [];
+      if (!filePaths.length) throw fontError(404, '未找到该字体，请刷新列表后重试');
+      const conflicts = new Set();
+      for (const [key, other] of grouped) {
+        if (key === targetKey) continue;
+        if (filePaths.some(file => other.files.has(file))) conflicts.add(other.family);
+      }
+      if (conflicts.size) {
+        const shown = [...conflicts].slice(0, 3).join('、');
+        throw fontError(409, `该字体文件同时包含其他字体（${shown}${conflicts.size > 3 ? ' 等' : ''}），无法单独删除`);
+      }
+      const metadata = await readMetadata();
+      const owners = filePaths.map(file => ownerOf(metadata, file));
+      const admin = user?.role === 'admin';
+      if (!admin && !(user?.id && owners.every(owner => owner === user.id))) {
+        throw fontError(403, '只能删除自己上传的字体');
+      }
+      const token = crypto.randomUUID();
+      const staged = [];
+      try {
+        for (let index = 0; index < filePaths.length; index++) {
+          // Keep the staged name extension-less so a fontconfig refresh cannot
+          // discover it while the deletion is in progress.
+          const backup = path.join(root, `.deleting-${token}-${index}`);
+          await fs.rename(filePaths[index], backup);
+          staged.push({ original: filePaths[index], backup });
+        }
+      } catch (error) {
+        for (const item of staged.reverse()) await fs.rename(item.backup, item.original).catch(() => {});
+        throw error;
+      }
+      try {
+        await runner('fc-cache', ['-f', root]);
+      } catch (error) {
+        for (const item of staged.reverse()) await fs.rename(item.backup, item.original).catch(() => {});
+        throw error;
+      }
+      for (const item of staged) {
+        await fs.rm(item.backup, { force: true }).catch(error => console.warn('清理已删除字体文件失败:', error.message));
+        delete metadata.fonts[path.basename(item.original)];
+      }
+      await updateRevision();
+      try { await writeMetadata(metadata); } catch (error) { console.warn('更新字体归属信息失败:', error.message); }
+      return { deleted: true, family: name, files: staged.length };
+    });
+    queue = operation;
+    return operation;
+  }
+
   // Normalized family names (including fontconfig aliases) used by courseware
   // font detection. Returns null when the platform cannot install/query fonts,
   // so callers never report every document font as missing on Windows.
@@ -181,7 +288,7 @@ function createFontStore({ root = path.join(process.env.XDG_DATA_HOME || path.jo
     return names;
   }
 
-  async function install(file, originalName) {
+  async function install(file, originalName, user) {
     await initialize();
     if (!supported) throw fontError(503, '当前服务器暂不支持字体安装，需要 Linux 和 fontconfig');
     const extension = path.extname(originalName || '').toLowerCase();
@@ -214,6 +321,15 @@ function createFontStore({ root = path.join(process.env.XDG_DATA_HOME || path.jo
         throw error;
       }
       await updateRevision();
+      if (!duplicate) {
+        const metadata = await readMetadata();
+        metadata.fonts[path.basename(destination)] = {
+          ownerId: String(user?.id || ''),
+          originalName: String(originalName || '').slice(0, 200),
+          uploadedAt: new Date().toISOString()
+        };
+        try { await writeMetadata(metadata); } catch (error) { console.warn('记录字体上传者失败:', error.message); }
+      }
       return { duplicate, faces: faces.map(({ family, style, weight, slant }) => ({
         family, style: normalizeFontStyle(style, weight, slant)
       })) };
@@ -222,7 +338,7 @@ function createFontStore({ root = path.join(process.env.XDG_DATA_HOME || path.jo
     return operation;
   }
 
-  return { initialize, list, familyFiles, install, knownFamilies, revision: () => revision };
+  return { initialize, list, familyFiles, removeFamily, install, knownFamilies, revision: () => revision };
 }
 
 module.exports = { createFontStore, MAX_FONT_BYTES, normalizeFontStyle };

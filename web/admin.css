@@ -420,13 +420,17 @@
 .font-search input { min-width: 0; width: 320px; max-width: 100%; padding: 0.55rem; border: 1px solid var(--line); border-radius: 6px; color: var(--text); background: #101b24; font: inherit; }
 .font-table { table-layout: fixed; }
 #tab-fonts .font-table { min-width: 0; }
-.font-table th:nth-child(1) { width: 38%; }
+.font-table th:nth-child(1) { width: 36%; }
 .font-table th:nth-child(2) { width: 26%; }
 .font-table th:nth-child(3) { width: 16%; }
-.font-table th:last-child { width: 20%; }
+.font-table th:last-child { width: 22%; }
 .font-table td { overflow-wrap: anywhere; vertical-align: top; line-height: 1.6; }
+.font-row-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .font-download-button { padding: 0.22rem 0.55rem; font-size: 0.8rem; white-space: nowrap; }
 .font-download-button:disabled { opacity: 0.5; cursor: default; }
+.font-delete-button { padding: 0.22rem 0.55rem; font-size: 0.8rem; white-space: nowrap; color: var(--alert); border-color: rgba(255, 107, 107, 0.45); }
+.font-delete-button:hover:not(:disabled) { color: #fff; background: rgba(255, 107, 107, 0.14); }
+.font-delete-button:disabled { opacity: 0.5; cursor: default; }
 .font-upload-results { padding-left: 1.3rem; line-height: 1.8; overflow-wrap: anywhere; }
 .font-result-error, #fontStatus.is-error { color: var(--alert); }
 .font-result-success { color: var(--accent); }

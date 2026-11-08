@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>管理后台 - 上课投屏平台</title>
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./admin.css?v=20261106-fontdownload">
+  <link rel="stylesheet" href="./admin.css?v=20261106-fontdelete">
 </head>
 <body>
   <main class="admin-page">
@@ -204,7 +204,7 @@
         <p id="fontStatus" role="status" aria-live="polite"></p>
         <ul id="fontUploadResults" class="font-upload-results" aria-live="polite"></ul>
         <label class="font-search" for="fontSearch">搜索字体 <input id="fontSearch" type="search" placeholder="字体名称或字重" maxlength="100"></label>
-        <p class="class-help">字体列表来自服务器已安装字体。单个文件直接下载；同一字体系列有多个字重时打包为 ZIP。下载仅对已登录账号开放。</p>
+        <p class="class-help">字体列表来自服务器已安装字体。单个文件直接下载；同一字体系列有多个字重时打包为 ZIP。下载仅对已登录账号开放。管理员可删除所有教师上传的字体；普通教师只能删除自己上传的字体，系统字体不可删除。</p>
         <div class="table-scroll">
           <table class="data-table font-table">
             <thead><tr><th>字体名称</th><th>字重 / 样式</th><th>来源</th><th>操作</th></tr></thead>
@@ -427,6 +427,6 @@
   </main>
 
   <script src="./studentRoster.js?v=20260919a"></script>
-  <script src="./admin.js?v=20261106-fontdownload"></script>
+  <script src="./admin.js?v=20261106-fontdelete"></script>
 </body>
 </html>

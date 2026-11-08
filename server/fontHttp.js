@@ -20,7 +20,7 @@ function mountFontRoutes(app, { prefix, requireAuth, store, tempRoot, missingSta
   app.get(`${prefix}/api/fonts`, requireAuth, async (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
-      const list = await store.list();
+      const list = await store.list(req.user);
       // Missing-font state must never prevent browsing the installed fonts.
       const state = missingState
         ? await missingState(req.user).catch(error => {
@@ -69,6 +69,14 @@ function mountFontRoutes(app, { prefix, requireAuth, store, tempRoot, missingSta
       archive.stream.pipe(res);
     } catch (error) { next(error); }
   });
+  // Administrators may remove any uploaded font; teachers only the families
+  // they uploaded themselves. System fonts are protected in the store.
+  app.delete(`${prefix}/api/fonts`, requireAuth, async (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      res.json(await store.removeFamily(queryValue(req.query.family), queryValue(req.query.source), req.user));
+    } catch (error) { next(error); }
+  });
   if (regenerate) {
     // Called by the admin page after a batch of uploads; re-converts the
     // courseware whose missing fonts were just installed.
@@ -93,7 +101,7 @@ function mountFontRoutes(app, { prefix, requireAuth, store, tempRoot, missingSta
           return res.status(tooLarge ? 413 : 400).json({ error: tooLarge ? '单个字体不能超过 64MB' : '每次请求只能上传一个字体文件' });
         }
         if (!req.file) return res.status(400).json({ error: '请选择字体文件' });
-        const result = await store.install(req.file.path, req.file.originalname);
+        const result = await store.install(req.file.path, req.file.originalname, req.user);
         res.status(result.duplicate ? 200 : 201).json(result);
       } catch (error) { next(error); }
       finally { if (req.file) await fs.rm(req.file.path, { force: true }).catch(() => {}); }

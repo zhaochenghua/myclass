@@ -39,7 +39,9 @@ test('font installs validate content, serialize duplicates and preserve revision
   assert.equal(scans, 2);
   assert.equal(caches, 2);
   assert.match(store.revision(), /^[a-f0-9]{12}$/);
-  assert.equal((await fs.readdir(root)).length, 1);
+  const names = await fs.readdir(root);
+  assert.equal(names.filter(name => /^[a-f0-9]{64}\./.test(name)).length, 1);
+  assert.ok(names.includes('.myclass-fonts.json'));
   const restarted = createFontStore({ root, supported: true, runner });
   await restarted.initialize();
   assert.equal(restarted.revision(), store.revision());
