@@ -55,7 +55,7 @@ let homeworkCreating = false;
 let homeworkSaveToken = 0;
 let classSelectionToken = 0;
 
-const COURSEWARE_DEFAULT_WIDTHS = { title: 230, fileName: 180, owner: 100, size: 90, createdAt: 160, actions: 180 };
+const COURSEWARE_DEFAULT_WIDTHS = { title: 230, fileName: 180, owner: 100, size: 90, createdAt: 160, actions: 240 };
 const COURSEWARE_MIN_WIDTH = 64;
 const COURSEWARE_WIDTHS_KEY = 'myclass.admin.courseware.widths.v1';
 const COURSEWARE_SORT_KEY = 'myclass.admin.courseware.sort.v1';
@@ -863,6 +863,7 @@ function renderCoursewareRows() {
       <td>${formatBytes(c.size)}</td>
       <td>${formatDate(c.createdAt)}</td>
       <td>
+        ${coursewareDownloadUrl(c) ? `<button class="btn-secondary btn-sm" data-download-cw="${c.id}" title="下载原文件">下载</button>` : ''}
         <button class="btn-secondary btn-sm" data-rename-cw="${c.id}" data-rename-title="${escapeHtml(c.title)}">重命名</button>
         <button class="btn-danger" data-delete-cw="${c.id}">删除</button>
       </td>
@@ -870,6 +871,9 @@ function renderCoursewareRows() {
   `).join('');
   tbody.querySelectorAll('.btn-danger').forEach((btn) => {
     btn.addEventListener('click', () => deleteCourseware(btn.dataset.deleteCw, btn));
+  });
+  tbody.querySelectorAll('[data-download-cw]').forEach((btn) => {
+    btn.addEventListener('click', () => downloadCourseware(btn.dataset.downloadCw));
   });
   tbody.querySelectorAll('[data-rename-cw]').forEach((btn) => {
     btn.addEventListener('click', () => openRenameModal(btn.dataset.renameCw, btn.dataset.renameTitle));
@@ -906,6 +910,37 @@ async function deleteCourseware(id, btn) {
   try { await apiDelete(`/courseware/${id}`); loadCourseware(); toast('课件已删除', 'success'); }
   catch (err) { toast(err.message, 'error'); }
   btn.disabled = false;
+}
+
+// 原文件挂在 /public/courseware 静态目录（与播放同一地址，无需令牌）；
+// 链接课件没有原文件，返回空串以便不渲染下载按钮。
+function coursewareDownloadUrl(item) {
+  if (!item || item.linkUrl) return '';
+  const url = item.originalUrl || item.url;
+  return typeof url === 'string' ? url : '';
+}
+
+function coursewareDownloadName(item, url) {
+  if (item.fileName) return item.fileName;
+  let ext = '';
+  try { ext = new URL(url, location.href).pathname.split('.').pop() || ''; } catch { ext = ''; }
+  return `${item.title || item.id || 'courseware'}${ext ? `.${ext}` : ''}`;
+}
+
+// 用 <a download> 直接下载，大文件不必先读进 JS 内存（字体下载走 fetch 是因为需要令牌）。
+function downloadCourseware(id) {
+  const item = coursewareItems.find(entry => entry.id === id);
+  const url = coursewareDownloadUrl(item);
+  if (!url) return;
+  const fileName = coursewareDownloadName(item, url);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = fileName;
+  anchor.rel = 'noopener';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  toast(`开始下载：${fileName}`, 'info');
 }
 
 async function uploadCourseware(file) {

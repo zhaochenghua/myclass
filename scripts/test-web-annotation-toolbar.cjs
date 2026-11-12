@@ -23,6 +23,48 @@ function pdfFixture() {
     await page.evaluate(base => openCourseware({ url: base + '/tools-check.pdf', page: 1, title: 'Tools check' }), server.base);
     await page.waitForFunction(() => state.courseware?.displayedPage === 1);
     await page.locator('.embedded-launch').waitFor({ state: 'visible' });
+    // 板擦档位必须真的改变擦除范围：画一条横线，再用不同大小的板擦竖着擦，
+    // 量这条线中间行上透明缺口的宽度（旧版把比例写死 2%，三档量出来一样宽）。
+    const erasedGap = size => page.evaluate((size) => {
+      const saved = state.annotations.strokes;
+      const canvas = elements.annotationCanvas;
+      const ctx = canvas.getContext('2d');
+      const ink = { color: '#ffffff', width: 9, points: [{ x: 0.2, y: 0.5 }, { x: 0.8, y: 0.5 }] };
+      state.annotations.strokes = [ink];
+      drawAnnotations(true);
+      // 以横线本身的像素范围取样，不依赖视口与内容矩形的换算
+      const all = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let minX = canvas.width;
+      let maxX = -1;
+      let minY = canvas.height;
+      let maxY = -1;
+      for (let y = 0; y < canvas.height; y += 1) {
+        for (let x = 0; x < canvas.width; x += 1) {
+          if (all[(y * canvas.width + x) * 4 + 3] > 32) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      const row = Math.round((minY + maxY) / 2);
+      state.annotations.strokes = [ink, { isEraser: true, width: size, points: [{ x: 0.5, y: 0.35 }, { x: 0.5, y: 0.65 }] }];
+      drawAnnotations(true);
+      const data = ctx.getImageData(0, row, canvas.width, 1).data;
+      let widest = 0;
+      let run = 0;
+      for (let x = minX + 1; x < maxX; x += 1) {
+        if (data[x * 4 + 3] < 32) { run += 1; widest = Math.max(widest, run); } else { run = 0; }
+      }
+      state.annotations.strokes = saved;
+      drawAnnotations(true);
+      return widest;
+    }, size);
+    const gapSmall = await erasedGap(20);
+    const gapLarge = await erasedGap(80);
+    assert.ok(gapSmall > 0 && gapLarge > gapSmall * 3,
+      `eraser size must change the erased area (20: ${gapSmall}px, 80: ${gapLarge}px)`);
     const positions = () => page.locator('#prevPageButton, #nextPageButton').evaluateAll(buttons => buttons.map(b => {
       const r = b.getBoundingClientRect(); return [r.x, r.y, r.width, r.height];
     }));
@@ -96,6 +138,6 @@ function pdfFixture() {
       }), 'blackboard toolbar fits at ' + width);
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: stable paging at five widths; both eraser menus, applied stroke widths, icons and Escape dismissal');
+    console.log('PASS: stable paging at five widths; both eraser menus, applied stroke widths, eraser sizes really change the erased area, icons and Escape dismissal');
   } finally { await browser?.close(); await server.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

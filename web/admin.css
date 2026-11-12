@@ -587,7 +587,8 @@
 }
 
 .courseware-table td:last-child {
-  white-space: nowrap;
+  /* 操作列按钮数量会变（下载/重命名/删除）：列宽偏窄时允许换行，避免按钮被裁掉 */
+  white-space: normal;
 }
 
 .courseware-table td:first-child progress {

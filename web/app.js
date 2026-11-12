@@ -5232,7 +5232,8 @@ function pageInkAnchor(page, level) {
 }
 
 /**
- * 笔迹线宽 = 内容宽度的千分比：4/6/9 → 0.27%/0.4%/0.6%，板擦固定 2%。
+ * 笔迹线宽 = 内容宽度的千分比：4/6/9 → 0.27%/0.4%/0.6%；
+ * 板擦沿用工具栏档位 20/40/80 → 1%/2%/4%（40 号仍是原来的 2%）。
  * 上一版是 0.4/0.6/0.9——整体细 1/3 后，原来的"中档"(0.6%) 成了最大档。
  *
  * 这样手机、iPad、大屏看到的线宽与页面的比例完全一致（以前 Android 用 dp×density、
@@ -5240,7 +5241,9 @@ function pageInkAnchor(page, level) {
  * 所以放大时线自动变粗、缩小时自动变细，不需要再乘缩放倍率。
  */
 function annotationInkWidth(stroke, contentWidth) {
-  const ratio = stroke.isEraser ? 0.02 : (Number(stroke.width) || 4) / 1500;
+  // 板擦以前写死 2%：换"小/大"号只改了光标，实际擦除范围永远是 40 号那么大。
+  const width = Number(stroke.width) || (stroke.isEraser ? 40 : 4);
+  const ratio = width / (stroke.isEraser ? 2000 : 1500);
   return Math.max(0.8, ratio * Math.max(1, Number(contentWidth) || 1));
 }
 
