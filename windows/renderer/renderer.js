@@ -39,6 +39,22 @@ const elements = {
   videoStatus: document.getElementById('videoStatus'),
   audioStatus: document.getElementById('audioStatus'),
   liveBadge: document.getElementById('liveBadge'),
+  accountAvatar: document.getElementById('accountAvatar'),
+  accountName: document.getElementById('accountName'),
+  accountHint: document.getElementById('accountHint'),
+  accountButton: document.getElementById('accountButton'),
+  adminButton: document.getElementById('adminButton'),
+  uploadButton: document.getElementById('uploadButton'),
+  liveUploadButton: document.getElementById('liveUploadButton'),
+  liveAdminButton: document.getElementById('liveAdminButton'),
+  loginDialog: document.getElementById('loginDialog'),
+  loginDialogTitle: document.getElementById('loginDialogTitle'),
+  loginUsername: document.getElementById('loginUsername'),
+  loginPassword: document.getElementById('loginPassword'),
+  loginMessage: document.getElementById('loginMessage'),
+  loginSubmitButton: document.getElementById('loginSubmitButton'),
+  loginModeButton: document.getElementById('loginModeButton'),
+  closeLoginButton: document.getElementById('closeLoginButton'),
   statusDot: document.getElementById('statusDot'),
   statusMessage: document.getElementById('statusMessage')
 };
@@ -80,7 +96,13 @@ const state = {
   disconnectTimer: null,
   offerTimer: null,
   offerRetries: 0,
-  lastOfferAt: 0
+  lastOfferAt: 0,
+  // 账号状态只做界面展示：令牌保存在主进程，渲染进程拿不到。
+  account: { loggedIn: false, username: '', role: 'user' },
+  loginMode: 'login',
+  loginBusy: false,
+  // 未登录点了“上传课件”时记住，登录成功后自动打开文件选择框。
+  pendingUploadPick: false
 };
 
 elements.settingsServerUrl.value = state.serverUrl;
@@ -1126,8 +1148,182 @@ function saveSettings() {
   }
   state.serverUrl = serverUrl;
   localStorage.setItem('myclass.serverUrl', state.serverUrl);
+  api.setServerUrl(state.serverUrl);
   closeSettingsDialog();
   setStatus('服务器地址已保存');
+}
+
+// ---------- 账号 / 课件上传 ----------
+function setLoginMessage(message, isError = false) {
+  elements.loginMessage.textContent = message;
+  elements.loginMessage.classList.toggle('is-error', isError);
+}
+
+function updateLoginUi() {
+  const registering = state.loginMode === 'register';
+  elements.loginDialogTitle.textContent = registering ? '注册 MyClass 账号' : '登录 MyClass';
+  elements.loginSubmitButton.textContent = registering ? '注册' : '登录';
+  elements.loginModeButton.textContent = registering ? '已有账号，去登录' : '注册新账号';
+  elements.loginPassword.autocomplete = registering ? 'new-password' : 'current-password';
+}
+
+function openLoginDialog(message = '') {
+  state.loginMode = 'login';
+  elements.loginUsername.value = '';
+  elements.loginPassword.value = '';
+  updateLoginUi();
+  setLoginMessage(message || '使用 MyClass 账号登录，登录后可发送课件并进入后台管理。');
+  elements.loginDialog.hidden = false;
+  elements.loginUsername.focus();
+}
+
+function closeLoginDialog() {
+  elements.loginDialog.hidden = true;
+  state.pendingUploadPick = false;
+  // 关掉登录框等于放弃这次“发送到 MyClass”的上传队列。
+  api.cancelPendingFiles?.();
+}
+
+async function refreshAccountUi() {
+  let info = { loggedIn: false, username: '', role: 'user' };
+  try {
+    info = await api.getAccountState();
+  } catch {
+    // 主进程不可用时按未登录显示
+  }
+  state.account = info;
+  elements.accountName.textContent = info.loggedIn ? info.username : '未登录';
+  elements.accountAvatar.textContent = info.loggedIn ? info.username.slice(0, 1) : '?';
+  elements.accountHint.textContent = info.loggedIn
+    ? (info.role === 'admin' ? '管理员账号' : '右键文件即可发送课件')
+    : '登录后可发送课件、进后台';
+  elements.accountButton.textContent = info.loggedIn ? '退出登录' : '登录';
+  // 主界面与投屏面板两处入口保持同一状态。
+  for (const button of [elements.adminButton, elements.liveAdminButton]) {
+    if (!button) continue;
+    button.disabled = !info.loggedIn;
+    button.title = info.loggedIn ? '打开 MyClass 后台管理' : '请先登录后再打开后台管理';
+  }
+  return info;
+}
+
+// 主界面和投屏面板的“上传课件”共用这一个入口：选文件由主进程弹框，
+// 上传走与右键“发送到 MyClass”一致的队列，投屏过程中也能用。
+async function startCoursewareUpload() {
+  if (!state.account.loggedIn) {
+    state.pendingUploadPick = true;
+    openLoginDialog('登录后即可上传课件，登录成功后会自动打开文件选择框。');
+    return;
+  }
+  try {
+    const result = await api.pickCourseware();
+    if (result?.canceled) {
+      setStatus('已取消上传课件');
+      return;
+    }
+    setStatus('正在上传课件...');
+  } catch (error) {
+    setStatus(error.message || '上传课件失败', true);
+  }
+}
+
+async function submitLogin() {
+  if (state.loginBusy) return;
+  const username = elements.loginUsername.value.trim();
+  const password = elements.loginPassword.value;
+  const registering = state.loginMode === 'register';
+  if (!username) {
+    setLoginMessage('请输入用户名', true);
+    elements.loginUsername.focus();
+    return;
+  }
+  if (password.length < 4) {
+    setLoginMessage('密码至少 4 位', true);
+    elements.loginPassword.focus();
+    return;
+  }
+
+  state.loginBusy = true;
+  elements.loginSubmitButton.disabled = true;
+  elements.loginSubmitButton.textContent = registering ? '注册中...' : '登录中...';
+  try {
+    if (registering) {
+      await api.registerAccount({ username, password, baseUrl: state.serverUrl });
+    } else {
+      await api.loginAccount({ username, password, baseUrl: state.serverUrl });
+    }
+    elements.loginDialog.hidden = true;
+    const info = await refreshAccountUi();
+    setStatus(registering ? `注册成功，已登录：${info.username}` : `已登录：${info.username}`);
+    // 登录前通过右键“发送到 MyClass”排队的课件在这里继续发送。
+    api.uploadPendingFiles().catch((error) => setStatus(`发送课件失败：${error.message}`, true));
+    // 登录前点了“上传课件”的，登录成功后自动打开文件选择框。
+    if (state.pendingUploadPick) {
+      state.pendingUploadPick = false;
+      startCoursewareUpload();
+    }
+  } catch (error) {
+    setLoginMessage(error.message || (registering ? '注册失败' : '登录失败'), true);
+  } finally {
+    state.loginBusy = false;
+    elements.loginSubmitButton.disabled = false;
+    updateLoginUi();
+  }
+}
+
+async function logoutAccount() {
+  if (!window.confirm('退出登录后将无法发送课件和打开后台管理，是否继续？')) {
+    return;
+  }
+  try {
+    await api.logoutAccount();
+  } catch {
+    // 主进程已经清理过本地状态，这里失败也不影响继续使用
+  }
+  await refreshAccountUi();
+  setStatus('已退出登录');
+}
+
+async function openAdminConsole() {
+  const info = state.account.loggedIn ? state.account : await refreshAccountUi();
+  if (!info.loggedIn) {
+    openLoginDialog('请先登录后再打开后台管理。');
+    return;
+  }
+  try {
+    await api.openAdminConsole();
+    setStatus('已打开后台管理窗口');
+  } catch (error) {
+    setStatus(error.message || '打开后台管理失败', true);
+  }
+}
+
+function handleUploadState(payload) {
+  if (!payload) return;
+  switch (payload.phase) {
+    case 'start':
+      setStatus(`正在发送（${payload.index}/${payload.total}）：${payload.name}`);
+      break;
+    case 'progress':
+      setStatus(`正在发送（${payload.index}/${payload.total}）：${payload.name} ${payload.percent}%`);
+      break;
+    case 'done':
+      setStatus(`已发送到课件库：${payload.title || payload.name}`);
+      break;
+    case 'error':
+      setStatus(
+        `发送失败${payload.name ? `：${payload.name}` : ''}（${payload.message || '未知错误'}）`,
+        true
+      );
+      break;
+    case 'all-done':
+      if (payload.total > 1) {
+        setStatus(`课件已全部发送（${payload.uploaded}/${payload.total}）`);
+      }
+      break;
+    default:
+      break;
+  }
 }
 
 async function startProjection() {
@@ -1191,8 +1387,15 @@ async function startProjection() {
       await api.setCursorHighlight(true);
     }
     if (!state.localAudioOutput) {
-      await api.setLocalAudioOutput(false);
-      state.localAudioMuted = true;
+      // 静音本机声音失败（例如机器没有可用的播放设备）不应该打断投屏：
+      // 大屏依旧能收到系统声音。
+      try {
+        await api.setLocalAudioOutput(false);
+        state.localAudioMuted = true;
+      } catch (error) {
+        console.warn('[Audio] 关闭笔记本声音失败:', error.message);
+        state.localAudioMuted = false;
+      }
     }
     elements.localAudioButton.textContent = state.localAudioOutput ? '关闭电脑声音' : '开启电脑声音';
     state.rawStream = await requestScreenStream();
@@ -1482,19 +1685,26 @@ elements.cursorHighlight.addEventListener('change', () => {
 elements.cursorHighlightButton.addEventListener('click', () => setCursorHighlight(!state.cursorHighlight));
 elements.setupInkButton.addEventListener('click', () => startScreenInk());
 elements.screenInkButton.addEventListener('click', () => startScreenInk());
+// 上传课件 / 后台管理：主界面与投屏面板两个入口共用同一套逻辑。
+elements.uploadButton.addEventListener('click', startCoursewareUpload);
+elements.liveUploadButton.addEventListener('click', startCoursewareUpload);
+elements.liveAdminButton.addEventListener('click', openAdminConsole);
 api.onToggleScreenInk(() => startScreenInk(true));
 api.onScreenInkState(({ active }) => { state.inkActive = active; updateInkUi(); });
 api.onDesktopToolError(message => setStatus(`桌面工具：${message}`, true));
 elements.localAudioButton.addEventListener('click', async () => {
   const enabled = !state.localAudioMuted;
   try {
-    await api.setLocalAudioOutput(enabled);
+    const result = await api.setLocalAudioOutput(enabled);
     state.localAudioMuted = !enabled;
     elements.localAudioOutput.checked = enabled;
     state.localAudioOutput = enabled;
     elements.localAudioButton.textContent = enabled ? '关闭电脑声音' : '开启电脑声音';
     localStorage.setItem('myclass.localAudioOutput', String(enabled));
-    setStatus(enabled ? '已恢复笔记本声音' : '笔记本声音已关闭，大屏声音继续发送');
+    // 没有播放设备时主进程会跳过静音（skipped），这里如实提示而不是报错。
+    setStatus(result?.skipped
+      ? (result.warning || '未找到可用的播放设备，已跳过静音本机声音')
+      : (enabled ? '已恢复笔记本声音' : '笔记本声音已关闭，大屏声音继续发送'));
   } catch (error) {
     setStatus(`切换笔记本声音失败：${error.message}`, true);
   }
@@ -1536,6 +1746,56 @@ api.onCursorScene((scene) => {
   // Draw on arrival rather than waiting for an additional animation frame.
   compositor?.render?.();
 });
+
+elements.accountButton.addEventListener('click', () => {
+  if (state.account.loggedIn) {
+    logoutAccount();
+  } else {
+    openLoginDialog();
+  }
+});
+elements.adminButton.addEventListener('click', () => {
+  openAdminConsole();
+});
+elements.loginSubmitButton.addEventListener('click', submitLogin);
+elements.loginPassword.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') submitLogin();
+});
+elements.loginModeButton.addEventListener('click', () => {
+  state.loginMode = state.loginMode === 'register' ? 'login' : 'register';
+  updateLoginUi();
+  setLoginMessage(state.loginMode === 'register'
+    ? '用户名 2-20 位，支持中英文数字下划线；密码 4-32 位。'
+    : '使用 MyClass 账号登录，登录后可发送课件并进入后台管理。');
+});
+elements.closeLoginButton.addEventListener('click', closeLoginDialog);
+
+api.onSendFilesNeedLogin((payload) => {
+  openLoginDialog(payload?.message || '登录后即可把文件发送到 MyClass 课件库');
+});
+api.onSendFilesRejected(({ message }) => setStatus(message, true));
+api.onUploadState(handleUploadState);
+api.onAuthExpired(({ message }) => {
+  refreshAccountUi().catch(() => {});
+  setStatus(message || '登录已过期，请重新登录', true);
+  openLoginDialog(message || '登录已过期，请重新登录');
+});
+
+api.setServerUrl(state.serverUrl);
+refreshAccountUi().catch(() => {});
+
+// 把页面内容高度交给主进程，让窗口外框刚好包住内容（投屏中、登录后文案
+// 变化时会重新上报）。上限由主进程按屏幕工作区收敛。
+function reportContentHeight() {
+  const shell = document.querySelector('.app-shell');
+  if (!shell) return;
+  api.resizeToContentHeight(Math.ceil(shell.getBoundingClientRect().height));
+}
+if (typeof ResizeObserver === 'function') {
+  const shell = document.querySelector('.app-shell');
+  if (shell) new ResizeObserver(reportContentHeight).observe(shell);
+}
+reportContentHeight();
 
 api.getAppVersion()
   .then((version) => {

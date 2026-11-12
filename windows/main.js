@@ -4,14 +4,19 @@ const {
   Menu,
   Tray,
   desktopCapturer,
+  dialog,
   globalShortcut,
   ipcMain,
   nativeImage,
   screen,
-  session
+  session,
+  shell
 } = require('electron');
 const { execFile } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
+const http = require('node:http');
+const https = require('node:https');
 const path = require('node:path');
 const { WebSocket } = require('ws');
 const { createDesktopTools } = require('./desktop-tools');
@@ -23,6 +28,22 @@ const APP_ICON_PATH = path.join(__dirname, 'assets', 'icon.ico');
 // ping/pong 要 45~60 秒才判定死亡），主动断开并走重连逻辑更快恢复投屏。
 const SIGNALING_PING_INTERVAL_MS = 5000;
 const SIGNALING_STALE_MS = 20000;
+// 主界面内容高度约 700，默认窗口高度留出标题栏，避免首屏出现滚动条。
+const DEFAULT_WINDOW_HEIGHT = 736;
+const MIN_WINDOW_HEIGHT = 560;
+const MIN_CONTENT_HEIGHT = 480;
+// 资源管理器右键菜单：只在这些扩展名上出现“发送到 MyClass”，与
+// server/coursewareStore.js 的 EXTENSIONS 保持一致。
+const SEND_TO_MENU_LABEL = '发送到 MyClass';
+const SEND_TO_MENU_KEY = 'MyClassSendTo';
+const SEND_TO_EXTENSIONS = [
+  '.pdf', '.zip', '.html', '.htm',
+  '.ppt', '.pptx', '.doc', '.docx',
+  '.mp4', '.mov', '.avi', '.webm', '.mkv', '.3gp',
+  '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'
+];
+const SUPPORTED_COURSEWARE_EXTENSIONS = new Set(SEND_TO_EXTENSIONS);
+const UPLOAD_TIMEOUT_MS = 30 * 60 * 1000;
 
 let mainWindow = null;
 let tray = null;
@@ -38,6 +59,16 @@ let desktopTools = null;
 let cursorHighlightTimer = null;
 let knownNonPresentationSourceId = null;
 let lastAutoSwitchFromId = null;
+// 账号令牌只保存在主进程：渲染进程只能拿到用户名和角色，上传课件与打开
+// 后台管理都由主进程带 Authorization 头完成。
+let authState = { token: '', username: '', role: 'user', serverUrl: '' };
+// 渲染进程当前的服务器地址（设置里可修改），用于判断登录态是否仍然有效。
+let rendererServerUrl = DEFAULT_SERVER_URL;
+let pendingSendPaths = [];
+let uploadRunning = false;
+let adminWindow = null;
+let rendererReady = false;
+const pendingRendererEvents = [];
 // DIP bounds of the currently captured window, refreshed at most once per
 // second (the PowerShell query is the only way to get an arbitrary HWND's
 // on-screen rect; windows move rarely, so a stale rect for <1s is fine).
@@ -297,7 +328,13 @@ if (!hasSingleInstanceLock) {
   app.quit();
 }
 
-app.on('second-instance', () => {
+app.on('second-instance', (_event, argv) => {
+  // 右键“发送到 MyClass”会带着文件参数启动第二个实例，交给已在运行的窗口处理。
+  const sendPaths = extractSendPaths(argv);
+  if (sendPaths.length > 0) {
+    handleSendRequest(sendPaths);
+    return;
+  }
   showMainWindow();
 });
 
@@ -334,6 +371,48 @@ function clearAudioState() {
   }
 }
 
+// powershell.exe 的 stderr 在管道下是 CLIXML 序列化的错误记录，直接回传给界面
+// 会出现 "#< CLIXML <Objs ..." 这种原文。这里取回可读的错误行。
+function readPowerShellError(raw) {
+  const text = String(raw || '');
+  if (!text.includes('#< CLIXML')) {
+    return text.trim();
+  }
+  const messages = [];
+  const pattern = /<S S="Error">([\s\S]*?)<\/S>/g;
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    messages.push(match[1]
+      // PowerShell 把换行等控制字符写成 _x000D__x000A_ 形式
+      .replace(/_x([0-9A-Fa-f]{4})_/g, (_all, hex) => String.fromCharCode(parseInt(hex, 16)))
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, '&'));
+  }
+  return messages.join('\n').replace(/\u001b\[[0-9;]*m/g, '').trim();
+}
+
+// 0x80070490 (Element not found) 表示系统当前没有可用的默认播放设备，例如
+// 静音了所有输出、HDMI/耳机刚被拔掉、远程桌面或无音频驱动的机器。
+function describeAudioFailure(raw, fallback) {
+  const detail = readPowerShellError(raw) || String(fallback || '').trim();
+  if (/0x80070490|Element not found|找不到元素|元素未找到/i.test(detail)) {
+    const error = new Error('未找到可用的播放设备');
+    error.code = 'AUDIO_DEVICE_MISSING';
+    error.detail = detail.slice(0, 600);
+    return error;
+  }
+  const firstLine = detail
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line && !line.startsWith('At line') && !line.startsWith('+'));
+  const message = firstLine || fallback || '无法控制 Windows 声音输出';
+  const error = new Error(message.length > 160 ? `${message.slice(0, 157)}...` : message);
+  error.detail = detail.slice(0, 600);
+  return error;
+}
+
 function runAudioPowerShell(action, mute = false) {
   if (process.platform !== 'win32') {
     return Promise.reject(new Error('本机声音控制目前只支持 Windows'));
@@ -356,13 +435,15 @@ function runAudioPowerShell(action, mute = false) {
         '-NonInteractive',
         '-ExecutionPolicy',
         'Bypass',
+        '-OutputFormat',
+        'Text',
         '-EncodedCommand',
         encodedCommand
       ],
       { windowsHide: true, timeout: 10000, maxBuffer: 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) {
-          reject(new Error((stderr || error.message || '无法控制 Windows 声音输出').trim()));
+          reject(describeAudioFailure(stderr, error.message));
           return;
         }
         resolve(stdout.trim());
@@ -371,26 +452,57 @@ function runAudioPowerShell(action, mute = false) {
   });
 }
 
+function audioDeviceMissingResult(enabled) {
+  return {
+    ok: true,
+    enabled,
+    skipped: true,
+    warning: '未找到可用的播放设备，已跳过静音本机声音（大屏声音不受影响）'
+  };
+}
+
 async function setLocalAudioOutput(enabled) {
   if (process.platform !== 'win32') {
     throw new Error('本机声音控制目前只支持 Windows');
   }
 
   if (enabled) {
-    if (localAudioMutedByApp) {
+    if (!localAudioMutedByApp) {
+      return { ok: true, enabled: true };
+    }
+    try {
       await runAudioPowerShell('set', localAudioPreviousMute ?? false);
+    } catch (error) {
+      // 设备已经不可用了，本来就没有声音需要恢复。
+      if (error.code !== 'AUDIO_DEVICE_MISSING') {
+        throw error;
+      }
       localAudioMutedByApp = false;
       localAudioPreviousMute = null;
       clearAudioState();
+      return audioDeviceMissingResult(true);
     }
+    localAudioMutedByApp = false;
+    localAudioPreviousMute = null;
+    clearAudioState();
     return { ok: true, enabled: true };
   }
 
-  if (!localAudioMutedByApp) {
-    const currentMute = await runAudioPowerShell('get');
-    localAudioPreviousMute = /^true$/i.test(currentMute);
+  try {
+    if (!localAudioMutedByApp) {
+      const currentMute = await runAudioPowerShell('get');
+      localAudioPreviousMute = /^true$/i.test(currentMute);
+    }
+    await runAudioPowerShell('set', true);
+  } catch (error) {
+    if (error.code !== 'AUDIO_DEVICE_MISSING') {
+      throw error;
+    }
+    localAudioMutedByApp = false;
+    localAudioPreviousMute = null;
+    clearAudioState();
+    return audioDeviceMissingResult(false);
   }
-  await runAudioPowerShell('set', true);
   localAudioMutedByApp = true;
   saveAudioState();
   return { ok: true, enabled: false };
@@ -404,7 +516,8 @@ async function restoreInterruptedAudioState() {
     }
     clearAudioState();
   } catch (error) {
-    if (error.code !== 'ENOENT') {
+    // 没有播放设备（0x80070490）时无需恢复，也不应打扰老师。
+    if (error.code !== 'ENOENT' && error.code !== 'AUDIO_DEVICE_MISSING') {
       console.warn('[Audio] failed to restore previous mute state:', error.message);
     }
   }
@@ -433,16 +546,524 @@ async function fetchServerConfig(baseUrl) {
 }
 
 function sendRenderer(channel, payload) {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send(channel, payload);
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return;
   }
+  // 用右键菜单“发送到 MyClass”冷启动时，文件参数在页面加载完之前就到了，
+  // 先排队，等 did-finish-load 之后再统一投递，避免事件丢失。
+  if (!rendererReady) {
+    pendingRendererEvents.push([channel, payload]);
+    return;
+  }
+  mainWindow.webContents.send(channel, payload);
+}
+
+function flushRendererEvents() {
+  rendererReady = true;
+  const queued = pendingRendererEvents.splice(0, pendingRendererEvents.length);
+  for (const [channel, payload] of queued) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(channel, payload);
+    }
+  }
+}
+
+// ---------- 账号 ----------
+function getAuthStatePath() {
+  return path.join(app.getPath('userData'), 'account.json');
+}
+
+function loadAuthState() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(getAuthStatePath(), 'utf8'));
+    authState = {
+      token: typeof saved?.token === 'string' ? saved.token : '',
+      username: typeof saved?.username === 'string' ? saved.username : '',
+      role: saved?.role === 'admin' ? 'admin' : 'user',
+      serverUrl: typeof saved?.serverUrl === 'string' && saved.serverUrl
+        ? normalizeBaseUrl(saved.serverUrl)
+        : ''
+    };
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      console.warn('[Account] failed to read saved account:', error.message);
+    }
+    authState = { token: '', username: '', role: 'user', serverUrl: '' };
+  }
+}
+
+function saveAuthState() {
+  try {
+    const target = getAuthStatePath();
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, JSON.stringify(authState), 'utf8');
+  } catch (error) {
+    console.warn('[Account] failed to save account:', error.message);
+  }
+}
+
+function clearAuthState() {
+  authState = { token: '', username: '', role: 'user', serverUrl: '' };
+  try {
+    fs.rmSync(getAuthStatePath(), { force: true });
+  } catch (error) {
+    console.warn('[Account] failed to clear account:', error.message);
+  }
+}
+
+function publicAuthState() {
+  return {
+    loggedIn: Boolean(authState.token),
+    username: authState.username,
+    role: authState.role
+  };
+}
+
+async function requestJson(url, options = {}) {
+  const response = await fetch(url, {
+    ...options,
+    headers: { Accept: 'application/json', ...(options.headers || {}) }
+  });
+  const text = await response.text().catch(() => '');
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+  if (!response.ok) {
+    const error = new Error(data?.error || `服务器返回 HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+async function submitCredentials(pathName, { username, password, baseUrl }) {
+  const accountName = String(username || '').trim();
+  if (!accountName) {
+    throw new Error('请输入用户名');
+  }
+  if (!password) {
+    throw new Error('请输入密码');
+  }
+  const server = normalizeBaseUrl(baseUrl || rendererServerUrl);
+  const data = await requestJson(`${server}/api/auth/${pathName}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: accountName, password })
+  });
+  if (!data?.token) {
+    throw new Error('服务器没有返回登录令牌');
+  }
+  authState = {
+    token: data.token,
+    username: data.username || accountName,
+    role: data.role === 'admin' ? 'admin' : 'user',
+    serverUrl: server
+  };
+  saveAuthState();
+  return publicAuthState();
+}
+
+function loginAccount(credentials) {
+  return submitCredentials('login', credentials || {});
+}
+
+function registerAccount(credentials) {
+  return submitCredentials('register', credentials || {});
+}
+
+function logoutAccount() {
+  clearAuthState();
+  closeAdminWindow();
+  return publicAuthState();
+}
+
+// ---------- 课件上传 ----------
+function uploadCourseware({ filePath, token, serverUrl, onProgress }) {
+  const stat = fs.statSync(filePath);
+  const fileName = path.basename(filePath);
+  const boundary = `----MyClassWindows${crypto.randomBytes(10).toString('hex')}`;
+  // 中文名走 displayNameBase64；multipart 里的 filename 只保留 ASCII，
+  // 防止服务端按 latin1 解出乱码文件名。
+  const asciiName = fileName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') || 'courseware';
+  const head = Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="displayNameBase64"\r\n\r\n`
+    + `${Buffer.from(fileName, 'utf8').toString('base64')}\r\n`
+    + `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${asciiName}"\r\n`
+    + 'Content-Type: application/octet-stream\r\n\r\n',
+    'utf8'
+  );
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+  const contentLength = head.length + stat.size + tail.length;
+  const target = new URL(`${normalizeBaseUrl(serverUrl)}/api/courseware`);
+  const transport = target.protocol === 'https:' ? https : http;
+
+  return new Promise((resolve, reject) => {
+    const request = transport.request(target, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': `multipart/form-data; boundary=${boundary}`,
+        'Content-Length': contentLength,
+        Accept: 'application/json',
+        'X-Upload-Id': crypto.randomUUID()
+      }
+    }, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let data = null;
+        try {
+          data = text ? JSON.parse(text) : null;
+        } catch {
+          data = null;
+        }
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          resolve(data || {});
+          return;
+        }
+        const error = new Error(data?.error || `上传失败（HTTP ${response.statusCode}）`);
+        error.status = response.statusCode;
+        reject(error);
+      });
+    });
+    request.setTimeout(UPLOAD_TIMEOUT_MS, () => {
+      request.destroy(new Error('上传超时，请检查网络后重试'));
+    });
+    request.on('error', reject);
+    request.write(head);
+
+    const stream = fs.createReadStream(filePath);
+    let sent = head.length;
+    let lastReportAt = 0;
+    stream.on('data', (chunk) => {
+      sent += chunk.length;
+      const now = Date.now();
+      if (now - lastReportAt >= 300) {
+        lastReportAt = now;
+        // 进度只到 99%，剩下 1% 留给服务端转换课件。
+        onProgress?.(Math.min(99, Math.round((sent / contentLength) * 100)));
+      }
+    });
+    stream.on('error', (error) => {
+      stream.destroy();
+      request.destroy(error);
+    });
+    stream.on('end', () => {
+      onProgress?.(100);
+      request.end(tail);
+    });
+    stream.pipe(request, { end: false });
+  });
+}
+
+function describeSendFile(filePath) {
+  try {
+    return { name: path.basename(filePath), path: filePath, size: fs.statSync(filePath).size };
+  } catch {
+    return { name: path.basename(filePath), path: filePath, size: 0 };
+  }
+}
+
+async function uploadPendingSendFiles() {
+  if (pendingSendPaths.length === 0) {
+    return { uploaded: 0, total: 0 };
+  }
+  if (!authState.token) {
+    sendRenderer('send-files-need-login', {
+      files: pendingSendPaths.map(describeSendFile),
+      message: `登录后即可把 ${pendingSendPaths.length} 个文件发送到 MyClass 课件库`
+    });
+    return { uploaded: 0, total: pendingSendPaths.length, needsLogin: true };
+  }
+  // 连续右键发送多个文件时排队处理，避免两次上传并行。
+  if (uploadRunning) {
+    return { uploaded: 0, total: pendingSendPaths.length, queued: true };
+  }
+
+  uploadRunning = true;
+  const total = pendingSendPaths.length;
+  let uploaded = 0;
+  let processed = 0;
+  try {
+    while (pendingSendPaths.length > 0) {
+      const filePath = pendingSendPaths[0];
+      const name = path.basename(filePath);
+      const progress = { name, index: processed + 1, total };
+      sendRenderer('upload-state', { ...progress, phase: 'start', percent: 0 });
+      try {
+        const result = await uploadCourseware({
+          filePath,
+          token: authState.token,
+          serverUrl: authState.serverUrl,
+          onProgress: (percent) => sendRenderer('upload-state', { ...progress, phase: 'progress', percent })
+        });
+        pendingSendPaths.shift();
+        processed += 1;
+        uploaded += 1;
+        sendRenderer('upload-state', {
+          ...progress,
+          phase: 'done',
+          percent: 100,
+          title: result?.title || name
+        });
+      } catch (error) {
+        if (error.status === 401) {
+          // 令牌失效：保留队列，重新登录后继续上传。
+          clearAuthState();
+          sendRenderer('upload-state', { ...progress, phase: 'error', message: '登录已过期' });
+          sendRenderer('auth-expired', { message: '登录已过期，请重新登录后再发送课件' });
+          return { uploaded, total, needsLogin: true };
+        }
+        pendingSendPaths.shift();
+        processed += 1;
+        sendRenderer('upload-state', { ...progress, phase: 'error', message: error.message });
+      }
+    }
+  } finally {
+    uploadRunning = false;
+  }
+
+  sendRenderer('upload-state', { phase: 'all-done', uploaded, total });
+  if (tray) {
+    tray.setToolTip(`MyClass 投屏 - 已发送 ${uploaded} 个课件`);
+  }
+  return { uploaded, total };
+}
+
+// 客户端里的“上传课件”按钮：走系统文件选择框，之后与右键“发送到 MyClass”
+// 完全同一条上传通道（未登录时先排队，登录后自动续传）。
+async function pickCoursewareFiles() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return { canceled: true, total: 0 };
+  }
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    title: '上传课件到 MyClass',
+    buttonLabel: '上传',
+    properties: ['openFile', 'multiSelections'],
+    filters: [
+      { name: '课件文件', extensions: SEND_TO_EXTENSIONS.map((ext) => ext.slice(1)) },
+      { name: '所有文件', extensions: ['*'] }
+    ]
+  });
+  if (canceled || !Array.isArray(filePaths) || filePaths.length === 0) {
+    return { canceled: true, total: 0 };
+  }
+  handleSendRequest(filePaths);
+  return { canceled: false, total: filePaths.length };
+}
+
+function extractSendPaths(argv) {
+  const args = Array.isArray(argv) ? argv.slice(1) : [];
+  const flagIndex = args.findIndex((arg) => arg === '--send' || arg === '--send-files');
+  if (flagIndex === -1) {
+    return [];
+  }
+  return args.slice(flagIndex + 1).filter((arg) => arg && !arg.startsWith('--'));
+}
+
+function handleSendRequest(paths) {
+  const unique = [...new Set(paths.filter(Boolean))];
+  if (unique.length === 0) {
+    showMainWindow();
+    return;
+  }
+  const supported = [];
+  const rejected = [];
+  for (const filePath of unique) {
+    const ext = path.extname(filePath).toLowerCase();
+    if (SUPPORTED_COURSEWARE_EXTENSIONS.has(ext) && fs.existsSync(filePath)) {
+      supported.push(filePath);
+    } else {
+      rejected.push(path.basename(filePath));
+    }
+  }
+
+  showMainWindow();
+
+  if (rejected.length > 0) {
+    sendRenderer('send-files-rejected', {
+      names: rejected,
+      message: `暂不支持发送：${rejected.join('、')}`
+    });
+  }
+  if (supported.length === 0) {
+    return;
+  }
+
+  // 连续右键发送时排队，不覆盖上一批还没上传完的文件。
+  pendingSendPaths = [...new Set([...pendingSendPaths, ...supported])];
+  const serverChanged = authState.token
+    && normalizeBaseUrl(authState.serverUrl) !== normalizeBaseUrl(rendererServerUrl);
+  if (!authState.token || serverChanged) {
+    sendRenderer('send-files-need-login', {
+      files: pendingSendPaths.map(describeSendFile),
+      message: serverChanged
+        ? '服务器地址已修改，请重新登录后再发送课件'
+        : `登录后即可把 ${pendingSendPaths.length} 个文件发送到 MyClass 课件库`
+    });
+    return;
+  }
+  uploadPendingSendFiles().catch((error) => {
+    sendRenderer('upload-state', { phase: 'error', name: '', message: error.message });
+  });
+}
+
+// ---------- 资源管理器右键菜单 ----------
+function sendToMenuCommandLine() {
+  return app.isPackaged
+    ? `"${process.execPath}" --send "%1"`
+    : `"${process.execPath}" "${path.join(__dirname, 'main.js')}" --send "%1"`;
+}
+
+function runReg(args, { quiet = false } = {}) {
+  return new Promise((resolve) => {
+    execFile('reg.exe', args, { windowsHide: true }, (error, stdout, stderr) => {
+      if (error) {
+        // 查询时“键不存在”是正常情况（首次运行还没有菜单项）。
+        if (!quiet) {
+          console.warn('[Shell] reg 写入失败:', args[0], (stderr || error.message || '').trim());
+        }
+        resolve('');
+        return;
+      }
+      resolve(String(stdout || ''));
+    });
+  });
+}
+
+function regFileEscape(value) {
+  return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+// 用 .reg 文件 + reg import 写入：命令行里的 " 在 reg.exe 自己的参数解析中会
+// 被吃掉，导致 command 值写不进去（右键菜单点了没反应）。
+async function importSendToMenuRegistry(command, icon) {
+  const lines = ['Windows Registry Editor Version 5.00', ''];
+  for (const ext of SEND_TO_EXTENSIONS) {
+    const key = `HKEY_CURRENT_USER\\Software\\Classes\\SystemFileAssociations\\${ext}\\shell\\${SEND_TO_MENU_KEY}`;
+    lines.push(`[${key}]`);
+    lines.push(`"MUIVerb"="${regFileEscape(SEND_TO_MENU_LABEL)}"`);
+    lines.push(`"Icon"="${regFileEscape(icon)}"`);
+    lines.push('');
+    lines.push(`[${key}\\command]`);
+    lines.push(`@="${regFileEscape(command)}"`);
+    lines.push('');
+  }
+  const regFile = path.join(app.getPath('temp'), `myclass-sendto-${process.pid}.reg`);
+  // .reg 必须是带 BOM 的 UTF-16LE，否则 reg.exe 会按 ANSI 解析出乱码标题。
+  fs.writeFileSync(regFile, Buffer.concat([
+    Buffer.from([0xff, 0xfe]),
+    Buffer.from(lines.join('\r\n'), 'utf16le')
+  ]));
+  try {
+    return await runReg(['import', regFile]);
+  } finally {
+    fs.rmSync(regFile, { force: true });
+  }
+}
+
+function querySendToMenuCommand(ext) {
+  return runReg([
+    'query',
+    `HKCU\\Software\\Classes\\SystemFileAssociations\\${ext}\\shell\\${SEND_TO_MENU_KEY}\\command`,
+    '/ve'
+  ], { quiet: true });
+}
+
+// 注册 HKCU 下的 SystemFileAssociations 动词：Windows 10 和 Windows 11 的
+// “显示更多选项”里都会出现“发送到 MyClass”，且不需要管理员权限。
+// 每次启动都整体重写并逐个校验：早先只抽查 .pdf 就整体跳过，结果 .doc/.docx
+// 这类被 WPS、钉钉等同区域注册表项影响的扩展名掉队后再也补不回来。
+async function registerSendToMenu() {
+  if (process.platform !== 'win32') {
+    return;
+  }
+  const command = sendToMenuCommandLine();
+  const imported = await importSendToMenuRegistry(command, process.execPath);
+  if (!imported) {
+    console.warn('[Shell] 写入右键菜单失败，请在资源管理器中手动确认');
+    return;
+  }
+
+  const missing = (await Promise.all(SEND_TO_EXTENSIONS.map(async (ext) => {
+    const value = await querySendToMenuCommand(ext);
+    return value.includes(command) ? null : ext;
+  }))).filter(Boolean);
+  if (missing.length > 0) {
+    console.warn('[Shell] 右键菜单写入后校验失败，缺失：', missing.join(' '));
+    return;
+  }
+  console.log('[Shell] 已注册文件右键菜单：', SEND_TO_MENU_LABEL, SEND_TO_EXTENSIONS.join(' '));
+}
+
+// ---------- 后台管理窗口 ----------
+function closeAdminWindow() {
+  if (adminWindow && !adminWindow.isDestroyed()) {
+    adminWindow.close();
+  }
+  adminWindow = null;
+}
+
+function openAdminConsole() {
+  if (!authState.token) {
+    throw new Error('请先登录 MyClass 账号');
+  }
+  const target = `${normalizeBaseUrl(authState.serverUrl)}/admin.html?from=windows`;
+  if (adminWindow && !adminWindow.isDestroyed()) {
+    adminWindow.loadURL(target);
+    adminWindow.show();
+    adminWindow.focus();
+    return { ok: true };
+  }
+
+  adminWindow = new BrowserWindow({
+    width: 1180,
+    height: 820,
+    minWidth: 900,
+    minHeight: 600,
+    title: 'MyClass 后台管理',
+    icon: APP_ICON_PATH,
+    autoHideMenuBar: true,
+    backgroundColor: '#f5f5f7',
+    webPreferences: {
+      preload: path.join(__dirname, 'admin-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+  adminWindow.setMenuBarVisibility(false);
+  adminWindow.loadURL(target);
+  // 后台里的外链（字体下载说明、帮助文档等）交给系统浏览器。
+  adminWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) {
+      shell.openExternal(url).catch(() => {});
+    }
+    return { action: 'deny' };
+  });
+  adminWindow.on('closed', () => {
+    adminWindow = null;
+  });
+  return { ok: true };
 }
 
 async function restoreLocalAudioOutput() {
   if (!localAudioMutedByApp || typeof localAudioPreviousMute !== 'boolean') {
     return;
   }
-  await runAudioPowerShell('set', localAudioPreviousMute);
+  try {
+    await runAudioPowerShell('set', localAudioPreviousMute);
+  } catch (error) {
+    // 播放设备已不存在（拔掉 HDMI、切到无音频的远程会话等）时没有声音要恢复，
+    // 不能因此阻断停止投屏或退出程序。
+    if (error.code !== 'AUDIO_DEVICE_MISSING') {
+      throw error;
+    }
+  }
   localAudioMutedByApp = false;
   localAudioPreviousMute = null;
   clearAudioState();
@@ -1061,6 +1682,35 @@ function showMainWindow() {
   mainWindow.focus();
 }
 
+// 窗口高度跟随页面内容（渲染进程用 ResizeObserver 上报 .app-shell 高度）：
+// 主界面内容约 700 高，固定 620 的窗口会让“开始投屏”以下要滚动才看得到。
+// 上限取屏幕工作区，避免高 DPI 笔记本上窗口超出屏幕。
+function fitWindowToContentHeight(requestedHeight) {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMaximized() || mainWindow.isFullScreen()) {
+    return;
+  }
+  const height = Math.round(Number(requestedHeight) || 0);
+  if (height <= 0) {
+    return;
+  }
+  const bounds = mainWindow.getBounds();
+  const [contentWidth, contentHeight] = mainWindow.getContentSize();
+  const frameHeight = Math.max(bounds.height - contentHeight, 0);
+  const { workArea } = screen.getDisplayMatching(bounds);
+  const maxContent = Math.max(MIN_CONTENT_HEIGHT, workArea.height - frameHeight - 24);
+  const target = Math.min(Math.max(height, MIN_CONTENT_HEIGHT), maxContent);
+  // 4px 阈值避免内容轻微变化时窗口反复抖动。
+  if (Math.abs(target - contentHeight) <= 4) {
+    return;
+  }
+  mainWindow.setContentSize(contentWidth, target);
+  const next = mainWindow.getBounds();
+  const overflow = next.y + next.height - (workArea.y + workArea.height);
+  if (overflow > 0) {
+    mainWindow.setBounds({ y: Math.max(workArea.y, next.y - overflow) });
+  }
+}
+
 function openSourceSwitcher() {
   showMainWindow();
   sendRenderer('tray-switch-source');
@@ -1085,11 +1735,14 @@ function createTray() {
 }
 
 function createWindow() {
+  // 默认高度按主界面内容（约 700 CSS 像素）+ 标题栏留出，窗口仍可手动调整。
+  const { workArea } = screen.getPrimaryDisplay();
+  const initialHeight = Math.max(MIN_WINDOW_HEIGHT, Math.min(DEFAULT_WINDOW_HEIGHT, workArea.height - 32));
   mainWindow = new BrowserWindow({
     width: 360,
-    height: 620,
+    height: initialHeight,
     minWidth: 340,
-    minHeight: 580,
+    minHeight: MIN_WINDOW_HEIGHT,
     show: false,
     alwaysOnTop: true,
     autoHideMenuBar: true,
@@ -1107,6 +1760,10 @@ function createWindow() {
   });
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.webContents.on('did-start-loading', () => {
+    rendererReady = false;
+  });
+  mainWindow.webContents.on('did-finish-load', flushRendererEvents);
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
       event.preventDefault();
@@ -1156,6 +1813,28 @@ function registerIpc() {
     closeSignaling({ notify: false });
     app.quit();
   });
+
+  // -- 账号 / 课件 --
+  ipcMain.on('content-height', (_event, height) => fitWindowToContentHeight(height));
+
+  // -- 账号 / 课件 --
+  ipcMain.handle('account-state', () => publicAuthState());
+  ipcMain.handle('account-login', (_event, credentials) => loginAccount(credentials));
+  ipcMain.handle('account-register', (_event, credentials) => registerAccount(credentials));
+  ipcMain.handle('account-logout', () => logoutAccount());
+  ipcMain.handle('open-admin', () => openAdminConsole());
+  ipcMain.handle('send-pending-files', () => uploadPendingSendFiles());
+  ipcMain.handle('pick-courseware', () => pickCoursewareFiles());
+  ipcMain.on('cancel-pending-files', () => {
+    pendingSendPaths = [];
+  });
+  ipcMain.on('renderer-server-url', (_event, url) => {
+    rendererServerUrl = normalizeBaseUrl(url);
+  });
+  // 后台管理页在页面脚本执行前通过预加载写好 admin_token，老师不用再登录一次。
+  ipcMain.on('admin-page-token', (event) => {
+    event.returnValue = authState.token || '';
+  });
 }
 
 app.setAppUserModelId('cn.edu.nb3.myclass.windows');
@@ -1172,8 +1851,16 @@ if (hasSingleInstanceLock) {
     if (!globalShortcut.register('CommandOrControl+Alt+G', () => sendRenderer('toggle-screen-ink'))) {
       console.warn('[gInk] Ctrl+Alt+G is already in use; toolbar and tray actions remain available');
     }
+    loadAuthState();
     createWindow();
     createTray();
+    // 右键菜单按当前安装路径写入注册表；升级后路径变化会自动覆盖。
+    registerSendToMenu().catch((error) => console.warn('[Shell] 注册右键菜单失败:', error.message));
+    // 通过右键菜单“发送到 MyClass”冷启动时，文件路径就在 argv 里。
+    const startupSendPaths = extractSendPaths(process.argv);
+    if (startupSendPaths.length > 0) {
+      handleSendRequest(startupSendPaths);
+    }
     app.on('activate', showMainWindow);
   });
 }

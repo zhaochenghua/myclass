@@ -31,6 +31,38 @@ contextBridge.exposeInMainWorld('myclass', {
     ipcRenderer.on('desktop-tool-error', listener);
     return () => ipcRenderer.removeListener('desktop-tool-error', listener);
   },
+  // 页面内容高度上报给主进程，让窗口外框和内容对齐。
+  resizeToContentHeight: (height) => ipcRenderer.send('content-height', height),
+  getAccountState: () => ipcRenderer.invoke('account-state'),
+  loginAccount: (credentials) => ipcRenderer.invoke('account-login', credentials),
+  registerAccount: (credentials) => ipcRenderer.invoke('account-register', credentials),
+  logoutAccount: () => ipcRenderer.invoke('account-logout'),
+  openAdminConsole: () => ipcRenderer.invoke('open-admin'),
+  setServerUrl: (url) => ipcRenderer.send('renderer-server-url', url),
+  // 右键“发送到 MyClass”触发的课件上传由主进程完成，登录后继续发送。
+  uploadPendingFiles: () => ipcRenderer.invoke('send-pending-files'),
+  pickCourseware: () => ipcRenderer.invoke('pick-courseware'),
+  cancelPendingFiles: () => ipcRenderer.send('cancel-pending-files'),
+  onSendFilesNeedLogin: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('send-files-need-login', listener);
+    return () => ipcRenderer.removeListener('send-files-need-login', listener);
+  },
+  onSendFilesRejected: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('send-files-rejected', listener);
+    return () => ipcRenderer.removeListener('send-files-rejected', listener);
+  },
+  onUploadState: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('upload-state', listener);
+    return () => ipcRenderer.removeListener('upload-state', listener);
+  },
+  onAuthExpired: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('auth-expired', listener);
+    return () => ipcRenderer.removeListener('auth-expired', listener);
+  },
   setTrayStatus: (text) => ipcRenderer.send('tray-status', text),
   hideWindow: () => ipcRenderer.send('window-hide'),
   quit: () => ipcRenderer.send('app-quit'),

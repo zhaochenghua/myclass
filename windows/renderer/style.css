@@ -59,13 +59,26 @@ body {
 
 button, input, select { font: inherit; }
 button { cursor: pointer; }
-.ink-setup-button { width: 100%; margin-top: 8px; }
+/* 主界面的次要操作：上传课件 + 屏幕标注并排一行，避免窗口继续变高 */
+.setup-actions { display: flex; gap: 8px; margin-top: 8px; }
+.setup-actions .secondary-button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 10px;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* “上传课件”四个字固定宽度，把剩余空间留给“屏幕标注 · Ctrl+Alt+G” */
+.setup-actions #uploadButton { flex: 0 0 auto; padding: 0 14px; }
 ::selection { background: var(--blue-tint); color: var(--blue-deep); }
 
 /* ---------- 布局 ---------- */
+/* 不要用 min-height: 100vh：窗口高度由主进程按内容高度设置，
+   撑满视口会让“内容高度”永远等于当前窗口高度，窗口就无法贴合内容。 */
 .app-shell {
   width: min(100%, 360px);
-  min-height: 100vh;
   margin: 0 auto;
   padding: 16px 0 14px;
 }
@@ -297,6 +310,7 @@ input:focus, select:focus {
 
 .hint, .footer-note { color: var(--ink-3); font-size: 12px; line-height: 1.6; }
 .hint { margin: 14px 0 18px; }
+.hint.is-error { color: var(--red); font-weight: 600; }
 
 /* ---------- 按钮 ---------- */
 .primary-button, .secondary-button, .danger-button {
@@ -428,6 +442,58 @@ input:focus, select:focus {
 .help-body h3:first-child { margin-top: 0; }
 .source-dialog-actions .primary-button { width: auto; }
 
+/* ---------- 账号信息 ---------- */
+.account-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--sep);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.7);
+}
+.account-avatar {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--blue-tint);
+  color: var(--blue-deep);
+  font-size: 13px;
+  font-weight: 700;
+}
+.account-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.account-name {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-hint {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-actions { flex: none; display: flex; flex-direction: column; gap: 6px; }
+.text-button {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.text-button:hover:not(:disabled) { background: var(--fill-hover); color: var(--ink); }
+.text-button:disabled { background: transparent; color: var(--ink-placeholder); cursor: default; }
+
 /* ---------- 状态与页脚 ---------- */
 .status-message {
   min-height: 22px;
@@ -443,7 +509,9 @@ input:focus, select:focus {
 
 @media (max-width: 480px) {
   body { min-width: 0; }
-  .app-shell { padding: 0 0 12px; }
+  /* 客户端默认窗口宽 360，视口也会命中这个断点：保留左右的 8px 留白，
+     否则卡片会贴死在窗口边框上。 */
+  .app-shell { padding: 10px 8px 12px; }
   .card { padding: 18px; }
   .live-actions button { flex-basis: 45%; }
 }

@@ -17,6 +17,17 @@
             <span class="status-dot" id="statusDot"></span>
           </div>
         </div>
+        <div class="account-bar">
+          <span class="account-avatar" id="accountAvatar">?</span>
+          <div class="account-text">
+            <span class="account-name" id="accountName">未登录</span>
+            <span class="account-hint" id="accountHint">登录后可发送课件、进后台</span>
+          </div>
+          <div class="account-actions">
+            <button class="text-button" id="adminButton" type="button" disabled>后台管理</button>
+            <button class="text-button" id="accountButton" type="button">登录</button>
+          </div>
+        </div>
         <label class="field">
           <span>课堂连接码</span>
           <input id="roomCode" class="room-code" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="输入大屏上的 4 位数字" autocomplete="off">
@@ -49,7 +60,10 @@
           </label>
         </div>
         <button class="primary-button" id="startButton" type="button">开始投屏</button>
-        <button class="secondary-button ink-setup-button" id="setupInkButton" type="button">屏幕标注 · Ctrl+Alt+G</button>
+        <div class="setup-actions">
+          <button class="secondary-button" id="uploadButton" type="button" title="选择本地文件并上传到我的课件库">上传课件</button>
+          <button class="secondary-button" id="setupInkButton" type="button">屏幕标注 · Ctrl+Alt+G</button>
+        </div>
       </section>
 
       <section class="card live-card" id="liveCard" hidden>
@@ -68,6 +82,8 @@
         </dl>
         <div class="live-actions">
           <button class="secondary-button" id="screenInkButton" type="button">屏幕标注</button>
+          <button class="secondary-button" id="liveUploadButton" type="button" title="投屏中也可以上传课件">上传课件</button>
+          <button class="secondary-button" id="liveAdminButton" type="button" title="请先登录后再打开后台管理" disabled>后台管理</button>
           <button class="secondary-button" id="localAudioButton" type="button">关闭电脑声音</button>
           <button class="secondary-button" id="cursorHighlightButton" type="button">关闭鼠标强调</button>
           <button class="danger-button" id="stopButton" type="button">停止投屏</button>
@@ -122,6 +138,31 @@
         </div>
       </section>
 
+      <section class="source-dialog" id="loginDialog" hidden>
+        <div class="source-dialog-card" role="dialog" aria-modal="true" aria-labelledby="loginDialogTitle">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">ACCOUNT</p>
+              <h2 id="loginDialogTitle">登录 MyClass</h2>
+            </div>
+            <button class="icon-button" id="closeLoginButton" type="button" title="关闭">×</button>
+          </div>
+          <label class="field">
+            <span>用户名</span>
+            <input id="loginUsername" type="text" autocomplete="username" spellcheck="false" placeholder="MyClass 网页版账号">
+          </label>
+          <label class="field">
+            <span>密码</span>
+            <input id="loginPassword" type="password" autocomplete="current-password" placeholder="4-32 位密码">
+          </label>
+          <p class="hint" id="loginMessage">使用 MyClass 账号登录，登录后可发送课件并进入后台管理。</p>
+          <div class="source-dialog-actions">
+            <button class="secondary-button" id="loginModeButton" type="button">注册新账号</button>
+            <button class="primary-button" id="loginSubmitButton" type="button">登录</button>
+          </div>
+        </div>
+      </section>
+
       <section class="source-dialog" id="helpDialog" hidden>
         <div class="source-dialog-card" role="dialog" aria-modal="true" aria-labelledby="helpDialogTitle">
           <div class="section-heading">
@@ -145,6 +186,12 @@
             <h3>屏幕标注（gInk）</h3>
             <p>点击“屏幕标注”或按 Ctrl+Alt+G 开始圈画，可使用画笔、荧光笔、橡皮、撤销和清屏。再次按快捷键切换鼠标操作，按 Esc 退出标注。工具栏可拖动。</p>
             <p>标注整个显示器时，笔迹会一起投到大屏。若正在投单个窗口，开启前会提示切换到该窗口所在显示器；结束标注后继续投整个显示器，可从托盘切换回来。</p>
+            <h3>账号登录</h3>
+            <p>使用 MyClass 网页版账号登录。登录后可以把课件发送到自己的课件库，并直接打开后台管理。登录令牌只保存在本机客户端，换服务器地址后需要重新登录。</p>
+            <h3>上传课件</h3>
+            <p>点击主界面的“上传课件”按钮可以直接选择本地文件上传到自己的课件库；投屏过程中控制面板里同样有“上传课件”和“后台管理”，不需要先停止投屏。</p>
+            <h3>右键发送课件</h3>
+            <p>也可以在资源管理器中用鼠标右键点击 PPT、PDF、Word、视频或图片，选择“发送到 MyClass”（Windows 11 需先点“显示更多选项”）。未登录时会先弹出登录框，登录后自动继续发送。</p>
             <h3>托盘运行</h3>
             <p>关闭窗口会继续在系统托盘运行。点击或右键托盘图标可切换投屏窗口、停止投屏或退出程序。</p>
           </div>
