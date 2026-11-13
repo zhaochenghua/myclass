@@ -1,4 +1,4 @@
-// Real browser input: ambiguous toolbar hits, native decision buttons, and class isolation.
+// Real browser input: calibrated Keep, native Stop, toolbar hits, and class isolation.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -68,16 +68,21 @@ const { startTestServer } = require('../server/testSupport');
           await page.locator('#touchCalibrationChoice').waitFor({ state: 'visible' });
           assert.equal(await page.evaluate(() => toolbarClicks), 0, 'the ambiguous tap must not activate either tool');
           assert.equal(await page.evaluate(bb => (bb ? state.blackboard : state.annotations).tool, prefix === 'blackboard'), 'pen');
-          // A click at the old offset of the decision button must not select it.
+          // Stop only accepts native coordinates; its calibrated location cannot select it.
           const disable = await point('#touchCalibrationDisableOffset');
           const shifted = { x: disable.x + 80, y: disable.y };
           assert.equal(await page.evaluate(p => !!document.elementFromPoint(p.x, p.y)?.closest('button'), shifted), false);
           await tap(shifted);
-          assert.equal(await page.locator('#touchCalibrationChoice').isVisible(), true, 'decision buttons use native coordinates only');
+          assert.equal(await page.locator('#touchCalibrationChoice').isVisible(), true, 'Stop must use native coordinates only');
+          // Keep uses the original classroom calibration, even when its raw hit misses the button.
+          const keep = await point('#touchCalibrationKeepOffset');
+          await tap(keep);
+          assert.equal(await page.locator('#touchCalibrationChoice').isVisible(), true, 'an uncorrected miss must not select Keep');
           if (!touch && choice === 'disable') {
             await page.screenshot({ path: path.join(output, `${prefix}-choice.png`) });
           }
-          await tap(await point(choice === 'keep' ? '#touchCalibrationKeepOffset' : '#touchCalibrationDisableOffset'));
+          const decision = await point(choice === 'keep' ? '#touchCalibrationKeepOffset' : '#touchCalibrationDisableOffset');
+          await tap({ x: decision.x + (choice === 'keep' ? 80 : 0), y: decision.y });
           assert.equal(await page.locator('#touchCalibrationChoice').isVisible(), false);
           assert.deepEqual(await corrected(), choice === 'keep' ? [420, 400] : [500, 400]);
           const clickTool = async selector => {
@@ -141,10 +146,46 @@ const { startTestServer } = require('../server/testSupport');
     raw = await point('#annotationEraserButton');
     await page.mouse.click(raw.x, raw.y);
     await page.locator('#touchCalibrationChoice').waitFor({ state: 'visible' });
-    await page.locator('#touchCalibrationKeepOffset').click();
+    const keep = await point('#touchCalibrationKeepOffset');
+    await page.mouse.click(keep.x + 4, keep.y);
     assert.deepEqual(await corrected(), [496, 400]);
+    // Other offset directions and an affine profile exercise the two hit policies
+    // independently, including when the native Keep hit lies on dialog background.
+    let revision = 2;
+    const profiles = [
+      [1, 0, 80 / 1280, 0, 1, 0],
+      [1, 0, 0, 0, 1, -80 / 800],
+      [1, 0, 0, 0, 1, 80 / 800],
+      [1, 0, -80 / 1280, 0, 1, -80 / 800],
+      [.96, .03, -.04, -.02, 1.03, .03]
+    ];
+    for (const matrix of profiles) {
+      assert.equal((await server.api(calibrationRoute, 'alice', 'PUT', { profile: { ...profile, matrix }, revision: revision++ })).status, 200);
+      for (const choice of ['keep', 'disable']) {
+        await page.close();
+        await fresh(calibrated.id);
+        await page.evaluate(() => showVideoView());
+        const eraser = await point('#annotationEraserButton');
+        await page.touchscreen.tap(eraser.x, eraser.y);
+        await page.locator('#touchCalibrationChoice').waitFor({ state: 'visible' });
+        let decision = await point(choice === 'keep' ? '#touchCalibrationKeepOffset' : '#touchCalibrationDisableOffset');
+        if (choice === 'keep') {
+          const [a, b, c, d, e, f] = matrix;
+          const x = decision.x / 1280 - c, y = decision.y / 800 - f, determinant = a * e - b * d;
+          decision = { x: (e * x - b * y) / determinant * 1280, y: (a * y - d * x) / determinant * 800 };
+        }
+        await page.touchscreen.tap(decision.x, decision.y);
+        assert.equal(await page.locator('#touchCalibrationChoice').isVisible(), false, JSON.stringify({ matrix, choice }));
+        const expected = choice === 'disable' ? [500, 400] : [
+          matrix[0] * 500 + matrix[1] * 400 / 800 * 1280 + matrix[2] * 1280,
+          matrix[3] * 500 / 1280 * 800 + matrix[4] * 400 + matrix[5] * 800
+        ];
+        const actual = await corrected();
+        assert.ok(actual.every((value, i) => Math.abs(value - expected[i]) < .01), JSON.stringify({ matrix, choice, actual, expected }));
+      }
+    }
     assert.deepEqual(errors, []);
-    console.log(`PASS: native mouse/touch decision buttons, both toolbars and menus, keep/disable, no saved data changes, empty class, keyboard, drag, Escape, reload; screenshots: ${output}`);
+    console.log(`PASS: calibrated Keep and native Stop with mouse/touch, both toolbars and menus, no saved data changes, empty class, keyboard, drag, Escape, reload; screenshots: ${output}`);
   } catch (error) {
     if (page && !page.isClosed()) await page.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {});
     throw error;

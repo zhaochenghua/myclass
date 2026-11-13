@@ -15,10 +15,13 @@
   const resetButton = byId('touchCalibrationReset');
   const canvas = byId('touchCalibrationPreview');
   const choiceDialog = byId('touchCalibrationChoice');
+  const keepOffsetButton = byId('touchCalibrationKeepOffset');
+  const disableOffsetButton = byId('touchCalibrationDisableOffset');
   // A classroom choice lasts for this page only; never overwrite the saved profile.
   let offsetChoice = '';
   const correctedEvents = new WeakSet();
   const toolbarPointers = new Map();
+  const choicePointers = new Map();
   // 转发过一次点按后，浏览器随后还会派发一次"原生 click"（落在原始坐标那道控件上）。
   // 以前用 pointerId 精确匹配来吞掉它，但 click 在部分浏览器里不是 PointerEvent（没有
   // pointerId），而且连续快速点按时上一拍的 click 可能晚于下一拍的 pointerdown 到达，
@@ -58,6 +61,7 @@
   function clearPreview() { canvas.width = innerWidth; canvas.height = innerHeight; previous = null; }
   function idle(text = '建议先进入全屏。请用上课时的触控笔或手指校准，完成后试写并保存。') {
     toolbarPointers.clear();
+    choicePointers.clear();
     phase = 'idle'; candidate = null; capture = null; samples = [];
     target.hidden = true; saveButton.hidden = true; startButton.hidden = false;
     resetButton.hidden = false; message.textContent = text; clearPreview(); renderStatus();
@@ -129,10 +133,48 @@
   const controlFor = element => element?.closest('button, a, input, select, [role="button"]');
   const rewritable = element => !!element && !element.closest(nativeSelector) && !element.closest(calibrationSurface);
   const sameTarget = (a, b) => !!a && !!b && (a === b || a.contains(b) || b.contains(a));
+  function choiceControlFor(event) {
+    // Stop always uses native coordinates, even if calibration would hit Keep.
+    if (disableOffsetButton.contains(document.elementFromPoint(event.clientX, event.clientY))) return disableOffsetButton;
+    const p = correctedPoint(event, profile);
+    return keepOffsetButton.contains(document.elementFromPoint(p.x, p.y)) ? keepOffsetButton : null;
+  }
+  function routeChoiceEvent(event) {
+    // Preserve keyboard activation. Pointer clicks are delivered once on pointerup.
+    if (event.type === 'click' && event.detail === 0) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    if (event.type === 'click') return;
+    if (event.type === 'pointerdown') {
+      if (event.button === 0 && event.isPrimary) {
+        choicePointers.set(event.pointerId, { control: choiceControlFor(event), x: event.clientX, y: event.clientY, moved: false });
+      }
+      return;
+    }
+    const gesture = choicePointers.get(event.pointerId);
+    if (!gesture) return;
+    gesture.moved ||= Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 12;
+    if (event.type === 'pointerup' || event.type === 'pointercancel') {
+      choicePointers.delete(event.pointerId);
+      if (event.type === 'pointerup' && !gesture.moved && gesture.control && gesture.control === choiceControlFor(event)) {
+        gesture.control.click();
+      }
+      expectClickSuppression();
+    }
+  }
+  function showChoice() {
+    choicePointers.clear();
+    choiceDialog.showModal();
+    // Separate the buttons across the smaller offset axis, so a calibrated Keep
+    // tap is less likely to land on the native Stop button.
+    const rect = keepOffsetButton.getBoundingClientRect();
+    const raw = { clientX: rect.x + rect.width / 2, clientY: rect.y + rect.height / 2 };
+    const p = correctedPoint(raw, profile);
+    choiceDialog.querySelector('.touch-calibration-actions').style.flexDirection =
+      Math.abs(p.x - raw.clientX) > Math.abs(p.y - raw.clientY) ? 'column' : 'row';
+  }
   function routeToolbarEvent(event) {
     if (correctedEvents.has(event) || !event.isTrusted) return;
-    // The decision buttons must remain reachable with the screen's native coordinates.
-    if (event.target.closest?.('#touchCalibrationChoice')) return;
+    if (choiceDialog.open) { routeChoiceEvent(event); return; }
     // Activation is delivered on pointerup even when the raw hit is disabled.
     // Swallow its native follow-up click, including after a view/fullscreen change.
     if (event.type === 'click') {
@@ -182,7 +224,7 @@
       gesture.moved ||= Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 12;
       if (event.type === 'pointerup' && !gesture.moved &&
           controlFor(document.elementFromPoint(event.clientX, event.clientY)) === gesture.control) {
-        choiceDialog.showModal();
+        showChoice();
       }
       return;
     }
@@ -218,6 +260,7 @@
     byId(id).addEventListener('click', () => {
       offsetChoice = choice;
       toolbarPointers.clear();
+      choicePointers.clear();
       pendingClickSuppress = 0;
       clearTimeout(clickSuppressTimer);
       choiceDialog.close();
@@ -297,6 +340,7 @@
   });
   function resized() {
     toolbarPointers.clear();
+    choicePointers.clear();
     if (!overlay.hidden && phase !== 'idle') idle('显示尺寸已改变，请重新开始校准。');
     renderStatus();
   }

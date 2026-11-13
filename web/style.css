@@ -1982,6 +1982,7 @@ video {
 .touch-calibration-choice::backdrop { background: rgb(0 0 0 / 55%); }
 .touch-calibration-choice p { line-height: 1.6; }
 .touch-calibration-choice button { min-width: 112px; min-height: 48px; }
+.touch-calibration-choice .touch-calibration-actions { align-items: center; }
 #touchCalibrationSave { background: #126047; }
 .touch-calibration-target { position: absolute; width: 52px; height: 52px; transform: translate(-50%, -50%); border: 2px solid var(--touch-calibration-accent); border-radius: 50%; color: var(--touch-calibration-accent); font-size: 18px; text-indent: 64px; pointer-events: none; }
 .touch-calibration-target::before, .touch-calibration-target::after { content: ''; position: absolute; background: var(--touch-calibration-accent); }

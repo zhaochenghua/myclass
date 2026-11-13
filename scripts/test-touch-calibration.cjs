@@ -53,7 +53,8 @@ const { startTestServer } = require('../server/testSupport');
       if (touch) await page.touchscreen.tap(raw.x, raw.y);
       else await page.mouse.click(raw.x, raw.y);
       if (await page.locator('#touchCalibrationChoice').isVisible()) {
-        await page.locator('#touchCalibrationKeepOffset').click();
+        const keep = await page.locator('#touchCalibrationKeepOffset').boundingBox();
+        await page.mouse.click(keep.x + keep.width / 2 + 24, keep.y + keep.height / 2 + 16);
         if (touch) await page.touchscreen.tap(raw.x, raw.y);
         else await page.mouse.click(raw.x, raw.y);
       }
@@ -121,6 +122,7 @@ const { startTestServer } = require('../server/testSupport');
       }, blackboard);
     };
     await closeToolbarMenus();
+    await page.evaluate(() => new Promise(requestAnimationFrame));
     // 未校准时按不到 Line：按偏 24/16 后落在别的控件上，校准后仍要激活 Line。
     const line = await page.locator('#annotationLineToggle').boundingBox();
     const offTarget = await page.evaluate(({ r, dx, dy }) => {

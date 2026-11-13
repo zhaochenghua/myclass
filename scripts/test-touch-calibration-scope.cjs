@@ -51,7 +51,8 @@ async function main() {
       assert.ok(miss, `${selector}: 未校准时该点应打不到按钮`);
       await page.touchscreen.tap(x, y);
       if (await page.locator('#touchCalibrationChoice').isVisible()) {
-        await page.locator('#touchCalibrationKeepOffset').click();
+        const keep = await page.locator('#touchCalibrationKeepOffset').boundingBox();
+        await page.touchscreen.tap(keep.x + keep.width / 2 + OFFSET.dx, keep.y + keep.height / 2 + OFFSET.dy);
         await page.touchscreen.tap(x, y);
       }
       await page.waitForTimeout(80);

@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>上课投屏平台</title>
-    <link rel="stylesheet" href="./style.css?v=20261113-offset-choice">
+    <link rel="stylesheet" href="./style.css?v=20261113-offset-choice-v2">
   </head>
   <body>
     <main class="stage" aria-live="polite">
@@ -386,6 +386,7 @@
     <dialog id="touchCalibrationChoice" class="touch-calibration-choice" aria-labelledby="touchCalibrationChoiceTitle">
       <strong id="touchCalibrationChoiceTitle">工具栏触控位置确认</strong>
       <p>您已直接点中工具栏按钮，校准偏移会改变点击位置。是否继续使用偏移？</p>
+      <p>原教室请选择“保持偏移”；临时教室请直接点击“停用偏移”。</p>
       <p>选择后请再次点击工具栏。本次选择不会修改已保存的校准。</p>
       <div class="touch-calibration-actions">
         <button id="touchCalibrationKeepOffset" type="button">保持偏移</button>
@@ -394,7 +395,7 @@
     </dialog>
     <script defer src="./studentRoster.js?v=20261022-persistent-draw"></script>
     <script defer src="./touchCalibrationMath.js?v=20261014-calibration"></script>
-    <script defer src="./touchCalibration.js?v=20261113-offset-choice"></script>
+    <script defer src="./touchCalibration.js?v=20261113-offset-choice-v2"></script>
     <script defer src="./inkRenderer.js?v=20261027-ink-anchor"></script>
     <script defer src="./app.js?v=20261113-videofit"></script>
   </body>
