@@ -28,9 +28,10 @@ const APP_ICON_PATH = path.join(__dirname, 'assets', 'icon.ico');
 // ping/pong 要 45~60 秒才判定死亡），主动断开并走重连逻辑更快恢复投屏。
 const SIGNALING_PING_INTERVAL_MS = 5000;
 const SIGNALING_STALE_MS = 20000;
-// 主界面内容高度约 700，默认窗口高度留出标题栏，避免首屏出现滚动条。
-const DEFAULT_WINDOW_HEIGHT = 736;
-const MIN_WINDOW_HEIGHT = 560;
+// 主界面把设置项排成两列后内容约 520 高；这里只是首帧的兜底高度，
+// 之后由渲染进程上报 .app-shell 实际高度（fitWindowToContentHeight）贴合内容。
+const DEFAULT_WINDOW_HEIGHT = 600;
+const MIN_WINDOW_HEIGHT = 540;
 const MIN_CONTENT_HEIGHT = 480;
 // 资源管理器右键菜单：只在这些扩展名上出现“发送到 MyClass”，与
 // server/coursewareStore.js 的 EXTENSIONS 保持一致。

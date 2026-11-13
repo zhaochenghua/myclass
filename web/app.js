@@ -1340,8 +1340,8 @@ const TEACHER_ACTIVITY_TYPES = new Set([
   'courseware.open', 'courseware.navigate', 'courseware.page', 'courseware.close',
   'courseware.video.control', 'courseware.image.viewport', 'courseware.annotation',
   'courseware.original', 'courseware.embedded-video', 'webrtc.offer', 'webrtc.ice-candidate',
-  'teacher.orientation', 'teacher.stop', 'student.roll', 'student.selection.set',
-  'student.selection.get'
+  'teacher.orientation', 'teacher.video-fit', 'teacher.stop', 'student.roll',
+  'student.selection.set', 'student.selection.get'
 ]);
 async function handleSignalMessage(message) {
   if (Number.isFinite(message.presentationRevision)) state.presentationRevision = message.presentationRevision;
@@ -1442,6 +1442,11 @@ async function handleSignalMessage(message) {
       break;
     case 'teacher.orientation':
       handleTeacherOrientation(message);
+      break;
+    case 'teacher.video-fit':
+      // 教师在客户端里选的适配方式：不写本机 localStorage，
+      // 否则下次换一台笔记本投屏时，大屏会沿用上一台机器的设置。
+      setVideoFitMode(message.mode === 'stretch' ? 'stretch' : 'fit', { persist: false });
       break;
     case 'courseware.open':
       state.coursewareFromViewer = false;

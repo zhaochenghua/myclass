@@ -42,7 +42,7 @@
             <div class="source-menu" id="sourceMenu" hidden></div>
           </div>
         </label>
-        <div class="check-list">
+        <div class="check-list check-grid">
           <label class="check-row">
             <input id="localAudioOutput" type="checkbox" checked>
             <span class="check-text">本机播放声音</span>
@@ -50,12 +50,17 @@
           </label>
           <label class="check-row">
             <input id="micAmplify" type="checkbox">
-            <span class="check-text">启用扩音（麦克风）</span>
+            <span class="check-text">启用扩音</span>
             <span class="switch" aria-hidden="true"></span>
           </label>
           <label class="check-row">
             <input id="cursorHighlight" type="checkbox" checked>
             <span class="check-text">强调鼠标位置</span>
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+          <label class="check-row" title="勾选后画面铺满整个大屏（可能轻微变形），不勾选则保持原始比例">
+            <input id="videoFitFull" type="checkbox">
+            <span class="check-text">强制全屏</span>
             <span class="switch" aria-hidden="true"></span>
           </label>
         </div>
@@ -86,6 +91,7 @@
           <button class="secondary-button" id="liveAdminButton" type="button" title="请先登录后再打开后台管理" disabled>后台管理</button>
           <button class="secondary-button" id="localAudioButton" type="button">关闭电脑声音</button>
           <button class="secondary-button" id="cursorHighlightButton" type="button">关闭鼠标强调</button>
+          <button class="secondary-button" id="videoFitButton" type="button" title="在“强制全屏”和“保持原始比例”之间切换">强制全屏</button>
           <button class="danger-button" id="stopButton" type="button">停止投屏</button>
         </div>
       </section>
@@ -188,6 +194,8 @@
             <p>勾选后投屏时自动使用本机麦克风，麦克风声音会和系统声音一起发送到大屏。</p>
             <h3>鼠标强调</h3>
             <p>淡红色空心标记直接跟随鼠标，不遮挡指针下的文字。可随时从托盘开启或关闭。</p>
+            <h3>强制全屏</h3>
+            <p>笔记本屏幕比例（常见 16:10、3:2）和教室大屏（多为 16:9）不一致时，不勾选会按原始比例显示，两侧留黑边；勾选后画面铺满整块大屏，比例会被略微拉开，但能看到屏幕的完整内容。切换立即生效，也会对大屏的刷新、重连保持。</p>
             <h3>屏幕标注（gInk）</h3>
             <p>点击“屏幕标注”或按 Ctrl+Alt+G 开始圈画，可使用画笔、荧光笔、橡皮、撤销和清屏。再次按快捷键切换鼠标操作，按 Esc 退出标注。工具栏可拖动。</p>
             <p>标注整个显示器时，笔迹会一起投到大屏。若正在投单个窗口，开启前会提示切换到该窗口所在显示器；结束标注后继续投整个显示器，可从托盘切换回来。</p>

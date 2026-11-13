@@ -60,12 +60,13 @@ body {
 button, input, select { font: inherit; }
 button { cursor: pointer; }
 /* 主界面的次要操作：上传课件 + 屏幕标注并排一行，避免窗口继续变高 */
-.setup-actions { display: flex; gap: 8px; margin-top: 8px; }
+.setup-actions { display: flex; gap: 8px; margin-top: 6px; }
 .setup-actions .secondary-button {
   flex: 1 1 0;
   min-width: 0;
+  min-height: 36px;
   padding: 0 10px;
-  font-size: 13px;
+  font-size: 12.5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -80,7 +81,7 @@ button { cursor: pointer; }
 .app-shell {
   width: min(100%, 360px);
   margin: 0 auto;
-  padding: 16px 0 14px;
+  padding: 10px 0 8px;
 }
 
 /* ---------- 通用文本 ---------- */
@@ -137,7 +138,7 @@ h2 {
 
 /* ---------- 卡片 ---------- */
 .card {
-  padding: 22px;
+  padding: 16px;
   border: 1px solid rgba(0, 0, 0, 0.05);
   border-radius: var(--radius-lg);
   background: var(--card);
@@ -146,20 +147,20 @@ h2 {
   box-shadow: var(--shadow-card);
 }
 
-.section-heading { margin-bottom: 20px; }
+.section-heading { margin-bottom: 12px; }
 
 /* ---------- 表单 ---------- */
-.field { display: block; margin-top: 16px; }
+.field { display: block; margin-top: 10px; }
 .field span {
   display: block;
-  margin-bottom: 8px;
+  margin-bottom: 4px;
   color: var(--ink-2);
   font-size: 12px;
   font-weight: 600;
 }
 input, select {
   width: 100%;
-  height: 44px;
+  height: 40px;
   padding: 0 14px;
   border: 1px solid #d2d2d7;
   border-radius: var(--radius-md);
@@ -180,7 +181,7 @@ input:focus, select:focus {
 .source-select {
   flex: 1;
   min-width: 0;
-  height: 44px;
+  height: 40px;
   padding: 0 14px;
   display: flex;
   align-items: center;
@@ -241,7 +242,7 @@ input:focus, select:focus {
 .source-menu-item.is-disabled:hover { background: transparent; }
 
 .room-code {
-  font-size: 22px;
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: 0.32em;
   text-align: center;
@@ -254,21 +255,27 @@ input:focus, select:focus {
 }
 
 /* ---------- 设置列表（iOS 风格分组） ---------- */
+/* 四个开关排成 2×2 网格：三行变两行，窗口高度少 60 像素，
+   1366×768 的笔记本也能一屏放下“开始投屏”。 */
 .check-list {
-  margin-top: 18px;
+  margin-top: 12px;
   border: 1px solid var(--sep);
   border-radius: var(--radius-md);
   background: rgba(255, 255, 255, 0.6);
   overflow: hidden;
 }
+.check-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .check-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 11px 12px;
+  gap: 8px;
+  padding: 9px 10px;
   border-bottom: 1px solid var(--sep);
   cursor: pointer;
 }
+/* 两列时左列补一条竖线，最后一行不画底边，形成完整的九宫格分隔 */
+.check-grid .check-row:nth-child(odd) { border-right: 1px solid var(--sep); }
+.check-grid .check-row:nth-last-child(-n + 2) { border-bottom: 0; }
 .check-row:last-child { border-bottom: 0; }
 .check-row:hover { background: rgba(0, 0, 0, 0.02); }
 .check-row input {
@@ -280,14 +287,17 @@ input:focus, select:focus {
 .check-text {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
   color: var(--ink);
-  font-size: 14px;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .switch {
   flex: none;
-  width: 44px;
-  height: 26px;
-  border-radius: 26px;
+  width: 38px;
+  height: 22px;
+  border-radius: 22px;
   background: #e9e9eb;
   position: relative;
   transition: background 0.2s ease;
@@ -297,15 +307,15 @@ input:focus, select:focus {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25), 0 0 1px rgba(0, 0, 0, 0.12);
   transition: transform 0.22s cubic-bezier(0.25, 0.8, 0.4, 1.2);
 }
 .check-row input:checked + .check-text + .switch { background: var(--green); }
-.check-row input:checked + .check-text + .switch::after { transform: translateX(18px); }
+.check-row input:checked + .check-text + .switch::after { transform: translateX(16px); }
 .check-row input:focus-visible + .check-text + .switch { box-shadow: 0 0 0 4px var(--blue-tint); }
 
 .hint, .footer-note { color: var(--ink-3); font-size: 12px; line-height: 1.6; }
@@ -327,7 +337,7 @@ input:focus, select:focus {
 
 /* ---------- 按钮 ---------- */
 .primary-button, .secondary-button, .danger-button {
-  min-height: 44px;
+  min-height: 42px;
   padding: 0 18px;
   border-radius: var(--radius-md);
   font-size: 15px;
@@ -335,7 +345,7 @@ input:focus, select:focus {
   letter-spacing: 0.01em;
   transition: background 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease, opacity 0.15s ease;
 }
-.card .primary-button { margin-top: 20px; }
+.card .primary-button { margin-top: 12px; }
 .primary-button {
   width: 100%;
   border: 0;
@@ -417,8 +427,9 @@ input:focus, select:focus {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.live-actions { align-items: stretch; flex-wrap: wrap; }
-.live-actions button { flex: 1 1 30%; }
+/* 投屏卡片一屏要放下 7 个按钮，行距和按钮高度都比通用值收紧一点 */
+.live-actions { align-items: stretch; flex-wrap: wrap; gap: 8px; }
+.live-actions button { flex: 1 1 30%; min-height: 38px; }
 
 /* ---------- 对话框 ---------- */
 .source-dialog {
@@ -459,22 +470,22 @@ input:focus, select:focus {
 .account-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 6px 8px;
   border: 1px solid var(--sep);
   border-radius: var(--radius-md);
   background: rgba(255, 255, 255, 0.7);
 }
 .account-avatar {
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   display: grid;
   place-items: center;
   border-radius: 50%;
   background: var(--blue-tint);
   color: var(--blue-deep);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
 }
 .account-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -493,9 +504,9 @@ input:focus, select:focus {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.account-actions { flex: none; display: flex; flex-direction: column; gap: 6px; }
+.account-actions { flex: none; display: flex; align-items: center; gap: 4px; }
 .text-button {
-  padding: 4px 8px;
+  padding: 3px 8px;
   border: 0;
   border-radius: 8px;
   background: var(--fill);
@@ -509,23 +520,23 @@ input:focus, select:focus {
 
 /* ---------- 状态与页脚 ---------- */
 .status-message {
-  min-height: 22px;
-  margin: 16px 2px 0;
+  min-height: 20px;
+  margin: 10px 2px 0;
   color: var(--ink-2);
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 12px;
+  line-height: 1.5;
   text-align: center;
 }
 .status-message.is-error { color: var(--red); font-weight: 600; }
 .footer-note { margin: 20px 2px 0; }
-.footer-note.credit { margin-top: 10px; text-align: center; color: var(--ink-3); font-size: 11px; }
+.footer-note.credit { margin-top: 6px; text-align: center; color: var(--ink-3); font-size: 10.5px; }
 
 @media (max-width: 480px) {
   body { min-width: 0; }
   /* 客户端默认窗口宽 360，视口也会命中这个断点：保留左右的 8px 留白，
      否则卡片会贴死在窗口边框上。 */
-  .app-shell { padding: 10px 8px 12px; }
-  .card { padding: 18px; }
+  .app-shell { padding: 8px 8px 8px; }
+  .card { padding: 14px; }
   .live-actions button { flex-basis: 45%; }
 }
 

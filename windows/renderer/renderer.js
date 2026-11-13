@@ -10,6 +10,8 @@ const elements = {
   localAudioOutput: document.getElementById('localAudioOutput'),
   micAmplify: document.getElementById('micAmplify'),
   cursorHighlight: document.getElementById('cursorHighlight'),
+  videoFitFull: document.getElementById('videoFitFull'),
+  videoFitButton: document.getElementById('videoFitButton'),
   cursorHighlightButton: document.getElementById('cursorHighlightButton'),
   setupInkButton: document.getElementById('setupInkButton'),
   screenInkButton: document.getElementById('screenInkButton'),
@@ -77,6 +79,8 @@ const state = {
   micAmplify: localStorage.getItem('myclass.micAmplify') === 'true',
   micStream: null,
   cursorHighlight: localStorage.getItem('myclass.cursorHighlight') !== 'false',
+  // 强制全屏：勾选后大屏把画面拉伸铺满（可能轻微变形）；默认保持原始比例。
+  videoFitFull: localStorage.getItem('myclass.videoFitFull') === 'true',
   captureSourceId: '',
   captureSourceType: 'screen',
   sourceMonitorTimer: null,
@@ -112,6 +116,8 @@ elements.settingsServerUrl.value = state.serverUrl;
 elements.localAudioOutput.checked = state.localAudioOutput;
 elements.micAmplify.checked = state.micAmplify;
 elements.cursorHighlight.checked = state.cursorHighlight;
+elements.videoFitFull.checked = state.videoFitFull;
+elements.videoFitButton.textContent = state.videoFitFull ? '保持比例' : '强制全屏';
 
 function setStatus(message, isError = false) {
   elements.statusMessage.textContent = message;
@@ -1068,11 +1074,25 @@ async function handleAnswer(sdp) {
   }
 }
 
+// 把“强制全屏 / 保持比例”告诉大屏。大屏只是本地把画面 object-fit 切成 fill，
+// 视频帧本身不变，因此不增加带宽、不重新协商，切换是瞬时的。
+function sendVideoFitMode() {
+  if (!state.joined) {
+    return;
+  }
+  api.sendSignaling({
+    type: 'teacher.video-fit',
+    mode: state.videoFitFull ? 'stretch' : 'fit'
+  });
+}
+
 async function handleSignal(message) {
   switch (message.type) {
     case 'join.accepted':
       state.joined = true;
       setStatus('连接码验证成功，正在建立投屏连接...');
+      // 每次进入教室都先把适配模式同步一次，大屏刷新后也能立刻恢复。
+      sendVideoFitMode();
       if (state.viewerOnline === false) {
         // 大屏此刻不在线，等它重新连接后由 viewer.online 触发协商。
         setLiveStatus('等待大屏连接');
@@ -1095,6 +1115,8 @@ async function handleSignal(message) {
       // 已经销毁，只有教师端重新发 offer 才能让画面恢复，否则大屏一直停在最后一帧。
       state.viewerOnline = true;
       setTrayStatus('MyClass 投屏 - 正在投屏');
+      // 大屏刚重连（刷新页面 / 换网络），它那边的适配模式是本地记忆的，需要重新同步。
+      sendVideoFitMode();
       if (state.joined && state.mediaStream) {
         setStatus('教室大屏已重新连接，正在恢复画面...');
         await requestRenegotiation();
@@ -1415,10 +1437,12 @@ async function startProjection() {
   state.localAudioOutput = elements.localAudioOutput.checked;
   state.micAmplify = elements.micAmplify.checked;
   state.cursorHighlight = elements.cursorHighlight.checked;
+  state.videoFitFull = elements.videoFitFull.checked;
   localStorage.setItem('myclass.serverUrl', state.serverUrl);
   localStorage.setItem('myclass.localAudioOutput', String(state.localAudioOutput));
   localStorage.setItem('myclass.micAmplify', String(state.micAmplify));
   localStorage.setItem('myclass.cursorHighlight', String(state.cursorHighlight));
+  localStorage.setItem('myclass.videoFitFull', String(state.videoFitFull));
   updateCursorHighlightUi();
   try {
     await api.selectSource({ id: state.captureSourceId, type: state.captureSourceType });
@@ -1739,6 +1763,20 @@ elements.cursorHighlight.addEventListener('change', () => {
     updateCursorHighlightUi();
   }
 });
+// 设置页的开关和投屏卡片里的按钮操作同一个状态；投屏中改完立即下发，
+// 不必停止投屏再进设置页。
+function setVideoFitFull(enabled) {
+  state.videoFitFull = Boolean(enabled);
+  elements.videoFitFull.checked = state.videoFitFull;
+  elements.videoFitButton.textContent = state.videoFitFull ? '保持比例' : '强制全屏';
+  localStorage.setItem('myclass.videoFitFull', String(state.videoFitFull));
+  sendVideoFitMode();
+  if (state.mediaStream) {
+    setStatus(state.videoFitFull ? '大屏已切换为强制全屏' : '大屏已切换为保持比例');
+  }
+}
+elements.videoFitFull.addEventListener('change', () => setVideoFitFull(elements.videoFitFull.checked));
+elements.videoFitButton.addEventListener('click', () => setVideoFitFull(!state.videoFitFull));
 elements.cursorHighlightButton.addEventListener('click', () => setCursorHighlight(!state.cursorHighlight));
 elements.setupInkButton.addEventListener('click', () => startScreenInk());
 elements.screenInkButton.addEventListener('click', () => startScreenInk());

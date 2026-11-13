@@ -35,6 +35,7 @@ const TEACHER_ONLY_MESSAGE_TYPES = new Set([
   'courseware.video.control',
   'webrtc.offer',
   'teacher.orientation',
+  'teacher.video-fit',
   'student.roll',
   'student.selection.set',
   'student.selection.get',
@@ -159,6 +160,7 @@ function handleMessage(socket, rawMessage, roomManager, options) {
     case 'courseware.video.control':
     case 'courseware.video.state':
     case 'teacher.orientation':
+    case 'teacher.video-fit':
     case 'teacher.stop':
     case 'viewer.courseware.open':
     case 'viewer.courseware.close':
@@ -328,6 +330,11 @@ async function handleForward(socket, message, roomManager, options) {
     try { if (new URL(message.url, 'http://local').pathname !== new URL(room.presentation.open.url, 'http://local').pathname) return; }
     catch { return; }
     message = { type: message.type, action: message.action, url: room.presentation.open.url, index: message.index };
+  }
+
+  // 大屏画面适配：只接受两个合法取值，避免把任意字段透传给大屏。
+  if (message.type === 'teacher.video-fit') {
+    message = { type: 'teacher.video-fit', mode: message.mode === 'stretch' ? 'stretch' : 'fit' };
   }
 
   // 先同步转发消息，确保课件立即打开
