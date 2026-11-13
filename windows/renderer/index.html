@@ -104,6 +104,11 @@
             <input id="settingsServerUrl" type="url" value="http://10.30.13.1/myclass" spellcheck="false">
           </label>
           <p class="hint">保存后下次开始投屏时生效。</p>
+          <div class="update-row">
+            <span class="update-version" id="settingsVersion">当前版本 —</span>
+            <button class="secondary-button" id="checkUpdateButton" type="button">检查更新</button>
+          </div>
+          <p class="hint" id="settingsUpdateHint">启动时会自动检查新版本，发现后提示升级。</p>
           <div class="source-dialog-actions">
             <button class="secondary-button" id="cancelSettingsAction" type="button">取消</button>
             <button class="primary-button" id="saveSettingsButton" type="button">保存</button>

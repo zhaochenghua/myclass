@@ -506,7 +506,7 @@ Windows 安装包下载地址：
 http://10.30.13.1/myclass/myclass-windows.exe
 ```
 
-更新 Windows 客户端时，将新的安装包复制为 `web/public/myclass-windows.exe`，并修改 `server/data/versions.json` 中的 `windowsVersion` 字段更新页面显示的版本号（改完即生效，无需重启服务）。Android 版本号同理，修改 `appVersion` 字段即可；iPhone 网页版修改 `iosVersion` 字段（该值会作为二维码和页面缓存的刷新参数）。
+更新 Windows 客户端时，将新的安装包复制为 `web/public/myclass-windows.exe`，并修改 `server/data/versions.json` 中的 `windowsVersion` 字段更新页面显示的版本号（改完即生效，无需重启服务）。客户端 0.2.4 起会在启动时和每 6 小时读一次 `/api/config`，发现 `windowsVersion` 比本地版本新就弹窗提示，确认后下载安装包并静默安装；因此发版必须同时替换安装包和改 `windowsVersion`，只换包不改版本号不会触发升级提示。Android 版本号同理，修改 `appVersion` 字段即可；iPhone 网页版修改 `iosVersion` 字段（该值会作为二维码和页面缓存的刷新参数）。
 
 ## GitHub Actions
 

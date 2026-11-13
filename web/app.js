@@ -47,6 +47,8 @@ const state = {
 
   presentationMode: 'waiting',
   lockedVideoPan: { x: 0, y: 0, scale: 1, pointers: new Map() },
+  // 画面适配：fit=等比显示（比例正确，比例不同时留黑边），stretch=拉伸铺满整屏（不留黑边）
+  videoFitMode: 'fit',
   courseware: null,
   pendingTeacherViewport: null,
   presentationRevision: 0,
@@ -205,6 +207,8 @@ const elements = {
   htmlCoursewareClose: document.getElementById('htmlCoursewareClose'),
   penToolButton: document.getElementById('penToolButton'),
   panToolButton: document.getElementById('panToolButton'),
+  videoFitButton: document.getElementById('videoFitButton'),
+  resetViewButton: document.getElementById('resetViewButton'),
   annotationEraserButton: document.getElementById('annotationEraserButton'),
   annotationEraserCursor: document.getElementById('annotationEraserCursor'),
   angleIndicator: document.getElementById('angleIndicator'),
@@ -641,6 +645,8 @@ async function bootstrap() {
       elements.penToolButton.addEventListener('click', () => setAnnotationTool('pen'));
     }
     elements.panToolButton.addEventListener('click', () => setAnnotationTool('pan'));
+    elements.videoFitButton?.addEventListener('click', () => toggleVideoFitMode());
+    elements.resetViewButton?.addEventListener('click', () => resetPresentationView());
     setupEraserSizeMenu(elements.annotationEraserButton, state.annotations, () => setAnnotationTool('eraser'), elements.annotationEraserCursor);
     // 普通标注板擦光标跟踪（文档级，绕过 canvas 指针捕获）
     document.addEventListener('pointermove', (event) => {
@@ -742,6 +748,7 @@ async function bootstrap() {
     updateAnnotationColorButtons();
     updateAnnotationModeButtons();
     restoreAnnotationPenWidth();
+    restoreVideoFitMode();
     updateBlackboardColorButtons();
     updateBlackboardModeButtons();
     updateAnnotationToolButtons();
@@ -2951,6 +2958,7 @@ function applyCoursewareImageViewTransform() {
     drawAnnotations();
     coursewareLinkControls.then(links => links.update());
     reportViewerCoursewareViewport();
+    updateViewTools();
     return;
   }
   const img = elements.coursewareImage;
@@ -2961,6 +2969,7 @@ function applyCoursewareImageViewTransform() {
   // 否则已画的标注会停留在变换前的位置，不随内容移动。
   drawAnnotations();
   reportViewerCoursewareViewport();
+  updateViewTools();
 }
 
 // Report the rendered PDF/container intersection in page coordinates. Keep the
@@ -3809,13 +3818,8 @@ function updateCoursewareCanvasPlacement() {
 /** 课件换页 / 尺寸变化后复位视口：缩放回到 1 倍，宽度充满后从页面顶部开始显示 */
 function resetCoursewareViewport() {
   resetImageViewState();
-  const courseware = state.courseware;
-  if (courseware && courseware.cssHeight > 0) {
-    const rect = elements.videoView.getBoundingClientRect();
-    const limitY = Math.max(0, (1 - rect.height / courseware.cssHeight) / 2);
-    // 页面高于屏幕时从顶部开始，符合阅读顺序（与手机端 FitWidth 的复位行为一致）
-    state.imageView.centerY = 0.5 - limitY;
-  }
+  // 页面高于屏幕时从顶部开始，符合阅读顺序（与手机端 FitWidth 的复位行为一致）
+  state.imageView.centerY = coursewareResetCenterY();
   applyCoursewareImageViewTransform();
 }
 
@@ -3938,6 +3942,7 @@ function updateVideoPresentation() {
     elements.panToolButton.title = '拖动画面，双指或滚轮缩放，双击复位';
   }
   elements.videoView.dataset.orientation = state.videoOrientation.orientation;
+  elements.videoView.dataset.fit = state.videoFitMode;
   elements.videoView.dataset.lockedZoomed =
     state.framePresentation.frameLocked && state.framePresentation.lockedFrameZoomRatio > 1.03
       ? 'true'
@@ -3946,6 +3951,7 @@ function updateVideoPresentation() {
   resizeAnnotationCanvas();
   drawAnnotations();
   updateAnnotationButtons();
+  updateViewTools();
 }
 
 function handleViewportResize() {
@@ -4375,11 +4381,19 @@ function lockedVideoContentRect() {
   const pan = state.lockedVideoPan;
   const vw = elements.remoteVideo.videoWidth || viewport.width || 1;
   const vh = elements.remoteVideo.videoHeight || viewport.height || 1;
-  const cover = !state.framePresentation.screenSharing &&
-    (state.videoOrientation.orientation === 'landscape' || state.framePresentation.lockedFrameZoomRatio > 1.03);
-  const fit = (cover ? Math.max : Math.min)(viewport.width / vw, viewport.height / vh);
-  const width = vw * fit * pan.scale;
-  const height = vh * fit * pan.scale;
+  let width;
+  let height;
+  if (videoFitIsStretch()) {
+    // 拉伸模式：画面基准尺寸就是整块视口，内容不会被裁掉，只是比例随大屏变化
+    width = viewport.width * pan.scale;
+    height = viewport.height * pan.scale;
+  } else {
+    const cover = !state.framePresentation.screenSharing &&
+      (state.videoOrientation.orientation === 'landscape' || state.framePresentation.lockedFrameZoomRatio > 1.03);
+    const fit = (cover ? Math.max : Math.min)(viewport.width / vw, viewport.height / vh);
+    width = vw * fit * pan.scale;
+    height = vh * fit * pan.scale;
+  }
   return { left: viewport.left + (viewport.width - width) / 2 + pan.x,
     top: viewport.top + (viewport.height - height) / 2 + pan.y, width, height };
 }
@@ -4396,8 +4410,9 @@ function applyLockedVideoView() {
   rect = lockedVideoContentRect();
   Object.assign(elements.remoteVideo.style, { width: `${rect.width}px`, height: `${rect.height}px`,
     left: `${rect.left - viewport.left}px`, top: `${rect.top - viewport.top}px`, right: 'auto', bottom: 'auto',
-    objectFit: 'contain', objectPosition: '50% 50%' });
+    objectFit: videoFitIsStretch() ? 'fill' : 'contain', objectPosition: '50% 50%' });
   drawAnnotations();
+  updateViewTools();
 }
 
 function zoomLockedVideo(factor, from, to = from) {
@@ -4433,6 +4448,105 @@ function resetLockedVideoOnDoubleClick(event) {
   event.preventDefault();
   resetLockedVideoPan();
   applyLockedVideoView();
+}
+
+// ---------- 画面适配（等比 / 拉伸）与一键复位 ----------
+// 教室大屏多是 16:9，笔记本常见 16:10 / 3:2。默认等比显示会左右留黑边，字看起来更小；
+// 切到拉伸后画面铺满整块大屏，笔记本上的全部内容都在屏内，只是比例会被拉开一点。
+const VIDEO_FIT_STORAGE_KEY = 'myclass.videoFit.v1';
+
+function videoFitIsStretch() {
+  return state.videoFitMode === 'stretch';
+}
+
+function restoreVideoFitMode() {
+  let stored = '';
+  try { stored = localStorage.getItem(VIDEO_FIT_STORAGE_KEY) || ''; } catch {}
+  state.videoFitMode = stored === 'stretch' ? 'stretch' : 'fit';
+  elements.videoView.dataset.fit = state.videoFitMode;
+}
+
+function setVideoFitMode(mode, { persist = true } = {}) {
+  state.videoFitMode = mode === 'stretch' ? 'stretch' : 'fit';
+  if (persist) {
+    try { localStorage.setItem(VIDEO_FIT_STORAGE_KEY, state.videoFitMode); } catch {}
+  }
+  elements.videoView.dataset.fit = state.videoFitMode;
+  if (isLocalVideoViewEnabled()) applyLockedVideoView();
+  updateViewTools();
+}
+
+function toggleVideoFitMode() {
+  if (!isLocalVideoViewEnabled()) return;
+  setVideoFitMode(videoFitIsStretch() ? 'fit' : 'stretch');
+}
+
+/** PDF 课件「已复位」时页面中心应处的纵向位置：页面高于屏幕而从顶部开始显示 */
+function coursewareResetCenterY() {
+  const courseware = state.courseware;
+  if (!courseware || !(courseware.cssHeight > 0)) return 0.5;
+  const rect = elements.videoView.getBoundingClientRect();
+  const limitY = Math.max(0, (1 - rect.height / courseware.cssHeight) / 2);
+  return 0.5 - limitY;
+}
+
+/** 当前画面是否被缩放过或拖动过（决定「复位」按钮是否可用） */
+function canResetPresentationView() {
+  const view = state.imageView;
+  if (state.presentationMode === 'video') {
+    const pan = state.lockedVideoPan;
+    return Math.abs(pan.scale - 1) > 0.001 || Math.abs(pan.x) > 0.5 || Math.abs(pan.y) > 0.5;
+  }
+  const kind = currentContentKind();
+  if (kind === 'pdf') {
+    return Math.abs(view.scale - 1) > 0.001 || Math.abs(view.centerX - 0.5) > 0.001 ||
+      Math.abs(view.centerY - coursewareResetCenterY()) > 0.001;
+  }
+  if (kind === 'image') {
+    return Math.abs(view.scale - 1) > 0.001 || Math.abs(view.centerX - 0.5) > 0.001 ||
+      Math.abs(view.centerY - 0.5) > 0.001 || Math.abs(view.rotation) > 0.001;
+  }
+  return false;
+}
+
+/** 一键还原：投屏画面回到 1 倍且居中；图片 / PDF 课件回到初始适配状态 */
+function resetPresentationView() {
+  if (state.presentationMode === 'video') {
+    resetLockedVideoPan();
+    applyLockedVideoView();
+  } else {
+    const kind = currentContentKind();
+    if (kind === 'pdf') {
+      resetCoursewareViewport();
+    } else if (kind === 'image') {
+      resetImageView();
+    }
+  }
+  updateViewTools();
+}
+
+function updateViewTools() {
+  const videoMode = isLocalVideoViewEnabled();
+  const fitButton = elements.videoFitButton;
+  if (fitButton) {
+    // 「等比 / 拉伸」只作用于投屏画面，课件模式下没有意义
+    fitButton.hidden = !videoMode;
+    const stretch = videoFitIsStretch();
+    const label = stretch ? '拉伸' : '等比';
+    if (fitButton.textContent !== label) fitButton.textContent = label;
+    fitButton.classList.toggle('is-active', stretch);
+    fitButton.setAttribute('aria-pressed', String(stretch));
+    fitButton.title = stretch
+      ? '当前为拉伸显示：画面铺满整块大屏，比例会略有变化；再点一次恢复等比显示'
+      : '笔记本与大屏比例不同时会出现黑边，点此拉伸画面铺满整屏（内容仍全部可见）';
+  }
+  const resetButton = elements.resetViewButton;
+  if (resetButton) {
+    const available = videoMode || currentContentKind() !== 'none';
+    resetButton.hidden = !available;
+    const disabled = !available || !canResetPresentationView();
+    if (resetButton.disabled !== disabled) resetButton.disabled = disabled;
+  }
 }
 
 function beginLockedVideoPan(event) {
@@ -4911,6 +5025,7 @@ function updateAnnotationButtons() {
   const hasStrokes = strokesForCurrentPage().length > 0;
   elements.undoAnnotationButton.disabled = !hasStrokes && !state.annotations.cleared?.[currentCoursewarePage()]?.length;
   elements.clearAnnotationButton.disabled = !hasStrokes;
+  updateViewTools();
 }
 
 function setMoreColorsOpen(open) {
@@ -5497,6 +5612,7 @@ function showCoursewareView() {
   updatePageNavButtons();
   resizeAnnotationCanvas();
   updateCoursewareConnectionIndicator();
+  updateViewTools();
 }
 
 

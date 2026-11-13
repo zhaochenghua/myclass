@@ -312,6 +312,19 @@ input:focus, select:focus {
 .hint { margin: 14px 0 18px; }
 .hint.is-error { color: var(--red); font-weight: 600; }
 
+/* 设置里的版本行：左边版本号，右边检查更新按钮 */
+.update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--sep);
+}
+.update-version { color: var(--ink-2); font-size: 13px; font-weight: 600; }
+.update-row .secondary-button { min-height: 38px; padding: 0 14px; font-size: 14px; }
+
 /* ---------- 按钮 ---------- */
 .primary-button, .secondary-button, .danger-button {
   min-height: 44px;

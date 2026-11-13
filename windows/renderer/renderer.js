@@ -23,6 +23,9 @@ const elements = {
   settingsButton: document.getElementById('settingsButton'),
   settingsDialog: document.getElementById('settingsDialog'),
   settingsServerUrl: document.getElementById('settingsServerUrl'),
+  settingsVersion: document.getElementById('settingsVersion'),
+  checkUpdateButton: document.getElementById('checkUpdateButton'),
+  settingsUpdateHint: document.getElementById('settingsUpdateHint'),
   closeSettingsButton: document.getElementById('closeSettingsButton'),
   cancelSettingsAction: document.getElementById('cancelSettingsAction'),
   saveSettingsButton: document.getElementById('saveSettingsButton'),
@@ -1153,6 +1156,57 @@ function saveSettings() {
   setStatus('服务器地址已保存');
 }
 
+// ---------- 自动更新 ----------
+function setUpdateHint(message, isError = false) {
+  if (!elements.settingsUpdateHint) return;
+  elements.settingsUpdateHint.textContent = message;
+  elements.settingsUpdateHint.classList.toggle('is-error', isError);
+}
+
+// 下载进度来自主进程：设置页打开时能直接看到百分比，关掉设置也不影响升级流程。
+function renderUpdateState(payload) {
+  const stage = payload?.stage || '';
+  if (stage === 'downloading') {
+    const percent = Number.isFinite(Number(payload?.percent)) ? Math.round(Number(payload.percent)) : 0;
+    setUpdateHint(`正在下载新版本 ${payload?.version || ''}：${percent}%`);
+    return;
+  }
+  if (stage === 'ready') {
+    setUpdateHint(`新版本 ${payload?.version || ''} 已下载，可再次点击「检查更新」安装。`);
+    return;
+  }
+  if (stage === 'error') {
+    setUpdateHint(`升级失败：${payload?.message || '请稍后重试'}`, true);
+  }
+}
+
+async function checkForUpdateManually() {
+  const button = elements.checkUpdateButton;
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  button.textContent = '检查中…';
+  setUpdateHint('正在向服务器查询最新版本…');
+  try {
+    const result = await api.checkForUpdate();
+    if (result?.hasUpdate) {
+      setUpdateHint(result.deferred
+        ? `新版本 ${result.latestVersion} 已发布，可再次点击「检查更新」升级。`
+        : `正在升级到 ${result.latestVersion}…`);
+      return;
+    }
+    if (result?.ok) {
+      setUpdateHint(`当前已是最新版本（v${result.currentVersion || ''}）`);
+      return;
+    }
+    setUpdateHint(`检查更新失败：${result?.error || '请稍后重试'}`, true);
+  } catch (error) {
+    setUpdateHint(`检查更新失败：${error.message}`, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = '检查更新';
+  }
+}
+
 // ---------- 账号 / 课件上传 ----------
 function setLoginMessage(message, isError = false) {
   elements.loginMessage.textContent = message;
@@ -1648,6 +1702,9 @@ elements.settingsButton.addEventListener('click', openSettingsDialog);
 elements.closeSettingsButton.addEventListener('click', closeSettingsDialog);
 elements.cancelSettingsAction.addEventListener('click', closeSettingsDialog);
 elements.saveSettingsButton.addEventListener('click', saveSettings);
+elements.checkUpdateButton.addEventListener('click', () => {
+  checkForUpdateManually().catch(() => {});
+});
 elements.localAudioOutput.addEventListener('change', async () => {
   state.localAudioOutput = elements.localAudioOutput.checked;
   localStorage.setItem('myclass.localAudioOutput', String(state.localAudioOutput));
@@ -1775,6 +1832,7 @@ api.onSendFilesNeedLogin((payload) => {
 });
 api.onSendFilesRejected(({ message }) => setStatus(message, true));
 api.onUploadState(handleUploadState);
+api.onUpdateState(renderUpdateState);
 api.onAuthExpired(({ message }) => {
   refreshAccountUi().catch(() => {});
   setStatus(message || '登录已过期，请重新登录', true);
@@ -1800,6 +1858,7 @@ reportContentHeight();
 api.getAppVersion()
   .then((version) => {
     document.title = `MyClass 投屏 v${version}`;
+    if (elements.settingsVersion) elements.settingsVersion.textContent = `当前版本 v${version}`;
   })
   .catch(() => {});
 

@@ -11,6 +11,12 @@ contextBridge.exposeInMainWorld('myclass', {
   sendSignaling: (payload) => ipcRenderer.send('signaling-send', payload),
   disconnectSignaling: () => ipcRenderer.send('signaling-disconnect'),
   getAppVersion: () => ipcRenderer.invoke('app-version'),
+  checkForUpdate: () => ipcRenderer.invoke('check-update'),
+  onUpdateState: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('update-state', listener);
+    return () => ipcRenderer.removeListener('update-state', listener);
+  },
   setCursorHighlight: (enabled) => ipcRenderer.invoke('cursor-highlight', enabled),
   getInkScreenSource: () => ipcRenderer.invoke('ink-screen-source'),
   setScreenInk: (enabled) => ipcRenderer.invoke('screen-ink', enabled),

@@ -10,7 +10,8 @@ function fixture(width = 900, height = 1600) {
     presentationMode: 'video', annotations: { tool: 'pan' },
     videoOrientation: { orientation: 'portrait' },
     framePresentation: { frameLocked: true, lockedFrameZoomRatio: 2, cropX: 0.25, cropY: 0.25, cropWidth: 0.5, cropHeight: 0.5 },
-    lockedVideoPan: { x: 0, y: 0, scale: 1, pointers: new Map() }
+    lockedVideoPan: { x: 0, y: 0, scale: 1, pointers: new Map() },
+    videoFitMode: 'fit'
   };
   const captured = new Set();
   const elements = {
@@ -24,13 +25,13 @@ function fixture(width = 900, height = 1600) {
   elements.videoView.dataset = {};
   const context = vm.createContext({ state, elements, htmlCourseware: { active: false },
     getComputedStyle: () => ({ objectFit: 'cover' }),
-    drawAnnotations() {}, resizeAnnotationCanvas() {}, updateAnnotationButtons() {},
+    drawAnnotations() {}, resizeAnnotationCanvas() {}, updateAnnotationButtons() {}, updateViewTools() {},
     setAnnotationTool(tool) { state.annotations.tool = tool; } });
   for (const name of ['clamp', 'runCatching', 'currentVideoContentRect', 'currentFrameCrop',
     'pointerEventToSourcePoint', 'sourcePointToCanvasPoint', 'beginLockedVideoPan',
     'continueLockedVideoPan', 'finishLockedVideoPan', 'resetLockedVideoPan', 'lockedVideoContentRect',
     'applyLockedVideoView', 'zoomLockedVideo', 'canControlLockedVideo', 'zoomLockedVideoWheel', 'resetLockedVideoOnDoubleClick',
-    'isLocalVideoViewEnabled', 'handleTeacherOrientation', 'updateVideoPresentation',
+    'isLocalVideoViewEnabled', 'handleTeacherOrientation', 'updateVideoPresentation', 'videoFitIsStretch',
     'normalizedZoomRatio', 'normalizedLockedFrameCrop', 'normalizedNumber', 'fullLockedFrameCrop']) {
     const start = source.indexOf(`function ${name}(`);
     const end = source.indexOf('\nfunction ', start + 1);
@@ -205,4 +206,36 @@ test('zoom limits and cleanup restore normal video layout', () => {
   c.resetLockedVideoPan();
   assert.equal(elements.remoteVideo.style.width, '');
   assert.equal(elements.remoteVideo.style.objectFit, '');
+});
+
+// 笔记本 16:10 投到 16:9 大屏：默认等比适配会左右留黑边，切到拉伸模式后整块屏都被画面占满
+test('stretch fit fills the whole screen so a different notebook aspect leaves no bars', () => {
+  const { context: c, state, elements } = fixture(2560, 1600);
+  c.handleTeacherOrientation(screenShare);
+  c.applyLockedVideoView();
+  assert.equal(elements.remoteVideo.style.objectFit, 'contain');
+  assert.equal(elements.remoteVideo.style.width, '1440px');
+  assert.equal(elements.remoteVideo.style.height, '900px');
+
+  state.videoFitMode = 'stretch';
+  c.applyLockedVideoView();
+  assert.equal(elements.remoteVideo.style.objectFit, 'fill');
+  assert.equal(elements.remoteVideo.style.width, '1600px');
+  assert.equal(elements.remoteVideo.style.height, '900px');
+  const rect = c.currentVideoContentRect();
+  assert.equal(rect.width, 1600);
+  assert.equal(rect.height, 900);
+
+  // 放大后依旧铺满整屏（不再回到按视频原始比例的裁切）
+  c.zoomLockedVideo(2, { x: 800, y: 450 });
+  assert.equal(state.lockedVideoPan.scale, 2);
+  assert.equal(elements.remoteVideo.style.objectFit, 'fill');
+  assert.equal(elements.remoteVideo.style.width, '3200px');
+
+  // 一键复位：回到 1 倍且重新铺满，不丢适配模式
+  c.resetLockedVideoPan();
+  c.applyLockedVideoView();
+  assert.equal(state.lockedVideoPan.scale, 1);
+  assert.equal(elements.remoteVideo.style.width, '1600px');
+  assert.equal(elements.remoteVideo.style.objectFit, 'fill');
 });

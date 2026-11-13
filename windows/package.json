@@ -1,6 +1,6 @@
 {
   "name": "myclass-windows",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "MyClass Windows screen sharing client",
   "main": "main.js",
   "private": true,
@@ -9,6 +9,7 @@
     "start": "npm run prepare-tools && electron .",
     "dev": "npm run start",
     "check": "node --check main.js && node --check desktop-tools.js && node --check preload.js && node --check admin-preload.js && node --check renderer/renderer.js",
+    "test": "node --test update.test.cjs",
     "dist": "npm run prepare-tools && electron-builder --win nsis"
   },
   "dependencies": {

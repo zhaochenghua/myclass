@@ -518,6 +518,13 @@ video {
   object-fit: cover;
 }
 
+/* 大屏「拉伸」适配：把画面铺满整块屏幕。笔记本是 16:10、大屏是 16:9 时，
+   等比显示会左右留黑边，切到 fill 后画面铺满整屏，比例略变但内容全部可见。
+   必须排在方向规则之后：两者选择器权重相同，靠顺序覆盖。 */
+.video-view[data-fit="stretch"] video {
+  object-fit: fill;
+}
+
 .annotation-canvas {
   position: absolute;
   inset: 0;

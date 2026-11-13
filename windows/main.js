@@ -12,7 +12,7 @@ const {
   session,
   shell
 } = require('electron');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -44,6 +44,13 @@ const SEND_TO_EXTENSIONS = [
 ];
 const SUPPORTED_COURSEWARE_EXTENSIONS = new Set(SEND_TO_EXTENSIONS);
 const UPLOAD_TIMEOUT_MS = 30 * 60 * 1000;
+// 自动更新：启动后探测一次（避开界面初始化），之后每 6 小时复查。
+// 安装包约 80MB，只会在老师点了「立即升级」之后才下载。
+const UPDATE_CHECK_DELAY_MS = 8000;
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const UPDATE_DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
+// 正在投屏时不弹升级框打断课堂，改成 15 分钟后再试。
+const UPDATE_PROJECTING_RETRY_MS = 15 * 60 * 1000;
 
 let mainWindow = null;
 let tray = null;
@@ -75,6 +82,12 @@ const pendingRendererEvents = [];
 let selectedWindowRectCache = null;
 let lastWindowRectQueryAt = 0;
 let windowRectQueryInFlight = false;
+// 自动更新状态：避免并发检查，并记录老师选择「稍后」的版本号，静默检查时不再打扰。
+let updateTimer = null;
+let updateRetryTimer = null;
+let updateCheckInFlight = false;
+let updateDownloading = false;
+let updateSkippedVersion = '';
 
 const AUDIO_ENDPOINT_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -637,6 +650,240 @@ async function requestJson(url, options = {}) {
     throw error;
   }
   return data;
+}
+
+// ---------- 自动更新 ----------
+// 版本号来自服务器 /api/config 的 windowsVersion（由 server/data/versions.json 维护），
+// 只有当它比本地 app.getVersion() 大时才提示，避免把旧包当成新版本反复弹窗。
+function versionNumbers(value) {
+  return String(value || '')
+    .trim()
+    .replace(/^v/i, '')
+    .split('-')[0]
+    .split('.')
+    .map((part) => {
+      const number = Number.parseInt(part, 10);
+      return Number.isFinite(number) ? number : 0;
+    });
+}
+
+function isNewerVersion(latest, current) {
+  const next = versionNumbers(latest);
+  if (!next.length) return false;
+  const now = versionNumbers(current);
+  for (let i = 0; i < Math.max(next.length, now.length); i += 1) {
+    const left = next[i] || 0;
+    const right = now[i] || 0;
+    if (left !== right) return left > right;
+  }
+  return false;
+}
+
+async function fetchWindowsRelease(baseUrl) {
+  const { config } = await fetchServerConfig(baseUrl || rendererServerUrl);
+  return {
+    version: typeof config?.windowsVersion === 'string' ? config.windowsVersion.trim() : '',
+    url: typeof config?.windowsUrl === 'string' ? config.windowsUrl.trim() : ''
+  };
+}
+
+function showMessageBox(options) {
+  return mainWindow && !mainWindow.isDestroyed()
+    ? dialog.showMessageBox(mainWindow, options)
+    : dialog.showMessageBox(options);
+}
+
+function showMessage(message, title = 'MyClass 投屏') {
+  return showMessageBox({ type: 'info', buttons: ['知道了'], noLink: true, title, message });
+}
+
+function sendUpdateState(payload) {
+  sendRenderer('update-state', payload);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    const percent = Number(payload?.percent);
+    mainWindow.setProgressBar(payload?.stage === 'downloading' && Number.isFinite(percent)
+      ? Math.max(0, Math.min(1, percent / 100))
+      : -1);
+  }
+}
+
+function downloadInstaller(url, target, onProgress) {
+  return new Promise((resolve, reject) => {
+    const transport = url.startsWith('https:') ? https : http;
+    const request = transport.get(url, { headers: { 'User-Agent': `MyClass/${app.getVersion()}` } }, (response) => {
+      const status = response.statusCode || 0;
+      if (status >= 300 && status < 400 && response.headers.location) {
+        response.resume();
+        downloadInstaller(new URL(response.headers.location, url).toString(), target, onProgress)
+          .then(resolve, reject);
+        return;
+      }
+      if (status !== 200) {
+        response.resume();
+        reject(new Error(`下载安装包失败（HTTP ${status}）`));
+        return;
+      }
+      const total = Number(response.headers['content-length'] || 0);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const file = fs.createWriteStream(target);
+      let received = 0;
+      let settled = false;
+      const fail = (error) => {
+        if (settled) return;
+        settled = true;
+        file.destroy();
+        fs.rm(target, { force: true }, () => {});
+        reject(error);
+      };
+      response.on('data', (chunk) => {
+        received += chunk.length;
+        if (total > 0) onProgress(Math.min(99, Math.round((received / total) * 100)));
+      });
+      response.on('error', fail);
+      file.on('error', fail);
+      file.on('finish', () => {
+        if (settled) return;
+        if (total > 0 && received < total) {
+          fail(new Error('安装包下载不完整，请重试'));
+          return;
+        }
+        settled = true;
+        onProgress(100);
+        resolve(target);
+      });
+      response.pipe(file);
+    });
+    request.setTimeout(UPDATE_DOWNLOAD_TIMEOUT_MS, () => {
+      request.destroy(new Error('下载安装包超时，请检查网络后重试'));
+    });
+    request.on('error', reject);
+  });
+}
+
+function launchInstaller(installerPath) {
+  try {
+    // NSIS 静默安装（/S）：安装程序沿用注册表里的原安装目录，装完直接启动新版本。
+    const child = spawn(installerPath, ['/S'], { detached: true, stdio: 'ignore' });
+    child.unref();
+  } catch (error) {
+    console.warn('[Update] 无法启动安装程序:', error.message);
+    sendUpdateState({ stage: 'error', message: '无法启动安装程序，请在网页版手动下载最新安装包' });
+    return false;
+  }
+  updateDownloading = false;
+  closeSignaling({ notify: false });
+  // 给安装程序留出自解压时间，避免覆盖仍在使用的文件。走 app.quit() 而不是 app.exit()，
+  // 保证 before-quit 里把被本程序静音的本机声音恢复到原状。
+  setTimeout(() => {
+    isQuitting = true;
+    app.quit();
+  }, 1200);
+  return true;
+}
+
+async function installUpdate({ version, url }) {
+  const target = path.join(app.getPath('temp'), `MyClass-Setup-${version}.exe`);
+  updateDownloading = true;
+  sendUpdateState({ stage: 'downloading', percent: 0, version });
+  try {
+    await downloadInstaller(url, target, (percent) => {
+      sendUpdateState({ stage: 'downloading', percent, version });
+    });
+  } catch (error) {
+    updateDownloading = false;
+    sendUpdateState({ stage: 'error', message: error.message, version });
+    await showMessage(`新版本下载失败：${error.message}`, '升级失败');
+    return false;
+  }
+  updateDownloading = false;
+  const confirm = await showMessageBox({
+    type: 'question',
+    buttons: ['立刻安装', '稍后'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+    title: '下载完成',
+    message: `MyClass 投屏 ${version} 已下载完成`,
+    detail: '点击「立刻安装」后程序会自动退出并安装新版本，投屏会短暂中断。'
+  });
+  if (confirm.response !== 0) {
+    sendUpdateState({ stage: 'ready', percent: 100, version });
+    return false;
+  }
+  return launchInstaller(target);
+}
+
+async function checkForUpdates({ manual = false } = {}) {
+  const currentVersion = app.getVersion();
+  if (updateDownloading) {
+    return { ok: true, currentVersion, downloading: true, hasUpdate: false };
+  }
+  if (updateCheckInFlight) {
+    return { ok: true, currentVersion, checking: true, hasUpdate: false };
+  }
+  updateCheckInFlight = true;
+  try {
+    const release = await fetchWindowsRelease();
+    if (!release.version || !isNewerVersion(release.version, currentVersion)) {
+      if (manual) await showMessage(`当前已是最新版本（v${currentVersion}）`, '检查更新');
+      return { ok: true, currentVersion, latestVersion: release.version || currentVersion, hasUpdate: false };
+    }
+    if (!release.url) {
+      if (manual) await showMessage('服务器没有提供安装包地址，请稍后再试', '检查更新');
+      return { ok: true, currentVersion, latestVersion: release.version, hasUpdate: false };
+    }
+    if (!manual && updateSkippedVersion === release.version) {
+      return { ok: true, currentVersion, latestVersion: release.version, hasUpdate: false, deferred: true };
+    }
+    // 上课投屏中不弹框打断，等投屏结束后（或 15 分钟后）再提示。
+    if (!manual && signaling) {
+      scheduleUpdateRetry(UPDATE_PROJECTING_RETRY_MS);
+      return { ok: true, currentVersion, latestVersion: release.version, hasUpdate: true, deferred: true };
+    }
+    const confirm = await showMessageBox({
+      type: 'info',
+      buttons: ['立即升级', '稍后'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+      title: '发现新版本',
+      message: `MyClass 投屏 ${release.version} 已发布（当前 v${currentVersion}）`,
+      detail: '升级会下载约 80MB 的安装包，下载完成后自动退出并安装，投屏会短暂中断。'
+    });
+    if (confirm.response !== 0) {
+      updateSkippedVersion = release.version;
+      return { ok: true, currentVersion, latestVersion: release.version, hasUpdate: true, deferred: true };
+    }
+    await installUpdate({ version: release.version, url: release.url });
+    return { ok: true, currentVersion, latestVersion: release.version, hasUpdate: true, installing: true };
+  } catch (error) {
+    console.warn('[Update] 检查更新失败:', error.message);
+    if (manual) await showMessage(`检查更新失败：${error.message}`, '检查更新');
+    return { ok: false, error: error.message, currentVersion };
+  } finally {
+    updateCheckInFlight = false;
+  }
+}
+
+function scheduleUpdateRetry(delay) {
+  if (updateRetryTimer) clearTimeout(updateRetryTimer);
+  updateRetryTimer = setTimeout(() => {
+    updateRetryTimer = null;
+    checkForUpdates().catch((error) => console.warn('[Update] 延后检查失败:', error.message));
+  }, delay);
+  updateRetryTimer.unref?.();
+}
+
+function scheduleUpdateChecks() {
+  if (updateTimer) clearInterval(updateTimer);
+  const firstCheck = setTimeout(() => {
+    checkForUpdates().catch((error) => console.warn('[Update] 启动检查失败:', error.message));
+  }, UPDATE_CHECK_DELAY_MS);
+  firstCheck.unref?.();
+  updateTimer = setInterval(() => {
+    checkForUpdates().catch((error) => console.warn('[Update] 定时检查失败:', error.message));
+  }, UPDATE_CHECK_INTERVAL_MS);
+  updateTimer.unref?.();
 }
 
 async function submitCredentials(pathName, { username, password, baseUrl }) {
@@ -1793,6 +2040,7 @@ function registerIpc() {
   ipcMain.on('signaling-send', (_event, payload) => sendSignalingMessage(payload));
   ipcMain.on('signaling-disconnect', () => closeSignaling());
   ipcMain.handle('app-version', () => app.getVersion());
+  ipcMain.handle('check-update', () => checkForUpdates({ manual: true }));
   ipcMain.handle('cursor-highlight', async (_event, enabled) => {
     await setCursorHighlight(Boolean(enabled));
     return { enabled: Boolean(enabled) };
@@ -1854,6 +2102,8 @@ if (hasSingleInstanceLock) {
     loadAuthState();
     createWindow();
     createTray();
+    // 启动后自动探测新版本，之后按间隔复查；失败只写日志，不打扰老师。
+    scheduleUpdateChecks();
     // 右键菜单按当前安装路径写入注册表；升级后路径变化会自动覆盖。
     registerSendToMenu().catch((error) => console.warn('[Shell] 注册右键菜单失败:', error.message));
     // 通过右键菜单“发送到 MyClass”冷启动时，文件路径就在 argv 里。
@@ -1875,6 +2125,14 @@ app.on('before-quit', (event) => {
     return;
   }
   isQuitting = true;
+  if (updateTimer) {
+    clearInterval(updateTimer);
+    updateTimer = null;
+  }
+  if (updateRetryTimer) {
+    clearTimeout(updateRetryTimer);
+    updateRetryTimer = null;
+  }
   closeSignaling({ notify: false });
   destroyCursorHighlightWindow();
   globalShortcut.unregisterAll();
