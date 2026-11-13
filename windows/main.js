@@ -28,6 +28,7 @@ const APP_ICON_PATH = path.join(__dirname, 'assets', 'icon.ico');
 // ping/pong 要 45~60 秒才判定死亡），主动断开并走重连逻辑更快恢复投屏。
 const SIGNALING_PING_INTERVAL_MS = 5000;
 const SIGNALING_STALE_MS = 20000;
+const API_REQUEST_TIMEOUT_MS = 15000;
 // 主界面把设置项排成两列后内容约 520 高；这里只是首帧的兜底高度，
 // 之后由渲染进程上报 .app-shell 实际高度（fitWindowToContentHeight）贴合内容。
 const DEFAULT_WINDOW_HEIGHT = 600;
@@ -545,13 +546,10 @@ function toWebSocketUrl(baseUrl, wsPath = '/myclass/ws') {
 
 async function fetchServerConfig(baseUrl) {
   const normalized = normalizeBaseUrl(baseUrl);
-  const response = await fetch(`${normalized}/api/config`, {
-    headers: { Accept: 'application/json' }
-  });
-  if (!response.ok) {
-    throw new Error(`服务器配置请求失败（HTTP ${response.status}）`);
+  const config = await requestJson(`${normalized}/api/config`);
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error('服务器配置无效，请检查服务器地址');
   }
-  const config = await response.json();
   return {
     baseUrl: normalized,
     config,
@@ -634,23 +632,34 @@ function publicAuthState() {
 }
 
 async function requestJson(url, options = {}) {
-  const response = await fetch(url, {
-    ...options,
-    headers: { Accept: 'application/json', ...(options.headers || {}) }
-  });
-  const text = await response.text().catch(() => '');
-  let data = null;
+  // The deadline covers both headers and body: captive portals and broken
+  // proxies can accept a connection without ever completing the response.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), API_REQUEST_TIMEOUT_MS);
   try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = null;
-  }
-  if (!response.ok) {
-    const error = new Error(data?.error || `服务器返回 HTTP ${response.status}`);
-    error.status = response.status;
+    const response = await fetch(url, {
+      ...options,
+      signal: options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal,
+      headers: { Accept: 'application/json', ...(options.headers || {}) }
+    });
+    const text = await response.text();
+    let data;
+    try { data = JSON.parse(text); } catch {
+      if (response.ok) throw new Error('服务器返回了无效数据，请检查服务器地址或完成网络登录');
+    }
+    if (!response.ok) {
+      const error = new Error(data?.error || `服务器返回 HTTP ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('服务器请求超时，请检查网络和服务器地址后重试');
+    if (error instanceof TypeError) throw new Error('无法连接服务器，请检查网络、服务器地址和证书设置');
     throw error;
+  } finally {
+    clearTimeout(timer);
   }
-  return data;
 }
 
 // ---------- 自动更新 ----------
@@ -1809,16 +1818,16 @@ function installDisplayMediaHandler() {
       thumbnailSize: { width: 160, height: 90 },
       fetchWindowIcons: true
     }).then((sources) => {
-      const source = sources.find((item) => item.id === selectedSourceId)
-        || sources.find((item) => getCaptureSourceType(item) === 'screen')
-        || sources[0];
+      // A removed monitor/closed window must never silently become a different
+      // capture source (especially the whole desktop).
+      const source = sources.find((item) => item.id === selectedSourceId);
       if (!source) {
         callback({});
         return;
       }
       const selection = { video: source };
       // Electron's Windows loopback source carries the computer's output audio.
-      if (process.platform === 'win32') {
+      if (process.platform === 'win32' && request.audioRequested) {
         selection.audio = 'loopback';
       }
       callback(selection);
@@ -1926,14 +1935,34 @@ function showMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) {
     return;
   }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  keepWindowOnScreen();
   mainWindow.show();
   mainWindow.focus();
+}
+
+// All values are DIP, including workArea on mixed-DPI monitors. Re-evaluate
+// minimum sizes too: a 540-DIP minimum cannot fit a 480-DIP work area.
+function keepWindowOnScreen() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const bounds = mainWindow.getBounds();
+  const { workArea } = screen.getDisplayMatching(bounds);
+  mainWindow.setMinimumSize(Math.min(340, workArea.width), Math.min(MIN_WINDOW_HEIGHT, workArea.height));
+  if (mainWindow.isMaximized() || mainWindow.isFullScreen()) return;
+  const width = Math.min(bounds.width, workArea.width);
+  const height = Math.min(bounds.height, workArea.height);
+  const x = Math.max(workArea.x, Math.min(bounds.x, workArea.x + workArea.width - width));
+  const y = Math.max(workArea.y, Math.min(bounds.y, workArea.y + workArea.height - height));
+  if (x !== bounds.x || y !== bounds.y || width !== bounds.width || height !== bounds.height) {
+    mainWindow.setBounds({ x, y, width, height });
+  }
 }
 
 // 窗口高度跟随页面内容（渲染进程用 ResizeObserver 上报 .app-shell 高度）：
 // 主界面内容约 700 高，固定 620 的窗口会让“开始投屏”以下要滚动才看得到。
 // 上限取屏幕工作区，避免高 DPI 笔记本上窗口超出屏幕。
 function fitWindowToContentHeight(requestedHeight) {
+  keepWindowOnScreen();
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMaximized() || mainWindow.isFullScreen()) {
     return;
   }
@@ -1945,7 +1974,7 @@ function fitWindowToContentHeight(requestedHeight) {
   const [contentWidth, contentHeight] = mainWindow.getContentSize();
   const frameHeight = Math.max(bounds.height - contentHeight, 0);
   const { workArea } = screen.getDisplayMatching(bounds);
-  const maxContent = Math.max(MIN_CONTENT_HEIGHT, workArea.height - frameHeight - 24);
+  const maxContent = Math.max(1, workArea.height - frameHeight);
   const target = Math.min(Math.max(height, MIN_CONTENT_HEIGHT), maxContent);
   // 4px 阈值避免内容轻微变化时窗口反复抖动。
   if (Math.abs(target - contentHeight) <= 4) {
@@ -1985,12 +2014,12 @@ function createTray() {
 function createWindow() {
   // 默认高度按主界面内容（约 700 CSS 像素）+ 标题栏留出，窗口仍可手动调整。
   const { workArea } = screen.getPrimaryDisplay();
-  const initialHeight = Math.max(MIN_WINDOW_HEIGHT, Math.min(DEFAULT_WINDOW_HEIGHT, workArea.height - 32));
+  const initialHeight = Math.min(DEFAULT_WINDOW_HEIGHT, workArea.height);
   mainWindow = new BrowserWindow({
-    width: 360,
+    width: Math.min(360, workArea.width),
     height: initialHeight,
-    minWidth: 340,
-    minHeight: MIN_WINDOW_HEIGHT,
+    minWidth: Math.min(340, workArea.width),
+    minHeight: Math.min(MIN_WINDOW_HEIGHT, workArea.height),
     show: false,
     alwaysOnTop: true,
     autoHideMenuBar: true,
@@ -2007,7 +2036,7 @@ function createWindow() {
     }
   });
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.once('ready-to-show', showMainWindow);
   mainWindow.webContents.on('did-start-loading', () => {
     rendererReady = false;
   });
@@ -2102,6 +2131,9 @@ if (hasSingleInstanceLock) {
     }
     loadAuthState();
     createWindow();
+    screen.on('display-added', keepWindowOnScreen);
+    screen.on('display-removed', keepWindowOnScreen);
+    screen.on('display-metrics-changed', keepWindowOnScreen);
     createTray();
     // 启动后自动探测新版本，之后按间隔复查；失败只写日志，不打扰老师。
     scheduleUpdateChecks();

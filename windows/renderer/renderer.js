@@ -390,7 +390,7 @@ async function requestScreenStream() {
     throw new Error('当前 Electron 版本不支持屏幕采集');
   }
   // main process maps this request to the display selected in the control panel.
-  const stream = await navigator.mediaDevices.getDisplayMedia({
+  const constraints = {
     video: {
       frameRate: { ideal: 30, max: 30 },
       // 采集上限抬到 2560 宽：原先把 2K/4K 笔记本压到 1080p，投到 1080p 大屏上
@@ -402,7 +402,16 @@ async function requestScreenStream() {
       width: { ideal: 2560, max: 2560 }
     },
     audio: true
-  });
+  };
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia(constraints);
+  } catch (error) {
+    // Loopback may fail on RDP sessions or machines without an audio endpoint.
+    // Retry once without audio; permission denial/cancellation must stay denied.
+    if (!['NotReadableError', 'AbortError', 'NotFoundError'].includes(error.name)) throw error;
+    stream = await navigator.mediaDevices.getDisplayMedia({ ...constraints, audio: false });
+  }
   const videoTrack = stream.getVideoTracks()[0];
   if (!videoTrack) {
     stream.getTracks().forEach((track) => track.stop());
