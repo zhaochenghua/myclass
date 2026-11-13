@@ -14,6 +14,9 @@
   const startButton = byId('touchCalibrationStart');
   const resetButton = byId('touchCalibrationReset');
   const canvas = byId('touchCalibrationPreview');
+  const choiceDialog = byId('touchCalibrationChoice');
+  // A classroom choice lasts for this page only; never overwrite the saved profile.
+  let offsetChoice = '';
   const correctedEvents = new WeakSet();
   const toolbarPointers = new Map();
   // 转发过一次点按后，浏览器随后还会派发一次"原生 click"（落在原始坐标那道控件上）。
@@ -34,8 +37,9 @@
   // 工具栏内的控件始终走转发路径（历史行为），其余界面只在位置确有偏差时接管。
   const toolbarSelector = '#annotationToolbar, .blackboard-toolbar';
   const nativeSelector = 'input, select, textarea, option';
-  const calibrationSurface = '#touchCalibrationOverlay';
+  const calibrationSurface = '#touchCalibrationOverlay, #touchCalibrationChoice';
   let context = { token: null, classId: '', name: '' };
+  let classHasCalibration = false;
   let generation = 0, profile = null, revision = 0, loading = false, saving = false, loadError = false;
   let candidate = null, samples = [], phase = 'idle', capture = null, previous = null, measured = null;
   const viewport = () => ({ width: innerWidth, height: innerHeight, fullscreen: !!document.fullscreenElement });
@@ -45,7 +49,7 @@
   }
   function renderStatus() {
     const scope = context.classId ? `班级「${context.name}」· 服务器保存` : '未选择班级 · 仅保存到此浏览器';
-    const state = loadError ? '加载失败，暂用本机校准数据' : loading ? '正在加载' : profile ? (matches(profile) ? '校准已启用' : '校准已启用（显示尺寸或全屏状态与校准时不同，建议重新校准）') : '尚未校准';
+    const state = offsetChoice === 'disable' ? '本次使用已停用偏移，已保存的校准不变' : loadError ? '加载失败，暂用本机校准数据' : loading ? '正在加载' : profile ? (matches(profile) ? '校准已启用' : '校准已启用（显示尺寸或全屏状态与校准时不同，建议重新校准）') : '尚未校准';
     status.textContent = `${scope}；${state}`;
     byId('touchCalibrationButton').title = status.textContent;
     startButton.disabled = resetButton.disabled = loading || saving;
@@ -77,7 +81,8 @@
       if (context.classId) {
         const data = await request({ ...context });
         if (current !== generation) return;
-        profile = math.validateProfile(data.profile) ? data.profile : fallback; revision = data.revision;
+        classHasCalibration = math.validateProfile(data.profile);
+        profile = classHasCalibration ? data.profile : fallback; revision = data.revision;
       } else profile = readLocal();
     } catch (error) {
       if (current !== generation) return;
@@ -92,13 +97,14 @@
   }
   function setContext(next) {
     if (next.token === context.token && next.classId === context.classId) return;
-    context = next; saving = false; idle('班级或教师已切换，请重新开始校准。');
+    if (choiceDialog.open) choiceDialog.close();
+    context = next; classHasCalibration = false; saving = false; idle('班级或教师已切换，请重新开始校准。');
     void load();
   }
   // 只要当前有校准数据就应用（矩阵是按 0..1 归一化拟合的，分辨率/全屏状态变了也按比例生效）。
   // 以前这里要求"显示尺寸、全屏状态与校准时完全一致"才生效，老师一进全屏或换个模式
   // 校准就悄悄失效，工具栏自然又点不到了。
-  function correctedPoint(event, selected = profile) {
+  function correctedPoint(event, selected = offsetChoice === 'disable' ? null : profile) {
     if (!selected) return { x: event.clientX, y: event.clientY };
     const p = math.apply(selected.matrix, { x: event.clientX / innerWidth, y: event.clientY / innerHeight });
     return { x: p.x * innerWidth, y: p.y * innerHeight };
@@ -125,6 +131,8 @@
   const sameTarget = (a, b) => !!a && !!b && (a === b || a.contains(b) || b.contains(a));
   function routeToolbarEvent(event) {
     if (correctedEvents.has(event) || !event.isTrusted) return;
+    // The decision buttons must remain reachable with the screen's native coordinates.
+    if (event.target.closest?.('#touchCalibrationChoice')) return;
     // Activation is delivered on pointerup even when the raw hit is disabled.
     // Swallow its native follow-up click, including after a view/fullscreen change.
     if (event.type === 'click') {
@@ -134,7 +142,7 @@
       }
       return;
     }
-    if (!overlay.hidden || !profile) return;
+    if (!overlay.hidden || choiceDialog.open || !profile || offsetChoice === 'disable') return;
     const p = correctedPoint(event);
     const hit = document.elementFromPoint(
       Math.min(innerWidth - 1, Math.max(0, p.x)),
@@ -143,13 +151,22 @@
     let gesture = toolbarPointers.get(event.pointerId);
     if (event.type === 'pointerdown') {
       toolbarPointers.delete(event.pointerId);
-      // 工具栏内保持原来的处理方式（菜单显隐逻辑依赖这次转发）；
-      // 工具栏以外只有校准点确实换了控件才接管，避免影响滚动和画布拖动。
-      const same = sameTarget(hit, event.target);
-      if (same && !(hit && hit.closest(toolbarSelector))) return;
-      if (!rewritable(hit) || !rewritable(event.target)) return;
-      gesture = { target: hit, control: controlFor(hit) };
-      toolbarPointers.set(event.pointerId, gesture);
+      const rawControl = controlFor(event.target);
+      if (!offsetChoice && (!context.classId || classHasCalibration) &&
+          event.button === 0 && event.isPrimary && rawControl?.closest(toolbarSelector) &&
+          !rawControl.closest(':disabled') && Math.hypot(p.x - event.clientX, p.y - event.clientY) > 1) {
+        // Both interpretations are plausible: ask before activating either button.
+        gesture = { choice: true, control: rawControl, x: event.clientX, y: event.clientY, moved: false };
+        toolbarPointers.set(event.pointerId, gesture);
+      } else {
+        // 工具栏内保持原来的处理方式（菜单显隐逻辑依赖这次转发）；
+        // 工具栏以外只有校准点确实换了控件才接管，避免影响滚动和画布拖动。
+        const same = sameTarget(hit, event.target);
+        if (same && !(hit && hit.closest(toolbarSelector))) return;
+        if (!rewritable(hit) || !rewritable(event.target)) return;
+        gesture = { target: hit, control: controlFor(hit) };
+        toolbarPointers.set(event.pointerId, gesture);
+      }
     } else if (!gesture) return;
     // Stop the raw hit (which may be a neighbouring button or the ink canvas)
     // before delivering one corrected event. Keep drags on their initial target.
@@ -160,6 +177,14 @@
       toolbarPointers.delete(event.pointerId);
       // 这一次点按我们已经转发过了：原生 click 必须吞掉，否则会落到原始坐标的邻居控件上
       expectClickSuppression();
+    }
+    if (gesture.choice) {
+      gesture.moved ||= Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 12;
+      if (event.type === 'pointerup' && !gesture.moved &&
+          controlFor(document.elementFromPoint(event.clientX, event.clientY)) === gesture.control) {
+        choiceDialog.showModal();
+      }
+      return;
     }
     if (!gesture.target) return;
     const init = {
@@ -188,6 +213,16 @@
   }
   for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click']) {
     document.addEventListener(type, routeToolbarEvent, { capture: true, passive: false });
+  }
+  for (const [id, choice] of [['touchCalibrationKeepOffset', 'keep'], ['touchCalibrationDisableOffset', 'disable']]) {
+    byId(id).addEventListener('click', () => {
+      offsetChoice = choice;
+      toolbarPointers.clear();
+      pendingClickSuppress = 0;
+      clearTimeout(clickSuppressTimer);
+      choiceDialog.close();
+      renderStatus();
+    });
   }
   function showTarget() {
     const p = math.targets[samples.length];
@@ -250,6 +285,8 @@
       } else if (value) localStorage.setItem(storageKey, JSON.stringify(value));
       else localStorage.removeItem(storageKey);
       if (current !== generation) return;
+      offsetChoice = '';
+      if (snapshot.classId) classHasCalibration = !!value;
       profile = value; idle(value ? snapshot.classId ? '校准已保存到班级，下次选择该班级自动启用。' : '校准已保存到此浏览器。' : '已恢复默认触屏坐标。');
     } catch (error) { if (current === generation) message.textContent = `${error.message}。未保存，请重试。`; }
     finally { if (current === generation) saving = false; byId('touchCalibrationClose').disabled = false; renderStatus(); }

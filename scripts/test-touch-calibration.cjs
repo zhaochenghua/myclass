@@ -52,6 +52,11 @@ const { startTestServer } = require('../server/testSupport');
         selector + ': test must miss the uncalibrated button');
       if (touch) await page.touchscreen.tap(raw.x, raw.y);
       else await page.mouse.click(raw.x, raw.y);
+      if (await page.locator('#touchCalibrationChoice').isVisible()) {
+        await page.locator('#touchCalibrationKeepOffset').click();
+        if (touch) await page.touchscreen.tap(raw.x, raw.y);
+        else await page.mouse.click(raw.x, raw.y);
+      }
     };
     const checkToolbar = async (prefix, touch) => {
       const blackboard = prefix === 'blackboard';

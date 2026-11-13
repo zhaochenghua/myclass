@@ -17,6 +17,8 @@ const { startTestServer } = require('../server/testSupport');
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.addInitScript(() => {
+      // This fixture belongs to the main page, not sandboxed courseware frames.
+      if (window !== window.top) return;
       Element.prototype.requestFullscreen = async () => {};
       localStorage.setItem('myclass.touchCalibration.v1', JSON.stringify({
         version: 1, width: 1280, height: 800, fullscreen: false,

@@ -1,7 +1,7 @@
 // 校准数据是否在"选择班级后"对整个界面（含工具栏、弹窗按钮）生效。
 const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
-const { startTestServer } = require('C:/Users/zch/Documents/code/myclass/server/testSupport');
+const { startTestServer } = require('../server/testSupport');
 
 const OFFSET = { dx: 24, dy: 16 };
 
@@ -50,6 +50,10 @@ async function main() {
         !document.elementFromPoint(x, y)?.closest(selector), { x, y, selector });
       assert.ok(miss, `${selector}: 未校准时该点应打不到按钮`);
       await page.touchscreen.tap(x, y);
+      if (await page.locator('#touchCalibrationChoice').isVisible()) {
+        await page.locator('#touchCalibrationKeepOffset').click();
+        await page.touchscreen.tap(x, y);
+      }
       await page.waitForTimeout(80);
     };
     await tapOff('#annotationEraserButton');
