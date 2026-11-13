@@ -103,10 +103,12 @@ test('missing or image-source orientation signals do not disable local zoom', ()
 test('locked portrait video moves in both axes and remains recoverable at drag limits', () => {
   const { context: c, elements, captured } = fixture();
   const before = c.currentVideoContentRect();
+  // 等比显示下竖屏画面宽度只有 506.25，居中时左侧有 546.875 的黑边，拖动 200 后仍是同一偏移
+  assert.equal(before.left, 546.875);
   assert.equal(c.beginLockedVideoPan(pointer(800, 450)), true);
   c.continueLockedVideoPan(pointer(1000, 650));
   assert.ok(Math.abs(c.currentVideoContentRect().top - before.top - 200) < 1e-6);
-  assert.equal(c.currentVideoContentRect().left, 200);
+  assert.ok(Math.abs(c.currentVideoContentRect().left - before.left - 200) < 1e-6);
   c.continueLockedVideoPan(pointer(800, 10000));
   assert.ok(c.currentVideoContentRect().top <= 836);
   c.continueLockedVideoPan(pointer(800, -10000));
@@ -128,13 +130,18 @@ test('annotations retain their source coordinates after dragging', () => {
 
 test('wide video pans horizontally; another pointer cannot interrupt the drag', () => {
   const { context: c, state } = fixture(3200, 900);
+  // 等比显示下 32:9 的画面整幅放进 16:9 屏后宽度正好等于视口，先放大到 2 倍才有可拖动的余量
+  state.lockedVideoPan.scale = 2;
+  c.applyLockedVideoView();
+  assert.equal(c.currentVideoContentRect().left, -800);
   c.beginLockedVideoPan(pointer(800, 450));
   assert.equal(c.continueLockedVideoPan(pointer(1000, 450, 2)), false);
   c.continueLockedVideoPan(pointer(1000, 450));
   assert.equal(c.currentVideoContentRect().left, -600);
   c.resetLockedVideoPan();
   assert.equal(state.lockedVideoPan.pointers.size, 0);
-  assert.equal(c.currentVideoContentRect().left, -800);
+  // 复位后回到 1 倍并居中：等比显示下宽等于视口，左侧不再有偏移
+  assert.equal(c.currentVideoContentRect().left, 0);
 });
 
 test('all live video sources can start a local gesture, while pen and courseware do not', () => {
@@ -208,7 +215,30 @@ test('zoom limits and cleanup restore normal video layout', () => {
   assert.equal(elements.remoteVideo.style.objectFit, '');
 });
 
-// 笔记本 16:10 投到 16:9 大屏：默认等比适配会左右留黑边，切到拉伸模式后整块屏都被画面占满
+// 保持比例 = contain：16:10 的横屏画面投到 16:9 大屏时，必须整幅落在视口内（左右留黑边），
+// 不能像 cover 那样把画面撑得比屏幕还高，导致上下被裁掉、需要拖动才能看全。
+test('keep-ratio fit keeps the whole frame inside the screen instead of cropping it', () => {
+  const { context: c, state, elements } = fixture(2560, 1600);
+  state.framePresentation.frameLocked = false;
+  state.framePresentation.lockedFrameZoomRatio = 1;
+  state.framePresentation.screenSharing = false;
+  state.videoOrientation.orientation = 'landscape';
+  c.applyLockedVideoView();
+
+  const rect = c.currentVideoContentRect();
+  assert.equal(rect.height, 900);
+  assert.equal(rect.width, 1440);
+  assert.ok(rect.width <= 1600 && rect.height <= 900, '画面不能超出视口');
+  assert.equal(elements.remoteVideo.style.objectFit, 'contain');
+
+  // 拉伸模式仍然铺满整屏，两者互不影响
+  state.videoFitMode = 'stretch';
+  c.applyLockedVideoView();
+  assert.equal(elements.remoteVideo.style.width, '1600px');
+  assert.equal(elements.remoteVideo.style.height, '900px');
+  assert.equal(elements.remoteVideo.style.objectFit, 'fill');
+});
+
 test('stretch fit fills the whole screen so a different notebook aspect leaves no bars', () => {
   const { context: c, state, elements } = fixture(2560, 1600);
   c.handleTeacherOrientation(screenShare);

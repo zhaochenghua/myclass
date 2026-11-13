@@ -4393,9 +4393,10 @@ function lockedVideoContentRect() {
     width = viewport.width * pan.scale;
     height = viewport.height * pan.scale;
   } else {
-    const cover = !state.framePresentation.screenSharing &&
-      (state.videoOrientation.orientation === 'landscape' || state.framePresentation.lockedFrameZoomRatio > 1.03);
-    const fit = (cover ? Math.max : Math.min)(viewport.width / vw, viewport.height / vh);
+    // 保持比例 = contain：只按 min 缩放，画面完整落在视口内，比例不一致时两侧或上下留黑边。
+    // 这里不能用 cover（Math.max）——16:10 的笔记本画面投到 16:9 大屏时，
+    // cover 会把画面撑得比视口高，上下超出可显示范围，得拖动才看得全，与“保持比例”的预期相反。
+    const fit = Math.min(viewport.width / vw, viewport.height / vh);
     width = vw * fit * pan.scale;
     height = vh * fit * pan.scale;
   }
