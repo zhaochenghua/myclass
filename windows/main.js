@@ -2020,6 +2020,10 @@ function createWindow() {
     height: initialHeight,
     minWidth: Math.min(340, workArea.width),
     minHeight: Math.min(MIN_WINDOW_HEIGHT, workArea.height),
+    // 面板式窗口（类似 QQ 主面板）：不允许手动拉伸，标题栏只保留最小化与关闭。
+    // 高度仍由内容自适应逻辑通过 setContentSize 程序化调整。
+    resizable: false,
+    maximizable: false,
     show: false,
     alwaysOnTop: true,
     autoHideMenuBar: true,
