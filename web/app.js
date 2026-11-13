@@ -4882,6 +4882,16 @@ function setupToolbarMenus() {
 /** 工具栏最右侧的“>”按钮：暂时收起工具栏，避免挡住投屏画面 */
 function setupToolbarCollapse(toolbar, button) {
   if (!toolbar || !button) return;
+  // 收起工具栏时，屏幕上其余常驻浮层（左上角时间、右上角连接码、
+  // 网页课件顶部按钮条、等待提示等）也要一起收起，屏幕上只留这个展开按钮。
+  // 条件里带上"工具栏与投屏视图都可见"：回到首页或工具栏被整体隐藏时，
+  // 这个类自动失效，不会出现时间/连接码被忘在隐藏状态又没地方展开的死局。
+  const syncChrome = () => {
+    const collapsed = toolbar.classList.contains('is-collapsed') && !toolbar.hidden && !elements.videoView.hidden;
+    document.body.classList.toggle('toolbar-chrome-collapsed', collapsed);
+  };
+  new MutationObserver(syncChrome).observe(elements.videoView, { attributes: true, attributeFilter: ['hidden'] });
+  new MutationObserver(syncChrome).observe(toolbar, { attributes: true, attributeFilter: ['hidden'] });
   const toggle = () => {
     const collapsed = toolbar.classList.toggle('is-collapsed');
     button.textContent = collapsed ? '<' : '>';
@@ -4889,6 +4899,7 @@ function setupToolbarCollapse(toolbar, button) {
     const label = collapsed ? '展开工具栏' : '收起工具栏';
     button.setAttribute('aria-label', label);
     button.title = label;
+    syncChrome();
   };
   // 触屏（尤其教室大屏用的红外触摸框）上 click 常常不可靠：
   // 手指轻微滑移被当成滚动、红外框多报一个触点变成"捏合"，浏览器就不再派发 click，

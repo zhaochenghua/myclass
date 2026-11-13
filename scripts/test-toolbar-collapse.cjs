@@ -20,8 +20,14 @@ async function main() {
         if (getComputedStyle(el).display === 'none') el.style.display = 'block';
       }
       bar.hidden = false;
+      // 网页课件顶部按钮条平时也是 hidden，这里一并现身，用来验证它会跟着工具栏收起
+      document.getElementById('htmlCoursewareBar').hidden = false;
     });
     const collapsed = () => page.evaluate(() => document.getElementById('annotationToolbar').classList.contains('is-collapsed'));
+    const chromeHidden = () => page.evaluate(() => {
+      const hidden = (id) => getComputedStyle(document.getElementById(id)).display === 'none';
+      return { clock: hidden('clockIndicator'), conn: hidden('coursewareConnIndicator'), bar: hidden('htmlCoursewareBar') };
+    });
     const tap = async (opts = {}) => {
       await page.evaluate(({ jitter = 0, cancel = false, ghost = false, gap = 0 }) => {
         const btn = document.getElementById('annotationToolbarCollapse');
@@ -43,8 +49,12 @@ async function main() {
     // 1) 普通点按
     await tap();
     assert.equal(await collapsed(), true, '普通点按应能收起');
+    assert.deepEqual(await chromeHidden(), { clock: true, conn: true, bar: true },
+      '收起工具栏时左上角时间、右上角连接码、网页课件顶部按钮条应一起收起');
     await tap();
     assert.equal(await collapsed(), false, '再点一次应能展开');
+    assert.deepEqual(await chromeHidden(), { clock: false, conn: false, bar: false },
+      '展开工具栏后常驻浮层应恢复显示');
 
     // 2) 红外屏常见的手抖：落点偏移 8px 也要算有效
     await tap({ jitter: 8 });

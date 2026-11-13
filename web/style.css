@@ -747,6 +747,23 @@ video {
 .annotation-toolbar [hidden],
 .blackboard-toolbar [hidden] { display: none; }
 
+/* 收起工具栏时连屏幕上其余常驻浮层一起收起：左上角时间、右上角连接码、
+   网页课件顶部按钮条、右下角中继角标、触屏校准入口。只隐藏"信息性"浮层，
+   投屏画面、标注画布、抽学号结果等教学内容一律不动。 */
+body.toolbar-chrome-collapsed .clock-indicator,
+body.toolbar-chrome-collapsed .courseware-conn-indicator,
+body.toolbar-chrome-collapsed .html-courseware-bar,
+body.toolbar-chrome-collapsed .relay-badge,
+body.toolbar-chrome-collapsed .touch-calibration-button {
+  display: none;
+}
+
+/* 状态文字平时是"等待教师连接..."这类提示，收起时一起隐藏；
+   但加载失败等报错必须让老师看得见，不能跟着藏起来。 */
+body.toolbar-chrome-collapsed .video-status:not(.courseware-error) {
+  display: none;
+}
+
 /* Video and end-presentation share a normal-flow slot: no overlapping collapse
    button, and no movement of page controls when video availability changes. */
 .toolbar-session-actions {
