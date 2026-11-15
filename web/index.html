@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>上课投屏平台</title>
-    <link rel="stylesheet" href="./style.css?v=20261113-chrome-collapse">
+    <link rel="stylesheet" href="./style.css?v=20261115-board3">
   </head>
   <body>
     <main class="stage" aria-live="polite">
@@ -342,10 +342,12 @@
           <div class="toolbar-divider"></div>
           <button class="annotation-button" id="blackboardNewPageButton" type="button">+新页</button>
           <button class="annotation-button" id="blackboardDelPageButton" type="button">删页</button>
+          <button class="annotation-button blackboard-background-btn" id="blackboardBackgroundButton" type="button" aria-pressed="false" title="当前是黑板，点击切换到白板">黑板</button>
           <div class="toolbar-divider"></div>
           <span id="studentRollBlackboardSlot"></span>
           <div class="toolbar-divider"></div>
           <button class="annotation-button" id="blackboardCloseButton" type="button">关闭黑板</button>
+          <button class="toolbar-collapse" id="blackboardToolbarCollapse" type="button" aria-label="收起工具栏" aria-expanded="true" title="收起工具栏">&gt;</button>
         </div>
       </div>
 
@@ -397,7 +399,7 @@
     <script defer src="./touchCalibrationMath.js?v=20261014-calibration"></script>
     <script defer src="./touchCalibration.js?v=20261113-offset-choice-v2"></script>
     <script defer src="./inkRenderer.js?v=20261027-ink-anchor"></script>
-    <script defer src="./app.js?v=20261113-chrome-collapse"></script>
+    <script defer src="./app.js?v=20261115-board3"></script>
   </body>
 </html>
 

@@ -79,6 +79,7 @@ const state = {
   },
   blackboard: {
     active: false,
+    background: 'dark',        // 'dark' 黑板 | 'light' 白板
     pages: [{ strokes: [] }],  // 每页保存已完成笔画
     currentPage: 0,
     activeStrokes: new Map(),  // Current local stroke, keyed by pointer ID.
@@ -259,6 +260,8 @@ const elements = {
   blackboardPageIndicator: document.getElementById('blackboardPageIndicator'),
   blackboardUndoButton: document.getElementById('blackboardUndoButton'),
   blackboardClearButton: document.getElementById('blackboardClearButton'),
+  blackboardBackgroundButton: document.getElementById('blackboardBackgroundButton'),
+  blackboardToolbar: document.querySelector('.blackboard-toolbar'),
   blackboardEraserButton: document.getElementById('blackboardEraserButton'),
   blackboardEraserCursor: document.getElementById('blackboardEraserCursor'),
   blackboardHandButton: document.getElementById('blackboardHandButton'),
@@ -538,6 +541,7 @@ async function bootstrap() {
     elements.htmlCoursewareWindow?.addEventListener('click', openHtmlCoursewareWindow);
     elements.htmlCoursewareClose?.addEventListener('click', () => closeHtmlCourseware());
     setupToolbarCollapse(elements.annotationToolbar, document.getElementById('annotationToolbarCollapse'));
+    setupToolbarCollapse(elements.blackboardToolbar, document.getElementById('blackboardToolbarCollapse'));
     setupToolbarMenus();
     // 槽位里的按钮显示/隐藏后立即重算占位，避免空槽把收起按钮挤到下一行
     if (elements.toolbarSessionActions) {
@@ -554,6 +558,10 @@ async function bootstrap() {
     elements.blackboardCanvas.addEventListener('lostpointercapture', event => finishBlackboardStroke(TouchCalibration.eventFor(event)));
     elements.blackboardToggleButton.addEventListener('click', toggleBlackboard);
     elements.blackboardCloseButton.addEventListener('click', () => toggleBlackboard(false));
+    elements.blackboardBackgroundButton?.addEventListener('click', () => {
+      applyBlackboardBackground(state.blackboard.background === 'light' ? 'dark' : 'light');
+      announceBlackboardState();
+    });
     elements.blackboardPrevPageButton.addEventListener('click', () => navigateBlackboardPage(-1));
     elements.blackboardNextPageButton.addEventListener('click', () => navigateBlackboardPage(1));
     elements.blackboardNewPageButton.addEventListener('click', addBlackboardPage);
@@ -1379,6 +1387,8 @@ async function handleSignalMessage(message) {
       break;
     case 'teacher.online':
       reportViewerCoursewareViewport();
+      // 手机端重连后要立刻知道黑板是否开着，否则按钮显示会和实际相反
+      announceBlackboardState();
       setConnectionNotice('');
       state.teacherConnected = true;
       if (message.username && message.token) {
@@ -1491,6 +1501,12 @@ async function handleSignalMessage(message) {
       break;
     case 'courseware.original':
       handleCoursewareOriginal(message);
+      break;
+    case 'blackboard.state':
+      applyRemoteBlackboardState(message);
+      break;
+    case 'board.annotation':
+      handleBoardAnnotation(message);
       break;
     case 'teacher.stop':
       state.coursewareFromViewer = false;
@@ -2660,6 +2676,9 @@ function removeStrokesForCurrentPage(all, page = currentCoursewarePage()) {
 }
 
 function handleTeacherAnnotation(message) {
+  // 黑板模式下手机端笔迹一律落到黑板上：不同版本 App 发的类型可能不一样，
+  // 只要黑板开着，笔迹就该出现在老师眼前这块黑板上
+  if (state.blackboard.active) { handleBoardAnnotation(message); return; }
   // 图片投屏与 PDF 课件都接受手机端笔迹；直播 / 黑板场景忽略，避免误画
   if (currentContentKind() === 'none' && !state.courseware) return;
   const action = message && message.action;
@@ -5843,15 +5862,22 @@ function showLinkPrompt(title, linkUrl) {
 }
 
 // ---- 黑板系统 ----
-function toggleBlackboard(forceState) {
+function toggleBlackboard(forceState, background) {
+  if (background !== undefined) applyBlackboardBackground(background);
   const open = typeof forceState === 'boolean' ? forceState : !state.blackboard.active;
-  if (open === state.blackboard.active) return;
+  if (open === state.blackboard.active) {
+    applyBlackboardSurface();
+    renderBlackboard();
+    announceBlackboardState();
+    return;
+  }
   resetHandwritingTouches(elements.blackboardCanvas);
 
   state.blackboard.active = open;
   elements.blackboardOverlay.hidden = !open;
   elements.blackboardToggleButton.classList.toggle('is-active', open);
 
+  applyBlackboardSurface();
   if (open) {
     flushBlackboardActiveStrokes();
     state.blackboard.activeStrokes.clear();
@@ -5867,6 +5893,102 @@ function toggleBlackboard(forceState) {
     resizeBlackboardCanvas();
     renderBlackboard();
     updateBlackboardPageIndicator();
+  }
+  announceBlackboardState();
+}
+
+/** 手机端黑板的归一化坐标(0~1) → 大屏黑板的世界坐标（跟随当前平移/缩放） */
+function boardPointFromNormalized(point) {
+  const canvas = elements.blackboardCanvas;
+  const rect = canvas.getBoundingClientRect();
+  // 刚打开黑板时画布可能还没量好尺寸，退到视口大小，避免把笔迹算到 (0,0)
+  const width = rect.width || innerWidth;
+  const height = rect.height || innerHeight;
+  const scale = state.blackboard.scale || 1;
+  return {
+    x: state.blackboard.panX + point.x * (width / scale),
+    y: state.blackboard.panY + point.y * (height / scale),
+    t: Number(point.t) || 0,
+    p: Number.isFinite(point.p) ? point.p : 0.5
+  };
+}
+
+function boardWidthFromNormalized(width) {
+  const rect = elements.blackboardCanvas.getBoundingClientRect();
+  const scale = state.blackboard.scale || 1;
+  return Math.max(1, (Number(width) || 0.006) * ((rect.height || innerHeight) / scale));
+}
+
+/**
+ * 手机端在大屏黑板上写字：begin → points → end，松开后落到当前页；
+ * undo / clear 只作用于当前页。手机端自己画的是本地预览，这里才是最终画面。
+ */
+function handleBoardAnnotation(message) {
+  if (!state.blackboard.active) return;
+  const action = message && message.action;
+  const key = 'phone:' + (typeof message.strokeId === 'string' ? message.strokeId : '');
+  const page = state.blackboard.pages[state.blackboard.currentPage];
+
+  if (action === 'begin') {
+    // A stable document frame, independent of the viewer pan/zoom.
+    const rect = elements.blackboardCanvas.getBoundingClientRect();
+    const aspect = Number(message.aspect);
+    if (aspect && !page.phoneFrame) {
+      const h = Math.min(rect.height, rect.width / aspect);
+      page.phoneFrame = { x: (rect.width-h*aspect)/2, y: (rect.height-h)/2, width: h*aspect, height: h };
+    }
+    const frame = aspect ? page.phoneFrame : null;
+    const convert = p => frame ? { ...p, x: frame.x+p.x*frame.width, y: frame.y+p.y*frame.height } : boardPointFromNormalized(p);
+    const points = normalizeAnnotationPoints(message.points).map(convert);
+    if (points.length === 0) return;
+    state.blackboard.activeStrokes.set(key, {
+      pointerId: key,
+      color: message.isEraser ? blackboardCanvasColor() : (typeof message.color === 'string' ? message.color : state.blackboard.currentColor),
+      width: frame ? message.width * frame.height : boardWidthFromNormalized(message.width),
+      phoneFrame: frame,
+      uniformInk: Boolean(frame),
+      isEraser: message.isEraser === true,
+      mode: message.isEraser ? null : (typeof message.mode === 'string' ? message.mode : 'solid'),
+      lineMode: message.lineMode === true,
+      points,
+      remote: true
+    });
+    renderBlackboard();
+    return;
+  }
+
+  if (action === 'points') {
+    const stroke = state.blackboard.activeStrokes.get(key);
+    if (!stroke) return;
+    const frame = stroke.phoneFrame;
+    const points = normalizeAnnotationPoints(message.points).map(p => frame ? { ...p, x: frame.x+p.x*frame.width, y: frame.y+p.y*frame.height } : boardPointFromNormalized(p));
+    if (points.length === 0) return;
+    stroke.points.push(...points);
+    renderBlackboard();
+    return;
+  }
+
+  if (action === 'end') {
+    const stroke = state.blackboard.activeStrokes.get(key);
+    state.blackboard.activeStrokes.delete(key);
+    if (stroke && stroke.points.length > 0) {
+      delete stroke.remote;
+      page?.strokes.push(stroke);
+    }
+    renderBlackboard();
+    updateBlackboardPageIndicator();
+    return;
+  }
+
+  if (action === 'undo') {
+    if (page?.strokes.length) page.strokes.pop();
+    renderBlackboard();
+    return;
+  }
+
+  if (action === 'clear') {
+    if (page) page.strokes.length = 0;
+    renderBlackboard();
   }
 }
 
@@ -5915,7 +6037,7 @@ function startBlackboardStroke(event) {
   point.p = pointerPressure(event);
   state.blackboard.activeStrokes.set(event.pointerId, {
     pointerId: event.pointerId,
-    color: isEraser ? '#2c2f36' : state.blackboard.currentColor,
+    color: isEraser ? blackboardCanvasColor() : state.blackboard.currentColor,
     width: isEraser ? state.blackboard.eraserWidth : state.annotations.penWidth + 2,
     isEraser: isEraser,
     mode: isEraser ? null : state.blackboard.mode,
@@ -6119,7 +6241,7 @@ function renderBlackboard(rebuild = true) {
   const key = JSON.stringify([canvas.width, canvas.height, ratio, panX, panY, scale, state.blackboard.currentPage]);
   prepareInkCache(blackboardInkCache, canvas, key, rebuild, base => {
     base.setTransform(s, 0, 0, s, -panX * s, -panY * s);
-    base.fillStyle = '#2c2f36';
+    base.fillStyle = blackboardCanvasColor();
     base.fillRect(panX, panY, rect.width / scale, rect.height / scale);
     drawBlackboardGrid(base, rect);
     for (const stroke of page?.strokes || []) drawBlackboardStroke(base, stroke);
@@ -6139,9 +6261,19 @@ function renderBlackboard(rebuild = true) {
 function drawBlackboardStroke(ctx, stroke) {
   if (stroke.points.length === 0) return;
   ctx.save();
+  if (stroke.isEraser && stroke.uniformInk) {
+    ctx.strokeStyle = ctx.fillStyle = blackboardCanvasColor();
+    ctx.lineWidth = stroke.width; ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.beginPath();
+    stroke.points.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+    if (stroke.points.length === 1) { const p = stroke.points[0]; ctx.arc(p.x,p.y,stroke.width/2,0,Math.PI*2); ctx.fill(); }
+    else ctx.stroke();
+    ctx.restore(); return;
+  }
   if (stroke.isEraser) {
-    // 方块橡皮：用黑板背景色方块盖印（黑板没有透明层，只能覆盖）
-    ctx.fillStyle = stroke.color;
+    // 方块橡皮：用当前背景色盖印（黑板没有透明层，只能覆盖）。
+    // 必须取"当前"背景色：从黑板切到白板后，之前擦出来的印子也要跟着变白。
+    ctx.fillStyle = blackboardCanvasColor();
     stampSquareErase(ctx, stroke.points, stroke.width);
     ctx.restore();
     return;
@@ -6166,7 +6298,7 @@ function drawBlackboardStroke(ctx, stroke) {
   // 以前这里用 inkWidths + traceInkOutline：忽略压力、斜接多边形又不做抽稀，
   // 采样一密就是锯齿和毛刺——这是《红外触控书写优化》里最容易看出差距的一条路径。
   const solidInk = !stroke.isEraser && (stroke.mode === 'solid' || !stroke.mode) && !stroke.lineMode;
-  if (solidInk && stroke.points.length >= 2) {
+  if (solidInk && !stroke.uniformInk && stroke.points.length >= 2) {
     drawBlackboardFreehand(ctx, stroke);
     ctx.restore();
     return;
@@ -6188,6 +6320,52 @@ function drawBlackboardStroke(ctx, stroke) {
   ctx.restore();
 }
 
+function blackboardSurfaceColor() {
+  return state.blackboard.background === 'light' ? '#f4f5f7' : '#1a1d23';
+}
+
+function blackboardCanvasColor() {
+  return state.blackboard.background === 'light' ? '#ffffff' : '#2c2f36';
+}
+
+function blackboardGridColor() {
+  return state.blackboard.background === 'light' ? 'rgba(15,23,42,0.10)' : 'rgba(255,255,255,0.055)';
+}
+
+/** 把黑板/白板的背景刷到 DOM 上（工具栏按钮状态、遮罩类名） */
+function applyBlackboardSurface() {
+  const light = state.blackboard.background === 'light';
+  elements.blackboardOverlay.classList.toggle('is-light', light);
+  elements.blackboardOverlay.style.setProperty('--blackboard-surface', blackboardSurfaceColor());
+  elements.blackboardOverlay.style.setProperty('--blackboard-canvas', blackboardCanvasColor());
+  if (elements.blackboardBackgroundButton) {
+    elements.blackboardBackgroundButton.textContent = light ? '白板' : '黑板';
+    elements.blackboardBackgroundButton.setAttribute('aria-pressed', String(light));
+    elements.blackboardBackgroundButton.title = light ? '当前是白板，点击切回黑板' : '当前是黑板，点击切换到白板';
+  }
+  if (state.blackboard.active) renderBlackboard();
+}
+
+function applyBlackboardBackground(background) {
+  const next = background === 'light' ? 'light' : 'dark';
+  if (state.blackboard.background === next) return;
+  state.blackboard.background = next;
+  applyBlackboardSurface();
+}
+
+/** 手机端开关黑板时，大屏要把当前状态回传，手机按钮才能同步 */
+function announceBlackboardState() {
+  sendMessage({ type: 'viewer.blackboard.state', active: state.blackboard.active, background: state.blackboard.background });
+}
+
+function applyRemoteBlackboardState(message) {
+  applyBlackboardBackground(message.background);
+  // 手机端在大屏还停在等待页时开黑板：先把舞台切出来，否则黑板覆盖层没有可见的父容器。
+  // 课件/图片场景不用切：黑板覆盖层 z-index 更高，关掉后原内容自然回来。
+  if (message.active === true && elements.videoView.hidden) showVideoView();
+  toggleBlackboard(message.active === true);
+}
+
 function drawBlackboardGrid(ctx, rect) {
   const panX = state.blackboard.panX;
   const panY = state.blackboard.panY;
@@ -6199,7 +6377,7 @@ function drawBlackboardGrid(ctx, rect) {
   const endX = panX + rect.width / scale;
   const endY = panY + rect.height / scale;
 
-  ctx.fillStyle = 'rgba(255,255,255,0.055)';
+  ctx.fillStyle = blackboardGridColor();
   for (let x = startX; x <= endX; x += gridSize) {
     for (let y = startY; y <= endY; y += gridSize) {
       ctx.beginPath();

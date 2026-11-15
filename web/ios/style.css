@@ -2284,3 +2284,113 @@ button[data-tool-icon]::before {
 .clipboard-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
 .clipboard-actions > button { flex:1 1 150px; }
 #clipboardStatus { min-height:2.8em; }
+
+/* ---- 手机端板书（画笔模式里点黑板/白板打开） ---- */
+.board-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: block;
+  background: #1a1d23;
+  touch-action: none;
+}
+
+.board-sheet[hidden] {
+  display: none;
+}
+
+.board-sheet.is-light {
+  background: #f4f5f7;
+}
+
+.board-sheet > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: #2c2f36;
+  touch-action: none;
+}
+
+.board-sheet.is-light > canvas {
+  background: #ffffff;
+}
+
+.board-top {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: max(0.5rem, env(safe-area-inset-top)) 0.75rem 0.5rem;
+  pointer-events: none;
+}
+
+.board-top > * {
+  pointer-events: auto;
+}
+
+.board-title {
+  font-weight: 700;
+  color: #e5e7eb;
+  background: rgba(15, 23, 42, 0.55);
+  border-radius: 999px;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.85rem;
+}
+
+.board-sheet.is-light .board-title {
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.board-tools {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.5rem 0.6rem max(0.6rem, env(safe-area-inset-bottom));
+  background: rgba(17, 24, 39, 0.92);
+}
+
+.board-tools .annotation-colors {
+  justify-content: center;
+}
+
+.board-tools .annotation-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.board-tools .annotation-actions .tool {
+  flex: 1 1 0;
+  min-width: 0;
+}
+/* Keep controls in layout on short landscape screens and within safe areas. */
+.board-sheet { height: 100dvh; box-sizing: border-box; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.board-top { padding: .35rem .6rem; }
+.board-tools { padding: .35rem .5rem max(.35rem, env(safe-area-inset-bottom)); }
+.board-tools .annotation-actions { overflow-x: auto; touch-action: pan-x; }
+.board-tools .annotation-actions .tool { flex: 1 0 48px; padding-inline: 6px; min-height: 40px; }
+@media (orientation: landscape) and (max-height: 500px) {
+  .board-tools {
+    left: auto;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: clamp(5.5rem, 18vw, 9rem);
+    padding: .4rem .35rem;
+    overflow-y: auto;
+  }
+  .board-tools .annotation-colors { flex-wrap: wrap; gap: .3rem; }
+  .board-tools .annotation-actions { flex-direction: column; overflow-x: visible; }
+  .board-tools .annotation-actions .tool { flex: 1 0 2.2rem; width: 100%; }
+}

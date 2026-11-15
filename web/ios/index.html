@@ -20,7 +20,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261107-release" />
+    <link rel="stylesheet" href="./style.css?v=20261115-board5" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -148,6 +148,8 @@
             <button class="tool" id="torchButton" type="button">补光灯</button>
             <button class="tool" id="rotateButton" type="button">旋转</button>
             <button class="tool" id="resetZoomButton" type="button">复位</button>
+            <button class="tool" data-board-mode="dark" type="button">黑板</button>
+            <button class="tool" data-board-mode="light" type="button">白板</button>
           </div>
           <button class="btn btn-primary btn-live" id="liveToggle" type="button">开始直播</button>
           <div class="classroom-actions"><button class="tool" data-student-roll type="button">抽学生</button><button class="tool" data-classroom-settings type="button">班级设置</button></div>
@@ -224,6 +226,8 @@
               </button>
               <button class="tool" id="mediaEraserButton" data-tool-icon="eraser" type="button">板擦</button>
               <button class="tool" id="mediaUndoButton" data-tool-icon="undo" type="button">撤销</button>
+              <button class="tool" data-board-mode="dark" type="button">黑板</button>
+              <button class="tool" data-board-mode="light" type="button">白板</button>
             </div>
           </div>
           <div class="media-row" id="mediaImageActions" hidden>
@@ -325,11 +329,13 @@
               </button>
               <button class="tool" id="cwEraserButton" data-tool-icon="eraser" type="button">板擦</button>
               <button class="tool" id="cwUndoButton" data-tool-icon="undo" type="button">撤销</button>
+              <button class="tool" data-board-mode="dark" type="button">黑板</button>
+              <button class="tool" data-board-mode="light" type="button">白板</button>
             </div>
           </div>
 
           <footer class="list-footer cw-footer">
-            <div class="classroom-actions"><button class="tool" data-student-roll type="button">抽学生</button><button class="tool" data-classroom-settings type="button">班级设置</button><button class="tool" id="cwClearButton" data-tool-icon="clear" type="button">清空</button></div>
+            <div class="classroom-actions"><button class="tool" data-student-roll type="button">抽学生</button><button class="tool" data-classroom-settings type="button">班级设置</button><button class="tool" data-board-mode="dark" type="button">黑板</button><button class="tool" data-board-mode="light" type="button">白板</button><button class="tool" id="cwClearButton" data-tool-icon="clear" type="button">清空</button></div>
             <p class="subtitle" id="cwPlayStatus">正在打开...</p>
             <div class="page-row page-row-3">
               <button class="btn btn-nav" id="cwPrevPage" type="button">上一屏</button>
@@ -339,6 +345,34 @@
             <button class="btn btn-ghost" id="cwCloseButton" type="button">结束播放</button>
           </footer>
         </div>
+      </section>
+
+      <!-- ============ 手机端板书：画笔模式里点「黑板 / 白板」打开，直接在手机上写 ============ -->
+      <section class="board-sheet" id="boardSheet" hidden>
+        <canvas id="boardCanvas"></canvas>
+        <header class="board-top">
+          <span class="board-title" id="boardTitle">黑板</span>
+          <button class="pill" id="boardClose" type="button">关闭</button>
+        </header>
+        <footer class="board-tools">
+          <div class="annotation-colors" id="boardColors">
+            <button class="annotation-color" data-color="#E87500" type="button" aria-label="橙色"></button>
+            <button class="annotation-color is-active" data-color="#D00000" type="button" aria-label="深红色"></button>
+            <button class="annotation-color" data-color="#0057B8" type="button" aria-label="深蓝色"></button>
+            <button class="annotation-color" data-color="#00843D" type="button" aria-label="深绿色"></button>
+            <button class="annotation-color" data-color="#FFFFFF" type="button" aria-label="白色"></button>
+            <button class="annotation-color" data-color="#222222" type="button" aria-label="深灰色"></button>
+          </div>
+          <div class="annotation-actions">
+            <button class="tool" id="boardPanButton" type="button">移动</button>
+            <button class="tool" id="boardResetButton" type="button">复位</button>
+            <button class="tool" id="boardWidthButton" type="button">中</button>
+            <button class="tool" id="boardEraserButton" type="button">板擦</button>
+            <button class="tool" id="boardUndoButton" type="button">撤销</button>
+            <button class="tool" id="boardClearButton" type="button">清空</button>
+            <button class="tool" id="boardSwitchButton" type="button">白板</button>
+          </div>
+        </footer>
       </section>
 
       <!-- ============ 录制微课：课件列表（白板固定排第一） ============ -->
@@ -530,7 +564,7 @@
     <div class="toast" id="toast" hidden></div>
     </div>
     <script src="../inkRenderer.js?v=20261027-ink-anchor"></script>
-    <script type="module" src="./js/app.js?v=20261107-legacyworker"></script>
+    <script type="module" src="./js/app.js?v=20261115-board4"></script>
   </body>
 </html>
 

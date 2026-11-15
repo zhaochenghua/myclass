@@ -122,6 +122,11 @@ export class SignalingClient {
     return this.send({ type: 'teacher.stop' });
   }
 
+  /** 开关大屏黑板/白板：active=false 关闭，background 为 dark / light */
+  sendBlackboardState(active, background) {
+    return this.send({ type: 'blackboard.state', active: active === true, background: background === 'light' ? 'light' : 'dark' });
+  }
+
   sendOrientation(payload) {
     return this.send({ type: 'teacher.orientation', ...payload });
   }
@@ -263,6 +268,9 @@ export class SignalingClient {
           break;
         case 'viewer.courseware.viewport':
           this.handlers.onViewerCoursewareViewport?.(message);
+          break;
+        case 'viewer.blackboard.state':
+          this.handlers.onViewerBlackboardState?.(message);
           break;
         case 'student.selection.state':
           this.handlers.onStudentSelection?.(message);

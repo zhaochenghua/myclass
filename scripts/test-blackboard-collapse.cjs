@@ -1,0 +1,25 @@
+const { chromium } = require('playwright');
+const assert = require('assert');
+const { startTestServer } = require('../server/testSupport');
+(async () => {
+  const server = await startTestServer({ withWeb: true });
+  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, hasTouch: true });
+  await page.addInitScript(() => { Element.prototype.requestFullscreen = async () => {}; });
+  await page.goto(server.base + '/');
+  await page.waitForFunction(() => /^\d{4}$/.test(document.getElementById('roomCode').textContent));
+  await page.evaluate(() => { showVideoView(); toggleBlackboard(true); });
+  const btn = await page.locator('#blackboardToolbarCollapse').boundingBox();
+  assert.ok(btn, '黑板工具栏应有收起按钮');
+  await page.locator('#blackboardToolbarCollapse').click();
+  await page.waitForTimeout(200);
+  const collapsed = await page.evaluate(() => document.querySelector('.blackboard-toolbar').classList.contains('is-collapsed'));
+  assert.equal(collapsed, true, '点收起后应折叠');
+  const undoVisible = await page.locator('#blackboardUndoButton').isVisible();
+  assert.equal(undoVisible, false, '折叠后其他按钮应隐藏');
+  await page.locator('#blackboardToolbarCollapse').click();
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => document.querySelector('.blackboard-toolbar').classList.contains('is-collapsed')), false);
+  await browser.close(); await server.close();
+  console.log('PASS: 黑板工具栏收起按钮可用');
+})().catch(e => { console.error(e); process.exit(1); });

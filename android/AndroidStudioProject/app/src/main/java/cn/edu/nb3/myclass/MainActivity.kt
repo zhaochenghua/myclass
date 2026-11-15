@@ -171,6 +171,15 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
     private var frameLockButton: MaterialButton? = null
     private var torchButton: MaterialButton? = null
     private var rollStudentCameraButton: MaterialButton? = null
+    // 大屏端黑板/白板：手机端只负责开关，真正的笔迹在大屏上写
+    private var boardActive = false
+    private var boardBackground = "dark"
+    private val boardButtons = mutableListOf<Pair<MaterialButton, String>>()
+    private var boardOverlay: FrameLayout? = null
+    private var boardInk: BoardInkView? = null
+    private var boardBackgroundButton: MaterialButton? = null
+    /** 本节课已经写在手机黑板上的笔迹：收起后再打开要还在 */
+    private val boardKeptStrokes = mutableListOf<BoardInkView.Stroke>()
     private var pendingStudentRollId: String? = null
     private data class TeachingClass(val id: String, val name: String, val size: Int)
     private var teachingClasses = emptyList<TeachingClass>()
@@ -499,6 +508,9 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         super.onConfigurationChanged(newConfig)
         val reopenClassPicker = classPickerDialog?.isShowing == true
         if (reopenClassPicker) classPickerDialog?.dismiss()
+        val retainedBoard = boardOverlay
+        (retainedBoard?.parent as? ViewGroup)?.removeView(retainedBoard)
+        boardInk?.finish()
         // 横竖屏切换时重建当前页面布局
         when (currentScreen) {
             Screen.Auth -> if (networkGateShowing) showCampusNetworkScreen(
@@ -561,6 +573,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         if (currentScreen == Screen.Courseware && coursewareSubScreen == CoursewareSubScreen.Playback) {
             coursewarePresenter.onConfigurationChanged()
         }
+        retainedBoard?.let { findViewById<ViewGroup>(android.R.id.content).addView(it) }
         if (reopenClassPicker) showPhoneClassPicker()
         syncDeviceRotationFromDisplay(force = true)
     }
@@ -757,6 +770,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
 
     private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
+            if (boardOverlay != null) { closeBoardOverlay(); return }
             if (quickPagePopup?.isShowing == true) {
                 quickPagePopup?.dismiss()
                 return
@@ -6304,8 +6318,10 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         if (isLandscape) {
             penBar.addView(buildActionRow(listOf(penWidthButton, eraserButton, undoButton)))
             penBar.addView(buildActionRow(listOf(penBackButton, penEndButton)))
+            penBar.addView(buildBoardEntryRow())
         } else {
             penBar.addView(buildActionRow(listOf(undoButton, penBackButton, penEndButton)))
+            penBar.addView(buildBoardEntryRow())
         }
 
         modeBar.addView(clearButton)
@@ -6829,8 +6845,10 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             // 横屏右侧面板较窄：拆成两行，避免"返回主菜单"这类长文字被截断
             penBar.addView(buildActionRow(listOf(penWidthButton, eraserButton, undoButton)))
             penBar.addView(buildActionRow(listOf(penBackButton, penEndButton)))
+            penBar.addView(buildBoardEntryRow())
         } else {
             penBar.addView(buildActionRow(listOf(undoButton, penBackButton, penEndButton)))
+            penBar.addView(buildBoardEntryRow())
         }
 
         modeBar.addView(clearButton)
@@ -8357,6 +8375,9 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
     ) {
         activeRoomCode = code
         roomJoined = false
+        boardActive = false
+        boardBackground = "dark"
+        boardKeptStrokes.clear()
         this.resumeCameraAfterJoin = resumeCameraAfterJoin
         this.resumeLiveAfterJoin = resumeLiveAfterJoin
         startLiveButton?.isEnabled = false
@@ -8622,6 +8643,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 else signalingClient?.requestStudentSelection()
             }
             viewerConnectionNotice?.visibility = if (online) View.GONE else View.VISIBLE
+            updateBoardButtons()
             if (currentScreen == Screen.Courseware && coursewareUrl.isNotBlank()) {
                 updateStatus(coursewareStatusText(coursewareTitle))
                 if (online) zoomableImageView?.resendViewport()
@@ -8767,6 +8789,306 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         }
         coursewareViewportOverlay?.setViewport(clipped?.let { zoomable.mapPageRectToView(it) })
     }
+
+    override fun onViewerBlackboardState(active: Boolean, background: String) {
+        runOnUiThread {
+            boardActive = active
+            boardBackground = if (background == "light") "light" else "dark"
+            updateBoardButtons()
+        }
+    }
+
+    /**
+     * 一行「黑板 / 白板」开关：点已经开着的那一个就是关闭。
+     * 手机端只负责开关大屏，笔迹仍然在大屏触摸屏上写。
+     */
+    private fun appendBoardRow(
+        container: LinearLayout,
+        onDark: Boolean,
+        heightDp: Int = 48,
+        topMarginDp: Int = 10
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(topMarginDp) }
+        }
+        val darkButton = boardButton(if (onDark) cameraSecondaryButton("黑板") else secondaryButton("黑板"), heightDp)
+            .apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(heightDp), 1f).apply { marginEnd = dp(6) }
+                setOnClickListener { toggleBoard("dark") }
+            }
+        val lightButton = boardButton(if (onDark) cameraSecondaryButton("白板") else secondaryButton("白板"), heightDp)
+            .apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(heightDp), 1f).apply { marginStart = dp(6) }
+                setOnClickListener { toggleBoard("light") }
+            }
+        boardButtons.clear()
+        boardButtons.add(darkButton to "dark")
+        boardButtons.add(lightButton to "light")
+        row.addView(darkButton)
+        row.addView(lightButton)
+        container.addView(row)
+        updateBoardButtons()
+    }
+
+    private fun boardButton(button: MaterialButton, heightDp: Int): MaterialButton = button.apply {
+        isAllCaps = false
+        insetTop = 0
+        insetBottom = 0
+        minHeight = dp(heightDp)
+        minimumHeight = dp(heightDp)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
+    private fun updateBoardButtons() {
+        val connected = roomJoined && viewerOnline
+        boardButtons.forEach { (button, mode) ->
+            val active = boardActive && boardBackground == mode
+            val label = when {
+                active && mode == "dark" -> "关闭黑板"
+                active -> "关闭白板"
+                mode == "dark" -> "黑板"
+                else -> "白板"
+            }
+            setCameraButtonText(button, label)
+            button.isEnabled = connected
+            button.alpha = if (connected) (if (active) 1f else 0.85f) else 0.4f
+            button.strokeWidth = dp(if (active) 2 else 1)
+            button.strokeColor = ColorStateList.valueOf(
+                if (active) Color.rgb(101, 240, 200) else Color.argb(0.3f, 1f, 1f, 1f)
+            )
+        }
+    }
+
+    /** 画笔模式里的「黑板 / 白板」入口：点一下手机和大屏同时变板书，老师直接在手机上写 */
+    private fun buildBoardEntryRow(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        setPadding(dp(12), dp(2), dp(12), if (landscape) dp(4) else dp(8))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        listOf(
+            compactButton(secondaryButton("黑板"), 14f).apply {
+                contentDescription = "打开黑板，直接在手机上写"
+                setOnClickListener { openBoardOverlay("dark") }
+            },
+            compactButton(secondaryButton("白板"), 14f).apply {
+                contentDescription = "打开白板，直接在手机上写"
+                setOnClickListener { openBoardOverlay("light") }
+            }
+        ).forEachIndexed { index, button ->
+            button.layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+                if (index > 0) marginStart = dp(4)
+            }
+            addView(button)
+        }
+    }
+
+    private fun toggleBoard(mode: String) {
+        openBoardOverlay(if (mode == "light") "light" else "dark")
+    }
+
+    /**
+     * 打开手机端板书：手机整屏变成黑板/白板，老师直接在手机上写，笔迹实时同步到大屏。
+     * 用覆盖层而不是新页面，关掉后原来的课件/图片/摄像头画面原样还在。
+     */
+    private fun openBoardOverlay(background: String) {
+        if (boardOverlay != null) {
+            switchBoardBackground(background)
+            return
+        }
+        if (!roomJoined) {
+            toast("还没有连接课堂")
+            return
+        }
+        val host = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            isClickable = true
+        }
+        val ink = BoardInkView(this).apply {
+            light = background == "light"
+            penWidthPx = PenSettings.width * resources.displayMetrics.density
+            penColor = runCatching { Color.parseColor(imageCastPenColor) }.getOrDefault(Color.parseColor("#D00000"))
+        }
+        ink.onStrokeBegin = { strokeId, colorHex, widthNorm, isEraser, first ->
+            signalingClient?.sendBoardAnnotationBegin(strokeId.toString(), colorHex, widthNorm, isEraser, first)
+        }
+        ink.onStrokePoints = { strokeId, points ->
+            signalingClient?.sendBoardAnnotationPoints(strokeId.toString(), points)
+        }
+        ink.onStrokeEnd = { strokeId ->
+            signalingClient?.sendBoardAnnotationEnd(strokeId.toString())
+        }
+        if (boardKeptStrokes.isNotEmpty()) ink.restore(boardKeptStrokes.toList())
+        boardBackground = background
+        // The canvas always owns the full screen.  The fixed 16:9 sheet then
+        // paints its unused letterbox area dark, so controls can sit there
+        // without shrinking the writing surface or covering ink.
+        overlay.addView(ink, FrameLayout.LayoutParams(-1, -1))
+        val toolbar = buildBoardToolbar(ink)
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val metrics = resources.displayMetrics
+        val sideRail = landscape && metrics.widthPixels > metrics.heightPixels * 2
+        val toolbarParams = FrameLayout.LayoutParams(
+            if (sideRail) dp(190) else -1,
+            if (sideRail) -1 else dp(190),
+            if (sideRail) Gravity.END else Gravity.BOTTOM
+        )
+        overlay.addView(toolbar, toolbarParams)
+        host.addView(
+            overlay,
+            android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        ViewCompat.setOnApplyWindowInsetsListener(overlay) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(overlay)
+        boardOverlay = overlay
+        boardInk = ink
+        boardBackground = if (background == "light") "light" else "dark"
+        boardActive = true
+        updateBoardButtons()
+        signalingClient?.sendBlackboardState(true, boardBackground)
+    }
+
+    private fun switchBoardBackground(background: String) {
+        val ink = boardInk ?: return
+        boardBackground = if (background == "light") "light" else "dark"
+        ink.light = boardBackground == "light"
+        boardBackgroundButton?.text = if (boardBackground == "light") "黑板" else "白板"
+        updateBoardButtons()
+        signalingClient?.sendBlackboardState(true, boardBackground)
+    }
+
+    private fun closeBoardOverlay() {
+        val overlay = boardOverlay ?: return
+        boardInk?.let { ink ->
+            boardKeptStrokes.clear()
+            boardKeptStrokes.addAll(ink.snapshot())
+        }
+        (overlay.parent as? android.view.ViewGroup)?.removeView(overlay)
+        boardOverlay = null
+        boardInk = null
+        boardBackgroundButton = null
+        boardActive = false
+        updateBoardButtons()
+        signalingClient?.sendBlackboardState(false, boardBackground)
+    }
+
+    private fun buildBoardToolbar(ink: BoardInkView): LinearLayout {
+        val metrics = resources.displayMetrics
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && metrics.widthPixels > metrics.heightPixels * 2
+        val toolbar = LinearLayout(this).apply {
+            orientation = if (landscape) LinearLayout.VERTICAL else LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#111827"))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
+        val colorRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        var refresh: () -> Unit = {}
+        val dots = mutableListOf<MaterialButton>()
+        AnnotationPalette.COLORS.forEach { colorHex ->
+            val dot = MaterialButton(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(6) }
+                contentDescription = "画笔颜色 $colorHex"
+                cornerRadius = dp(18)
+                insetTop = 0
+                insetBottom = 0
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(0, 0, 0, 0)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor(colorHex))
+                setOnClickListener {
+                    ink.penColor = Color.parseColor(colorHex)
+                    ink.penEraser = false
+                    ink.panMode = false
+                    imageCastPenColor = colorHex
+                    dots.forEach { it.strokeWidth = 0 }
+                    strokeWidth = dp(2)
+                    refresh()
+                }
+            }
+            dots.add(dot)
+            colorRow.addView(dot)
+        }
+        val widthButton = PenWidthButton(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(36)).apply { marginStart = dp(6) }
+            level = PenSettings.index
+            onCycle = {
+                PenSettings.cycle()
+                level = PenSettings.index
+                ink.penWidthPx = PenSettings.width * resources.displayMetrics.density
+            }
+        }
+        colorRow.addView(widthButton)
+        val eraser = boardToolButton("板擦").apply {
+            setOnClickListener { ink.panMode = false; ink.penEraser = !ink.penEraser; refresh() }
+        }
+        val undo = boardToolButton("撤销").apply {
+            setOnClickListener { if (ink.undo()) signalingClient?.sendBoardAnnotationUndo() }
+        }
+        val clear = boardToolButton("清空").apply {
+            setOnClickListener { if (ink.clear()) signalingClient?.sendBoardAnnotationClear() }
+        }
+        val backgroundButton = boardToolButton(if (boardBackground == "light") "黑板" else "白板").apply {
+            setOnClickListener { switchBoardBackground(if (boardBackground == "light") "dark" else "light") }
+        }
+        boardBackgroundButton = backgroundButton
+        val move = boardToolButton("移动").apply {
+            setOnClickListener { ink.panMode = !ink.panMode; refresh() }
+        }
+        val reset = boardToolButton("复位").apply { setOnClickListener { ink.resetViewport() } }
+        val close = boardToolButton("关闭").apply { setOnClickListener { closeBoardOverlay() } }
+        val scroll = android.widget.HorizontalScrollView(this).apply { isFillViewport = true; addView(colorRow) }
+        toolbar.addView(scroll)
+        val actionRow = LinearLayout(this).apply {
+            orientation = if (landscape) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        listOf(move, reset, eraser, undo, clear, backgroundButton, close).forEachIndexed { index, button ->
+            button.layoutParams = if (landscape) {
+                LinearLayout.LayoutParams(-1, 0, 1f).apply { if (index > 0) topMargin = dp(4) }
+            } else {
+                LinearLayout.LayoutParams(0, dp(44), 1f).apply { if (index > 0) marginStart = dp(4) }
+            }
+            actionRow.addView(button)
+        }
+        if (landscape) actionRow.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) }
+        toolbar.addView(actionRow)
+        refresh = {
+            move.text = if (ink.panMode) "书写" else "移动"
+            eraser.text = if (ink.penEraser) "画笔" else "板擦"
+            move.isChecked = ink.panMode
+            undo.isEnabled = ink.strokeCount > 0
+            clear.isEnabled = ink.strokeCount > 0
+        }
+        ink.onStrokeCountChanged = refresh
+        refresh()
+        return toolbar
+    }
+
+    private fun boardToolButton(label: String): MaterialButton =
+        compactButton(secondaryButton(label), 14f)
 
     override fun onViewerCoursewareViewport(message: JSONObject) {
         val width = message.optDouble("width")
@@ -9108,6 +9430,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 controls.addView(button)
             }
             version.visibility = View.GONE
+            appendBoardRow(controls, onDark = true, heightDp = 44, topMarginDp = 6)
             return
         }
 
@@ -9160,6 +9483,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         version.visibility = View.VISIBLE
         controls.addView(liveRow)
         controls.addView(toolsRow)
+        appendBoardRow(controls, onDark = true, heightDp = 48)
         controls.addView(version)
     }
 

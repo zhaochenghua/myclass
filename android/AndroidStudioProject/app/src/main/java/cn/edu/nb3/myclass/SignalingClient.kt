@@ -60,6 +60,8 @@ class SignalingClient(
         fun onViewerCoursewareClose()
         /** 大屏实际课件显示区域，用于手机端准确绘制可视范围提示框 */
         fun onViewerCoursewareViewport(message: JSONObject)
+        /** 大屏端黑板/白板当前状态（手机端开关后由大屏回传，保证两端一致） */
+        fun onViewerBlackboardState(active: Boolean, background: String)
         /** 服务器明确返回的错误（连接本身仍存活，例如旧版服务器不支持某条消息类型） */
         fun onServerError(message: String)
         fun onStudentRollResult(requestId: String, status: String, message: String)
@@ -153,6 +155,60 @@ class SignalingClient(
                 .put("type", "courseware.page")
                 .put("page", page)
         )
+
+    /** 手机端开关大屏黑板/白板：active=false 关闭，background 为 dark / light */
+    fun sendBlackboardState(active: Boolean, background: String): Boolean =
+        sendJson(
+            JSONObject()
+                .put("type", "blackboard.state")
+                .put("active", active)
+                .put("background", if (background == "light") "light" else "dark")
+        )
+
+    /**
+     * 手机端在大屏黑板上写字：begin → points（可多次增量）→ end，undo / clear 只作用于大屏黑板当前页。
+     * 坐标是 0~1 归一化（相对手机黑板可视区），大屏按自己的平移/缩放换算成板书坐标。
+     */
+    fun sendBoardAnnotationBegin(
+        strokeId: String,
+        colorHex: String,
+        widthNorm: Float,
+        isEraser: Boolean,
+        firstPoint: AnnotationPoint
+    ): Boolean =
+        sendJson(
+            JSONObject()
+                .put("type", "board.annotation")
+                .put("action", "begin")
+                .put("strokeId", strokeId)
+                .put("color", colorHex)
+                .put("width", widthNorm.toDouble())
+                .put("aspect", 1600.0 / 900.0)
+                .put("isEraser", isEraser)
+                .put("mode", "solid")
+                .put("lineMode", false)
+                .put("points", pointsArray(listOf(firstPoint)))
+        )
+
+    fun sendBoardAnnotationPoints(strokeId: String, points: List<AnnotationPoint>): Boolean {
+        if (points.isEmpty()) return false
+        return sendJson(
+            JSONObject()
+                .put("type", "board.annotation")
+                .put("action", "points")
+                .put("strokeId", strokeId)
+                .put("points", pointsArray(points))
+        )
+    }
+
+    fun sendBoardAnnotationEnd(strokeId: String): Boolean =
+        sendJson(JSONObject().put("type", "board.annotation").put("action", "end").put("strokeId", strokeId))
+
+    fun sendBoardAnnotationUndo(): Boolean =
+        sendJson(JSONObject().put("type", "board.annotation").put("action", "undo"))
+
+    fun sendBoardAnnotationClear(): Boolean =
+        sendJson(JSONObject().put("type", "board.annotation").put("action", "clear"))
 
     fun sendCoursewareClose(): Boolean =
         sendJson(JSONObject().put("type", "courseware.close"))
@@ -351,6 +407,10 @@ class SignalingClient(
             ) }
             "viewer.courseware.close" -> callback.onViewerCoursewareClose()
             "viewer.courseware.viewport" -> callback.onViewerCoursewareViewport(message)
+            "viewer.blackboard.state" -> callback.onViewerBlackboardState(
+                active = message.optBoolean("active", false),
+                background = if (message.optString("background") == "light") "light" else "dark"
+            )
             "viewer.annotation" -> callback.onViewerAnnotation(parseViewerAnnotation(message))
             "student.roll.result" -> callback.onStudentRollResult(
                 message.optString("requestId"), message.optString("status"), message.optString("message")

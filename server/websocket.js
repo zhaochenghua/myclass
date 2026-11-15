@@ -33,6 +33,8 @@ const TEACHER_ONLY_MESSAGE_TYPES = new Set([
   'courseware.open',
   'courseware.page',
   'courseware.video.control',
+  'blackboard.state',
+  'board.annotation',
   'webrtc.offer',
   'teacher.orientation',
   'teacher.video-fit',
@@ -50,7 +52,8 @@ const VIEWER_ONLY_MESSAGE_TYPES = new Set([
   'student.selection.state',
   'viewer.courseware.open',
   'viewer.courseware.close',
-  'viewer.courseware.viewport'
+  'viewer.courseware.viewport',
+  'viewer.blackboard.state'
 ]);
 
 function setupWebSocket(server, options) {
@@ -159,6 +162,9 @@ function handleMessage(socket, rawMessage, roomManager, options) {
     case 'courseware.state':
     case 'courseware.video.control':
     case 'courseware.video.state':
+    case 'blackboard.state':
+    case 'board.annotation':
+    case 'viewer.blackboard.state':
     case 'teacher.orientation':
     case 'teacher.video-fit':
     case 'teacher.stop':
@@ -330,6 +336,39 @@ async function handleForward(socket, message, roomManager, options) {
     try { if (new URL(message.url, 'http://local').pathname !== new URL(room.presentation.open.url, 'http://local').pathname) return; }
     catch { return; }
     message = { type: message.type, action: message.action, url: room.presentation.open.url, index: message.index };
+  }
+
+  // 手机端黑板笔迹：字段白名单清洗，坐标必须落在 0~1。
+  if (message.type === 'board.annotation') {
+    const action = message.action;
+    if (!['begin', 'points', 'end', 'undo', 'clear'].includes(action)) return;
+    const payload = { type: 'board.annotation', action, strokeId: String(message.strokeId || '').slice(0, 64) };
+    if (action === 'undo' || action === 'clear') {
+      message = payload;
+    } else {
+      const points = Array.isArray(message.points) ? message.points.slice(0, 512) : [];
+      const cleaned = points
+        .map(p => ({ x: Number(p?.x), y: Number(p?.y), t: Number(p?.t) || 0, p: Number(p?.p) || 0.5 }))
+        .filter(p => Number.isFinite(p.x) && Number.isFinite(p.y) && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1);
+      if (action === 'begin' && cleaned.length === 0) return;
+      payload.points = cleaned;
+      payload.color = /^#[0-9a-fA-F]{6}$/.test(String(message.color)) ? message.color : '#D00000';
+      payload.width = Math.min(0.2, Math.max(0.0005, Number(message.width) || 0.006));
+      if (Number.isFinite(message.aspect) && message.aspect >= 0.25 && message.aspect <= 4) payload.aspect = message.aspect;
+      payload.isEraser = message.isEraser === true;
+      payload.mode = ['solid', 'dashed', 'dashdot', 'highlighter'].includes(message.mode) ? message.mode : 'solid';
+      payload.lineMode = message.lineMode === true;
+      message = payload;
+    }
+  }
+
+  // 黑板/白板开关：只透传两个字段，避免任意字段进入大屏。
+  if (message.type === 'blackboard.state' || message.type === 'viewer.blackboard.state') {
+    message = {
+      type: message.type,
+      active: message.active === true,
+      background: message.background === 'light' ? 'light' : 'dark'
+    };
   }
 
   // 大屏画面适配：只接受两个合法取值，避免把任意字段透传给大屏。

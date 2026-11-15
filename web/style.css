@@ -714,7 +714,8 @@ video {
 
 /* 收起按钮固定在工具栏右下角：不管别的按钮出现/消失、工具栏换行与否，
    它的屏幕位置都不变（以前会随"结束投屏"槽位的显隐左右跳 96px，看起来像点不中） */
-.annotation-toolbar {
+.annotation-toolbar,
+.blackboard-toolbar {
   padding-right: 56px;
 }
 
@@ -729,13 +730,14 @@ video {
 }
 
 /* 收起后只剩这一个按钮：盒子保持一个完整触摸尺寸 */
-.annotation-toolbar.is-collapsed {
+.blackboard-toolbar.is-collapsed {
   padding-right: 6px;
   min-width: 56px;
   min-height: 56px;
 }
 
-.annotation-toolbar.is-collapsed > :not(.toolbar-end) {
+.annotation-toolbar.is-collapsed > :not(.toolbar-end),
+.blackboard-toolbar.is-collapsed > :not(.toolbar-collapse) {
   display: none;
 }
 
@@ -1881,7 +1883,14 @@ body.toolbar-chrome-collapsed .video-status:not(.courseware-error) {
   position: fixed;
   inset: 0;
   z-index: 10;
-  background: #1a1d23;
+  --blackboard-surface: #1a1d23;
+  --blackboard-canvas: #2c2f36;
+  background: var(--blackboard-surface);
+}
+
+.blackboard-overlay.is-light {
+  --blackboard-surface: #f4f5f7;
+  --blackboard-canvas: #ffffff;
 }
 
 .blackboard-overlay[hidden] {
@@ -1894,7 +1903,7 @@ body.toolbar-chrome-collapsed .video-status:not(.courseware-error) {
   width: 100%;
   height: 100%;
   touch-action: none;
-  background: #2c2f36;
+  background: var(--blackboard-canvas);
   cursor: crosshair;
 }
 

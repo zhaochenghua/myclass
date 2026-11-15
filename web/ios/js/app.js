@@ -1,3 +1,4 @@
+import { TeachingBoard } from './teachingBoard.mjs?v=20261115';
 import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261029-videopreview';
 let embeddedVideoControls = null;
 import { createPresenter } from './presenter.mjs?v=20261107-legacyworker';
@@ -45,6 +46,111 @@ let recordListPreviews = null;
 let coursewareLinkControls = null;
 let documentPreview = null;
 let quickPagePicker = null;
+/** 大屏回传的黑板/白板状态：按钮文字与高亮以它为准，避免两端显示不一致 */
+let boardSession = null;
+/** 本节课黑板上的笔迹：收起手机板书时保留，再打开还是这些内容（大屏那边也一直保留） */
+let boardKeptStrokes = [];
+
+/** 手机端板书：整屏覆盖层 + 固定坐标画布，笔迹实时发给大屏黑板 */
+function openBoard(background) {
+  if (!state.joined) { toast('还没有连接课堂', { warn: true }); return; }
+  const mode = background === 'light' ? 'light' : 'dark';
+  if (boardSession) { switchBoardTheme(mode); return; }
+  const sheet = $('boardSheet');
+  const canvas = $('boardCanvas');
+  sheet.hidden = false;
+  const board = new TeachingBoard({ canvas,
+    emit: payload => state.signaling?.send({ ...payload, color: payload.colorHex, type: 'board.annotation' }),
+    onChange: refreshBoardToolbar
+  });
+  board.strokes = boardKeptStrokes;
+  boardSession = { board, background: mode };
+  state.board.active = true;
+  state.board.background = mode;
+  applyBoardTheme();
+  refreshBoardToolbar();
+  syncBoardButtons();
+  state.signaling?.sendBlackboardState(true, mode);
+}
+
+function closeBoard() {
+  if (!boardSession) return;
+  // 保留笔迹（不 reset）：同一节课里关掉再打开，之前写的内容还在
+  boardSession.board.finish();
+  boardKeptStrokes = boardSession.board.strokes.slice();
+  boardSession.board.setEnabled(false);
+  boardSession = null;
+  $('boardSheet').hidden = true;
+  state.board.active = false;
+  syncBoardButtons();
+  state.signaling?.sendBlackboardState(false, state.board.background);
+}
+
+function switchBoardTheme(background) {
+  if (!boardSession) return;
+  const mode = background === 'light' ? 'light' : 'dark';
+  if (boardSession.background === mode) return;
+  boardSession.background = mode;
+  state.board.background = mode;
+  applyBoardTheme();
+  state.signaling?.sendBlackboardState(true, mode);
+}
+
+function applyBoardTheme() {
+  const light = state.board.background === 'light';
+  $('boardSheet').classList.toggle('is-light', light);
+  if (boardSession) { boardSession.board.light = light; boardSession.board.draw(); }
+  if ($('boardTitle')) $('boardTitle').textContent = light ? '白板' : '黑板';
+  $('boardSwitchButton').textContent = light ? '黑板' : '白板';
+}
+
+function refreshBoardToolbar() {
+  const board = boardSession?.board;
+  const count = board?.strokes?.length || 0;
+  $('boardPanButton').textContent = board?.panMode ? '书写' : '移动';
+  $('boardWidthButton').textContent = {4:'细',6:'中',9:'粗'}[board?.width || 6];
+  $('boardEraserButton').classList.toggle('is-active', board?.eraser === true);
+  $('boardUndoButton').disabled = count === 0;
+  $('boardClearButton').disabled = count === 0;
+}
+
+function handleViewerBlackboardState(message) {
+  state.board.active = message?.active === true;
+  state.board.background = message?.background === 'light' ? 'light' : 'dark';
+  // 大屏本地关掉了黑板（或有另一台设备操作）：手机这块也要跟着收起来
+  if (boardSession && !state.board.active) {
+    boardSession.board.finish();
+    boardKeptStrokes = boardSession.board.strokes.slice();
+    boardSession.board.setEnabled(false);
+    boardSession = null;
+    $('boardSheet').hidden = true;
+  }
+  if (boardSession) { boardSession.background = state.board.background; applyBoardTheme(); }
+  syncBoardButtons();
+}
+
+function syncBoardButtons() {
+  document.querySelectorAll('[data-board-mode]').forEach(button => {
+    const mode = button.dataset.boardMode === 'light' ? 'light' : 'dark';
+    const active = state.board.active && state.board.background === mode;
+    button.textContent = active ? (mode === 'dark' ? '关闭黑板' : '关闭白板') : (mode === 'dark' ? '黑板' : '白板');
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    button.disabled = !state.joined;
+  });
+}
+
+function toggleBoard(mode) {
+  const background = mode === 'light' ? 'light' : 'dark';
+  if (!state.joined) { toast('还没有连接课堂', { warn: true }); return; }
+  const nextActive = !(state.board.active && state.board.background === background);
+  state.board.active = nextActive;
+  state.board.background = background;
+  syncBoardButtons();
+  state.signaling?.sendBlackboardState(nextActive, background);
+  toast(!nextActive ? '已关闭黑板/白板' : (background === 'light' ? '大屏已切换到白板' : '大屏已切换到黑板'));
+}
+
 function showView(name) {
   documentPreview?.close();
   quickPagePicker?.close();
@@ -53,6 +159,8 @@ function showView(name) {
   if (name !== 'RecordList') { recordListPreviews?.destroy(); recordListPreviews = null; }
   // 兜底：切走录制页时如果还在录（断线、被跳回别的页），直接丢弃这一段，避免后台空转
   if (name !== 'Record' && recordSession.recorder) stopRecordForNavigation();
+  // 进入任何页面都刷新一次黑板按钮（连接状态、大屏回传的状态可能刚变）
+  syncBoardButtons();
   showBaseView(name);
 }
 
@@ -108,6 +216,8 @@ const state = {
     lastNotifyAt: 0
   },
   resumeLiveAfterJoin: false,
+  // 大屏黑板/白板（手机端只开关，笔迹仍在大屏触摸屏上写）
+  board: { active: false, background: 'dark' },
   pendingCoursewareClose: false,
   // 图片/视频投屏期间课件"挂起"：state.courseware 仍保留，但不再采信大屏回传的课件状态
   coursewareSuspended: false,
@@ -525,10 +635,12 @@ function ensureSignaling() {
       onViewerCoursewareClose: handleViewerCoursewareClose,
       onViewerAnnotation: handleViewerAnnotation,
       onViewerCoursewareViewport: handleViewerCoursewareViewport,
+      onViewerBlackboardState: handleViewerBlackboardState,
       onAnnotationsSnapshot: restoreFileAnnotations,
       onEmbeddedVideo: message => embeddedVideoControls?.receive(message),
       onSignalError: (message) => toast(message, { warn: true }),
       onDisconnected: () => {
+        closeBoard();
         if (state.screen === 'Live' && state.liveActive) state.resumeLiveAfterJoin = true;
         if (state.joined) $('connectHint').textContent = '连接已断开，正在重新连接...';
         state.joined = false;
@@ -606,6 +718,8 @@ function connectToRoom(code) {
 }
 
 function leaveRoom() {
+  closeBoard();
+  boardKeptStrokes = [];
   classroom.reset();
   state.joined = false;
   state.roomCode = null;
@@ -4809,6 +4923,34 @@ function bindStaticEvents() {
     loadServerCourseware({ forManage: true, classId: manageClassId });
   });
 
+  // 黑板/白板：画笔栏、直播工具行共用 data-board-mode，点开就是手机+大屏一起进板书
+  document.querySelectorAll('[data-board-mode]').forEach(button => {
+    button.addEventListener('click', () => openBoard(button.dataset.boardMode));
+  });
+  $('boardClose').addEventListener('click', () => closeBoard());
+  $('boardSwitchButton').addEventListener('click', () => switchBoardTheme(state.board.background === 'light' ? 'dark' : 'light'));
+  $('boardEraserButton').addEventListener('click', () => {
+    const board = boardSession?.board;
+    if (!board) return;
+    board.panMode = false; board.eraser = !board.eraser; refreshBoardToolbar();
+    $('boardEraserButton').classList.toggle('is-active', board.eraser);
+  });
+  $('boardPanButton').addEventListener('click', () => { const b = boardSession?.board; if (b) { b.panMode = !b.panMode; refreshBoardToolbar(); } });
+  $('boardResetButton').addEventListener('click', () => boardSession?.board.resetViewport());
+  $('boardWidthButton').addEventListener('click', () => { const b = boardSession?.board; if (b) { b.width = b.width === 4 ? 6 : b.width === 6 ? 9 : 4; refreshBoardToolbar(); } });
+  $('boardUndoButton').addEventListener('click', () => boardSession?.board.undo());
+  $('boardClearButton').addEventListener('click', () => boardSession?.board.clear());
+  $('boardColors').addEventListener('click', event => {
+    const dot = event.target.closest('[data-color]');
+    const board = boardSession?.board;
+    if (!dot || !board) return;
+    board.panMode = false; board.color = dot.dataset.color; refreshBoardToolbar();
+    board.eraser = false;
+    $('boardEraserButton').classList.remove('is-active');
+    document.querySelectorAll('#boardColors .annotation-color').forEach(item => {
+      item.classList.toggle('is-active', item === dot);
+    });
+  });
   $('menuCamera').addEventListener('click', () => openCameraLive());
   $('menuMedia').addEventListener('click', () => showMediaSource());
   $('menuCourseware').addEventListener('click', () => showCoursewareSource());
