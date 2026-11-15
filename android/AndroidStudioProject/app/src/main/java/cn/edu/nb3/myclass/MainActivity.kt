@@ -6482,6 +6482,9 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 }
                 penRow.addView(button)
             }
+            // 平板横屏把画笔工具拍平成底部横条，penBar 本身不挂到界面上；
+            // 必须把黑板/白板入口也放进实际显示的第二行。
+            appendBoardButtonsToRow(penRow, ::takeOver)
             penToolsRow = penRow
 
             bottomBar.addView(AdaptiveToolbar(this, actionRow))
@@ -7162,6 +7165,8 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 }
                 penRow.addView(button)
             }
+            // 平板横屏的画笔工具栏是单独的底部行，penBar 只在手机/竖屏使用。
+            appendBoardButtonsToRow(penRow, ::takeOver)
             penToolsRow = penRow
 
             bottomBar.addView(AdaptiveToolbar(this, pageRow))
@@ -8889,6 +8894,19 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 if (index > 0) marginStart = dp(4)
             }
             addView(button)
+        }
+    }
+
+    /** 把黑板/白板按钮直接并入平板横屏的画笔工具行，避免未挂载的 penBar 隐藏入口。 */
+    private fun appendBoardButtonsToRow(container: LinearLayout, takeOver: (View) -> Unit) {
+        val row = buildBoardEntryRow()
+        val buttons = (0 until row.childCount).map { row.getChildAt(it) }
+        buttons.forEachIndexed { index, button ->
+            takeOver(button)
+            button.layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+                marginStart = dp(if (index == 0) 8 else 4)
+            }
+            container.addView(button)
         }
     }
 
