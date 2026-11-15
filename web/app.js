@@ -5946,6 +5946,9 @@ function handleBoardAnnotation(message) {
       color: message.isEraser ? blackboardCanvasColor() : (typeof message.color === 'string' ? message.color : state.blackboard.currentColor),
       width: frame ? message.width * frame.height : boardWidthFromNormalized(message.width),
       phoneFrame: frame,
+      // Keep phone-board coordinates anchored to the fixed 16:9 frame. Pens
+      // still use the shared freehand renderer below; erasers retain their
+      // background-safe uniform behavior.
       uniformInk: Boolean(frame),
       isEraser: message.isEraser === true,
       mode: message.isEraser ? null : (typeof message.mode === 'string' ? message.mode : 'solid'),
@@ -6298,7 +6301,7 @@ function drawBlackboardStroke(ctx, stroke) {
   // 以前这里用 inkWidths + traceInkOutline：忽略压力、斜接多边形又不做抽稀，
   // 采样一密就是锯齿和毛刺——这是《红外触控书写优化》里最容易看出差距的一条路径。
   const solidInk = !stroke.isEraser && (stroke.mode === 'solid' || !stroke.mode) && !stroke.lineMode;
-  if (solidInk && !stroke.uniformInk && stroke.points.length >= 2) {
+  if (solidInk && stroke.points.length >= 2) {
     drawBlackboardFreehand(ctx, stroke);
     ctx.restore();
     return;

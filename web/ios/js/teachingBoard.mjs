@@ -1,4 +1,6 @@
 // Temporary teaching sheet: fixed document coordinates, disposable input handlers.
+import getStroke from './perfect-freehand.mjs';
+
 export class TeachingBoard {
   constructor({ canvas, emit, onChange }) {
     Object.assign(this, { canvas, emit, onChange, strokes: [], color: '#D00000', eraser: false, panMode: false, width: 6, zoom: 1, panX: 0, panY: 0 });
@@ -18,7 +20,7 @@ export class TeachingBoard {
   }
   point(e) {
     const { r, scale, x, y } = this.geometry();
-    return { x: Math.max(0, Math.min(1, (e.clientX - r.left - x) / scale / 1600)), y: Math.max(0, Math.min(1, (e.clientY - r.top - y) / scale / 900)), t: Math.max(0, e.timeStamp - this.start), p: .5 };
+    return { x: Math.max(0, Math.min(1, (e.clientX - r.left - x) / scale / 1600)), y: Math.max(0, Math.min(1, (e.clientY - r.top - y) / scale / 900)), t: Math.max(0, e.timeStamp - this.start), p: e.pointerType === 'pen' && Number.isFinite(e.pressure) && e.pressure > 0 ? e.pressure : .5 };
   }
   input(e) {
     e.preventDefault();
@@ -33,7 +35,7 @@ export class TeachingBoard {
       if (this.panMode || e.clientX < r.left+x || e.clientX > r.left+x+1600*scale || e.clientY < r.top+y || e.clientY > r.top+y+900*scale) return;
       this.start = e.timeStamp;
       this.id = `${Date.now()}-${e.pointerId}`;
-      this.active = { points: [this.point(e)], colorHex: this.color, width: this.eraser ? 45 : this.width, isEraser: this.eraser, pen: e.pointerType === 'pen' };
+      this.active = { points: [this.point(e)], colorHex: this.color, width: this.eraser ? 40 : this.width, isEraser: this.eraser, pen: e.pointerType === 'pen' };
       this.pending = []; this.sentAt = e.timeStamp;
       this.begun = false;
     } else if (e.type === 'pointermove') {
@@ -100,6 +102,33 @@ export class TeachingBoard {
     for (const stroke of [...this.strokes, ...(this.active ? [this.active] : [])]) {
       ink.globalCompositeOperation = stroke.isEraser ? 'destination-out' : 'source-over';
       ink.strokeStyle = ink.fillStyle = stroke.colorHex; ink.lineWidth = stroke.width; ink.lineCap = ink.lineJoin = 'round';
+      if (!stroke.isEraser && stroke.points.length > 1 && globalThis.InkRenderer) {
+        const prepared = globalThis.InkRenderer.prepare(stroke.points.map(p => ({
+          x: p.x * 1600,
+          y: p.y * 900,
+          p: Number.isFinite(p.p) ? p.p : .5,
+          t: Number.isFinite(p.t) ? p.t : 0
+        })), stroke.width);
+        if (prepared?.points?.length > 1) {
+          const outline = getStroke(prepared.points, {
+            size: prepared.size,
+            thinning: globalThis.InkRenderer.constants.THINNING,
+            smoothing: .5,
+            streamline: .5,
+            simulatePressure: false,
+            start: { taper: 0, cap: true },
+            end: { taper: 0, cap: true },
+            last: true
+          });
+          if (outline.length > 1) {
+            ink.beginPath();
+            outline.forEach(([x, y], i) => i ? ink.lineTo(x, y) : ink.moveTo(x, y));
+            ink.closePath();
+            ink.fill();
+            continue;
+          }
+        }
+      }
       ink.beginPath();
       stroke.points.forEach((p,i) => i ? ink.lineTo(p.x*1600,p.y*900) : ink.moveTo(p.x*1600,p.y*900));
       if (stroke.points.length === 1) { const p = stroke.points[0]; ink.arc(p.x*1600,p.y*900,stroke.width/2,0,Math.PI*2); ink.fill(); } else ink.stroke();

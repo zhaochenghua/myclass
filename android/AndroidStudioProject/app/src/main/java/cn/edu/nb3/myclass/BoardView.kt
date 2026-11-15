@@ -9,7 +9,7 @@ import android.view.View
 
 /** A fixed 1600 x 900 lesson sheet. Screen coordinates never enter stored strokes. */
 class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
-    class Stroke(val points: MutableList<PointF>, val color: Int, val widthPx: Float, val isEraser: Boolean)
+    class Stroke(val points: MutableList<AnnotationPoint>, val color: Int, val widthPx: Float, val isEraser: Boolean)
     var penColor = Color.rgb(208, 0, 0)
     var penEraser = false
     var panMode = false
@@ -29,7 +29,7 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
     private var panX = 0f
     private var panY = 0f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val path = Path()
+    private val outlinePath = Path()
     private val pending = mutableListOf<AnnotationPoint>()
     private var lastSentAt = 0L
     private var startedAt = 0L
@@ -74,37 +74,75 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
         if (stroke.points.isEmpty()) return
         paint.color = stroke.color
         paint.xfermode = if (stroke.isEraser) PorterDuffXfermode(PorterDuff.Mode.CLEAR) else null
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.strokeJoin = Paint.Join.ROUND
-        paint.strokeWidth = stroke.widthPx
-        val first = stroke.points.first()
-        if (stroke.points.size == 1) {
-            paint.style = Paint.Style.FILL
-            canvas.drawCircle(first.x, first.y, stroke.widthPx / 2, paint)
-        } else {
-            paint.style = Paint.Style.STROKE
-            path.reset(); path.moveTo(first.x, first.y)
-            stroke.points.drop(1).forEach { path.lineTo(it.x, it.y) }
-            canvas.drawPath(path, paint)
+        val source = stroke.points.map { point ->
+            InkRenderer.Point(point.x * 1600f, point.y * 900f, point.p, point.t.toFloat())
         }
+        val prepared = InkRenderer.prepare(source, stroke.widthPx * (1600f / 1500f)) ?: run {
+            paint.xfermode = null
+            return
+        }
+        val points = prepared.source
+        val widths = prepared.widths
+        paint.style = Paint.Style.FILL
+        if (points.size == 1) {
+            val only = points.first()
+            canvas.drawCircle(only.x, only.y, widths.first() / 2f, paint)
+        } else {
+            outlinePath.rewind()
+            for (i in points.indices) {
+                val previous = points[if (i == 0) 0 else i - 1]
+                val next = points[if (i == points.lastIndex) points.lastIndex else i + 1]
+                val half = widths[i] / 2f
+                var nx = -(next.y - previous.y)
+                var ny = next.x - previous.x
+                val length = kotlin.math.hypot(nx.toDouble(), ny.toDouble()).toFloat().coerceAtLeast(0.0001f)
+                nx /= length
+                ny /= length
+                val x = points[i].x + nx * half
+                val y = points[i].y + ny * half
+                if (i == 0) outlinePath.moveTo(x, y) else outlinePath.lineTo(x, y)
+            }
+            for (i in points.lastIndex downTo 0) {
+                val previous = points[if (i == 0) 0 else i - 1]
+                val next = points[if (i == points.lastIndex) points.lastIndex else i + 1]
+                val half = widths[i] / 2f
+                var nx = -(next.y - previous.y)
+                var ny = next.x - previous.x
+                val length = kotlin.math.hypot(nx.toDouble(), ny.toDouble()).toFloat().coerceAtLeast(0.0001f)
+                nx /= length
+                ny /= length
+                outlinePath.lineTo(points[i].x - nx * half, points[i].y - ny * half)
+            }
+            outlinePath.close()
+            canvas.drawPath(outlinePath, paint)
+            canvas.drawCircle(points.first().x, points.first().y, widths.first() / 2f, paint)
+            canvas.drawCircle(points.last().x, points.last().y, widths.last() / 2f, paint)
+        }
+        paint.style = Paint.Style.STROKE
         paint.xfermode = null
     }
     private fun point(x: Float, y: Float) = PointF(((x - left) / scale).coerceIn(0f, 1600f), ((y - top) / scale).coerceIn(0f, 900f))
-    private fun normalized(p: PointF, time: Long) = AnnotationPoint(p.x / 1600f, p.y / 900f, (time - startedAt).toInt().coerceAtLeast(0), 0.5f)
-    private fun append(x: Float, y: Float, time: Long) {
+    private fun normalized(p: PointF, time: Long, pressure: Float = 0.5f) = AnnotationPoint(
+        p.x / 1600f,
+        p.y / 900f,
+        (time - startedAt).toInt().coerceAtLeast(0),
+        pressure.coerceIn(0f, 1f)
+    )
+    private fun append(x: Float, y: Float, time: Long, pressure: Float = 0.5f) {
         val stroke = active ?: return
         val p = point(x, y)
         val previous = stroke.points.last()
-        if (kotlin.math.hypot(p.x - previous.x, p.y - previous.y) < 0.2f) return
+        if (kotlin.math.hypot(p.x - previous.x * 1600f, p.y - previous.y * 900f) < 0.2f) return
         begin()
-        stroke.points.add(p); pending.add(normalized(p, time))
+        val normalized = normalized(p, time, pressure)
+        stroke.points.add(normalized); pending.add(normalized)
         if (time - lastSentAt >= 40 || pending.size >= 64) flush(time)
     }
     private fun begin() {
         val stroke = active ?: return
         if (begun) return
         begun = true
-        onStrokeBegin?.invoke(activeId, String.format("#%06X", stroke.color and 0xffffff), stroke.widthPx / 900f, stroke.isEraser, normalized(stroke.points.first(), startedAt))
+        onStrokeBegin?.invoke(activeId, String.format("#%06X", stroke.color and 0xffffff), stroke.widthPx / 900f, stroke.isEraser, stroke.points.first())
     }
     private fun flush(time: Long) {
         if (pending.isNotEmpty()) onStrokePoints?.invoke(activeId, pending.toList())
@@ -128,8 +166,8 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
                 if (!panMode && e.x >= left && e.x <= left + 1600 * scale && e.y >= top && e.y <= top + 900 * scale) {
                     startedAt = e.eventTime; lastSentAt = e.eventTime; activeId++
                     val p = point(e.x, e.y)
-                    val width = if (penEraser) 45f else penWidthPx / resources.displayMetrics.density
-                    active = Stroke(mutableListOf(p), penColor, width, penEraser)
+                    val width = if (penEraser) AnnotationPalette.ERASER_WIDTH else penWidthPx / resources.displayMetrics.density
+                    active = Stroke(mutableListOf(normalized(p, startedAt, if (stylus) e.pressure else 0.5f)), penColor, width, penEraser)
                     begun = false
                 }
             }
@@ -139,8 +177,8 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
                     val i = e.findPointerIndex(pointerId)
                     if (i >= 0) {
                         val historyIndex = (0 until e.historySize).maxByOrNull { e.getHistoricalEventTime(it) }
-                        if (historyIndex != null) append(e.getHistoricalX(i, historyIndex), e.getHistoricalY(i, historyIndex), e.getHistoricalEventTime(historyIndex))
-                        append(e.getX(i), e.getY(i), e.eventTime)
+                        if (historyIndex != null) append(e.getHistoricalX(i, historyIndex), e.getHistoricalY(i, historyIndex), e.getHistoricalEventTime(historyIndex), if (stylus) e.getHistoricalPressure(i, historyIndex) else 0.5f)
+                        append(e.getX(i), e.getY(i), e.eventTime, if (stylus) e.getPressure(i) else 0.5f)
                     }
                     invalidate(); return true
                 }
@@ -150,8 +188,8 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
                     if (navigating) {
                         if (!detector.isInProgress) { panX += x - lastX; panY += y - lastY }
                     } else {
-                        for (h in 0 until e.historySize) append(e.getHistoricalX(i, h), e.getHistoricalY(i, h), e.getHistoricalEventTime(h))
-                        append(x, y, e.eventTime)
+                        for (h in 0 until e.historySize) append(e.getHistoricalX(i, h), e.getHistoricalY(i, h), e.getHistoricalEventTime(h), if (stylus) e.getHistoricalPressure(i, h) else 0.5f)
+                        append(x, y, e.eventTime, if (stylus) e.getPressure(i) else 0.5f)
                     }
                     lastX = x; lastY = y
                 }
@@ -162,7 +200,7 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
                 pointerId = e.getPointerId(i); lastX = e.getX(i); lastY = e.getY(i)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (e.actionMasked == MotionEvent.ACTION_UP) append(e.x, e.y, e.eventTime)
+                if (e.actionMasked == MotionEvent.ACTION_UP) append(e.x, e.y, e.eventTime, if (stylus) e.pressure else 0.5f)
                 finish(); pointerId = -1; parent?.requestDisallowInterceptTouchEvent(false); performClick()
             }
         }

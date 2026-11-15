@@ -1,4 +1,4 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261115';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261115-board-ink1';
 import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261029-videopreview';
 let embeddedVideoControls = null;
 import { createPresenter } from './presenter.mjs?v=20261107-legacyworker';
