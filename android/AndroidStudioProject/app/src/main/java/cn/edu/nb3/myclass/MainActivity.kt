@@ -8954,11 +8954,12 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         overlay.addView(ink, FrameLayout.LayoutParams(-1, -1))
         val toolbar = buildBoardToolbar(ink)
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val metrics = resources.displayMetrics
-        val sideRail = landscape && metrics.widthPixels > metrics.heightPixels * 2
+        // Only narrow phones use a side rail. Tablet landscape should keep a
+        // compact bottom toolbar regardless of its exact aspect ratio.
+        val sideRail = landscape && resources.configuration.smallestScreenWidthDp < 600
         val toolbarParams = FrameLayout.LayoutParams(
             if (sideRail) dp(190) else -1,
-            if (sideRail) -1 else dp(190),
+            if (sideRail) -1 else ViewGroup.LayoutParams.WRAP_CONTENT,
             if (sideRail) Gravity.END else Gravity.BOTTOM
         )
         overlay.addView(toolbar, toolbarParams)
@@ -9008,10 +9009,10 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
     }
 
     private fun buildBoardToolbar(ink: BoardInkView): LinearLayout {
-        val metrics = resources.displayMetrics
-        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && metrics.widthPixels > metrics.heightPixels * 2
+        val sideRail = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+            resources.configuration.smallestScreenWidthDp < 600
         val toolbar = LinearLayout(this).apply {
-            orientation = if (landscape) LinearLayout.VERTICAL else LinearLayout.VERTICAL
+            orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#111827"))
             setPadding(dp(10), dp(6), dp(10), dp(6))
         }
@@ -9076,7 +9077,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         val scroll = android.widget.HorizontalScrollView(this).apply { isFillViewport = true; addView(colorRow) }
         toolbar.addView(scroll)
         val actionRow = LinearLayout(this).apply {
-            orientation = if (landscape) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            orientation = if (sideRail) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -9084,14 +9085,20 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             ).apply { topMargin = dp(6) }
         }
         listOf(move, reset, eraser, undo, clear, backgroundButton, close).forEachIndexed { index, button ->
-            button.layoutParams = if (landscape) {
+            button.layoutParams = if (sideRail) {
                 LinearLayout.LayoutParams(-1, 0, 1f).apply { if (index > 0) topMargin = dp(4) }
             } else {
                 LinearLayout.LayoutParams(0, dp(44), 1f).apply { if (index > 0) marginStart = dp(4) }
             }
             actionRow.addView(button)
         }
-        if (landscape) actionRow.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) }
+        if (sideRail) {
+            actionRow.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) }
+        } else {
+            actionRow.layoutParams = LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            }
+        }
         toolbar.addView(actionRow)
         refresh = {
             move.text = if (ink.panMode) "书写" else "移动"
