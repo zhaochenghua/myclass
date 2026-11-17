@@ -629,8 +629,8 @@ video {
   right: 12px;
   right: max(12px, env(safe-area-inset-right));
   /* Leave room below the toolbar for touch coordinates shifted by calibration. */
-  bottom: 32px;
-  bottom: max(32px, env(safe-area-inset-bottom));
+  bottom: 20px;
+  bottom: max(20px, env(safe-area-inset-bottom));
   z-index: 5;
   display: flex;
   flex-wrap: wrap;
