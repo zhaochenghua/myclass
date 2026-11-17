@@ -730,6 +730,14 @@ video {
   font-size: 1.1rem;
 }
 
+/* Collapsed toolbars show only the reopen button, without a leftover bottom strip. */
+.annotation-toolbar.is-collapsed,
+.blackboard-toolbar.is-collapsed {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
 /* 收起后只剩这一个按钮：盒子保持一个完整触摸尺寸 */
 .blackboard-toolbar.is-collapsed {
   padding-right: 6px;
