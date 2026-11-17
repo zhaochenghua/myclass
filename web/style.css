@@ -1002,6 +1002,8 @@ body.toolbar-chrome-collapsed .video-status:not(.courseware-error) {
 .video-status {
   position: absolute;
   z-index: 4;
+  pointer-events: none;
+  user-select: none;
   inset: auto 2rem 2rem 2rem;
   min-height: 2.5rem;
   color: var(--accent);
@@ -2006,6 +2008,7 @@ body.toolbar-chrome-collapsed .video-status:not(.courseware-error) {
 .touch-calibration-actions button:disabled { opacity: .5; cursor: wait; }
 .touch-calibration-choice { width: min(480px, calc(100vw - 3rem)); box-sizing: border-box; padding: 1.5rem; border: 1px solid #64748b; border-radius: 12px; background: #101b24; color: white; text-align: center; }
 .touch-calibration-choice::backdrop { background: rgb(0 0 0 / 55%); }
+.touch-calibration-choice, .touch-calibration-choice::backdrop { touch-action: none; user-select: none; }
 .touch-calibration-choice p { line-height: 1.6; }
 .touch-calibration-choice button { min-width: 112px; min-height: 48px; }
 .touch-calibration-choice .touch-calibration-actions { align-items: center; }

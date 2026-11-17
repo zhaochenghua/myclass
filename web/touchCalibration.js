@@ -22,6 +22,7 @@
   const correctedEvents = new WeakSet();
   const toolbarPointers = new Map();
   const choicePointers = new Map();
+  let choiceClick = null;
   // 转发过一次点按后，浏览器随后还会派发一次"原生 click"（落在原始坐标那道控件上）。
   // 以前用 pointerId 精确匹配来吞掉它，但 click 在部分浏览器里不是 PointerEvent（没有
   // pointerId），而且连续快速点按时上一拍的 click 可能晚于下一拍的 pointerdown 到达，
@@ -152,13 +153,17 @@
     }
     const gesture = choicePointers.get(event.pointerId);
     if (!gesture) return;
-    gesture.moved ||= Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 12;
+    // Infrared touch frames and pens can jitter inside the button. Match the
+    // toolbar's 32px tap tolerance, still requiring the same hit on release.
+    gesture.moved ||= Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 32;
     if (event.type === 'pointerup' || event.type === 'pointercancel') {
       choicePointers.delete(event.pointerId);
       if (event.type === 'pointerup' && !gesture.moved && gesture.control && gesture.control === choiceControlFor(event)) {
         gesture.control.click();
       }
-      expectClickSuppression();
+      // A jittery touch may produce no native click at all. Suppress only this
+      // release's follow-up, never the user's next toolbar tap after choosing.
+      choiceClick = event.type === 'pointerup' ? { x: event.clientX, y: event.clientY, at: event.timeStamp } : null;
     }
   }
   function showChoice() {
@@ -174,6 +179,15 @@
   }
   function routeToolbarEvent(event) {
     if (correctedEvents.has(event) || !event.isTrusted) return;
+    if (event.type === 'pointerdown') choiceClick = null;
+    if (event.type === 'click' && event.detail !== 0 && choiceClick) {
+      const previousClick = choiceClick;
+      choiceClick = null;
+      if (event.timeStamp - previousClick.at < 700 &&
+          Math.hypot(event.clientX - previousClick.x, event.clientY - previousClick.y) <= 32) {
+        event.preventDefault(); event.stopImmediatePropagation(); return;
+      }
+    }
     if (choiceDialog.open) { routeChoiceEvent(event); return; }
     // Activation is delivered on pointerup even when the raw hit is disabled.
     // Swallow its native follow-up click, including after a view/fullscreen change.
