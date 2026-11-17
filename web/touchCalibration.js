@@ -193,7 +193,10 @@
     let gesture = toolbarPointers.get(event.pointerId);
     if (event.type === 'pointerdown') {
       toolbarPointers.delete(event.pointerId);
-      const rawControl = controlFor(event.target);
+      // Touch browsers may adjust event.target to a nearby button even when the
+      // reported coordinates are outside it. Use the same geometric hit test at
+      // both ends of the gesture, otherwise neither the prompt nor tool fires.
+      const rawControl = controlFor(document.elementFromPoint(event.clientX, event.clientY));
       if (!offsetChoice && (!context.classId || classHasCalibration) &&
           event.button === 0 && event.isPrimary && rawControl?.closest(toolbarSelector) &&
           !rawControl.closest(':disabled') && Math.hypot(p.x - event.clientX, p.y - event.clientY) > 1) {

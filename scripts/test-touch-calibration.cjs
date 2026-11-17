@@ -114,6 +114,9 @@ const { startTestServer } = require('../server/testSupport');
     await page.screenshot({ path: path.join(output, '02-blackboard.png') });
     await page.evaluate(() => toggleBlackboard(false));
     await page.evaluate(() => showVideoView());
+    // The disconnected-view status timer reveals this slot and moves the tools.
+    // Measure only after the actual visible layout has settled.
+    await page.locator('#screenEndButton').waitFor({ state: 'visible' });
     // 菜单可能还开着会盖住工具栏按钮，先统一关掉（本轮只验证点按命中）
     const closeToolbarMenus = async (blackboard = false) => {
       await page.evaluate((bb) => {
