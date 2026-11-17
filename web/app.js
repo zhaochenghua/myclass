@@ -542,6 +542,7 @@ async function bootstrap() {
     elements.htmlCoursewareClose?.addEventListener('click', () => closeHtmlCourseware());
     setupToolbarCollapse(elements.annotationToolbar, document.getElementById('annotationToolbarCollapse'));
     setupToolbarCollapse(elements.blackboardToolbar, document.getElementById('blackboardToolbarCollapse'));
+    setupCoursewareToolbarClearance();
     setupToolbarMenus();
     // 槽位里的按钮显示/隐藏后立即重算占位，避免空槽把收起按钮挤到下一行
     if (elements.toolbarSessionActions) {
@@ -2978,7 +2979,8 @@ function applyCoursewareImageViewTransform() {
     // PDF 页：画布已居中，只需表达缩放与平移（课件页方向固定，不参与旋转）
     const canvas = elements.coursewareCanvas;
     canvas.style.transformOrigin = 'center center';
-    canvas.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${view.scale})`;
+    const lift = coursewareToolbarLift(baseHeight * view.scale, offsetY);
+    canvas.style.transform = `translate(${offsetX}px, ${offsetY - lift}px) scale(${view.scale})`;
     drawAnnotations();
     coursewareLinkControls.then(links => links.update());
     reportViewerCoursewareViewport();
@@ -3821,6 +3823,33 @@ function screenForCoursewareOffset(courseware) {
     return 1;
   }
   return clamp(Math.round(courseware.offsetY / courseware.pageStepY) + 1, 1, courseware.screenCount);
+}
+
+// Use only existing top letterboxing; never shrink or crop a slide to make room.
+function coursewareToolbarLift(height, offsetY) {
+  const toolbar = elements.annotationToolbar;
+  if (toolbar.hidden || toolbar.classList.contains('is-collapsed') ||
+      !elements.blackboardOverlay.hidden || elements.videoView.hidden) return 0;
+  const viewport = elements.videoView.getBoundingClientRect();
+  const top = (viewport.height - height) / 2 + offsetY;
+  const toolbarTop = toolbar.getBoundingClientRect().top - viewport.top;
+  return Math.min(Math.max(0, top), Math.max(0, top + height - toolbarTop + 8));
+}
+
+function setupCoursewareToolbarClearance() {
+  let frame = null;
+  const update = () => {
+    if (frame !== null) return;
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      if (isCoursewarePdfVisible()) applyCoursewareImageViewTransform();
+    });
+  };
+  // Buttons appearing, wrapping, or collapsing can change the usable bottom edge.
+  new ResizeObserver(update).observe(elements.annotationToolbar);
+  const observer = new MutationObserver(update);
+  observer.observe(elements.annotationToolbar, { attributes: true, attributeFilter: ['class', 'hidden'] });
+  observer.observe(elements.blackboardOverlay, { attributes: true, attributeFilter: ['hidden'] });
 }
 
 function updateCoursewareCanvasPlacement() {
