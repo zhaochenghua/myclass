@@ -23,11 +23,11 @@ function fixture(width = 900, height = 1600) {
       setPointerCapture: id => captured.add(id), releasePointerCapture: id => captured.delete(id) }
   };
   elements.videoView.dataset = {};
-  const context = vm.createContext({ state, elements, htmlCourseware: { active: false },
+  const context = vm.createContext({ performance, state, elements, htmlCourseware: { active: false },
     getComputedStyle: () => ({ objectFit: 'cover' }),
     drawAnnotations() {}, resizeAnnotationCanvas() {}, updateAnnotationButtons() {}, updateViewTools() {},
     setAnnotationTool(tool) { state.annotations.tool = tool; } });
-  for (const name of ['clamp', 'runCatching', 'currentVideoContentRect', 'currentFrameCrop',
+  for (const name of ['resetSafePinch', 'stepSafePinch', 'clamp', 'runCatching', 'currentVideoContentRect', 'currentFrameCrop',
     'pointerEventToSourcePoint', 'sourcePointToCanvasPoint', 'beginLockedVideoPan',
     'continueLockedVideoPan', 'finishLockedVideoPan', 'resetLockedVideoPan', 'lockedVideoContentRect',
     'applyLockedVideoView', 'zoomLockedVideo', 'canControlLockedVideo', 'zoomLockedVideoWheel', 'resetLockedVideoOnDoubleClick',
@@ -73,12 +73,14 @@ test('screen sharing fits the full frame and keeps ink aligned through pinch, dr
   const point = c.pointerEventToSourcePoint(pointer(800, 450));
   c.beginLockedVideoPan(pointer(700, 450));
   c.beginLockedVideoPan(pointer(900, 450, 2));
-  c.continueLockedVideoPan(pointer(1100, 450, 2));
-  assert.equal(state.lockedVideoPan.scale, 2);
-  c.finishLockedVideoPan(pointer(1100, 450, 2));
+  c.continueLockedVideoPan(pointer(695, 450));
+  c.continueLockedVideoPan(pointer(905, 450, 2));
+  assert.ok(state.lockedVideoPan.scale > 1);
+  c.finishLockedVideoPan(pointer(905, 450, 2));
   c.continueLockedVideoPan(pointer(800, 500));
   const projected = c.sourcePointToCanvasPoint(point, { left: 0, top: 0 }, c.currentVideoContentRect(), c.currentFrameCrop());
-  assert.equal(projected.x, 1000);
+  const recovered = c.pointerEventToSourcePoint(pointer(projected.x, projected.y));
+  assert.ok(Math.abs(recovered.x - point.x) < 1e-6);
   assert.equal(projected.y, 500);
   c.finishLockedVideoPan(pointer(800, 500));
   c.resetLockedVideoOnDoubleClick(pointer(800, 500));
@@ -191,12 +193,13 @@ test('two-finger pinch transitions to single-finger drag without jumping', () =>
   const { context: c, state, captured } = fixture();
   c.beginLockedVideoPan(pointer(700, 450));
   c.beginLockedVideoPan(pointer(900, 450, 2));
-  c.continueLockedVideoPan(pointer(1100, 450, 2));
-  assert.equal(state.lockedVideoPan.scale, 2);
-  c.finishLockedVideoPan(pointer(1100, 450, 2));
+  c.continueLockedVideoPan(pointer(695, 450));
+  c.continueLockedVideoPan(pointer(905, 450, 2));
+  assert.ok(state.lockedVideoPan.scale > 1);
+  c.finishLockedVideoPan(pointer(905, 450, 2));
   const before = c.currentVideoContentRect();
   c.continueLockedVideoPan(pointer(800, 500));
-  assert.equal(c.currentVideoContentRect().left, before.left + 100);
+  assert.equal(c.currentVideoContentRect().left, before.left + 105);
   assert.equal(c.currentVideoContentRect().top, before.top + 50);
   c.resetLockedVideoOnDoubleClick(pointer(800, 500));
   assert.equal(captured.size, 0);

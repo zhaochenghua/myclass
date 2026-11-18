@@ -62,6 +62,7 @@ class SignalingClient(
         fun onViewerCoursewareViewport(message: JSONObject)
         /** 大屏端黑板/白板当前状态（手机端开关后由大屏回传，保证两端一致） */
         fun onViewerBlackboardState(active: Boolean, background: String)
+        fun onBoardSync(message: JSONObject)
         /** 服务器明确返回的错误（连接本身仍存活，例如旧版服务器不支持某条消息类型） */
         fun onServerError(message: String)
         fun onStudentRollResult(requestId: String, status: String, message: String)
@@ -167,7 +168,7 @@ class SignalingClient(
 
     /**
      * 手机端在大屏黑板上写字：begin → points（可多次增量）→ end，undo / clear 只作用于大屏黑板当前页。
-     * 坐标是 0~1 归一化（相对手机黑板可视区），大屏按自己的平移/缩放换算成板书坐标。
+     * 坐标相对固定 1600×900 文档归一化，平移后允许超出 0~1，两端共享同一文档坐标。
      */
     fun sendBoardAnnotationBegin(
         strokeId: String,
@@ -179,6 +180,7 @@ class SignalingClient(
         sendJson(
             JSONObject()
                 .put("type", "board.annotation")
+                .put("page", boardPage)
                 .put("action", "begin")
                 .put("strokeId", strokeId)
                 .put("color", colorHex)
@@ -195,6 +197,7 @@ class SignalingClient(
         return sendJson(
             JSONObject()
                 .put("type", "board.annotation")
+                .put("page", boardPage)
                 .put("action", "points")
                 .put("strokeId", strokeId)
                 .put("points", pointsArray(points))
@@ -202,13 +205,18 @@ class SignalingClient(
     }
 
     fun sendBoardAnnotationEnd(strokeId: String): Boolean =
-        sendJson(JSONObject().put("type", "board.annotation").put("action", "end").put("strokeId", strokeId))
+        sendJson(JSONObject().put("type", "board.annotation").put("page", boardPage).put("action", "end").put("strokeId", strokeId))
 
     fun sendBoardAnnotationUndo(): Boolean =
-        sendJson(JSONObject().put("type", "board.annotation").put("action", "undo"))
+        sendJson(JSONObject().put("type", "board.annotation").put("page", boardPage).put("action", "undo"))
 
     fun sendBoardAnnotationClear(): Boolean =
-        sendJson(JSONObject().put("type", "board.annotation").put("action", "clear"))
+        sendJson(JSONObject().put("type", "board.annotation").put("page", boardPage).put("action", "clear"))
+
+    var boardPage = 0
+    fun sendBoardControl(action: String, viewport: JSONObject? = null, reference: JSONObject? = null): Boolean =
+        sendJson(JSONObject().put("type","board.control").put("action",action).put("page",boardPage)
+            .apply { if(viewport!=null)put("viewport",viewport);if(reference!=null)put("reference",reference) })
 
     fun sendCoursewareClose(): Boolean =
         sendJson(JSONObject().put("type", "courseware.close"))
@@ -407,6 +415,7 @@ class SignalingClient(
             ) }
             "viewer.courseware.close" -> callback.onViewerCoursewareClose()
             "viewer.courseware.viewport" -> callback.onViewerCoursewareViewport(message)
+            "viewer.board.sync" -> callback.onBoardSync(message)
             "viewer.blackboard.state" -> callback.onViewerBlackboardState(
                 active = message.optBoolean("active", false),
                 background = if (message.optString("background") == "light") "light" else "dark"

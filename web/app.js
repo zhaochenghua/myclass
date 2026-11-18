@@ -1378,6 +1378,7 @@ async function handleSignalMessage(message) {
       setWaitingStatus(message.resumed ? '已恢复原连接码，等待教师连接...' : '等待教师连接...');
       break;
     case 'teacher.online':
+      boardSync?.report(true);
       reportViewerCoursewareViewport();
       // 手机端重连后要立刻知道黑板是否开着，否则按钮显示会和实际相反
       announceBlackboardState();
@@ -1496,6 +1497,9 @@ async function handleSignalMessage(message) {
       break;
     case 'blackboard.state':
       applyRemoteBlackboardState(message);
+      break;
+    case 'board.control':
+      boardSync?.receive(message);
       break;
     case 'board.annotation':
       handleBoardAnnotation(message);
@@ -2107,6 +2111,7 @@ function showCoursewareViewForZip(courseware) {
 // ---- 图片投屏 ----
 
 function showCoursewareViewForImage(info) {
+  elements.blackboardToggleButton.hidden = false;
   coursewareLinkControls.then(links => links.clear());
   state.presentationMode = 'courseware';
   document.body.classList.add('is-streaming');
@@ -3124,12 +3129,62 @@ function abortImagePan() {
   elements.annotationCanvas.classList.remove('is-panning');
 }
 
+// 两指事件依次到达，100ms 内两指各有至少 4px 位移才允许缩放。
+function resetSafePinch(owner, pointers) {
+  owner.safePinch = {
+    points: new Map([...pointers].map(([id, p]) => [id, { ...p }])),
+    motion: new Map()
+  };
+}
+
+function stepSafePinch(owner, pointers, now = performance.now()) {
+  const previous = owner.safePinch;
+  const empty = { factor: 1, dx: 0, dy: 0, center: { x: 0, y: 0 } };
+  if (!previous || pointers.size !== 2 || previous.points.size !== 2 ||
+      [...pointers.keys()].some(id => !previous.points.has(id))) {
+    resetSafePinch(owner, pointers);
+    return empty;
+  }
+  const before = [...previous.points.values()];
+  const after = [...pointers.values()];
+  const deltas = [...pointers].map(([id, p]) => {
+    const old = previous.points.get(id);
+    return { id, x: p.x - old.x, y: p.y - old.y };
+  });
+  // 无论是否缩放都推进基准，避免单指拖动积累成突然放大。
+  previous.points = new Map([...pointers].map(([id, p]) => [id, { ...p }]));
+  const distance = p => Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+  const oldDistance = distance(before), newDistance = distance(after);
+  const ratio = newDistance / oldDistance;
+  if (!Number.isFinite(ratio) || deltas.some(d => !Number.isFinite(d.x + d.y) || Math.hypot(d.x, d.y) > 80) ||
+      oldDistance < 40 || newDistance < 40 || ratio > 1.25 || ratio < 0.8) {
+    previous.motion.clear();
+    return empty;
+  }
+  for (const d of deltas) {
+    let m = previous.motion.get(d.id);
+    if (!m || now - m.since > 100) m = { x: 0, y: 0, since: now };
+    m.x += d.x;
+    m.y += d.y;
+    previous.motion.set(d.id, m);
+  }
+  const bothMoving = [...previous.motion.values()].every(m => Math.hypot(m.x, m.y) >= 4);
+  const divisor = bothMoving ? 2 : 1;
+  return {
+    factor: bothMoving ? Math.max(0.96, Math.min(1.04, ratio)) : 1,
+    dx: (deltas[0].x + deltas[1].x) / divisor,
+    dy: (deltas[0].y + deltas[1].y) / divisor,
+    center: { x: (after[0].x + after[1].x) / 2, y: (after[0].y + after[1].y) / 2 }
+  };
+}
+
 function startImagePinch() {
   const view = state.imageView;
   const pointers = [...view._activePointers.values()];
   if (pointers.length < 2) return;
   const dist = pointerDist(pointers[0], pointers[1]);
   view._pinch.active = true;
+  resetSafePinch(view._pinch, view._activePointers);
   view._pinch.startDist = dist > 0 ? dist : 1;
   view._pinch.startScale = view.scale || 1;
   elements.annotationCanvas.classList.add('is-pinching');
@@ -3142,10 +3197,9 @@ function continueImagePinch() {
     endImagePinch();
     return;
   }
-  const dist = pointerDist(pointers[0], pointers[1]);
-  if (dist < 0.5) return;
-  const center = pinchCenter(pointers[0], pointers[1]);
-  zoomImageViewAt(view._pinch.startScale * (dist / view._pinch.startDist), center.x, center.y);
+  const step = stepSafePinch(view._pinch, view._activePointers);
+  zoomImageViewAt(view.scale * step.factor, step.center.x, step.center.y);
+  panImageViewTo(view.centerX, view.centerY, step.dx, step.dy);
 }
 
 function endImagePinch() {
@@ -3178,6 +3232,7 @@ function endImagePinch() {
 function beginImageGesture(event) {
   if (!isImageViewPanMode()) return false;
   const view = state.imageView;
+  runCatching(() => elements.annotationCanvas.setPointerCapture(event.pointerId));
   view._activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   if (view._activePointers.size >= 2) {
     abortImagePan();
@@ -3192,6 +3247,7 @@ function continueImageGesture(event) {
   const view = state.imageView;
   const handling = view.active || view._pinch.active || view._activePointers.size > 0;
   if (!handling) return false;
+  if (!view._activePointers.has(event.pointerId)) return true;
   view._activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   if (view._pinch.active) {
     continueImagePinch();
@@ -4344,6 +4400,7 @@ function continueAnnotationStroke(event) {
   if (continueImageGesture(event)) return;
   // 课件模式 + 手型工具：持续更新指针位置，处理捏合/平移
   if (state.presentationMode === 'courseware' && state.annotations.tool === 'pan') {
+    if (!state.coursewarePan._activePointers.has(event.pointerId)) return;
     state.coursewarePan._activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (state.coursewarePan._pinch.active) {
       continueCoursewarePinch();
@@ -4663,6 +4720,7 @@ function beginLockedVideoPan(event) {
   if (!isLocalVideoViewEnabled()) return true;
   elements.annotationCanvas.setPointerCapture(event.pointerId);
   state.lockedVideoPan.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  resetSafePinch(state.lockedVideoPan, state.lockedVideoPan.pointers);
   elements.annotationCanvas.classList.add('is-panning');
   return true;
 }
@@ -4674,12 +4732,9 @@ function continueLockedVideoPan(event) {
   event.preventDefault();
   const before = [...pan.pointers.values()];
   pan.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-  const after = [...pan.pointers.values()];
   if (before.length >= 2) {
-    const distance = p => Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
-    const center = p => ({ x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 });
-    const oldDistance = distance(before);
-    if (oldDistance > 1) zoomLockedVideo(distance(after) / oldDistance, center(before), center(after));
+    const step = stepSafePinch(pan, pan.pointers);
+    zoomLockedVideo(step.factor, step.center, { x: step.center.x + step.dx, y: step.center.y + step.dy });
   } else {
     pan.x += event.clientX - previous.x;
     pan.y += event.clientY - previous.y;
@@ -4758,6 +4813,7 @@ function startCoursewarePinch() {
   const dist = pointerDist(pointers[0], pointers[1]);
   const center = pinchCenter(pointers[0], pointers[1]);
 
+  resetSafePinch(state.coursewarePan._pinch, state.coursewarePan._activePointers);
   state.coursewarePan._pinch.active = true;
   state.coursewarePan._pinch.startDist = dist > 0 ? dist : 1;
   state.coursewarePan._pinch.startScale = courseware.scale || 1;
@@ -4778,27 +4834,17 @@ function continueCoursewarePinch() {
   const courseware = state.courseware;
   if (!courseware) return;
   const r = elements.videoView.getBoundingClientRect();
-  const dist = pointerDist(pointers[0], pointers[1]);
-  const center = pinchCenter(pointers[0], pointers[1]);
-  if (dist < 0.5) return;
-
-  const pinch = state.coursewarePan._pinch;
-  const ratio = dist / pinch.startDist;
-  const newScale = clamp(pinch.startScale * ratio, state.coursewarePan.MIN_SCALE, state.coursewarePan.MAX_SCALE);
+  const step = stepSafePinch(state.coursewarePan._pinch, state.coursewarePan._activePointers);
   const oldScale = courseware.scale || 1;
-
-  if (Math.abs(newScale - oldScale) > 0.001) {
-    // CSS transform 坐标系公式：delta = (screenC + offset) * (newScale/oldScale - 1)
-    const screenCx = center.x - r.left;
-    const screenCy = center.y - r.top;
-    const factor = newScale / oldScale - 1;
-    courseware.offsetX += (screenCx + courseware.offsetX) * factor;
-    courseware.offsetY += (screenCy + courseware.offsetY) * factor;
-    courseware.scale = newScale;
-
-    updateCoursewareCanvasPlacement();
-    drawAnnotations();
-  }
+  const newScale = clamp(oldScale * step.factor, state.coursewarePan.MIN_SCALE, state.coursewarePan.MAX_SCALE);
+  const factor = newScale / oldScale - 1;
+  courseware.offsetX += (step.center.x - r.left + courseware.offsetX) * factor - step.dx;
+  courseware.offsetY += (step.center.y - r.top + courseware.offsetY) * factor - step.dy;
+  courseware.scale = newScale;
+  courseware.offsetX = clamp(courseware.offsetX, 0, Math.max(0, courseware.cssWidth * newScale - r.width));
+  courseware.offsetY = clamp(courseware.offsetY, 0, Math.max(0, courseware.cssHeight * newScale - r.height));
+  updateCoursewareCanvasPlacement();
+  drawAnnotations();
 }
 
 // 结束课件双指缩放
@@ -5688,6 +5734,7 @@ function showJoinView() {
 }
 
 function showVideoView() {
+  elements.blackboardToggleButton.hidden = true;
   elements.videoStatus.classList.remove('courseware-error');
   coursewareLinkControls.then(links => links.clear());
   resetLockedVideoPan();
@@ -5710,6 +5757,7 @@ function showVideoView() {
 }
 
 function showCoursewareView() {
+  elements.blackboardToggleButton.hidden = false;
   state.presentationMode = 'courseware';
   showDownloadButtonIfAvailable();
   if (state.teacherToken && elements.coursewareDropdown) elements.coursewareDropdown.hidden = false;
@@ -5961,6 +6009,7 @@ function toggleBlackboard(forceState, background) {
 
   applyBlackboardSurface();
   if (open) {
+    boardSync?.opened();
     flushBlackboardActiveStrokes();
     state.blackboard.activeStrokes.clear();
     state.blackboard.panX = 0;
@@ -6007,6 +6056,7 @@ function boardWidthFromNormalized(width) {
  */
 function handleBoardAnnotation(message) {
   if (!state.blackboard.active) return;
+  if (Number.isInteger(message.page) && message.page !== state.blackboard.currentPage) return;
   const action = message && message.action;
   const key = 'phone:' + (typeof message.strokeId === 'string' ? message.strokeId : '');
   const page = state.blackboard.pages[state.blackboard.currentPage];
@@ -6021,10 +6071,11 @@ function handleBoardAnnotation(message) {
     }
     const frame = aspect ? page.phoneFrame : null;
     const convert = p => frame ? { ...p, x: frame.x+p.x*frame.width, y: frame.y+p.y*frame.height } : boardPointFromNormalized(p);
-    const points = normalizeAnnotationPoints(message.points).map(convert);
+    const points = normalizeBoardPoints(message.points).map(convert);
     if (points.length === 0) return;
     state.blackboard.activeStrokes.set(key, {
       pointerId: key,
+      syncId: key,
       color: message.isEraser ? blackboardCanvasColor() : (typeof message.color === 'string' ? message.color : state.blackboard.currentColor),
       width: frame ? message.width * frame.height : boardWidthFromNormalized(message.width),
       phoneFrame: frame,
@@ -6046,7 +6097,7 @@ function handleBoardAnnotation(message) {
     const stroke = state.blackboard.activeStrokes.get(key);
     if (!stroke) return;
     const frame = stroke.phoneFrame;
-    const points = normalizeAnnotationPoints(message.points).map(p => frame ? { ...p, x: frame.x+p.x*frame.width, y: frame.y+p.y*frame.height } : boardPointFromNormalized(p));
+    const points = normalizeBoardPoints(message.points).map(p => frame ? { ...p, x: frame.x+p.x*frame.width, y: frame.y+p.y*frame.height } : boardPointFromNormalized(p));
     if (points.length === 0) return;
     stroke.points.push(...points);
     renderBlackboard();
@@ -6056,6 +6107,7 @@ function handleBoardAnnotation(message) {
   if (action === 'end') {
     const stroke = state.blackboard.activeStrokes.get(key);
     state.blackboard.activeStrokes.delete(key);
+    boardSync?.acknowledge(key);
     if (stroke && stroke.points.length > 0) {
       delete stroke.remote;
       page?.strokes.push(stroke);
@@ -6084,6 +6136,7 @@ function beginBlackboardStroke(event) {
   if (handleHandwritingTouch(event, 'down', true)) return;
 
   if (state.blackboard.tool === 'hand' || state.blackboard.tool === 'select') {
+    runCatching(() => elements.blackboardCanvas.setPointerCapture(event.pointerId));
     state.blackboard._activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   }
 
@@ -6231,6 +6284,7 @@ function completeBlackboardStroke(event, releaseCapture = true) {
   if (stroke.points.length > 0) {
     const pages = state.blackboard.pages;
     pages[state.blackboard.currentPage].strokes.push({
+      syncId: stroke.syncId,
       color: stroke.color,
       width: stroke.width,
       isEraser: !!stroke.isEraser,
@@ -6312,6 +6366,7 @@ function resizeBlackboardCanvas() {
 }
 
 function renderBlackboard(rebuild = true) {
+  boardSync?.schedule();
   resizeBlackboardCanvas();
   const canvas = elements.blackboardCanvas;
   const ctx = canvas.getContext('2d');
@@ -6478,7 +6533,7 @@ function flushBlackboardActiveStrokes() {
   if (!page) return;
   for (const stroke of state.blackboard.activeStrokes.values()) {
     if (stroke.points.length > 0) {
-      page.strokes.push({ color: stroke.color, width: stroke.width, isEraser: !!stroke.isEraser, mode: stroke.mode, points: stroke.points });
+      page.strokes.push({ syncId: stroke.syncId, color: stroke.color, width: stroke.width, isEraser: !!stroke.isEraser, uniformInk: stroke.uniformInk, lineMode: stroke.lineMode, mode: stroke.mode, points: stroke.points });
     }
   }
   state.blackboard.activeStrokes.clear();
@@ -6674,6 +6729,7 @@ function startBlackboardPinch() {
   const dist = pointerDist(pointers[0], pointers[1]);
   const center = pinchCenter(pointers[0], pointers[1]);
 
+  resetSafePinch(state.blackboard._pinch, state.blackboard._activePointers);
   state.blackboard._pinch.active = true;
   state.blackboard._pinch.startDist = dist > 0 ? dist : 1;
   state.blackboard._pinch.startScale = state.blackboard.scale;
@@ -6689,24 +6745,15 @@ function continueBlackboardPinch() {
     return;
   }
   const r = elements.blackboardCanvas.getBoundingClientRect();
-  const dist = pointerDist(pointers[0], pointers[1]);
-  const center = pinchCenter(pointers[0], pointers[1]);
-  if (dist < 0.5) return;
-
-  const pinch = state.blackboard._pinch;
-  const ratio = dist / pinch.startDist;
-  const newScale = clamp(pinch.startScale * ratio, state.blackboard.MIN_SCALE, state.blackboard.MAX_SCALE);
-
-  // 以捏合中心为焦点缩放：世界坐标中心点保持不变
-  const screenCx = center.x - r.left;
-  const screenCy = center.y - r.top;
-  const oldScale = state.blackboard.scale;
-  if (Math.abs(newScale - oldScale) > 0.001) {
-    state.blackboard.panX += screenCx / oldScale - screenCx / newScale;
-    state.blackboard.panY += screenCy / oldScale - screenCy / newScale;
-    state.blackboard.scale = newScale;
-    renderBlackboard();
-  }
+  const board = state.blackboard;
+  const step = stepSafePinch(board._pinch, board._activePointers);
+  const oldScale = board.scale;
+  const newScale = clamp(oldScale * step.factor, board.MIN_SCALE, board.MAX_SCALE);
+  const x = step.center.x - r.left, y = step.center.y - r.top;
+  board.panX += x / oldScale - x / newScale - step.dx / newScale;
+  board.panY += y / oldScale - y / newScale - step.dy / newScale;
+  board.scale = newScale;
+  renderBlackboard();
 }
 
 // 结束双指缩放
@@ -7192,3 +7239,16 @@ function drawSelectionBBox(ctx, bbox) {
   ctx.restore();
 }
 
+
+function normalizeBoardPoints(points) {
+  return (Array.isArray(points) ? points : []).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y))
+    .map(p => ({ x:p.x,y:p.y,t:Number(p.t)||0,p:Number.isFinite(p.p)?p.p:.5 }));
+}
+var boardSync = createBoardSync({
+  board:()=>state.blackboard, canvas:()=>elements.blackboardCanvas,
+  overlay:()=>elements.blackboardOverlay, viewport:()=>elements.videoView,
+  source:()=>currentContentKind()==='pdf' ? elements.coursewareCanvas : currentContentKind()==='image' ? elements.coursewareImage : null,
+  annotations:()=>elements.annotationCanvas, connected:()=>state.socket?.readyState===WebSocket.OPEN,
+  send:sendMessage, render:renderBlackboard
+});
+document.getElementById('blackboardInsertFrameButton')?.addEventListener('click',()=>boardSync.insert());

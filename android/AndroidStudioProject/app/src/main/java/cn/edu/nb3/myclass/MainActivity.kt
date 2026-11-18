@@ -178,6 +178,12 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
     private var boardOverlay: FrameLayout? = null
     private var boardInk: BoardInkView? = null
     private var boardBackgroundButton: MaterialButton? = null
+    private var boardReferenceHost: FrameLayout? = null
+    private var boardReferenceView: BoardReferenceView? = null
+    private var boardReferenceState: JSONObject? = null
+    private var boardReferenceBitmap: Bitmap? = null
+    private var boardReferenceImageId = ""
+    private var stylusOnlyToggleButton: MaterialButton? = null
     /** 本节课已经写在手机黑板上的笔迹：收起后再打开要还在 */
     private val boardKeptStrokes = mutableListOf<BoardInkView.Stroke>()
     private var pendingStudentRollId: String? = null
@@ -468,6 +474,8 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StylusOnlyInput.enabled = getSharedPreferences("myclass_ui", MODE_PRIVATE)
+            .getBoolean("stylusOnlyInput", false)
         applyOrientationPreference()
         rawDeviceRotationDegrees = displayRotationDegrees()
         currentDeviceOrientation = createDeviceOrientationPayload(rawDeviceRotationDegrees)
@@ -573,7 +581,15 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         if (currentScreen == Screen.Courseware && coursewareSubScreen == CoursewareSubScreen.Playback) {
             coursewarePresenter.onConfigurationChanged()
         }
-        retainedBoard?.let { findViewById<ViewGroup>(android.R.id.content).addView(it) }
+        retainedBoard?.let { overlay ->
+            boardInk?.let { ink ->
+                // Rebuild the toolbar when rotating; retain ink and its global input mode.
+                while (overlay.childCount > 1) overlay.removeViewAt(1)
+                boardReferenceHost?.let { overlay.addView(it) }
+                attachBoardToolbar(overlay, ink)
+            }
+            findViewById<ViewGroup>(android.R.id.content).addView(overlay)
+        }
         if (reopenClassPicker) showPhoneClassPicker()
         syncDeviceRotationFromDisplay(force = true)
     }
@@ -1770,42 +1786,58 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         }
 
         if (isLandscape) {
-            // 横屏：左右结构
+            // Fill both columns before centering, including on short landscape phones.
             val root = landscapeRoot().apply {
-                setPadding(dp(24), dp(16), dp(24), dp(16))
+                setPadding(dp(16), dp(12), dp(16), dp(12))
                 gravity = Gravity.CENTER
             }
-            val leftPanel = baseColumn().apply {
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(24)
-                }
-            }
+            val leftPanel = baseColumn().apply { gravity = Gravity.CENTER }
             leftPanel.addView(titleText("功能菜单", 22f))
             leftPanel.addView(buildOrientationSelector())
-            leftPanel.addView(buildClassSettingsButton())
+            leftPanel.addView(buildTeachingSettingsRow())
             leftPanel.addView(statusText)
             leftPanel.addView(versionLabel())
 
             val rightPanel = baseColumn().apply {
                 gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
             }
-            rightPanel.addView(cameraBtn)
-            rightPanel.addView(mediaBtn)
-            rightPanel.addView(screenBtn)
-            rightPanel.addView(coursewareBtn)
-            rightPanel.addView(disconnectBtn)
+            fun menuRow(vararg buttons: MaterialButton) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(-1, dp(52)).apply {
+                        if (rightPanel.childCount > 0) topMargin = dp(10)
+                    }
+                }
+                buttons.forEachIndexed { index, button ->
+                    compactButton(button, 14f)
+                    button.setPadding(dp(6), 0, dp(6), 0)
+                    androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                        button, 11, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP
+                    )
+                    row.addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply {
+                        if (index > 0) marginStart = dp(8)
+                    })
+                }
+                rightPanel.addView(row)
+            }
+            // Group lesson content together, then live sources, with exit below.
+            menuRow(coursewareBtn, mediaBtn)
+            menuRow(cameraBtn, screenBtn)
+            menuRow(disconnectBtn)
 
             // 矮横屏（手机横过来）按钮可能比可视高度还高，套一层滚动容器避免被裁掉
-            root.addView(leftPanel)
+            root.addView(ScrollView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(16) }
+                isFillViewport = true
+                addView(leftPanel.apply {
+                    layoutParams = android.widget.FrameLayout.LayoutParams(-1, -2)
+                })
+            })
             root.addView(ScrollView(this).apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
                 isFillViewport = true
-                addView(rightPanel)
+                addView(rightPanel, android.widget.FrameLayout.LayoutParams(-1, -2))
             })
             showScreenView(root)
         } else {
@@ -1815,7 +1847,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             }
             root.addView(titleText("功能菜单", 28f))
             root.addView(buildOrientationSelector())
-            root.addView(buildClassSettingsButton())
+            root.addView(buildTeachingSettingsRow())
             root.addView(cameraBtn)
             root.addView(mediaBtn)
             root.addView(screenBtn)
@@ -1830,6 +1862,67 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
     private fun buildClassSettingsButton(): MaterialButton = secondaryButton(classSettingsLabel()).apply {
         classSettingsButton = this
         setOnClickListener { loadTeachingClassesForPhone(automatic = false) }
+    }
+
+    private fun buildTeachingSettingsRow(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LinearLayout.LayoutParams(-1, -2)
+        addView(buildClassSettingsButton().apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            textSize = 12f
+            setPadding(dp(8), 0, dp(8), 0)
+        })
+        addView(compactButton(secondaryButton(""), 13f).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(108), dp(64)).apply { marginStart = dp(6) }
+            isCheckable = true
+            stylusOnlyToggleButton = this
+            refreshStylusOnlyButton()
+            setOnClickListener {
+                val enabled = !StylusOnlyInput.enabled
+                setStylusOnlyInput(enabled)
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(if (enabled) "专用笔已开启" else "专用笔已关闭")
+                    .setMessage(if (enabled)
+                        "全局生效：图片、课件批注、微课和黑板/白板中，只有手写笔可以书写或擦除。\n\n手指单指拖动平移、双指缩放，无需退出画笔模式。笔尖落下书写时会忽略额外触点，避免掌托误触。\n\n需使用设备能识别的手写笔，普通电容笔会被识别为手指。"
+                    else "已恢复手指书写：画笔模式下，手指和手写笔都可以绘制；双指仍可平移缩放。\n\n此设置对全应用生效，并会在下次打开时保留。")
+                    .setPositiveButton("知道了", null)
+                    .show()
+            }
+        })
+    }
+
+    private fun refreshStylusOnlyButton() {
+        stylusOnlyToggleButton?.apply {
+            isChecked = StylusOnlyInput.enabled
+            text = if (isChecked) "专用笔：开" else "专用笔：关"
+            contentDescription = "$text，全局书写设置"
+            backgroundTintList = ColorStateList.valueOf(if (isChecked) Color.rgb(29, 78, 216) else Color.TRANSPARENT)
+        }
+    }
+
+    /** Remember the tool for this click without consuming the button's touch event. */
+    private fun configurePenModeClick(button: MaterialButton, isPenMode: () -> Boolean, action: () -> Unit) {
+        var fingerClick = false
+        button.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> fingerClick = event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
+                MotionEvent.ACTION_CANCEL -> fingerClick = false
+            }
+            false
+        }
+        button.setOnClickListener {
+            val warn = StylusOnlyInput.enabled && !isPenMode() && fingerClick
+            fingerClick = false
+            action()
+            if (warn) AlertDialog.Builder(this)
+                .setTitle("已开启专用笔开关")
+                .setMessage("手指或电容笔无法书写。请使用设备支持的专用手写笔。\n\n手指可单指平移、双指缩放；如需手指书写，请返回功能菜单关闭“专用笔”。")
+                .setPositiveButton("知道了", null)
+                .show()
+        }
     }
 
     private fun classSettingsLabel(): String {
@@ -4228,7 +4321,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         var pageLabel: TextView? = null
         val colorDots = mutableListOf<MaterialButton>()
         val penModeButton = annotationToolButton("画笔").apply {
-            setOnClickListener {
+            configurePenModeClick(this, { zoomable.mode == ImageCastMode.Pen }) {
                 zoomable.mode = if (zoomable.mode == ImageCastMode.Pen) ImageCastMode.Gesture
                 else ImageCastMode.Pen
                 imageCastPenMode = zoomable.mode == ImageCastMode.Pen
@@ -6362,6 +6455,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                     ContextCompat.getColor(this@MainActivity, R.color.myclass_on_surface)
                 }
             )
+            if (sideRailLandscape) rollButton.visibility = if (penMode) View.GONE else View.VISIBLE
             val penRow = penToolsRow
             if (penRow != null) {
                 // 平板横屏：手势行常驻底部，画笔工具折成下方第二行随模式显隐
@@ -6381,7 +6475,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
 
         zoomable.penColorHex = imageCastPenColor
         zoomable.penEraser = imageCastPenEraser
-        modeButton.setOnClickListener {
+        configurePenModeClick(modeButton, { imageCastPenMode }) {
             imageCastPenMode = !imageCastPenMode
             applyImageCastMode?.invoke()
         }
@@ -6397,9 +6491,19 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 )
                 setPadding(0, dp(2), 0, dp(2))
             }
-            sidePanel.addView(modeBar)
-            sidePanel.addView(gestureBar)
+            // Image operations, then writing tools, then classroom/session actions.
+            sidePanel.addView(teachingRailRow(rotateButton, captureButton))
+            sidePanel.addView(teachingRailRow(modeButton, clearButton))
+            arrangeRailPenTools(penBar, paletteRow, penWidthButton, eraserButton, undoButton)
+            penToolsRow = penBar
             sidePanel.addView(penBar)
+            gestureBackButton.text = "主菜单"
+            (rollButton.parent as? ViewGroup)?.removeView(rollButton)
+            sidePanel.addView(rollButton, LinearLayout.LayoutParams(-1, dp(44)).apply {
+                marginStart = dp(8); marginEnd = dp(8)
+            })
+            sidePanel.addView(teachingRailRow(gestureBackButton, gestureEndButton))
+            applyImageCastMode?.invoke()
             // 多选投屏时提供“上一个 / 媒体列表 / 下一个”，切换无需重新选择文件
             if (mediaQueue.size > 1) {
                 sidePanel.addView(buildMediaQueueRow())
@@ -6657,7 +6761,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         modeBar.addView(rollButton)
 
         // 翻页栏：手势与画笔模式下都常驻，翻页同时更新手机预览与大屏
-        val embeddedButton = embeddedVideoButton()
+        val embeddedButton = embeddedVideoButton(reserveSpace = !sideRailLandscape)
         if (!sideRailLandscape && !tabletLandscape) modeBar.addView(embeddedButton)
         val pageBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -6892,6 +6996,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                     ContextCompat.getColor(this@MainActivity, R.color.myclass_on_surface)
                 }
             )
+            if (sideRailLandscape) rollButton.visibility = if (penMode) View.GONE else View.VISIBLE
             val penRow = penToolsRow
             if (penRow != null) {
                 // 平板横屏：翻页/模式行常驻底部，画笔工具折成下方第二行随模式显隐
@@ -7058,7 +7163,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
 
         zoomable.penColorHex = imageCastPenColor
         zoomable.penEraser = imageCastPenEraser
-        modeButton.setOnClickListener {
+        configurePenModeClick(modeButton, { imageCastPenMode }) {
             imageCastPenMode = !imageCastPenMode
             applyCastMode?.invoke()
         }
@@ -7074,12 +7179,24 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 )
                 setPadding(0, dp(2), 0, dp(2))
             }
-            sidePanel.addView(modeBar)
-            sidePanel.addView(embeddedButton)
-            sidePanel.addView(pageBar)
-            sidePanel.addView(jumpRow)
-            sidePanel.addView(gestureBar)
+            // Keep both page directions together; the page count is a compact label.
+            (pageLabel.parent as? ViewGroup)?.removeView(pageLabel)
+            pageLabel.layoutParams = LinearLayout.LayoutParams(-1, dp(24))
+            sidePanel.addView(pageLabel)
+            sidePanel.addView(teachingRailRow(prevButton, nextButton))
+            // Optional video/notes share the quick-navigation group. GONE means no slot.
+            sidePanel.addView(teachingRailRow(jumpButton, presentationButton, embeddedButton))
+            sidePanel.addView(teachingRailRow(modeButton, clearButton))
+            arrangeRailPenTools(penBar, paletteRow, penWidthButton, eraserButton, undoButton)
+            penToolsRow = penBar
             sidePanel.addView(penBar)
+            gestureBackButton.text = "主菜单"
+            (rollButton.parent as? ViewGroup)?.removeView(rollButton)
+            sidePanel.addView(rollButton, LinearLayout.LayoutParams(-1, dp(44)).apply {
+                marginStart = dp(8); marginEnd = dp(8)
+            })
+            sidePanel.addView(teachingRailRow(gestureBackButton, gestureEndButton))
+            applyCastMode?.invoke()
             // 竖栏控件较多，包一层滚动容器，避免小屏横屏时底部按钮被挤出屏幕
             val scroller = ScrollView(this).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(240), ViewGroup.LayoutParams.MATCH_PARENT)
@@ -8550,6 +8667,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
 
     override fun onJoinAccepted() {
         runOnUiThread {
+            if(boardInk!=null) signalingClient?.sendBoardControl("request")
             roomJoined = true
             signalReconnectInProgress = false
             onConnectionEstablished()
@@ -8641,6 +8759,10 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
 
     override fun onViewerConnectionChanged(online: Boolean) {
         runOnUiThread {
+            boardInk?.let { ink ->
+                ink.syncReady=false
+                if(online) signalingClient?.sendBoardControl("request")
+            }
             val changed = viewerOnline != online
             viewerOnline = online
             if (online && changed && roomJoined) {
@@ -8797,9 +8919,58 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
 
     override fun onViewerBlackboardState(active: Boolean, background: String) {
         runOnUiThread {
+            if (!active && boardOverlay != null) closeBoardOverlay(notifyRemote = false)
+            if (active && boardOverlay == null && currentScreen == Screen.Courseware) openBoardOverlay(background, notifyRemote = false)
             boardActive = active
             boardBackground = if (background == "light") "light" else "dark"
+            boardInk?.light = boardBackground == "light"
             updateBoardButtons()
+        }
+    }
+
+    override fun onBoardSync(message: JSONObject) {
+        runOnUiThread {
+            val ink=boardInk ?: return@runOnUiThread
+            when(message.optString("action")) {
+                "viewport" -> ink.applyViewport(message.optJSONObject("viewport") ?: return@runOnUiThread)
+                "reference" -> applyBoardReference(message.optJSONObject("reference") ?: return@runOnUiThread)
+                "error" -> toast(message.optString("message"))
+                else -> {
+                    ink.receiveSync(message)
+                    if(message.optString("action")=="commit") signalingClient?.boardPage=ink.boardPage
+                }
+            }
+        }
+    }
+
+    private fun applyBoardReference(next: JSONObject) {
+        val previous=boardReferenceState
+        val same=previous?.optString("id")==next.optString("id")
+        val merged=if(same) JSONObject(previous.toString()) else JSONObject()
+        next.keys().forEach { key -> merged.put(key,next.get(key)) }
+        val data=merged.optString("data")
+        merged.remove("data") // Keep large image bytes out of every drag/resize update.
+        boardReferenceState=merged
+        if(!same) { boardReferenceBitmap=null; boardReferenceImageId="" }
+        boardReferenceView?.update(merged,boardReferenceBitmap)
+        val id=merged.optString("id")
+        if(data.isNotBlank() && id!=boardReferenceImageId) {
+            boardReferenceImageId=id
+            Thread {
+                val image=runCatching {
+                    val bytes=Base64.decode(data.substringAfter(','),Base64.DEFAULT)
+                    val options=android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds=true }
+                    android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
+                    require(options.outWidth in 1..2048 && options.outHeight in 1..2048)
+                    android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+                }.getOrNull()
+                runOnUiThread {
+                    if(boardReferenceState?.optString("id")==id && boardReferenceView!=null) {
+                        boardReferenceBitmap=image
+                        boardReferenceState?.let { boardReferenceView?.update(it,image) }
+                    } else image?.recycle()
+                }
+            }.start()
         }
     }
 
@@ -8914,11 +9085,20 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         openBoardOverlay(if (mode == "light") "light" else "dark")
     }
 
+    private fun setStylusOnlyInput(enabled: Boolean) {
+        StylusOnlyInput.enabled = enabled
+        getSharedPreferences("myclass_ui", MODE_PRIVATE).edit()
+            .putBoolean("stylusOnlyInput", enabled)
+            .apply()
+        boardInk?.stylusOnly = enabled
+        refreshStylusOnlyButton()
+    }
+
     /**
      * 打开手机端板书：手机整屏变成黑板/白板，老师直接在手机上写，笔迹实时同步到大屏。
      * 用覆盖层而不是新页面，关掉后原来的课件/图片/摄像头画面原样还在。
      */
-    private fun openBoardOverlay(background: String) {
+    private fun openBoardOverlay(background: String, notifyRemote: Boolean = true) {
         if (boardOverlay != null) {
             switchBoardBackground(background)
             return
@@ -8934,6 +9114,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         }
         val ink = BoardInkView(this).apply {
             light = background == "light"
+            stylusOnly = StylusOnlyInput.enabled
             penWidthPx = PenSettings.width * resources.displayMetrics.density
             penColor = runCatching { Color.parseColor(imageCastPenColor) }.getOrDefault(Color.parseColor("#D00000"))
         }
@@ -8946,23 +9127,25 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         ink.onStrokeEnd = { strokeId ->
             signalingClient?.sendBoardAnnotationEnd(strokeId.toString())
         }
-        if (boardKeptStrokes.isNotEmpty()) ink.restore(boardKeptStrokes.toList())
+        ink.onViewportChanged = { viewport -> signalingClient?.sendBoardControl("viewport",viewport=viewport) }
         boardBackground = background
-        // The canvas always owns the full screen.  The fixed 16:9 sheet then
-        // paints its unused letterbox area dark, so controls can sit there
-        // without shrinking the writing surface or covering ink.
+        // The infinite canvas owns the screen; the toolbar overlays its edge.
         overlay.addView(ink, FrameLayout.LayoutParams(-1, -1))
-        val toolbar = buildBoardToolbar(ink)
-        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        // Only narrow phones use a side rail. Tablet landscape should keep a
-        // compact bottom toolbar regardless of its exact aspect ratio.
-        val sideRail = landscape && resources.configuration.smallestScreenWidthDp < 600
-        val toolbarParams = FrameLayout.LayoutParams(
-            if (sideRail) dp(190) else -1,
-            if (sideRail) -1 else ViewGroup.LayoutParams.WRAP_CONTENT,
-            if (sideRail) Gravity.END else Gravity.BOTTOM
-        )
-        overlay.addView(toolbar, toolbarParams)
+        val referenceHost=FrameLayout(this)
+        val referenceView=BoardReferenceView(this).apply {
+            visibility=View.GONE
+            onChanged={ reference ->
+                applyBoardReference(reference)
+                signalingClient?.sendBoardControl("reference",reference=reference)
+            }
+        }
+        referenceHost.addView(referenceView)
+        referenceHost.addOnLayoutChangeListener { _,left,top,right,bottom,_,_,_,_ ->
+            referenceView.resizeHost(right-left,bottom-top)
+        }
+        boardReferenceHost=referenceHost;boardReferenceView=referenceView
+        overlay.addView(referenceHost,FrameLayout.LayoutParams(-1,-1))
+        attachBoardToolbar(overlay, ink)
         host.addView(
             overlay,
             android.view.ViewGroup.LayoutParams(
@@ -8981,7 +9164,8 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         boardBackground = if (background == "light") "light" else "dark"
         boardActive = true
         updateBoardButtons()
-        signalingClient?.sendBlackboardState(true, boardBackground)
+        if(notifyRemote) signalingClient?.sendBlackboardState(true, boardBackground)
+        signalingClient?.sendBoardControl("request")
     }
 
     private fun switchBoardBackground(background: String) {
@@ -8993,7 +9177,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         signalingClient?.sendBlackboardState(true, boardBackground)
     }
 
-    private fun closeBoardOverlay() {
+    private fun closeBoardOverlay(notifyRemote: Boolean = true) {
         val overlay = boardOverlay ?: return
         boardInk?.let { ink ->
             boardKeptStrokes.clear()
@@ -9003,9 +9187,30 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         boardOverlay = null
         boardInk = null
         boardBackgroundButton = null
+        boardReferenceHost=null;boardReferenceView=null;boardReferenceState=null;boardReferenceBitmap=null;boardReferenceImageId=""
         boardActive = false
         updateBoardButtons()
-        signalingClient?.sendBlackboardState(false, boardBackground)
+        if(notifyRemote) signalingClient?.sendBlackboardState(false, boardBackground)
+    }
+
+    private fun attachBoardToolbar(overlay: FrameLayout, ink: BoardInkView) {
+        val sideRail = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+            resources.configuration.smallestScreenWidthDp < 600
+        val toolbar = buildBoardToolbar(ink)
+        boardReferenceHost?.layoutParams=FrameLayout.LayoutParams(-1,-1).apply {
+            if(sideRail) marginEnd=dp(190) else bottomMargin=dp(156)
+        }
+        val panel: View = if (sideRail) ScrollView(this).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = true
+            setBackgroundColor(Color.parseColor("#111827"))
+            addView(toolbar, android.widget.FrameLayout.LayoutParams(-1, -2))
+        } else toolbar
+        overlay.addView(panel, FrameLayout.LayoutParams(
+            if (sideRail) dp(190) else -1,
+            if (sideRail) -1 else ViewGroup.LayoutParams.WRAP_CONTENT,
+            if (sideRail) Gravity.END else Gravity.BOTTOM
+        ))
     }
 
     private fun buildBoardToolbar(ink: BoardInkView): LinearLayout {
@@ -9057,55 +9262,48 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         }
         colorRow.addView(widthButton)
         val eraser = boardToolButton("板擦").apply {
-            setOnClickListener { ink.panMode = false; ink.penEraser = !ink.penEraser; refresh() }
+            configurePenModeClick(this, { !ink.penEraser }) {
+                ink.panMode = false; ink.penEraser = !ink.penEraser; refresh()
+            }
         }
         val undo = boardToolButton("撤销").apply {
-            setOnClickListener { if (ink.undo()) signalingClient?.sendBoardAnnotationUndo() }
+            setOnClickListener { ink.finish(); signalingClient?.sendBoardAnnotationUndo() }
         }
         val clear = boardToolButton("清空").apply {
-            setOnClickListener { if (ink.clear()) signalingClient?.sendBoardAnnotationClear() }
+            setOnClickListener { ink.finish(); signalingClient?.sendBoardAnnotationClear() }
+        }
+        val insert = boardToolButton("插入画面").apply {
+            setOnClickListener { signalingClient?.sendBoardControl("insert") }
         }
         val backgroundButton = boardToolButton(if (boardBackground == "light") "黑板" else "白板").apply {
             setOnClickListener { switchBoardBackground(if (boardBackground == "light") "dark" else "light") }
         }
         boardBackgroundButton = backgroundButton
         val move = boardToolButton("移动").apply {
-            setOnClickListener { ink.panMode = !ink.panMode; refresh() }
+            configurePenModeClick(this, { !ink.panMode }) { ink.panMode = !ink.panMode; refresh() }
         }
         val reset = boardToolButton("复位").apply { setOnClickListener { ink.resetViewport() } }
         val close = boardToolButton("关闭").apply { setOnClickListener { closeBoardOverlay() } }
-        val scroll = android.widget.HorizontalScrollView(this).apply { isFillViewport = true; addView(colorRow) }
-        toolbar.addView(scroll)
-        val actionRow = LinearLayout(this).apply {
-            orientation = if (sideRail) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(6) }
-        }
-        listOf(move, reset, eraser, undo, clear, backgroundButton, close).forEachIndexed { index, button ->
-            button.layoutParams = if (sideRail) {
-                LinearLayout.LayoutParams(-1, 0, 1f).apply { if (index > 0) topMargin = dp(4) }
-            } else {
-                LinearLayout.LayoutParams(0, dp(44), 1f).apply { if (index > 0) marginStart = dp(4) }
-            }
-            actionRow.addView(button)
-        }
         if (sideRail) {
-            actionRow.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) }
+            // All colors and width controls wrap as whole cells; no horizontal clipping.
+            toolbar.addView(AdaptiveToolbar(this, colorRow, 44))
         } else {
-            actionRow.layoutParams = LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6)
-            }
+            toolbar.addView(android.widget.HorizontalScrollView(this).apply {
+                isFillViewport = true
+                addView(colorRow)
+            })
         }
-        toolbar.addView(actionRow)
+        val actions = LinearLayout(this).apply {
+            listOf(move, reset, eraser, undo, clear, insert, backgroundButton, close).forEach { addView(it) }
+        }
+        toolbar.addView(AdaptiveToolbar(this, actions, if (sideRail) 72 else 76))
         refresh = {
             move.text = if (ink.panMode) "书写" else "移动"
             eraser.text = if (ink.penEraser) "画笔" else "板擦"
             move.isChecked = ink.panMode
-            undo.isEnabled = ink.strokeCount > 0
-            clear.isEnabled = ink.strokeCount > 0
+            undo.isEnabled = ink.syncReady
+            clear.isEnabled = ink.syncReady && ink.strokeCount > 0
+            insert.isEnabled = ink.syncReady
         }
         ink.onStrokeCountChanged = refresh
         refresh()
@@ -9128,6 +9326,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             viewerRectUrl = coursewareUrl
             viewerRectPage = coursewarePage
             viewerPageRect = android.graphics.RectF(bounds[0].toFloat(), bounds[1].toFloat(), bounds[2].toFloat(), bounds[3].toFloat())
+            viewerPageRect?.let { zoomableImageView?.followViewerScroll(it) }
             refreshCoursewareViewportOverlay()
         }
     }
@@ -9146,9 +9345,51 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         }
     }
 
-    private fun embeddedVideoButton(): MaterialButton = compactButton(secondaryButton("▶视频"), 12f).apply {
+    private fun embeddedVideoButton(reserveSpace: Boolean = true): MaterialButton = compactButton(secondaryButton("▶视频"), 12f).apply {
         layoutParams = LinearLayout.LayoutParams(dp(76), dp(40))
-        embeddedVideos.attach(this)
+        embeddedVideos.attach(this, reserveSpace)
+    }
+
+    /** Side-rail rows share full 44dp buttons and wrap only between controls. */
+    private fun teachingRailRow(vararg controls: View, minimumWidth: Int = 76): View {
+        val source = LinearLayout(this)
+        controls.forEach { control ->
+            (control.parent as? ViewGroup)?.removeView(control)
+            source.addView(control)
+        }
+        return AdaptiveToolbar(this, source, minimumWidth)
+    }
+
+    private fun arrangeRailPenTools(penBar: LinearLayout, palette: View,
+                                    penWidth: View, eraser: MaterialButton, undo: MaterialButton) {
+        (palette.parent as? ViewGroup)?.removeView(palette)
+        penBar.removeAllViews()
+        penBar.addView(palette)
+        listOf(eraser to "板擦", undo to "撤销").forEach { (button, label) ->
+            button.text = ""
+            button.contentDescription = label
+            button.tooltipText = label
+            button.iconSize = dp(22)
+            button.iconPadding = 0
+            button.iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+        }
+        val roll = compactButton(studentRollButton("抽学生"), 12f)
+        val tools = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            layoutParams = LinearLayout.LayoutParams(-1, dp(48))
+        }
+        // The rail is 240dp wide: reserve more label room for the student button
+        // and keep the icon compact so all four controls stay on one row.
+        listOf(roll to 72, penWidth to 40, eraser to 48, undo to 48).forEachIndexed { index, (control, width) ->
+            (control.parent as? ViewGroup)?.removeView(control)
+            if (control is MaterialButton) control.setPadding(dp(4), 0, dp(4), 0)
+            tools.addView(control, LinearLayout.LayoutParams(dp(width), dp(44), 1f).apply {
+                if (index > 0) marginStart = dp(4)
+            })
+        }
+        penBar.addView(tools)
+        penBar.addView(buildBoardEntryRow())
     }
 
     private fun ensureFileAnnotations() {
@@ -9455,7 +9696,6 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 controls.addView(button)
             }
             version.visibility = View.GONE
-            appendBoardRow(controls, onDark = true, heightDp = 44, topMarginDp = 6)
             return
         }
 
@@ -9508,7 +9748,6 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         version.visibility = View.VISIBLE
         controls.addView(liveRow)
         controls.addView(toolsRow)
-        appendBoardRow(controls, onDark = true, heightDp = 48)
         controls.addView(version)
     }
 

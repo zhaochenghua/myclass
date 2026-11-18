@@ -28,6 +28,7 @@ class EmbeddedVideoController(
     data class Context(val url: String, val page: Int, val slide: Int)
     private data class Video(val index: Int, val slide: Int, val title: String)
     private var button: Button? = null
+    private var reserveButtonSpace = true
     private var context: Context? = null
     private var generation = 0
     private var metadata: JSONObject? = null
@@ -38,9 +39,10 @@ class EmbeddedVideoController(
     private var activeUrl = ""
     private var pending: JSONObject? = null
 
-    fun attach(view: Button) {
+    fun attach(view: Button, reserveSpace: Boolean = true) {
         button = view
-        view.visibility = View.INVISIBLE
+        reserveButtonSpace = reserveSpace
+        view.visibility = if (reserveSpace) View.INVISIBLE else View.GONE
         view.setOnClickListener { launch() }
         refresh()
     }
@@ -104,8 +106,9 @@ class EmbeddedVideoController(
 
     private fun renderButton() {
         val count = videos().size
-        // Keep the fixed video slot so page navigation never shifts between slides.
-        button?.visibility = if (context != null && (count > 0 || warning.isNotBlank() || loading)) View.VISIBLE else View.INVISIBLE
+        // Narrow side rails must not reserve an empty row on pages without video.
+        button?.visibility = if (context != null && (count > 0 || warning.isNotBlank() || loading)) View.VISIBLE
+            else if (reserveButtonSpace) View.INVISIBLE else View.GONE
         button?.isEnabled = !loading
         button?.text = when { loading -> "▶加载中"; count > 0 -> "▶视频"; else -> "▶视频" }
     }

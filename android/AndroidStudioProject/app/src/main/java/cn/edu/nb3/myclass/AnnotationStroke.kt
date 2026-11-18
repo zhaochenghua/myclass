@@ -14,6 +14,12 @@ import kotlin.math.hypot
  */
 data class AnnotationPoint(val x: Float, val y: Float, val t: Int = 0, val p: Float = 0.5f)
 
+/** Shared input policy for every annotation surface in the app. */
+object StylusOnlyInput {
+    @Volatile
+    var enabled: Boolean = false
+}
+
 /**
  * 速度笔锋：线宽随书写速度变化，并在起笔 / 收笔处收尖。
  *

@@ -1,4 +1,5 @@
 const { WebSocketServer } = require('ws');
+const { cleanBoardMessage } = require('./boardProtocol');
 const {
   RoomManager,
   sendJson,
@@ -35,6 +36,7 @@ const TEACHER_ONLY_MESSAGE_TYPES = new Set([
   'courseware.video.control',
   'blackboard.state',
   'board.annotation',
+  'board.control',
   'webrtc.offer',
   'teacher.orientation',
   'teacher.video-fit',
@@ -46,6 +48,7 @@ const TEACHER_ONLY_MESSAGE_TYPES = new Set([
 
 // 仅允许大屏端（viewer）发送，用于把大屏本地画笔回传给教师手机端
 const VIEWER_ONLY_MESSAGE_TYPES = new Set([
+  'viewer.board.sync',
   'viewer.embedded-video',
   'viewer.annotation',
   'student.roll.result',
@@ -164,6 +167,8 @@ function handleMessage(socket, rawMessage, roomManager, options) {
     case 'courseware.video.state':
     case 'blackboard.state':
     case 'board.annotation':
+    case 'board.control':
+    case 'viewer.board.sync':
     case 'viewer.blackboard.state':
     case 'teacher.orientation':
     case 'teacher.video-fit':
@@ -338,18 +343,24 @@ async function handleForward(socket, message, roomManager, options) {
     message = { type: message.type, action: message.action, url: room.presentation.open.url, index: message.index };
   }
 
-  // 手机端黑板笔迹：字段白名单清洗，坐标必须落在 0~1。
+  if (message.type === 'board.control' || message.type === 'viewer.board.sync') {
+    message = cleanBoardMessage(message);
+    if (!message) return;
+  }
+
+  // Infinite board coordinates retain positions beyond the initial page.
   if (message.type === 'board.annotation') {
     const action = message.action;
     if (!['begin', 'points', 'end', 'undo', 'clear'].includes(action)) return;
     const payload = { type: 'board.annotation', action, strokeId: String(message.strokeId || '').slice(0, 64) };
+    if (Number.isInteger(message.page) && message.page >= 0) payload.page = message.page;
     if (action === 'undo' || action === 'clear') {
       message = payload;
     } else {
       const points = Array.isArray(message.points) ? message.points.slice(0, 512) : [];
       const cleaned = points
         .map(p => ({ x: Number(p?.x), y: Number(p?.y), t: Number(p?.t) || 0, p: Number(p?.p) || 0.5 }))
-        .filter(p => Number.isFinite(p.x) && Number.isFinite(p.y) && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1);
+        .filter(p => Number.isFinite(p.x) && Number.isFinite(p.y) && Math.abs(p.x) <= 1e6 && Math.abs(p.y) <= 1e6);
       if (action === 'begin' && cleaned.length === 0) return;
       payload.points = cleaned;
       payload.color = /^#[0-9a-fA-F]{6}$/.test(String(message.color)) ? message.color : '#D00000';

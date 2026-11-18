@@ -12,6 +12,7 @@ import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
+import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
@@ -161,6 +162,8 @@ class ZoomableImageView(context: Context) : View(context) {
     private var translateX = 0f
     private var translateY = 0f
     private var lastNotifyAt = 0L
+    private var localTouchActive = false
+    private var viewerFollowBlockedUntil = 0L
     /** 双指手势状态：中心坐标与两指间距，用于同时处理缩放与平移 */
     private var twoFingerCenterX = 0f
     private var twoFingerCenterY = 0f
@@ -628,6 +631,25 @@ class ZoomableImageView(context: Context) : View(context) {
     var reportedViewerRect: RectF? = null
     private var viewerDragStarted = false
 
+    /** Follow scrolling without echoing it back or disturbing local input/zoom. */
+    fun followViewerScroll(rect: RectF) {
+        if (fitMode != ImageFitMode.FitWidth || bitmap == null ||
+            resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE ||
+            localTouchActive || SystemClock.uptimeMillis() < viewerFollowBlockedUntil) return
+        val progressX = ViewerScrollSync.progress(rect.left, rect.right) ?: return
+        val progressY = ViewerScrollSync.progress(rect.top, rect.bottom) ?: return
+        measureFit()
+        if (fitWidth <= 0f || fitHeight <= 0f || width <= 0 || height <= 0) return
+        translateX = ViewerScrollSync.translation(progressX, fitWidth * userScale, width.toFloat())
+        translateY = ViewerScrollSync.translation(progressY, fitHeight * userScale, height.toFloat())
+        // Keep screen stepping correct even if the phone can show the whole page.
+        bigScrollActive = fitHeight * userScale <= height + 1f && rect.height() < 0.999f
+        bigProgressY = progressY
+        markAnnotationDirty()
+        invalidate()
+        // Deliberately do not notifyViewport(): a report is not a new command.
+    }
+
     private fun canDragViewerViewport(): Boolean =
         fitMode == ImageFitMode.FitWidth && fitHeight > 0f &&
             fitHeight * userScale <= height + 1f &&
@@ -819,6 +841,11 @@ class ZoomableImageView(context: Context) : View(context) {
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) localTouchActive = true
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            localTouchActive = false
+            viewerFollowBlockedUntil = SystemClock.uptimeMillis() + 500L
+        }
         if (action == MotionEvent.ACTION_DOWN) {
             val tool = event.getToolType(0)
             stylusInk = tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
@@ -837,7 +864,8 @@ class ZoomableImageView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 twoFingerActive = false
                 twoFingerTapCandidate = false
-                if (mode == ImageCastMode.Pen && event.pointerCount == 1) {
+                if (mode == ImageCastMode.Pen && event.pointerCount == 1 &&
+                    (!StylusOnlyInput.enabled || stylusInk)) {
                     // 先只记录落点，等确认是单指绘制（移动超过阈值）才真正起笔，
                     // 避免双指缩放 / 平移时把落点提交成"只有一个点的笔画"而留下小点。
                     pendingStartX = event.x
@@ -869,7 +897,8 @@ class ZoomableImageView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 when {
                     // 手写笔书写时即使掌托多按了一指，也只认笔尖（pointer 0）的轨迹
-                    mode == ImageCastMode.Pen && (event.pointerCount == 1 || stylusInk) -> {
+                    mode == ImageCastMode.Pen && (event.pointerCount == 1 || stylusInk) &&
+                        (!StylusOnlyInput.enabled || stylusInk) -> {
                         if (hasPendingStart) {
                             val dx = event.x - pendingStartX
                             val dy = event.y - pendingStartY
@@ -959,6 +988,8 @@ class ZoomableImageView(context: Context) : View(context) {
         val now = System.currentTimeMillis()
         if (!force && now - lastNotifyAt < NOTIFY_INTERVAL_MS) return
         lastNotifyAt = now
+        // Ignore delayed viewer echoes briefly after local gestures, paging or layout.
+        viewerFollowBlockedUntil = SystemClock.uptimeMillis() + 500L
         val maxX = max(0f, (fitWidth * userScale - width) / 2f)
         val maxY = max(0f, (fitHeight * userScale - height) / 2f)
         // 滚动进度：0 = 顶部/左侧对齐，1 = 底部/右侧对齐；整页可显示时为 0（顶部对齐）。
@@ -1352,7 +1383,7 @@ class ZoomableImageView(context: Context) : View(context) {
             distanceY: Float
         ): Boolean {
             // 画笔模式：单指留给绘制；双指缩放 / 平移由 onTouchEvent 自管，避免重复平移
-            if (mode == ImageCastMode.Pen) return false
+            if (mode == ImageCastMode.Pen && (!StylusOnlyInput.enabled || stylusInk)) return false
             if (e2.pointerCount > 1) return false
             if (dragViewerViewport(distanceY)) return true
             translateX -= distanceX
