@@ -30,7 +30,7 @@ function pdfFixture(height = 900) {
     browser = await chromium.launch({ channel: 'msedge', headless: true,
       args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
     for (const viewport of [{ width: 390, height: 844 }, { width: 1024, height: 1366 }]) {
-      const context = await browser.newContext({ viewport, permissions: ['camera'], serviceWorkers: 'block' });
+      const context = await browser.newContext({ viewport, permissions: ['camera'], serviceWorkers: 'allow' });
       const errors = [];
       context.on('page', p => p.on('pageerror', e => errors.push(e.message)));
       await context.addInitScript(() => {

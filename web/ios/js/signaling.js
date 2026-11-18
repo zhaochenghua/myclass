@@ -272,6 +272,9 @@ export class SignalingClient {
         case 'viewer.blackboard.state':
           this.handlers.onViewerBlackboardState?.(message);
           break;
+        case 'viewer.board.sync':
+          this.handlers.onBoardSync?.(message);
+          break;
         case 'student.selection.state':
           this.handlers.onStudentSelection?.(message);
           break;

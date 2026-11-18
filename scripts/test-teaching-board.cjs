@@ -12,8 +12,22 @@ const { startTestServer } = require('../server/testSupport');
   await page.goto(server.base+'/board-test');
   await page.evaluate(async () => {
    document.body.innerHTML='<canvas style="width:100vw;height:100vh;touch-action:none;position:fixed;inset:0"></canvas>';
-   const { TeachingBoard }=await import('./ios/js/teachingBoard.mjs?v=20261115');
-   window.messages=[]; window.makeBoard=()=>new TeachingBoard({canvas:document.querySelector('canvas'),emit:m=>messages.push(m)});
+   const { TeachingBoard }=await import('./ios/js/teachingBoard.mjs?v=20261118-sync');
+   // Component rendering test: simulate the viewer's authoritative snapshots.
+   // Full websocket ordering/reconnection is covered by test-ios-recent-features.
+   window.messages=[]; window.makeBoard=()=>{
+     const board=new TeachingBoard({canvas:document.querySelector('canvas'),emit:m=>{
+       messages.push(m);
+       if(m.action==='undo'||m.action==='clear') {
+         const kept=m.action==='clear'?[]:board.strokes.slice(0,-1);
+         board.receive({action:'reset',batch:2,page:0,acknowledged:[...board.pendingLocal.keys()]});
+         for(const s of kept)board.receive({...s,action:'ink',batch:2,start:true,color:s.colorHex,width:s.width/900});
+         board.receive({action:'commit',batch:2});
+       }
+     }});
+     board.receive({action:'reset',batch:1,page:0});board.receive({action:'commit',batch:1});
+     return board;
+   };
    window.board=makeBoard(); board.light=true; board.draw();
   });
   const stroke = async()=> { await page.mouse.move(200,300);await page.mouse.down();await page.mouse.move(700,300,{steps:50});await page.mouse.up(); };

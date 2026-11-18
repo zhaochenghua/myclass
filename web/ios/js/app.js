@@ -1,4 +1,7 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261115-board-ink1';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261118-sync';
+import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
+import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261118';
+let lessonToolbars=[];
 import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261029-videopreview';
 let embeddedVideoControls = null;
 import { createPresenter } from './presenter.mjs?v=20261107-legacyworker';
@@ -27,14 +30,14 @@ import {
   isStandalone,
   isIos
 } from './util.js?v=20260919f';
-import { SignalingClient, resolveWebSocketUrl } from './signaling.js?v=20261022-shared-viewport';
+import { SignalingClient, resolveWebSocketUrl } from './signaling.js?v=20261118-board';
 import { createClassroom } from './classroom.js?v=20261031-classprogress';
 import { LivePublisher } from './publisher.js';
 import { MediaPipeline } from './pipeline.js?v=20260920a';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261031-classprogress';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261104-release';
+import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261118-stylus';
 import { MicroLessonRecorder, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261104-release';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261107-legacyworker';
@@ -49,10 +52,9 @@ let quickPagePicker = null;
 /** 大屏回传的黑板/白板状态：按钮文字与高亮以它为准，避免两端显示不一致 */
 let boardSession = null;
 /** 本节课黑板上的笔迹：收起手机板书时保留，再打开还是这些内容（大屏那边也一直保留） */
-let boardKeptStrokes = [];
 
 /** 手机端板书：整屏覆盖层 + 固定坐标画布，笔迹实时发给大屏黑板 */
-function openBoard(background) {
+function openBoard(background, notify = true) {
   if (!state.joined) { toast('还没有连接课堂', { warn: true }); return; }
   const mode = background === 'light' ? 'light' : 'dark';
   if (boardSession) { switchBoardTheme(mode); return; }
@@ -60,30 +62,33 @@ function openBoard(background) {
   const canvas = $('boardCanvas');
   sheet.hidden = false;
   const board = new TeachingBoard({ canvas,
-    emit: payload => state.signaling?.send({ ...payload, color: payload.colorHex, type: 'board.annotation' }),
+    emit: payload => state.signaling?.send({ ...payload, page:board.page, color: payload.colorHex, type: 'board.annotation' }),
+    control: (action, extra) => state.signaling?.send({type:'board.control',action,page:board.page,...extra}),
     onChange: refreshBoardToolbar
   });
-  board.strokes = boardKeptStrokes;
-  boardSession = { board, background: mode };
+  const reference=globalThis.createBoardSync({board:()=>({currentPage:board.page}),canvas:()=>$('boardReferenceHost'),overlay:()=>$('boardReferenceHost'),
+    send:message=>board.control('reference',{reference:message.reference})});
+  boardSession = { board, reference, background: mode };
   state.board.active = true;
   state.board.background = mode;
   applyBoardTheme();
   refreshBoardToolbar();
   syncBoardButtons();
-  state.signaling?.sendBlackboardState(true, mode);
+  if(notify)state.signaling?.sendBlackboardState(true, mode);
+  board.control('request');
 }
 
-function closeBoard() {
+function closeBoard(notify = true) {
   if (!boardSession) return;
-  // 保留笔迹（不 reset）：同一节课里关掉再打开，之前写的内容还在
+  // 笔迹由大屏保留；重开时请求当前页的权威快照。
   boardSession.board.finish();
-  boardKeptStrokes = boardSession.board.strokes.slice();
   boardSession.board.setEnabled(false);
+  boardSession.reference.destroy();
   boardSession = null;
   $('boardSheet').hidden = true;
   state.board.active = false;
   syncBoardButtons();
-  state.signaling?.sendBlackboardState(false, state.board.background);
+  if(notify)state.signaling?.sendBlackboardState(false, state.board.background);
 }
 
 function switchBoardTheme(background) {
@@ -110,8 +115,9 @@ function refreshBoardToolbar() {
   $('boardPanButton').textContent = board?.panMode ? '书写' : '移动';
   $('boardWidthButton').textContent = {4:'细',6:'中',9:'粗'}[board?.width || 6];
   $('boardEraserButton').classList.toggle('is-active', board?.eraser === true);
-  $('boardUndoButton').disabled = count === 0;
-  $('boardClearButton').disabled = count === 0;
+  $('boardUndoButton').disabled = !board?.ready;
+  $('boardClearButton').disabled = !board?.ready || count === 0;
+  $('boardInsertButton').disabled = !board?.ready;
 }
 
 function handleViewerBlackboardState(message) {
@@ -119,12 +125,9 @@ function handleViewerBlackboardState(message) {
   state.board.background = message?.background === 'light' ? 'light' : 'dark';
   // 大屏本地关掉了黑板（或有另一台设备操作）：手机这块也要跟着收起来
   if (boardSession && !state.board.active) {
-    boardSession.board.finish();
-    boardKeptStrokes = boardSession.board.strokes.slice();
-    boardSession.board.setEnabled(false);
-    boardSession = null;
-    $('boardSheet').hidden = true;
+    closeBoard(false);
   }
+  if(!boardSession && state.board.active && ['CoursewarePlay','MediaCast'].includes(state.screen))openBoard(state.board.background,false);
   if (boardSession) { boardSession.background = state.board.background; applyBoardTheme(); }
   syncBoardButtons();
 }
@@ -601,7 +604,10 @@ function ensureSignaling() {
       onJoinAccepted: handleJoinAccepted,
       onStudentSelection: classroom.receive,
       onStudentRoll: classroom.result,
-      onViewerConnection: classroom.viewer,
+      onViewerConnection: online => {
+        classroom.viewer(online);
+        if(boardSession){boardSession.board.suspend();if(online)boardSession.board.control('request');}
+      },
       onJoinRejected: (message) => {
         state.joined = false;
         classroom.reset();
@@ -636,11 +642,17 @@ function ensureSignaling() {
       onViewerAnnotation: handleViewerAnnotation,
       onViewerCoursewareViewport: handleViewerCoursewareViewport,
       onViewerBlackboardState: handleViewerBlackboardState,
+      onBoardSync: message => {
+        if(!boardSession)return;
+        if(message.action==='reference')boardSession.reference.updateReference(message.reference);
+        else if(message.action==='error')toast(message.message,{warn:true});
+        else boardSession.board.receive(message);
+      },
       onAnnotationsSnapshot: restoreFileAnnotations,
       onEmbeddedVideo: message => embeddedVideoControls?.receive(message),
       onSignalError: (message) => toast(message, { warn: true }),
       onDisconnected: () => {
-        closeBoard();
+        boardSession?.board.suspend();
         if (state.screen === 'Live' && state.liveActive) state.resumeLiveAfterJoin = true;
         if (state.joined) $('connectHint').textContent = '连接已断开，正在重新连接...';
         state.joined = false;
@@ -656,6 +668,7 @@ function ensureSignaling() {
 function handleJoinAccepted() {
   state.joined = true;
   classroom.joined();
+  if(boardSession) { boardSession.board.control('request');return; }
   $('connectHint').textContent = '连接成功';
   toast('连接成功');
 
@@ -719,7 +732,6 @@ function connectToRoom(code) {
 
 function leaveRoom() {
   closeBoard();
-  boardKeptStrokes = [];
   classroom.reset();
   state.joined = false;
   state.roomCode = null;
@@ -1307,6 +1319,14 @@ function handleViewerCoursewareViewport(message) {
   if (!cw || state.coursewareSuspended || message.url !== cw.url || Number(message.page) !== cw.page) return;
   viewerCoursewareViewport = { url: cw.url, page: cw.page, aspect: height / width,
     left: bounds[0], top: bounds[1], right: bounds[2], bottom: bounds[3] };
+  if(coursewarePhoneLayout() && !state.cwGestureActive) {
+    const max=coursewareMaxTranslation();
+    const progress=(start,end)=>end-start>=.999?0:clamp(start/(1-(end-start)),0,1);
+    state.cwView.translateX=max.x*(1-2*progress(bounds[0],bounds[2]));
+    state.cwView.translateY=max.y*(1-2*progress(bounds[1],bounds[3]));
+    state.cwView.bigProgressY=progress(bounds[1],bounds[3]);
+    applyCoursewareView({notify:false});
+  }
   updateCoursewareViewportOverlay();
 }
 
@@ -1427,7 +1447,7 @@ function bindMediaGestures() {
   let lastCenter = null; // 双指中点，用于双指平移（画笔模式下单指被绘制占用，只能靠双指平移）
 
   const pointsOf = (event) => {
-    const list = event.touches ? Array.from(event.touches) : [];
+    const list = fingerTouches(event);
     return list.map(layoutPoint);
   };
   const distOf = (pts) => Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
@@ -1523,6 +1543,7 @@ function bindMediaGestures() {
 
   stage.addEventListener('touchmove', (event) => {
     if (!imageShown()) return;
+    if (stylusBusy()) { lastSingle=null;lastCenter=null;lastDist=0;paging=null;return; }
     const pts = pointsOf(event);
     trackPaging(pts);
     if (pts.length >= 2) {
@@ -1546,7 +1567,7 @@ function bindMediaGestures() {
       return;
     }
     // 画笔模式下单指用于绘制，不再平移画面
-    if (state.mediaBoard?.penMode) return;
+    if (state.mediaBoard?.penMode && !stylusOnly()) return;
     if (pts.length === 1 && lastSingle) {
       const dx = pts[0].x - lastSingle.x;
       const dy = pts[0].y - lastSingle.y;
@@ -2294,6 +2315,7 @@ function setMediaPenMode(on) {
   button.classList.toggle('is-active', on);
   if (on) board.render();
   refreshAnnotationBar(MEDIA_BAR);
+  lessonToolbars.forEach(t=>t.update());
 }
 
 function toggleMediaPen() {
@@ -2306,7 +2328,7 @@ function toggleMediaPen() {
   }
   const next = !board.penMode;
   setMediaPenMode(next);
-  if (next) toast('画笔模式：单指绘制，双指缩放拖动');
+  if (next && !stylusOnly()) toast('画笔模式：单指绘制，双指缩放拖动');
 }
 
 // ---- 课件投屏标注 ----
@@ -2347,6 +2369,7 @@ function setCoursewarePenMode(on) {
   button.classList.toggle('is-active', on);
   if (on) board.render();
   refreshAnnotationBar(CW_BAR);
+  lessonToolbars.forEach(t=>t.update());
 }
 
 /** 打开课件后准备本地预览（PDF 渲染成位图，从而复用与图片一致的标注能力） */
@@ -2898,7 +2921,7 @@ function bindCoursewareGestures() {
   let pinchStartSpan = 0;
   let pinchStartCenter = null;
 
-  const pointsOf = (event) => Array.from(event.touches || []).map(layoutPoint);
+  const pointsOf = (event) => fingerTouches(event).map(layoutPoint);
   const distOf = (pts) => Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
   const centerOf = (pts) => ({ x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 });
   const focusOf = (point) => {
@@ -2982,6 +3005,8 @@ function bindCoursewareGestures() {
     // 手写笔正在写：掌托 / 手指不参与翻页和缩放
     if (stylusBusy()) { lastSingle = null; return; }
     const pts = pointsOf(event);
+    state.cwGestureActive=pts.length>0;
+    if(!pts.length)return;
     beginPaging(pts);
     viewerDragStarted = false;
     if (pts.length >= 2) {
@@ -3004,6 +3029,7 @@ function bindCoursewareGestures() {
 
   stage.addEventListener('touchmove', (event) => {
     if (!coursewarePreviewReady()) return;
+    if (stylusBusy()) { lastSingle=null;lastCenter=null;lastSpan=0;twoFingerActive=false;paging=null;return; }
     const pts = pointsOf(event);
     trackPaging(pts);
     if (pts.length >= 2 && twoFingerActive) {
@@ -3035,7 +3061,7 @@ function bindCoursewareGestures() {
       return;
     }
     // 画笔模式：单指留给绘制，缩放 / 平移靠双指（不必来回切模式）
-    if (state.cwBoard?.penMode) return;
+    if (state.cwBoard?.penMode && !stylusOnly()) return;
     if (pts.length === 1 && lastSingle) {
       if (paging && !paging.moved) return;
       const dy = pts[0].y - lastSingle.y;
@@ -3048,6 +3074,7 @@ function bindCoursewareGestures() {
 
   const release = (event, cancelled = false) => {
     const remaining = pointsOf(event);
+    state.cwGestureActive=remaining.length>0;
     twoFingerActive = false;
     lastSpan = 0;
     lastCenter = null;
@@ -3672,6 +3699,7 @@ async function startMicroLesson(item) {
 
 function ensureRecordBoard() {
   const session = recordSession;
+  resetRecordViewport();
   if (session.board) {
     session.board.reset();
     session.board.setEnabled(true);
@@ -3684,7 +3712,7 @@ function ensureRecordBoard() {
   const board = new AnnotationBoard({
     canvas: $('recordAnnotationCanvas'),
     getSurface: recordSurface,
-    getZoom: () => 1,
+    getZoom: () => recordSession.view?.zoom || 1,
     emit: () => {},
     onChange: () => refreshRecordBar()
   });
@@ -3729,6 +3757,7 @@ function recordRelativeRect(element) {
 async function renderRecordPage(page) {
   const session = recordSession;
   if (session.rendering) return;
+  resetRecordViewport();
   session.rendering = true;
   try {
     if (session.kind === 'image') {
@@ -4451,11 +4480,39 @@ function exitRecord() {
   openMicroLessonList();
 }
 
+function resetRecordViewport() {
+  recordSession.view={x:0,y:0,zoom:1};
+  for(const id of ['recordPageCanvas','recordImageCanvas','recordBoard'])$(id).style.transform='';
+}
+
 function bindRecordTools() {
   const session = recordSession;
   // 任何落笔/拖动都算画面变了：录制时按这个标记重画合成帧，
   // 没在写的时候不再每 67ms 合成一次，主线程专心处理笔迹。
   const stage = $('recordStage');
+  let recordTouches=[];
+  stage.addEventListener('touchstart',event=>{
+    if(stylusBusy())return;
+    recordTouches=fingerTouches(event).map(layoutPoint);
+    if(recordTouches.length>1)session.board?.endActiveStroke(true);
+  },{passive:true});
+  stage.addEventListener('touchmove',event=>{
+    if(stylusBusy()){recordTouches=[];return;}
+    const points=fingerTouches(event).map(layoutPoint),surface=recordSurface();
+    if(!surface || !points.length || points.length!==recordTouches.length){recordTouches=points;return;}
+    if(points.length===1 && session.board?.penMode && !stylusOnly())return;
+    const center=p=>({x:p.reduce((s,v)=>s+v.x,0)/p.length,y:p.reduce((s,v)=>s+v.y,0)/p.length});
+    const before=center(recordTouches),after=center(points),r=surface.getBoundingClientRect();
+    const view=session.view ||= {x:0,y:0,zoom:1};
+    const span=p=>Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);
+    const next=points.length>1?clamp(view.zoom*span(points)/Math.max(1,span(recordTouches)),1,8):view.zoom;
+    const ratio=next/view.zoom;
+    view.x+=(1-ratio)*(before.x-r.left-r.width/2)+after.x-before.x;
+    view.y+=(1-ratio)*(before.y-r.top-r.height/2)+after.y-before.y;view.zoom=next;
+    surface.style.transformOrigin='center';surface.style.transform=`translate(${view.x}px,${view.y}px) scale(${view.zoom})`;
+    session.board?.invalidate();markRecordBaseDirty();recordTouches=points;event.preventDefault();
+  },{passive:false});
+  for(const type of ['touchend','touchcancel'])stage.addEventListener(type,event=>{recordTouches=fingerTouches(event).map(layoutPoint);},{passive:true});
   if (stage) {
     ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'].forEach((type) => {
       stage.addEventListener(type, markRecordDirty, { capture: true, passive: true });
@@ -4826,6 +4883,16 @@ function pinDocumentSoon() {
 }
 
 function bindStaticEvents() {
+  const stylusButton=$('stylusOnlyButton');
+  const refreshStylus=()=>{stylusButton.textContent=stylusOnly()?'专用笔：开':'专用笔：关';stylusButton.setAttribute('aria-pressed',String(stylusOnly()));};
+  refreshStylus();
+  stylusButton.addEventListener('click',()=>{
+    state.mediaBoard?.endActiveStroke(true);state.cwBoard?.endActiveStroke(true);recordSession.board?.endActiveStroke(true);
+    setStylusOnly(!stylusOnly());refreshStylus();
+    alert(stylusOnly()?'专用笔已开启，全局生效。\n\n图片、课件、微课及黑板白板只能用设备识别的手写笔书写或擦除，手指单指移动、双指缩放。普通电容笔会被识别为手指。\n\n手写笔落下书写时忽略掌托触点。':'专用笔已关闭，已恢复手指和手写笔书写，双指仍可移动、缩放。');
+  });
+  for(const [id,entering] of [['cwPenButton',()=>!state.cwBoard?.penMode],['mediaPenButton',()=>!state.mediaBoard?.penMode],['recordPenButton',()=>!recordSession.board?.penMode],['boardPanButton',()=>boardSession?.board.panMode]])
+    warnOnFingerPen($(id),entering,message=>toast(message,{warn:true,duration:4500}));
   documentPreview = createDocumentPreview($('orientationRoot'), {
     getSession: () => ({ apiBase: state.apiBase, token: state.token }),
     onSaved: (item, result) => {
@@ -4928,6 +4995,7 @@ function bindStaticEvents() {
     button.addEventListener('click', () => openBoard(button.dataset.boardMode));
   });
   $('boardClose').addEventListener('click', () => closeBoard());
+  $('boardInsertButton').addEventListener('click',()=>boardSession?.board.control('insert'));
   $('boardSwitchButton').addEventListener('click', () => switchBoardTheme(state.board.background === 'light' ? 'dark' : 'light'));
   $('boardEraserButton').addEventListener('click', () => {
     const board = boardSession?.board;
@@ -5105,6 +5173,28 @@ function bindStaticEvents() {
   bindMediaGestures();
   // 课件预览的缩放 / 平移 / 点动与滑动翻页（缺了这一步 iPad 上只能看不能操作画面）
   bindCoursewareGestures();
+
+  for(const [prefix,viewId] of [['cw','viewCoursewarePlay'],['media','viewMediaCast']]) {
+    const view=$(viewId),footer=view.querySelector('.list-footer');
+    const isCw=prefix==='cw';
+    const nodes=ids=>()=>ids.map(id=>$(id));
+    const roll=footer.querySelector('[data-student-roll]'),classes=footer.querySelector('[data-classroom-settings]');
+    const boardButtons=[...(isCw?footer:$(prefix+'AnnotationBar')).querySelectorAll('[data-board-mode]')];
+    const more=[...footer.querySelectorAll('.embedded-launch,.presenter-launch')];
+    lessonToolbars.push(createNarrowToolbar({view,penMode:()=>!!(isCw?state.cwBoard:state.mediaBoard)?.penMode,groups:[
+      {pen:true,className:'palette-row',nodes:nodes([prefix+'AnnotationColors',prefix+'ClearButton'])},
+      {pen:true,className:'ink-row',nodes:()=>[roll,$(prefix+'WidthButton'),$(prefix+'EraserButton'),$(prefix+'UndoButton')]},
+      {pen:true,nodes:()=>boardButtons},
+      {visible:()=>isCw || !$('mediaImageActions').hidden,nodes:()=>[$(prefix+'PenButton'),classes,...(isCw?[]:[$('mediaRotate'),$('mediaCameraButton')])]},
+      {visible:()=>isCw || !$('mediaSwitchRow').hidden,nodes:nodes(isCw?['cwPrevPage','cwNextPage','cwQuickPage']:['mediaPrev','mediaListButton','mediaNext'])},
+      {nodes:()=>more},
+      {className:'session-row',nodes:nodes(isCw?['cwLeaveButton','cwCloseButton']:['mediaBack','mediaEndButton'])}
+    ]}));
+    for(const suffix of ['EraserButton','UndoButton']) {
+      const button=$(prefix+suffix);button.setAttribute('aria-label',suffix==='EraserButton'?'板擦':'撤销');button.title=button.getAttribute('aria-label');
+    }
+  }
+  lessonToolbars.forEach(t=>t.update());
 
   window.addEventListener('orientationchange', () => {
     setTimeout(() => handleOrientationChange(), 300);

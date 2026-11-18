@@ -20,7 +20,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261115-board5" />
+    <link rel="stylesheet" href="./style.css?v=20261118-sync" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -114,7 +114,8 @@
           <div class="panel-side">
             <h1 class="title">功能菜单</h1>
             <p class="subtitle" id="menuStatus">已连接课堂</p>
-            <button class="btn btn-ghost" id="menuClassroom" data-classroom-settings type="button">班级 / 抽取设置</button>
+            <div class="teaching-settings"><button class="btn btn-ghost" id="menuClassroom" data-classroom-settings type="button">班级 / 抽取设置</button>
+              <button class="btn btn-ghost" id="stylusOnlyButton" type="button" aria-pressed="false">专用笔：关</button></div>
             <p class="footnote" id="menuVersion"></p>
           </div>
           <div class="panel-main">
@@ -148,8 +149,6 @@
             <button class="tool" id="torchButton" type="button">补光灯</button>
             <button class="tool" id="rotateButton" type="button">旋转</button>
             <button class="tool" id="resetZoomButton" type="button">复位</button>
-            <button class="tool" data-board-mode="dark" type="button">黑板</button>
-            <button class="tool" data-board-mode="light" type="button">白板</button>
           </div>
           <button class="btn btn-primary btn-live" id="liveToggle" type="button">开始直播</button>
           <div class="classroom-actions"><button class="tool" data-student-roll type="button">抽学生</button><button class="tool" data-classroom-settings type="button">班级设置</button></div>
@@ -350,6 +349,7 @@
       <!-- ============ 手机端板书：画笔模式里点「黑板 / 白板」打开，直接在手机上写 ============ -->
       <section class="board-sheet" id="boardSheet" hidden>
         <canvas id="boardCanvas"></canvas>
+        <div id="boardReferenceHost"></div>
         <header class="board-top">
           <span class="board-title" id="boardTitle">黑板</span>
           <button class="pill" id="boardClose" type="button">关闭</button>
@@ -370,6 +370,7 @@
             <button class="tool" id="boardEraserButton" type="button">板擦</button>
             <button class="tool" id="boardUndoButton" type="button">撤销</button>
             <button class="tool" id="boardClearButton" type="button">清空</button>
+            <button class="tool" id="boardInsertButton" type="button">插入画面</button>
             <button class="tool" id="boardSwitchButton" type="button">白板</button>
           </div>
         </footer>
@@ -564,7 +565,8 @@
     <div class="toast" id="toast" hidden></div>
     </div>
     <script src="../inkRenderer.js?v=20261115-board-ink1"></script>
-    <script type="module" src="./js/app.js?v=20261115-board-ink1"></script>
+    <script src="../board-sync.js?v=20261118-ios"></script>
+    <script type="module" src="./js/app.js?v=20261118-sync"></script>
   </body>
 </html>
 

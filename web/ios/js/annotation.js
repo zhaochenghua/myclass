@@ -12,6 +12,7 @@
 
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261022-reader';
 import getStroke from './perfect-freehand.mjs';
+import { canWrite } from './stylusInput.mjs?v=20261118';
 
 export const ANNOTATION_COLORS = ['#E87500', '#D00000', '#0057B8', '#00843D', '#FFFFFF'];
 export const DEFAULT_COLOR = '#D00000';
@@ -587,6 +588,7 @@ export class AnnotationBoard {
     const canvas = this.canvas;
 
     canvas.addEventListener('pointerdown', (event) => {
+      if (!canWrite(event)) return;
       if (!this.penMode || !this.enabled) return;
       noteStylus(event);
       // 笔正在写：手指 / 掌托落屏直接忽略，不参与绘制也不参与手势

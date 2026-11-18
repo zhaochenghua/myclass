@@ -2,6 +2,8 @@
 function createBoardSync(api) {
   let timer = null, batch = 0, sequence = 0, lastInk = '', lastLive = '', lastViewport = '';
   let reference = null, referenceImage = null, savedFrame = null, referenceNode = null;
+  let referenceObserver = null;
+  let disposed = false;
   let lastPage = -1;
   const acknowledgements = new Set();
   const send = payload => api.send({ type: 'viewer.board.sync', page: api.board().currentPage, ...payload });
@@ -96,6 +98,7 @@ function createBoardSync(api) {
     send({action:'reference',reference:geometry});
   }
   function renderReference() {
+    if(disposed)return;
     if (!referenceNode) {
       const box=document.createElement('div');referenceNode=box;box.dataset.boardReference='true';
       box.style.cssText='position:absolute;z-index:4;box-sizing:border-box;border:2px solid #38bdf8;border-radius:8px;background:#fff;overflow:hidden;touch-action:none;min-width:120px;min-height:100px;';
@@ -120,10 +123,15 @@ function createBoardSync(api) {
       };
       drag(header,'move');drag(image,'image');drag(resize,'resize');
       api.overlay().append(box);
+      referenceObserver=new ResizeObserver(()=>renderReference());referenceObserver.observe(box);
     }
     referenceNode.hidden=!reference?.visible;
     if(!reference?.visible)return;
     Object.assign(referenceNode.style,{left:`${reference.x*100}%`,top:`${reference.y*100}%`,width:`${reference.w*100}%`,height:`${reference.h*100}%`});
+    // Hosts with larger accessible controls may clamp the displayed position
+    // without changing the shared normalized window geometry.
+    for(const [key,value] of Object.entries({x:reference.x,y:reference.y,w:reference.w,h:reference.h}))
+      referenceNode.style.setProperty(`--reference-${key}`,`${value*100}%`);
     const canvas=referenceNode.querySelector('canvas'),ctx=canvas.getContext('2d');
     canvas.width=Math.max(1,referenceNode.clientWidth);canvas.height=Math.max(1,referenceNode.clientHeight-36);
     ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
@@ -144,6 +152,13 @@ function createBoardSync(api) {
     }
     if(message.action==='reference' && reference && message.reference.id===reference.id){reference={...reference,...message.reference};loadReference();send({action:'reference',reference:message.reference});}
   }
-  return { schedule, report, opened, receive, insert, frame, acknowledge(id) { acknowledgements.add(id); schedule(); } };
+  return { schedule, report, opened, receive, insert, frame,
+    updateReference(next) {
+      reference=reference?.id===next.id ? {...reference,...next} : {...next};
+      if(referenceImage && referenceImage.src!==reference.data)referenceImage=null;
+      loadReference();
+    },
+    destroy() { disposed=true;if(timer!==null)clearTimeout(timer);referenceObserver?.disconnect();referenceNode?.remove();referenceNode=null;reference=null;referenceImage=null; },
+    acknowledge(id) { acknowledgements.add(id); schedule(); } };
 }
 if (typeof module !== 'undefined') module.exports={createBoardSync};

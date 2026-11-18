@@ -14,7 +14,7 @@
 
 // 每次发版请同时提升 CACHE_NAME 与下方资源上的 ?v= 版本号（与 ios/index.html 保持一致），
 // 否则旧设备会继续命中旧缓存；页面内的"清除缓存并更新"是用户的兜底手段。
-const CACHE_NAME = 'myclass-ios-v77-20261115-board5';
+const CACHE_NAME = 'myclass-ios-v78-20261118-sync';
 // 注意：带 ?v= 的条目必须与源码里的引用完全一致（ios/index.html 的 link/script、
 // ios/js/*.js 里的 import）。漏一个带版本号的模块，设备首次离线打开时该 import 会失败，
 // 整个应用起不来、页面只剩初始的“连接投屏服务”屏（且不会有任何网络请求）。
@@ -23,12 +23,16 @@ const SHELL_FILES = [
   './ios/',
   './ios/index.html',
   './ios/style.css',
-  './ios/style.css?v=20261115-board5',
+  './ios/style.css?v=20261118-sync',
   './ios/manifest.webmanifest',
   './ios/js/app.js',
   './ios/js/teachingBoard.mjs?v=20261115',
   './ios/js/clipboardLink.mjs?v=20261014-clipboard',
-  './ios/js/app.js?v=20261115-board4',
+  './ios/js/app.js?v=20261118-sync',
+  './ios/js/teachingBoard.mjs?v=20261118-sync',
+  './ios/js/stylusInput.mjs?v=20261118',
+  './ios/js/narrowToolbar.mjs?v=20261118',
+  './board-sync.js?v=20261118-ios',
   './ios/js/presenter.mjs?v=20261107-legacyworker',
   './ios/js/orientation.mjs?v=20261022-reader',
   './ios/js/documentPreview.mjs?v=20261107-legacyworker',
@@ -44,7 +48,7 @@ const SHELL_FILES = [
   './ios/js/pipeline.js?v=20260920a',
   './ios/js/mediaGeometry.js?v=20260920a',
   './ios/js/classroom.js?v=20261031-classprogress',
-  './ios/js/signaling.js?v=20261022-shared-viewport',
+  './ios/js/signaling.js?v=20261118-board',
   './ios/js/util.js?v=20260919f',
   './ios/js/util.js',
   './ios/js/signaling.js',
@@ -52,10 +56,11 @@ const SHELL_FILES = [
   './ios/js/pipeline.js',
   './ios/js/courseware.js',
   './ios/js/annotation.js',
-  './ios/js/annotation.js?v=20261104-release',
+  './ios/js/annotation.js?v=20261118-stylus',
   './ios/js/perfect-freehand.mjs',
   './inkRenderer.js',
   './inkRenderer.js?v=20261027-ink-anchor',
+  './inkRenderer.js?v=20261115-board-ink1',
   './ios/js/pdfview.js',
   './ios/js/pdfview.js?v=20261107-legacyworker',
   './ios/js/coursewarePages.mjs',
@@ -105,7 +110,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   // 只接管 iOS 网页版（含不带结尾斜杠的入口）；其余请求交回网络
-  if (url.pathname !== APP_PATH && !url.pathname.startsWith(APP_DIR)) return;
+  const sharedAsset = ['board-sync.js','inkRenderer.js'].some(name => url.pathname === BASE_DIR + name);
+  if (url.pathname !== APP_PATH && !url.pathname.startsWith(APP_DIR) && !sharedAsset) return;
 
   // 不带结尾斜杠的入口（老主屏幕图标存的就是 <前缀>/ios）：文档相对路径会解析到上一级目录
   // （./js/app.js → <前缀>/js/app.js）从而全部 404，所以先归一化到 <前缀>/ios/。
