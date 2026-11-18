@@ -106,13 +106,16 @@ function pdfFixture() {
           assert.equal(guarded.local, 1, `${kind}/${tool}/${scenario}: keep writing`);
           assert.equal(guarded.count, before.count, 'do not split the current stroke');
           await touch('touchEnd', [point(1, firstX, 370)]);
-          await touch('touchStart', [point(2, secondX, 370), point(3, 950, 370)]);
-          await touch('touchMove', [point(2, secondX - 60, 370), point(3, 1010, 370)]);
+          await touch('touchMove', [point(2, secondX - 30, 370)]);
+          assert.equal((await read(blackboard)).local, 0, 'remaining contact cannot become the writer on move');
+          await touch('touchStart', [point(2, secondX, 370), point(3, 550, 370)]);
+          await touch('touchMove', [point(2, secondX - 60, 370), point(3, 580, 370)]);
           guarded = await read(blackboard);
           assert.equal(guarded.scale, before.scale, 'remaining contacts cannot become a replacement pinch');
-          assert.equal(guarded.local, 0, 'remaining contacts cannot start ink');
-          assert.equal(guarded.count, before.count + 1, 'only the owner saves a stroke');
+          assert.equal(guarded.local, 1, `${kind}/${tool}/${scenario}: a new down can write while the stray contact remains`);
+          assert.equal(guarded.count, before.count + 1, 'new stroke is still active');
           await touch('touchEnd', []);
+          assert.equal((await read(blackboard)).count, before.count + 2, 'save both intentional strokes');
           assert.equal((await read(blackboard)).gesture, false);
         }
         await page.evaluate(() => { gestureMessages.length = 0; });

@@ -525,12 +525,7 @@ async function bootstrap() {
     // 手机端断开后大屏的兜底「结束投屏」：手机上按不到时，大屏自己退出
     elements.screenEndButton?.addEventListener('click', endScreenPresentation);
     setInterval(updateScreenEndButton, 700);
-    elements.annotationCanvas.addEventListener('pointerdown', event => beginAnnotationStroke(TouchCalibration.eventFor(event)));
-    elements.annotationCanvas.addEventListener('pointermove', event => continueAnnotationStroke(TouchCalibration.eventFor(event)));
-    elements.annotationCanvas.addEventListener('pointerup', event => finishAnnotationStroke(TouchCalibration.eventFor(event)));
-    elements.annotationCanvas.addEventListener('pointercancel', event => finishAnnotationStroke(TouchCalibration.eventFor(event)));
-    elements.annotationCanvas.addEventListener('lostpointercapture', event => finishAnnotationStroke(TouchCalibration.eventFor(event)));
-    elements.annotationCanvas.addEventListener('lostpointercapture', finishLockedVideoPan);
+    bindCanvasPointers(elements.annotationCanvas, beginAnnotationStroke, continueAnnotationStroke, finishAnnotationStroke);
     elements.annotationCanvas.addEventListener('wheel', zoomLockedVideoWheel, { passive: false });
     elements.annotationCanvas.addEventListener('dblclick', resetLockedVideoOnDoubleClick);
     // 投屏图片的滚轮缩放与双击复位
@@ -552,11 +547,7 @@ async function bootstrap() {
       updateToolbarSessionSlot();
     }
     // 黑板事件
-    elements.blackboardCanvas.addEventListener('pointerdown', event => beginBlackboardStroke(TouchCalibration.eventFor(event)));
-    elements.blackboardCanvas.addEventListener('pointermove', event => continueBlackboardStroke(TouchCalibration.eventFor(event)));
-    elements.blackboardCanvas.addEventListener('pointerup', event => finishBlackboardStroke(TouchCalibration.eventFor(event)));
-    elements.blackboardCanvas.addEventListener('pointercancel', event => finishBlackboardStroke(TouchCalibration.eventFor(event)));
-    elements.blackboardCanvas.addEventListener('lostpointercapture', event => finishBlackboardStroke(TouchCalibration.eventFor(event)));
+    bindCanvasPointers(elements.blackboardCanvas, beginBlackboardStroke, continueBlackboardStroke, finishBlackboardStroke);
     elements.blackboardToggleButton.addEventListener('click', toggleBlackboard);
     elements.blackboardCloseButton.addEventListener('click', () => toggleBlackboard(false));
     elements.blackboardBackgroundButton?.addEventListener('click', () => {
@@ -4075,6 +4066,58 @@ function resizeAnnotationCanvas() {
   }
 }
 
+// Capture determines where events are delivered, not whether the contact is
+// still down. Keep one lifecycle for both canvases; document listeners continue
+// an owned pointer after capture is lost (including calibrated, forwarded input).
+function bindCanvasPointers(canvas, begin, move, finish) {
+  const pointers = new Map();
+  const delivered = new WeakSet();
+  const cancel = id => {
+    const last = pointers.get(id);
+    if (!last) return;
+    pointers.delete(id);
+    finish({ type: 'pointercancel', pointerId: id, pointerType: last.pointerType, preventDefault() {} });
+    runCatching(() => canvas.releasePointerCapture(id));
+  };
+  canvas.addEventListener('pointerdown', raw => {
+    if (raw.button !== 0) return;
+    // A new primary contact starts a new device sequence. Retire any release
+    // the driver failed to deliver; never let stale IDs lock the canvas.
+    for (const [id, previous] of pointers) {
+      if (id === raw.pointerId || (raw.isPrimary && previous.pointerType === raw.pointerType)) cancel(id);
+    }
+    const event = TouchCalibration.eventFor(raw);
+    pointers.set(event.pointerId, event);
+    begin(event);
+  });
+  const route = raw => {
+    if (delivered.has(raw) || !pointers.has(raw.pointerId)) return;
+    delivered.add(raw);
+    const event = TouchCalibration.eventFor(raw);
+    if (event.type === 'pointermove') {
+      // Mouse/pen hover after a missed release must not extend a stroke.
+      if (event.pointerType !== 'touch' && event.buttons === 0) { cancel(event.pointerId); return; }
+      pointers.set(event.pointerId, event);
+      move(event);
+    } else {
+      pointers.delete(event.pointerId);
+      finish(event);
+      runCatching(() => canvas.releasePointerCapture(event.pointerId));
+    }
+  };
+  for (const type of ['pointermove', 'pointerup', 'pointercancel']) {
+    canvas.addEventListener(type, route);
+    document.addEventListener(type, route);
+  }
+  const cancelAll = () => { for (const id of pointers.keys()) cancel(id); };
+  window.addEventListener('blur', cancelAll);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancelAll(); });
+}
+
+function hasLocalStroke(drawing) {
+  return [...drawing.activeStrokes.keys()].some(id => typeof id === 'number');
+}
+
 const handwritingTouches = new WeakMap();
 
 function handwritingPinchPending(pointerId) {
@@ -4101,10 +4144,16 @@ function handleHandwritingTouch(event, phase, blackboard = false) {
     if (!gesture) {
       gesture = {
         pointers: new Map(), active: false, candidate: null, blocked: false,
-        ownerId: [...drawing.activeStrokes.keys()].some(id => typeof id === 'number') ? null : event.pointerId,
+        ownerId: null,
         startedAt: event.timeStamp, travel: 0
       };
       handwritingTouches.set(canvas, gesture);
+    }
+    // The writer can lift and start another stroke while a stray IR contact
+    // remains down. Only a NEW down can take ownership; never promote a palm
+    // on move or revive a remaining finger after a confirmed pinch.
+    if (gesture.ownerId === null && !gesture.active && !hasLocalStroke(drawing)) {
+      gesture.ownerId = event.pointerId;
     }
     gesture.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     runCatching(() => canvas.setPointerCapture(event.pointerId));
@@ -4131,7 +4180,11 @@ function handleHandwritingTouch(event, phase, blackboard = false) {
     }
     if (blackboard) state.blackboard._activePointers.delete(event.pointerId);
     if (!gesture.pointers.size) handwritingTouches.delete(canvas);
-    if (!gesture.active && event.pointerId === gesture.ownerId) return false;
+    if (!gesture.active && event.pointerId === gesture.ownerId) {
+      gesture.ownerId = null;
+      gesture.blocked = true;
+      return false;
+    }
     event.preventDefault();
     runCatching(() => canvas.releasePointerCapture(event.pointerId));
     return true;
@@ -4240,7 +4293,7 @@ function beginAnnotationStroke(event) {
     return;
   }
   // 同一时间只保留一笔本机笔迹；笔写期间的掌托触点已在 absorbPalmTouch 中让开
-  if (state.annotations.activeStrokes.size) return;
+  if (hasLocalStroke(state.annotations)) return;
   startAnnotationStroke(event);
 }
 
@@ -4253,7 +4306,7 @@ function startAnnotationStroke(event) {
   // 开始画图的瞬间立即收起线型选择下拉，避免遮挡投屏画面
   elements.annotationModeMenu.classList.remove('is-open');
   setMoreColorsOpen(false);
-  elements.annotationCanvas.setPointerCapture(event.pointerId);
+  runCatching(() => elements.annotationCanvas.setPointerCapture(event.pointerId));
   const isEraser = state.annotations.tool === 'eraser';
   const isLine = !isEraser && state.annotations.lineMode;
   // 记下起笔时间，后续每个点带上相对时间戳，供速度笔锋计算线宽
@@ -6052,7 +6105,7 @@ function beginBlackboardStroke(event) {
   }
 
   // 同一时间只保留一笔本机笔迹；笔写期间的掌托触点已在 absorbPalmTouch 中让开
-  if (state.blackboard.activeStrokes.size) return;
+  if (hasLocalStroke(state.blackboard)) return;
   startBlackboardStroke(event);
 }
 
@@ -6061,7 +6114,7 @@ function startBlackboardStroke(event) {
   if (!point) return;
 
   event.preventDefault();
-  elements.blackboardCanvas.setPointerCapture(event.pointerId);
+  runCatching(() => elements.blackboardCanvas.setPointerCapture(event.pointerId));
 
   const isEraser = state.blackboard.tool === 'eraser';
   const isLine = !isEraser && state.blackboard.lineMode;
