@@ -4,6 +4,10 @@ const { normalizeAnnotation } = require('./annotationStore');
 
 const SOCKET_OPEN = 1;
 const DEFAULT_ROOM_TTL_MS = 2 * 60 * 60 * 1000;
+// 手写笔悬停只关心“最新位置”：手机端约每 16ms 发一帧，网络卡顿时 TCP 会把积压的
+// 旧坐标在恢复后一次性送到。中转时按这个间隔合并，只转最新一条，旧点直接丢弃，
+// 免得大屏把一段滞后的轨迹重新补放一遍。
+const HOVER_MIN_INTERVAL_MS = 16;
 // 教室端（大屏）断开后房间的保留宽限期。
 // 这段时间内大屏重连（携带原连接码）会复用同一个房间和连接码，教师端无感知，
 // 从而避免网络抖动 / 页面刷新导致大屏连接码变化、教师反复重连。
@@ -267,8 +271,41 @@ class RoomManager {
     return sent;
   }
 
-  #recordUsage(user, metric, details) {
-    try {
+  /**
+   * 转发手写笔悬停位置，只保留最新一条。
+   * 网络正常时直通（不加延迟）；一旦出现突发补包，间隔内的旧坐标会被覆盖丢弃，
+   * 由定时器在窗口结束时只把最后一帧发出去。
+   */
+  forwardHoverLatest(senderSocket, payload) {
+    const binding = this.socketIndex.get(senderSocket);
+    const room = binding && this.rooms.get(binding.code);
+    if (!room) return false;
+    const now = Date.now();
+    const wait = HOVER_MIN_INTERVAL_MS - (now - (room.hoverSentAt || 0));
+    if (wait <= 0) {
+      clearTimeout(room.hoverTimer);
+      room.hoverTimer = null;
+      room.hoverPending = null;
+      room.hoverSentAt = now;
+      return this.forwardNow(senderSocket, payload);
+    }
+    room.hoverPending = { senderSocket, payload };
+    if (!room.hoverTimer) {
+      room.hoverTimer = setTimeout(() => {
+        room.hoverTimer = null;
+        const pending = room.hoverPending;
+        room.hoverPending = null;
+        if (!pending) return;
+        room.hoverSentAt = Date.now();
+        this.forwardNow(pending.senderSocket, pending.payload);
+      }, wait);
+      // 悬停定时器不应该拖住进程退出
+      room.hoverTimer.unref?.();
+    }
+    return true;
+  }
+
+  #recordUsage(user, metric, details) {    try {
       Promise.resolve(this.recordUsage?.(user, metric, details))
         .catch(error => console.error('Usage recording failed:', error.message));
     } catch (error) { console.error('Usage recording failed:', error.message); }
@@ -343,6 +380,9 @@ class RoomManager {
   #closeRoom(room, type, message) {
     clearTimeout(room.graceTimer);
     room.graceTimer = null;
+    clearTimeout(room.hoverTimer);
+    room.hoverTimer = null;
+    room.hoverPending = null;
 
     sendJson(room.viewerSocket, { type, message });
     sendJson(room.teacherSocket, { type, message });

@@ -301,7 +301,9 @@ async function handleForward(socket, message, roomManager, options) {
       Object.assign(payload, { x: message.x, y: message.y, radius: message.radius });
     }
     // A hover is transient: bypass the file-note journal and recovery snapshot queue.
-    roomManager.forwardNow(socket, payload);
+    // The relay keeps only the newest position inside a 16ms window, so a stalled
+    // link cannot replay stale dots after it recovers.
+    roomManager.forwardHoverLatest(socket, payload);
     return;
   }
 

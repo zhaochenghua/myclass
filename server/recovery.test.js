@@ -70,6 +70,23 @@ test('stylus hover forwards transient positions without writing notes or recover
   assert.equal(f.manager.rooms.get(f.room.code).presentation.active.size, 0);
 });
 
+test('stylus hover bursts keep only the newest position instead of replaying stale dots', async t => {
+  const f = await fixture(t);
+  f.send({ type: 'courseware.open', url: '/test.png', page: 1 });
+  await f.viewer.take('courseware.open');
+  const pointer = { type: 'teacher.pointer', target: 'courseware', page: 1, url: '/test.png',
+    visible: true, radius: .01 };
+  // 网络卡顿恢复后 TCP 会把积压的 20 帧一次性补放到服务端。
+  for (let i = 1; i <= 20; i += 1) f.send({ ...pointer, x: i / 20, y: .5 });
+  await f.barrier();
+  await new Promise(resolve => setTimeout(resolve, 80));
+  const received = f.viewer.messages.filter(m => m.type === 'teacher.pointer');
+  assert.ok(received.length <= 3, `expected a coalesced burst, forwarded ${received.length} positions`);
+  assert.equal(received.at(-1).x, 1);
+  const xs = received.map(m => m.x);
+  assert.deepEqual(xs, [...xs].sort((a, b) => a - b), 'positions must not be replayed out of order');
+});
+
 test('only the teacher may request a draw and only the viewer may report its result', async t => {
   const f = await fixture(t);
   f.viewer.sendJson({ type: 'student.roll', requestId: 'invalid-role' });
