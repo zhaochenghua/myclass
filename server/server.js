@@ -94,6 +94,8 @@ function getPackageUrl(req, platform) {
     return `${getDownloadBaseUrl(req)}/myclass-windows.exe?v=${encodeURIComponent(readVersions().windowsVersion)}`;
   }
   if (platform === 'tv') return `${getDownloadBaseUrl(req)}/public/myclass-tv.apk`;
+  // UOS 课件上传插件：dpkg 安装包由 uos/build-deb.sh 生成，部署在 web/public 下。
+  if (platform === 'uos') return `${getDownloadBaseUrl(req)}/public/myclass-upload.deb`;
   return null;
 }
 
@@ -284,6 +286,7 @@ app.get(`${PATH_PREFIX}/api/config`, (req, res) => {
     windowsVersion,
     windowsUrl: getPackageUrl(req, 'windows'),
     tvUrl: getPackageUrl(req, 'tv'),
+    uosUrl: getPackageUrl(req, 'uos'),
     iosVersion,
     iosUrl,
     iosRequiresCertificate: isInternalViewerHost(new URL(iosUrl).hostname),
@@ -318,7 +321,7 @@ app.get([`${PATH_PREFIX}/api/apk-qrcode.svg`, `${PATH_PREFIX}/api/download-qrcod
   try {
     const platform = req.path.endsWith('/apk-qrcode.svg') ? 'android' : req.query.platform;
     const url = getPackageUrl(req, platform);
-    if (!url) return res.status(400).json({ error: '请选择安卓、Windows 或安卓 TV' });
+    if (!url) return res.status(400).json({ error: '请选择安卓、Windows、UOS 或安卓 TV' });
     const svg = await QRCode.toString(url, {
       type: 'svg',
       margin: 2,

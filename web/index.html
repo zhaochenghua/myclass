@@ -22,7 +22,7 @@
             <button class="action-btn action-btn-blackboard" id="quickBlackboardButton">电子黑板</button>
             <a class="action-btn action-btn-exam" href="https://teacher.chenji100.com/login" target="_blank" rel="noopener">晨计平台</a>
             <a class="action-btn action-btn-admin" href="./admin.html">后台管理</a>
-            <button class="action-btn action-btn-download" id="downloadAppButton" aria-haspopup="dialog" aria-controls="downloadModal">投屏 App 下载</button>
+            <button class="action-btn action-btn-download" id="downloadAppButton" aria-haspopup="dialog" aria-controls="downloadModal">客户端下载</button>
             <button class="action-btn action-btn-fullscreen" id="homeFullscreenButton">全屏</button>
           </div>
         </div>
@@ -48,10 +48,11 @@
       <!-- 统一下载入口，按设备选择安装包或 iOS 网页版 -->
       <div class="modal-overlay" id="downloadModal" role="dialog" aria-modal="true" aria-labelledby="downloadModalTitle" hidden>
         <div class="modal-card download-modal-card">
-          <h3 id="downloadModalTitle">投屏 App 下载</h3>
+          <h3 id="downloadModalTitle">客户端下载</h3>
           <div class="download-platforms" role="group" aria-label="选择设备平台">
             <button type="button" data-download-platform="android" aria-pressed="true">安卓/鸿蒙</button>
             <button type="button" data-download-platform="windows" aria-pressed="false">Windows</button>
+            <button type="button" data-download-platform="uos" aria-pressed="false">UOS 插件</button>
             <button type="button" data-download-platform="ios" aria-pressed="false">iOS</button>
             <button type="button" data-download-platform="tv" aria-pressed="false">安卓 TV</button>
           </div>

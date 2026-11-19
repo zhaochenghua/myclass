@@ -322,11 +322,18 @@ let blackboardInkFrame = 0;
 bootstrap();
 
 function setupDownloadEntry() {
-  const { apkUrl, apkVersion, windowsUrl, windowsVersion, tvUrl, iosUrl, iosVersion } = state.config;
+  const { apkUrl, apkVersion, windowsUrl, windowsVersion, tvUrl, iosUrl, iosVersion, uosUrl } = state.config;
   const packages = {
     android: { title: '安卓/鸿蒙投屏 App', description: '安装在安卓手机或兼容安卓应用的鸿蒙设备上，输入课堂连接码即可投屏。', url: apkUrl, version: apkVersion },
     windows: { title: 'Windows 投屏程序', description: '在 Windows 电脑上下载安装，也可用手机扫码获取下载地址。', url: windowsUrl, version: windowsVersion },
+    uos: { title: 'UOS 课件上传插件', description: '在统信 UOS / Deepin 电脑上安装后，右击课件文件即可一键上传到课件库（支持 PDF、PPT、DOC、ZIP、图片、视频）。安装时需输入管理员密码。', url: uosUrl },
     tv: { title: '安卓 TV 大屏接收端', description: '安装在安卓电视或大屏上接收投屏，可下载安装包后通过 U 盘安装。', url: tvUrl }
+  };
+  const packageLinkLabels = {
+    android: '下载 APK 安装包',
+    tv: '下载 APK 安装包',
+    windows: '下载 Windows 安装程序',
+    uos: '下载 UOS 插件安装包（deb）'
   };
   const selectPlatform = (platform) => {
     elements.downloadPlatforms.forEach(button => {
@@ -342,8 +349,10 @@ function setupDownloadEntry() {
     elements.downloadVersion.textContent = item.version ? `版本 ${item.version}` : '';
     elements.downloadPackageLink.href = item.url;
     elements.downloadPackageLink.download = '';
-    elements.downloadPackageLink.textContent = platform === 'windows' ? '下载 Windows 安装程序' : '下载 APK 安装包';
+    elements.downloadPackageLink.textContent = packageLinkLabels[platform] || '下载安装包';
     elements.downloadUrlText.textContent = item.url;
+    // UOS 插件装在电脑上，扫码到手机没有意义，直接隐藏二维码。
+    elements.downloadQr.hidden = platform === 'uos';
     elements.downloadQr.alt = `${item.title}下载二维码`;
     elements.downloadQr.src = `./api/download-qrcode.svg?platform=${encodeURIComponent(platform)}&v=${encodeURIComponent(item.version || 'latest')}`;
   };

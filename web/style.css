@@ -223,7 +223,8 @@ h1 {
 
 .download-platforms {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* 平台从 4 个增加到 5 个：宽屏一行铺满，窄屏自动换行，避免按钮被挤成竖条 */
+  grid-template-columns: repeat(auto-fit, minmax(4.2rem, 1fr));
   gap: 0.5rem;
   margin-bottom: 1.5rem;
 }
