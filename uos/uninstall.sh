@@ -27,16 +27,19 @@ if [ "$MODE" = system ]; then
   BIN_DIR=/usr/local/bin
   DATA_DIR=/usr/share/myclass-upload
   MENU_DIR=/usr/share/deepin/dde-file-manager/oem-menuextensions
+  ACTION_DIR=/usr/share/file-manager/actions
   SUDO=sudo
 else
   BIN_DIR="$HOME/.local/bin"
   DATA_DIR="$DATA_HOME/myclass-upload"
   MENU_DIR="$DATA_HOME/deepin/dde-file-manager/oem-menuextensions"
+  ACTION_DIR="$DATA_HOME/file-manager/actions"
   SUDO=""
 fi
 
 $SUDO rm -f "$BIN_DIR/myclass-upload"
 $SUDO rm -f "$MENU_DIR/myclass-upload.desktop" "$MENU_DIR/myclass-upload-multi.desktop"
+$SUDO rm -f "$ACTION_DIR/myclass-upload.desktop"
 $SUDO rm -rf "$DATA_DIR"
 
 echo "已卸载 MyClass 课件上传插件（$MODE）。"

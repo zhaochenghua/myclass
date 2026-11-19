@@ -32,7 +32,7 @@ import uuid
 from http.client import HTTPConnection, HTTPSConnection
 from urllib.parse import unquote, urlparse
 
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 
 # 与 server/PUBLIC_BASE_URL 的默认值保持一致，可在登录窗口里改成实际地址。
 DEFAULT_SERVER = 'http://10.30.13.1/myclass'

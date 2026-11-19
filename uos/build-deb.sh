@@ -10,7 +10,8 @@
 # 包内布局遵循 Debian 规范（不使用 /usr/local）：
 #   /usr/bin/myclass-upload
 #   /usr/share/myclass-upload/myclass-upload.svg
-#   /usr/share/deepin/dde-file-manager/oem-menuextensions/*.desktop
+#   /usr/share/deepin/dde-file-manager/oem-menuextensions/*.desktop   （UOS/Deepin）
+#   /usr/share/file-manager/actions/myclass-upload.desktop           （麒麟 peony，待实测）
 set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,6 +27,7 @@ fi
 OUT_DIR="$SRC_DIR/dist"
 STAGE="$OUT_DIR/staging"
 MENU_REL="usr/share/deepin/dde-file-manager/oem-menuextensions"
+ACTION_REL="usr/share/file-manager/actions"
 
 mkdir -p "$OUT_DIR"
 # 归档上一次的构建目录；不用删除命令，便于在受限环境中重复构建
@@ -34,7 +36,7 @@ if [ -e "$STAGE" ]; then
 fi
 
 mkdir -p "$STAGE/DEBIAN" "$STAGE/usr/bin" \
-         "$STAGE/usr/share/$PKG" "$STAGE/$MENU_REL"
+         "$STAGE/usr/share/$PKG" "$STAGE/$MENU_REL" "$STAGE/$ACTION_REL"
 
 install -m 755 "$SRC_DIR/myclass-upload" "$STAGE/usr/bin/myclass-upload"
 install -m 644 "$SRC_DIR/myclass-upload.svg" "$STAGE/usr/share/$PKG/myclass-upload.svg"
@@ -45,6 +47,12 @@ for entry in myclass-upload myclass-upload-multi; do
       "$SRC_DIR/$entry.desktop" > "$STAGE/$MENU_REL/$entry.desktop"
   chmod 644 "$STAGE/$MENU_REL/$entry.desktop"
 done
+
+# 银河麒麟 / 优麒麟（peony）用 actions 目录；系统级放入后所有用户可见。
+sed -e "s|@EXEC@|/usr/bin/myclass-upload|g" \
+    -e "s|@ICON@|/usr/share/$PKG/myclass-upload.svg|g" \
+    "$SRC_DIR/myclass-upload-kylin.desktop" > "$STAGE/$ACTION_REL/myclass-upload.desktop"
+chmod 644 "$STAGE/$ACTION_REL/myclass-upload.desktop"
 
 INSTALLED_SIZE="$(du -sk --exclude=DEBIAN "$STAGE" | cut -f1)"
 
@@ -59,8 +67,9 @@ Recommends: python3-tk, zenity, libnotify-bin
 Installed-Size: $INSTALLED_SIZE
 Maintainer: MyClass <support@myclass.local>
 Description: MyClass courseware uploader for the file manager
- Upload selected courseware files from the UOS / Deepin file manager
- context menu to the MyClass classroom projection platform.
+ Upload selected courseware files from the file manager context menu
+ (UOS / Deepin) to the MyClass classroom projection platform.
+ A Kylin/peony menu entry is included but not yet verified on real hardware.
  .
  Supports PDF, PPT/PPTX, DOC/DOCX, ZIP, HTML, images and videos.
  The first upload asks for the server address and account; later

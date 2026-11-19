@@ -1,0 +1,29 @@
+# 银河麒麟 / 优麒麟（UKUI + peony 文件管理器）的右键菜单项。
+#
+# 安装位置：用户级 ~/.local/share/file-manager/actions/
+#           系统级 /usr/share/file-manager/actions/
+# peony 沿用 Caja/Nautilus 的 actions 机制（nautilus-actions 格式），
+# 与 UOS/Deepin 的 oem-menuextensions 完全不同，两者互不影响。
+#
+# ⚠ 待实测：该文件尚未在麒麟真机上验证。若右键看不到该项，先 killall peony
+#   重试；仍无效说明该版本 peony 不再扫描 actions 目录，需要编译
+#   Peony::MenuPluginInterface 的 Qt 插件替代。
+[Desktop Entry]
+Type=Action
+Version=1.0
+Name=上传到 MyClass 课件库
+Name[zh_CN]=上传到 MyClass 课件库
+Name[en_US]=Upload to MyClass
+Tooltip=把选中的课件上传到 MyClass 上课投屏平台
+Tooltip[zh_CN]=把选中的课件上传到 MyClass 上课投屏平台
+Icon=@ICON@
+Profiles=myclass-upload;
+MimeType=application/pdf;application/vnd.ms-powerpoint;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/msword;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/zip;text/html;image/jpeg;image/png;image/gif;image/webp;image/bmp;video/mp4;video/quicktime;video/x-msvideo;video/webm;video/x-matroska;video/3gpp;
+Exec=@EXEC@ %F
+
+[X-Action-Profile myclass-upload]
+Name=上传到 MyClass 课件库
+Tooltip=把选中的课件上传到 MyClass 上课投屏平台
+Exec=@EXEC@ %F
+MimeTypes=application/pdf;application/vnd.ms-powerpoint;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/msword;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/zip;text/html;image/jpeg;image/png;image/gif;image/webp;image/bmp;video/mp4;video/quicktime;video/x-msvideo;video/webm;video/x-matroska;video/3gpp;
+SelectionCount=*
