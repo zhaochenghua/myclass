@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=上传到 MyClass 课件库
+Name[zh_CN]=上传到 MyClass 课件库
+Name[en_US]=Upload to MyClass
+Comment=把选中的课件上传到 MyClass 上课投屏平台
+Comment[zh_CN]=把选中的课件上传到 MyClass 上课投屏平台
+Comment[en_US]=Upload the selected courseware to MyClass
+Exec=@EXEC@ %F
+Icon=@ICON@
+Terminal=false
+Categories=Utility;
+X-DFM-MenuTypes=SingleFile
+X-DFM-SupportSchemes=file
+X-Deepin-Vendor=user-custom
+MimeType=application/pdf;application/vnd.ms-powerpoint;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/msword;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/zip;application/x-zip-compressed;text/html;image/jpeg;image/png;image/gif;image/webp;image/bmp;video/mp4;video/quicktime;video/x-msvideo;video/webm;video/x-matroska;video/3gpp;

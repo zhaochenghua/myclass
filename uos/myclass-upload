@@ -1,0 +1,908 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""MyClass 课件上传 —— 统信 UOS / Deepin 文件管理器右键菜单插件。
+
+在文件管理器中右击一个（或多个）受支持的课件文件，选择
+“上传到 MyClass 课件库”，文件就会上传到 MyClass 上课投屏平台的课件库，
+与手机 App / 网页端看到的是同一份列表。
+
+命令行用法：
+    myclass-upload 文件...        上传指定文件（右键菜单就是这样调用）
+    myclass-upload --login        重新登录 / 修改服务器地址
+    myclass-upload --logout       清除本机保存的登录信息
+    myclass-upload --server URL   只修改服务器地址（如 http://10.30.13.1/myclass）
+    myclass-upload --share 文件   上传后对所有人可见（默认仅自己可见）
+    myclass-upload --no-gui 文件  不弹窗，结果全部输出到终端（排错用）
+
+登录信息保存在 ~/.config/myclass-upload/config.json（权限 600），
+第一次上传时弹窗填写，之后一键上传不再询问。
+"""
+
+import argparse
+import base64
+import getpass
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from http.client import HTTPConnection, HTTPSConnection
+from urllib.parse import unquote, urlparse
+
+VERSION = '1.0.0'
+
+# 与 server/PUBLIC_BASE_URL 的默认值保持一致，可在登录窗口里改成实际地址。
+DEFAULT_SERVER = 'http://10.30.13.1/myclass'
+
+# 服务端转换 PPT 可能耗时数分钟，超时值与 server.js 的 COURSEWARE_REQUEST_TIMEOUT_MS 对齐。
+UPLOAD_TIMEOUT = 30 * 60
+REQUEST_TIMEOUT = 20
+CHUNK_SIZE = 1024 * 1024
+
+# 与 server/coursewareStore.js 的 EXTENSIONS 保持一致，多选时前端菜单无法过滤，
+# 只能由脚本自己跳过不支持的类型。
+SUPPORTED_EXT = (
+    '.pdf', '.ppt', '.pptx', '.doc', '.docx', '.zip', '.html', '.htm',
+    '.mp4', '.mov', '.avi', '.webm', '.mkv', '.3gp',
+    '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp',
+)
+SUPPORTED_TEXT = 'PDF、PPT/PPTX、DOC/DOCX、ZIP、HTML、图片、视频'
+
+APP_NAME = 'MyClass 课件上传'
+NOTIFY_ICON = 'document-send'
+
+
+def _config_home():
+    return os.environ.get('XDG_CONFIG_HOME') or os.path.join(os.path.expanduser('~'), '.config')
+
+
+def _cache_home():
+    return os.environ.get('XDG_CACHE_HOME') or os.path.join(os.path.expanduser('~'), '.cache')
+
+
+CONFIG_PATH = os.path.join(_config_home(), 'myclass-upload', 'config.json')
+LOG_PATH = os.path.join(_cache_home(), 'myclass-upload', 'upload.log')
+
+
+def log(message):
+    """排错用日志；写失败也绝不影响上传。"""
+    line = '[%s] %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), message)
+    try:
+        os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+        with open(LOG_PATH, 'a', encoding='utf-8') as handle:
+            handle.write(line)
+    except OSError:
+        pass
+
+
+def format_size(size):
+    size = float(size or 0)
+    for unit in ('B', 'KB', 'MB', 'GB'):
+        if size < 1024 or unit == 'GB':
+            return ('%d %s' % (size, unit)) if unit == 'B' else ('%.1f %s' % (size, unit))
+        size /= 1024.0
+
+
+def safe_size(path):
+    """大小只用于显示进度；文件在这一瞬间被移走也不能让上传流程崩溃。"""
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+# --------------------------------------------------------------------------
+# 异常
+# --------------------------------------------------------------------------
+
+class UploadError(Exception):
+    """带 HTTP 状态码的上传错误。"""
+
+    def __init__(self, message, status=None):
+        super(UploadError, self).__init__(message)
+        self.status = status
+
+
+class Cancelled(Exception):
+    """用户在进度窗口点了取消。"""
+
+
+# --------------------------------------------------------------------------
+# 配置
+# --------------------------------------------------------------------------
+
+def load_config():
+    try:
+        with open(CONFIG_PATH, encoding='utf-8') as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_config(config):
+    directory = os.path.dirname(CONFIG_PATH)
+    try:
+        os.makedirs(directory, exist_ok=True)
+        temporary = CONFIG_PATH + '.tmp'
+        handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(handle, 'w', encoding='utf-8') as stream:
+            json.dump(config, stream, ensure_ascii=False, indent=2)
+        os.replace(temporary, CONFIG_PATH)
+        try:
+            os.chmod(CONFIG_PATH, 0o600)
+        except OSError:
+            pass
+    except OSError as error:
+        log('保存配置失败: %s' % error)
+
+
+def normalize_server(value):
+    server = (value or '').strip()
+    if not server:
+        raise UploadError('请填写服务器地址，例如 %s' % DEFAULT_SERVER)
+    if '://' not in server:
+        server = 'http://' + server
+    parts = urlparse(server)
+    if parts.scheme not in ('http', 'https') or not parts.hostname:
+        raise UploadError('服务器地址格式不对，应类似 %s' % DEFAULT_SERVER)
+    return server.rstrip('/')
+
+
+# --------------------------------------------------------------------------
+# HTTP
+# --------------------------------------------------------------------------
+
+def _open(url, timeout):
+    parts = urlparse(url)
+    port = parts.port or (443 if parts.scheme == 'https' else 80)
+    factory = HTTPSConnection if parts.scheme == 'https' else HTTPConnection
+    return factory(parts.hostname, port, timeout=timeout)
+
+
+def _target(url):
+    parts = urlparse(url)
+    target = parts.path or '/'
+    if parts.query:
+        target += '?' + parts.query
+    return target
+
+
+def _read_json(response):
+    raw = response.read()
+    text = raw.decode('utf-8', 'replace')
+    data = None
+    if text.strip():
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = None
+    if response.status >= 400:
+        message = ''
+        if isinstance(data, dict):
+            message = str(data.get('error') or data.get('message') or '')
+        if not message:
+            message = (text.strip()[:300] or 'HTTP %d' % response.status)
+        raise UploadError(message, response.status)
+    if data is None:
+        raise UploadError('服务器返回了无法识别的内容（可能地址写错了）', response.status)
+    return data
+
+
+def request_json(url, payload=None, token=None, method='POST', timeout=REQUEST_TIMEOUT):
+    headers = {'Accept': 'application/json', 'Connection': 'close'}
+    body = None
+    if payload is not None:
+        body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        headers['Content-Type'] = 'application/json; charset=utf-8'
+    if token:
+        headers['Authorization'] = 'Bearer ' + token
+    connection = None
+    try:
+        connection = _open(url, timeout)
+        connection.request(method, _target(url), body=body, headers=headers)
+        return _read_json(connection.getresponse())
+    except UploadError:
+        raise
+    except OSError as error:
+        raise UploadError('无法连接 %s（%s）' % (urlparse(url).netloc or url, error))
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+def api_login(server, username, password):
+    data = request_json(server + '/api/auth/login', {'username': username, 'password': password})
+    token = data.get('token')
+    if not token:
+        raise UploadError('登录失败：服务器没有返回登录凭证')
+    return token
+
+
+def api_check(server, token):
+    request_json(server + '/api/auth/me', None, token=token, method='GET')
+
+
+def upload_file(server, path, token, on_progress=None, share=False, timeout=UPLOAD_TIMEOUT):
+    """流式 multipart 上传，不把整个文件读进内存（课件最大 2GB）。"""
+    name = os.path.basename(path)
+    size = os.path.getsize(path)
+    url = server + '/api/courseware'
+    boundary = '----MyClassUpload' + uuid.uuid4().hex
+
+    # 文件名用 UTF-8 原样写到 filename 里，同时给 displayNameBase64（服务端优先取它），
+    # 保证中文文件名不会变成问号或乱码。
+    head = b''
+    fields = (
+        ('displayNameBase64', base64.b64encode(name.encode('utf-8')).decode('ascii')),
+        ('share', 'true' if share else 'false'),
+    )
+    for key, value in fields:
+        head += ('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n'
+                 % (boundary, key, value)).encode('utf-8')
+    head += ('--%s\r\nContent-Disposition: form-data; name="file"; filename="' % boundary).encode('utf-8')
+    head += name.encode('utf-8')
+    head += b'"\r\nContent-Type: application/octet-stream\r\n\r\n'
+    tail = ('\r\n--%s--\r\n' % boundary).encode('utf-8')
+    total = len(head) + size + len(tail)
+
+    connection = _open(url, timeout)
+    sent = 0
+    try:
+        connection.putrequest('POST', _target(url))
+        connection.putheader('Authorization', 'Bearer ' + token)
+        connection.putheader('Content-Type', 'multipart/form-data; boundary=' + boundary)
+        connection.putheader('Content-Length', str(total))
+        connection.putheader('Accept', 'application/json')
+        connection.putheader('Connection', 'close')
+        connection.putheader('X-Upload-Id', uuid.uuid4().hex)
+        connection.endheaders()
+        connection.send(head)
+        sent += len(head)
+        with open(path, 'rb') as handle:
+            while True:
+                chunk = handle.read(CHUNK_SIZE)
+                if not chunk:
+                    break
+                connection.send(chunk)
+                sent += len(chunk)
+                if on_progress is not None:
+                    on_progress(min(1.0, float(sent) / total))
+        connection.send(tail)
+        if on_progress is not None:
+            on_progress(1.0)
+        return _read_json(connection.getresponse())
+    except UploadError:
+        raise
+    except OSError as error:
+        raise UploadError('上传 %s 失败：%s' % (name, error))
+    finally:
+        connection.close()
+
+
+# --------------------------------------------------------------------------
+# 进度显示
+# --------------------------------------------------------------------------
+
+class ConsoleReporter(object):
+    def __init__(self):
+        self.cancelled = False
+        self._printed = -1
+
+    def start(self, files):
+        total = sum(safe_size(path) for path in files)
+        print('%s %s：共 %d 个文件，%s' % (APP_NAME, VERSION, len(files), format_size(total)),
+              file=sys.stderr)
+
+    def begin_file(self, path, index, count):
+        sys.stderr.write('\n[%d/%d] %s\n' % (index, count, os.path.basename(path)))
+        sys.stderr.flush()
+        self._printed = -1
+
+    def progress(self, overall):
+        percent = int(overall * 100)
+        if percent >= self._printed + 5:
+            self._printed = percent
+            sys.stderr.write('\r  已发送 %d%%' % percent)
+            sys.stderr.flush()
+
+    def close(self):
+        sys.stderr.write('\n')
+        sys.stderr.flush()
+
+
+class ZenityReporter(object):
+    def __init__(self, executable):
+        self.executable = executable
+        self.process = None
+        self.cancelled = False
+        self._percent = -1
+
+    def start(self, files):
+        command = [
+            self.executable, '--progress', '--title=' + APP_NAME,
+            '--text=正在上传…', '--percentage=0', '--auto-close', '--width=420',
+        ]
+        try:
+            self.process = subprocess.Popen(
+                command, stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
+        except OSError:
+            self.process = None
+
+    def _discard(self):
+        process, self.process = self.process, None
+        if process is None:
+            return
+        try:
+            if process.stdin:
+                process.stdin.close()
+        except (OSError, ValueError):
+            pass
+        process.poll()
+
+    def _write(self, text):
+        if not self.process or not self.process.stdin:
+            return
+        try:
+            self.process.stdin.write(text)
+            self.process.stdin.flush()
+        except (OSError, ValueError):
+            # 管道断开只可能是进度窗口被关掉（等于用户取消）。
+            self.cancelled = True
+            self._discard()
+            raise Cancelled()
+
+    def begin_file(self, path, index, count):
+        self._write('# [%d/%d] %s\n' % (index, count, os.path.basename(path)))
+
+    def progress(self, overall):
+        if self.process is not None and self.process.poll() is not None:
+            # zenity 已退出（--auto-close 之外的情况）：用户点了“取消”。
+            self.cancelled = True
+            self._discard()
+            raise Cancelled()
+        percent = int(overall * 100)
+        if percent > self._percent:
+            self._percent = percent
+            self._write('%d\n' % percent)
+
+    def close(self):
+        process, self.process = self.process, None
+        if process is None:
+            return
+        try:
+            if process.stdin:
+                process.stdin.close()
+        except (OSError, ValueError):
+            pass
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+
+
+class TkReporter(object):
+    """Tk 只能跑在主线程，因此上传放到后台线程，界面线程只读状态。"""
+
+    def __init__(self):
+        import tkinter as tk
+        from tkinter import ttk
+
+        self.tk = tk
+        self.root = tk.Tk()
+        self.root.title(APP_NAME)
+        self.root.resizable(False, False)
+        frame = ttk.Frame(self.root, padding=18)
+        frame.pack(fill='both', expand=True)
+        self.title_label = ttk.Label(frame, text='正在上传到 MyClass…')
+        self.title_label.pack(anchor='w')
+        self.file_label = ttk.Label(frame, text='', width=52, foreground='#555')
+        self.file_label.pack(anchor='w', pady=(6, 10))
+        self.bar = ttk.Progressbar(frame, length=380, maximum=1000, mode='determinate')
+        self.bar.pack(fill='x')
+        self.status_label = ttk.Label(frame, text='0%')
+        self.status_label.pack(anchor='e', pady=(4, 10))
+        self.cancel_button = ttk.Button(frame, text='取消', command=self._on_cancel)
+        self.cancel_button.pack(anchor='e')
+        self.root.protocol('WM_DELETE_WINDOW', self._on_cancel)
+        self.state = {'overall': 0.0, 'file': '', 'cancelled': False, 'done': False}
+        _center_window(self.root)
+
+    def _on_cancel(self):
+        if self.state['cancelled']:
+            return
+        self.state['cancelled'] = True
+        self.title_label.config(text='正在取消，等待当前文件结束…')
+        self.cancel_button.config(state='disabled')
+
+    def start(self, files):
+        total = sum(safe_size(path) for path in files)
+        self.title_label.config(text='正在上传 %d 个文件（%s）…' % (len(files), format_size(total)))
+
+    def begin_file(self, path, index, count):
+        self.state['file'] = '[%d/%d] %s' % (index, count, os.path.basename(path))
+
+    def progress(self, overall):
+        self.state['overall'] = overall
+        if self.state['cancelled']:
+            raise Cancelled()
+
+    def close(self):
+        pass
+
+    @property
+    def cancelled(self):
+        return bool(self.state['cancelled'])
+
+    def run(self, job):
+        box = {'value': None, 'error': None}
+
+        def worker():
+            try:
+                box['value'] = job(self)
+            except BaseException as error:  # noqa: BLE001 - 交给主线程重新抛出
+                box['error'] = error
+            finally:
+                self.state['done'] = True
+
+        thread = threading.Thread(target=worker)
+        thread.daemon = True
+        thread.start()
+        self.root.after(120, self._poll)
+        self.root.mainloop()
+        thread.join()
+        if box['error'] is not None:
+            raise box['error']
+        return box['value']
+
+    def _poll(self):
+        state = self.state
+        if state['done']:
+            try:
+                self.root.destroy()
+            except Exception:  # noqa: BLE001 - 窗口可能已被关闭
+                pass
+            return
+        percent = int(state['overall'] * 1000)
+        if int(self.bar['value']) != percent:
+            self.bar['value'] = percent
+        if state['file']:
+            self.file_label.config(text=state['file'])
+        self.status_label.config(text='%d%%' % (percent // 10))
+        self.root.after(120, self._poll)
+
+
+def _center_window(window):
+    try:
+        window.update_idletasks()
+        width = window.winfo_reqwidth()
+        height = window.winfo_reqheight()
+        x = max(0, (window.winfo_screenwidth() - width) // 2)
+        y = max(0, (window.winfo_screenheight() - height) // 3)
+        window.geometry('+%d+%d' % (x, y))
+    except Exception:  # noqa: BLE001 - 居中失败不影响功能
+        pass
+
+
+def _tk_available():
+    try:
+        import tkinter  # noqa: F401
+        return True
+    except Exception:  # noqa: BLE001 - 缺少 python3-tk 时退回 zenity
+        return False
+
+
+def _has_display():
+    if os.name != 'posix':
+        return True
+    return bool(os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))
+
+
+def tk_login(default_server, default_username):
+    import tkinter as tk
+    from tkinter import ttk
+
+    root = tk.Tk()
+    root.title(APP_NAME)
+    root.resizable(False, False)
+    frame = ttk.Frame(root, padding=18)
+    frame.pack(fill='both', expand=True)
+    ttk.Label(frame, text='上传到 MyClass 上课投屏平台').grid(
+        row=0, column=0, columnspan=2, sticky='w')
+    ttk.Label(frame, text='账号与手机 App 相同，登录一次后即可一键上传。',
+              foreground='#666').grid(row=1, column=0, columnspan=2, sticky='w', pady=(4, 12))
+
+    server_var = tk.StringVar(value=default_server)
+    user_var = tk.StringVar(value=default_username)
+    password_var = tk.StringVar()
+    entries = []
+    for index, (label, variable, secret) in enumerate(
+            (('服务器地址', server_var, False),
+             ('用户名', user_var, False),
+             ('密码', password_var, True)), start=2):
+        ttk.Label(frame, text=label).grid(row=index, column=0, sticky='w', pady=4)
+        entry = ttk.Entry(frame, textvariable=variable, width=36,
+                          show='*' if secret else '')
+        entry.grid(row=index, column=1, sticky='we', pady=4, padx=(10, 0))
+        entries.append(entry)
+
+    result = {}
+
+    def submit(event=None):
+        result['value'] = (server_var.get().strip(), user_var.get().strip(),
+                           password_var.get())
+        root.destroy()
+
+    def cancel(event=None):
+        root.destroy()
+
+    buttons = ttk.Frame(frame)
+    buttons.grid(row=5, column=0, columnspan=2, sticky='e', pady=(14, 0))
+    ttk.Button(buttons, text='取消', command=cancel).pack(side='right')
+    ttk.Button(buttons, text='登录', command=submit).pack(side='right', padx=(0, 8))
+    root.bind('<Return>', submit)
+    root.bind('<Escape>', cancel)
+    (entries[2] if default_username else entries[1]).focus_set()
+    _center_window(root)
+    root.mainloop()
+    return result.get('value')
+
+
+def zenity_login(executable, default_server, default_username):
+    text = ('登录 MyClass 上课投屏平台\n\n'
+            '账号与手机 App 相同，登录一次后即可一键上传。\n\n'
+            '服务器地址留空 = %s\n用户名留空 = %s'
+            % (default_server, default_username or '（无）'))
+    command = [
+        executable, '--forms', '--title=' + APP_NAME, '--text=' + text,
+        '--add-entry=服务器地址', '--add-entry=用户名', '--add-password=密码',
+        '--ok-label=登录', '--cancel-label=取消', '--width=440',
+    ]
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True)
+    except OSError:
+        return None
+    if completed.returncode != 0:
+        return None
+    parts = completed.stdout.rstrip('\n').split('|')
+    while len(parts) < 3:
+        parts.append('')
+    return (parts[0].strip() or default_server,
+            parts[1].strip() or default_username,
+            parts[2])
+
+
+def console_login(default_server, default_username):
+    print('%s %s' % (APP_NAME, VERSION), file=sys.stderr)
+    print('请输入 MyClass 账号（与手机 App 相同）。', file=sys.stderr)
+    try:
+        server = input('服务器地址 [%s]: ' % default_server).strip() or default_server
+        prompt = '用户名%s: ' % (' [%s]' % default_username if default_username else '')
+        username = input(prompt).strip() or default_username
+        password = getpass.getpass('密码: ')
+    except EOFError:
+        # 没有终端（文件管理器直接拉起）时给一句能看懂的提示，而不是卡死。
+        raise UploadError('没有可用的图形输入界面，请在终端执行：myclass-upload --login')
+    except KeyboardInterrupt:
+        raise Cancelled()
+    return server, username, password
+
+
+class Ui(object):
+    """把登录窗口、进度窗口、结果提示统一起来，按系统环境自动选择实现。"""
+
+    def __init__(self, no_gui=False):
+        self.no_gui = bool(no_gui) or not _has_display()
+        self.mode = 'console'
+        self.zenity = None
+        if not self.no_gui:
+            if _tk_available():
+                self.mode = 'tk'
+            elif shutil.which('zenity'):
+                self.mode = 'zenity'
+                self.zenity = shutil.which('zenity')
+        log('界面模式: %s' % self.mode)
+
+    # -- 对话框 --
+
+    def login_dialog(self, default_server, default_username):
+        if self.mode == 'tk':
+            try:
+                return tk_login(default_server, default_username)
+            except Exception as error:  # noqa: BLE001 - Tk 初始化失败时退回控制台
+                log('Tk 登录窗口失败: %s' % error)
+                self.mode = 'zenity' if shutil.which('zenity') else 'console'
+                self.zenity = shutil.which('zenity')
+        if self.mode == 'zenity':
+            return zenity_login(self.zenity, default_server, default_username)
+        return console_login(default_server, default_username)
+
+    def info(self, title, message):
+        print('%s\n%s' % (title, message), file=sys.stderr)
+        if self.mode == 'tk':
+            try:
+                _tk_message('showinfo', title, message)
+            except Exception as error:  # noqa: BLE001
+                log('提示窗口失败: %s' % error)
+        elif self.mode == 'zenity':
+            subprocess.run([self.zenity, '--info', '--title=' + title,
+                            '--text=' + message, '--width=440'], check=False)
+
+    def error(self, title, message):
+        print('%s\n%s' % (title, message), file=sys.stderr)
+        if self.mode == 'tk':
+            try:
+                _tk_message('showerror', title, message)
+            except Exception as error:  # noqa: BLE001
+                log('错误窗口失败: %s' % error)
+        elif self.mode == 'zenity':
+            subprocess.run([self.zenity, '--error', '--title=' + title,
+                            '--text=' + message, '--width=440'], check=False)
+        else:
+            # 没有图形界面时也尽量让用户看到结果，而不是只写进日志。
+            self.notify('%s：%s' % (title, message.replace('\n', ' '))[:150])
+
+    def notify(self, message):
+        """右下角气泡通知；系统没有 notify-send 时返回 False。"""
+        executable = shutil.which('notify-send')
+        if not executable:
+            return False
+        try:
+            subprocess.run([executable, '-a', 'MyClass', '-i', NOTIFY_ICON,
+                            APP_NAME, message], check=False)
+            return True
+        except OSError:
+            return False
+
+    # -- 进度 --
+
+    def run_job(self, job):
+        if self.mode == 'tk':
+            return TkReporter().run(job)
+        if self.mode == 'zenity':
+            return job(ZenityReporter(self.zenity))
+        return job(ConsoleReporter())
+
+
+def _tk_message(kind, title, message):
+    import tkinter as tk
+    from tkinter import messagebox
+
+    root = tk.Tk()
+    root.withdraw()
+    getattr(messagebox, kind)(title, message, parent=root)
+    root.destroy()
+
+
+# --------------------------------------------------------------------------
+# 上传流程
+# --------------------------------------------------------------------------
+
+def _local_path(raw):
+    """文件管理器偶尔按 URL 传参（file:///home/x/a.pdf），这里统一还原成本地路径。"""
+    if raw.startswith('file://'):
+        path = unquote(urlparse(raw).path)
+        if os.name == 'nt' and path.startswith('/'):
+            path = path[1:]
+        return path
+    return raw
+
+
+def resolve_files(paths):
+    supported, skipped = [], []
+    for raw in paths:
+        path = os.path.abspath(os.path.expanduser(_local_path(raw)))
+        if os.path.isdir(path):
+            skipped.append((path, '不支持文件夹'))
+        elif not os.path.isfile(path):
+            skipped.append((path, '文件不存在'))
+        elif os.path.splitext(path)[1].lower() not in SUPPORTED_EXT:
+            skipped.append((path, '不支持的格式'))
+        else:
+            supported.append(path)
+    return supported, skipped
+
+
+def make_job(server, token, files, share):
+    def job(reporter):
+        total = float(sum(max(1, safe_size(path)) for path in files))
+        done = 0.0
+        results = []
+        reporter.start(files)
+        try:
+            for index, path in enumerate(files, start=1):
+                size = float(max(1, safe_size(path)))
+                reporter.begin_file(path, index, len(files))
+
+                def on_progress(fraction, done=done, size=size):
+                    if reporter.cancelled:
+                        raise Cancelled()
+                    reporter.progress(min(1.0, (done + fraction * size) / total))
+
+                try:
+                    data = upload_file(server, path, token, on_progress, share)
+                except Cancelled:
+                    raise
+                except UploadError as error:
+                    log('上传失败 %s: %s' % (path, error))
+                    results.append({'path': path, 'ok': False, 'message': str(error)})
+                else:
+                    log('上传成功 %s -> %s' % (path, data.get('url')))
+                    results.append({'path': path, 'ok': True, 'data': data})
+                done += size
+                if reporter.cancelled:
+                    raise Cancelled()
+        finally:
+            reporter.close()
+        return results
+
+    return job
+
+
+def do_login(ui, config, force=False):
+    server = config.get('server') or DEFAULT_SERVER
+    username = config.get('username') or ''
+    while True:
+        answer = ui.login_dialog(server, username)
+        if answer is None:
+            raise Cancelled()
+        try:
+            server = normalize_server(answer[0])
+        except UploadError as error:
+            ui.error('服务器地址有误', str(error))
+            continue
+        username = (answer[1] or '').strip()
+        password = answer[2] or ''
+        if not username:
+            ui.error('无法登录', '请填写用户名。')
+            continue
+        if not password:
+            ui.error('无法登录', '请填写密码。')
+            continue
+        try:
+            token = api_login(server, username, password)
+        except UploadError as error:
+            if error.status in (400, 401):
+                ui.error('无法登录', str(error))
+                continue
+            raise
+        config = dict(config)
+        config.update({'server': server, 'username': username, 'token': token})
+        save_config(config)
+        log('登录成功: %s @ %s' % (username, server))
+        return config
+
+
+def ensure_token(ui, config):
+    """上传前先验证登录凭证，避免上传到一半才失败。"""
+    try:
+        api_check(config['server'], config['token'])
+        return config
+    except UploadError as error:
+        if error.status not in (401, 403):
+            raise
+    log('登录凭证已失效，需要重新登录')
+    ui.error('需要重新登录', 'MyClass 登录已过期，请重新输入密码。')
+    return do_login(ui, config, force=True)
+
+
+def summarize(ui, results, skipped):
+    ok = [item for item in results if item['ok']]
+    failed = [item for item in results if not item['ok']]
+    lines = []
+    if ok:
+        lines.append('已上传 %d 个课件到 MyClass：' % len(ok))
+        for item in ok:
+            lines.append('  • %s' % os.path.basename(item['path']))
+    if failed:
+        if lines:
+            lines.append('')
+        lines.append('失败 %d 个：' % len(failed))
+        for item in failed:
+            lines.append('  • %s：%s' % (os.path.basename(item['path']), item['message']))
+    if skipped:
+        if lines:
+            lines.append('')
+        lines.append('已跳过 %d 个文件：' % len(skipped))
+        for path, reason in skipped:
+            lines.append('  • %s（%s）' % (os.path.basename(path), reason))
+    message = '\n'.join(lines) or '没有需要上传的文件。'
+    log(message.replace('\n', ' | '))
+
+    missing = []
+    for item in ok:
+        for family in (item['data'].get('missingFonts') or []):
+            if family not in missing:
+                missing.append(family)
+
+    if failed:
+        ui.error('上传未全部成功' if ok else '上传失败', message)
+    else:
+        names = '、'.join(os.path.basename(item['path']) for item in ok)
+        notice = '已上传 %d 个课件：%s' % (len(ok), names)
+        if not ui.notify(notice):
+            ui.info('上传成功', message)
+    if missing:
+        ui.info('课件缺少字体',
+                '课件使用了服务器未安装的字体：%s\n\n'
+                '请在 MyClass“字体管理”中上传字体，系统会自动重新生成课件。'
+                % '、'.join(missing))
+    return 0 if not failed else 1
+
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(
+        prog='myclass-upload',
+        description='把课件上传到 MyClass 上课投屏平台（统信 UOS 右键菜单插件）。')
+    parser.add_argument('files', nargs='*', help='要上传的课件文件')
+    parser.add_argument('--login', action='store_true', help='重新登录或修改服务器地址')
+    parser.add_argument('--logout', action='store_true', help='清除本机保存的登录信息')
+    parser.add_argument('--server', metavar='URL', help='设置服务器地址，如 %s' % DEFAULT_SERVER)
+    parser.add_argument('--share', action='store_true', help='上传的课件对所有人可见')
+    parser.add_argument('--no-gui', action='store_true', help='不弹窗，全部输出到终端')
+    parser.add_argument('--version', action='version', version='myclass-upload %s' % VERSION)
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+    log('启动: %r' % (sys.argv[1:] if argv is None else argv,))
+    config = load_config()
+
+    if args.logout:
+        config.pop('token', None)
+        config.pop('username', None)
+        save_config(config)
+        print('已清除本机保存的登录信息（%s）。' % CONFIG_PATH)
+        return 0
+
+    if args.server:
+        try:
+            config['server'] = normalize_server(args.server)
+        except UploadError as error:
+            print('错误：%s' % error, file=sys.stderr)
+            return 2
+        config['token'] = ''
+        save_config(config)
+
+    ui = Ui(no_gui=args.no_gui)
+    try:
+        if args.login or not (config.get('server') and config.get('token')):
+            config = do_login(ui, config, force=True)
+
+        files, skipped = resolve_files(args.files)
+        if not files:
+            if args.files:
+                detail = '\n'.join('  • %s：%s' % (os.path.basename(path), reason)
+                                   for path, reason in skipped)
+                ui.error('无法上传',
+                         '选中的文件都不受支持。\n\n%s\n\n支持的格式：%s'
+                         % (detail, SUPPORTED_TEXT))
+                return 1
+            ui.info(APP_NAME,
+                    '已登录：%s\n服务器：%s\n\n'
+                    '在“文件管理器”里右击课件文件，选择“上传到 MyClass 课件库”即可上传。\n\n'
+                    '支持的格式：%s'
+                    % (config['username'], config['server'], SUPPORTED_TEXT))
+            return 0
+
+        config = ensure_token(ui, config)
+        results = ui.run_job(make_job(config['server'], config['token'], files, args.share))
+        return summarize(ui, results, skipped)
+    except Cancelled:
+        log('用户取消')
+        return 1
+    except UploadError as error:
+        log('失败: %s' % error)
+        ui.error('上传失败', str(error))
+        return 1
+    except KeyboardInterrupt:
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

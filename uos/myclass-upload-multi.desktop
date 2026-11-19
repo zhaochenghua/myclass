@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=上传到 MyClass 课件库
+Name[zh_CN]=上传到 MyClass 课件库
+Name[en_US]=Upload to MyClass
+Comment=把选中的课件上传到 MyClass 上课投屏平台
+Comment[zh_CN]=把选中的课件上传到 MyClass 上课投屏平台
+Comment[en_US]=Upload the selected courseware to MyClass
+Exec=@EXEC@ %F
+Icon=@ICON@
+Terminal=false
+Categories=Utility;
+# 多选场景下 MimeType 过滤不生效（deepin 官方说明），由脚本自行跳过不支持的文件
+X-DFM-MenuTypes=MultiFiles;MultiFile
+X-DFM-SupportSchemes=file
+X-Deepin-Vendor=user-custom
