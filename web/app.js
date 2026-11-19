@@ -2694,6 +2694,7 @@ function removeStrokesForCurrentPage(all, page = currentCoursewarePage()) {
 let teacherHoverPointer = null;
 let teacherHoverTimer = null;
 let teacherHoverElement = null;
+let teacherHoverDiameter = 0;
 
 function clearTeacherHoverPointer() {
   teacherHoverPointer = null;
@@ -2702,9 +2703,14 @@ function clearTeacherHoverPointer() {
 }
 
 function handleTeacherHoverPointer(message) {
-  clearTeacherHoverPointer();
+  // 手机端约每 16ms 刷新一次位置。这里不能每来一条就先把光点藏起来再显示：
+  // 那样每条消息都要经历一次 hidden 切换和样式重算，快速移动时会看出抖动。
+  clearTimeout(teacherHoverTimer);
   if (!message.visible || !['courseware', 'board'].includes(message.target) ||
-      ![message.x, message.y, message.radius].every(Number.isFinite)) return;
+      ![message.x, message.y, message.radius].every(Number.isFinite)) {
+    clearTeacherHoverPointer();
+    return;
+  }
   teacherHoverPointer = message;
   updateTeacherHoverPointer();
   // The sender refreshes stationary hovers; a lost connection cannot leave a stuck dot.
@@ -2742,12 +2748,18 @@ function updateTeacherHoverPointer() {
     teacherHoverElement = document.createElement('div');
     teacherHoverElement.id = 'teacherHoverPointer';
     teacherHoverElement.setAttribute('aria-hidden', 'true');
-    teacherHoverElement.style.cssText = 'position:fixed;pointer-events:none;border-radius:50%;background:rgba(239,35,60,0.25);transform:translate(-50%,-50%);z-index:1000';
+    // 用 transform 移动（合成层）而不是每条消息改 left/top/宽高，避免逐帧重排重绘。
+    teacherHoverElement.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;border-radius:50%;' +
+      'background:rgba(239,35,60,0.25);will-change:transform;z-index:1000';
     document.body.appendChild(teacherHoverElement);
+    teacherHoverDiameter = 0;
   }
-  teacherHoverElement.style.left = `${x}px`;
-  teacherHoverElement.style.top = `${y}px`;
-  teacherHoverElement.style.width = teacherHoverElement.style.height = `${radius * 2}px`;
+  const diameter = Math.max(1, radius * 2);
+  if (Math.abs(diameter - teacherHoverDiameter) > 0.2) {
+    teacherHoverDiameter = diameter;
+    teacherHoverElement.style.width = teacherHoverElement.style.height = `${diameter}px`;
+  }
+  teacherHoverElement.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
   teacherHoverElement.hidden = false;
 }
 

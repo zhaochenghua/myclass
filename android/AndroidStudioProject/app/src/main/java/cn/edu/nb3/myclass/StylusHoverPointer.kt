@@ -24,6 +24,9 @@ internal class StylusHoverPointer(
     private var x = 0f
     private var y = 0f
     private var lastSentAt = 0L
+
+    /** 大屏上的光点要跟着笔走：50ms（20Hz）一条会明显跳格，16ms ≈ 每帧一次才顺。 */
+    private companion object { const val MIN_SEND_INTERVAL_MS = 16L }
     private val heartbeat = object : Runnable {
         override fun run() {
             if (!visible) return
@@ -50,7 +53,7 @@ internal class StylusHoverPointer(
                 visible = true
                 x = event.x
                 y = event.y
-                if (first || SystemClock.uptimeMillis() - lastSentAt >= 50L) publish()
+                if (first || SystemClock.uptimeMillis() - lastSentAt >= MIN_SEND_INTERVAL_MS) publish()
                 if (first) view.postDelayed(heartbeat, 400L)
                 view.invalidate()
             }
