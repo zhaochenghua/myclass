@@ -27,6 +27,10 @@ import('./ios/js/perfect-freehand.mjs')
 let studentRoller = null;
 // 笔画粗细三档（CSS px）：细 / 中 / 粗。工具栏用图标切换，不写字省位置。
 const PEN_WIDTH_LEVELS = [4, 6, 9];
+// 大屏本地落笔的宽度系数：教室大屏上同样的档位比手持设备粗一倍，这里统一减半。
+// 只作用于大屏自己画的笔画（标注与黑板）；手持端 Android / iPhone 网页版
+// 仍按各自档位的全宽落笔，不受影响。
+const VIEWER_PEN_WIDTH_SCALE = 0.5;
 const PEN_WIDTH_ICONS = ['<line x1="6" y1="6" x2="42" y2="6" stroke-width="2"/>',
   '<line x1="6" y1="6" x2="42" y2="6" stroke-width="4"/>',
   '<line x1="6" y1="6" x2="42" y2="6" stroke-width="7"/>'];
@@ -4391,10 +4395,10 @@ function startAnnotationStroke(event) {
   state.annotations.activeStrokes.set(event.pointerId, {
     pointerId: event.pointerId,
     color: isEraser ? '#000' : state.annotations.currentColor,
-    // 线宽 = 画笔档位 / 本页锚定缩放：同一页粗细一致，放大后落笔更细
+    // 线宽 = 画笔档位 × 大屏系数 / 本页锚定缩放：同一页粗细一致，放大后落笔更细
     width: isEraser
       ? state.annotations.eraserWidth
-      : Math.max(1, Math.min(200, state.annotations.penWidth / penAnchor)),
+      : Math.max(1, Math.min(200, state.annotations.penWidth * VIEWER_PEN_WIDTH_SCALE / penAnchor)),
     inkZoom: penAnchor,
     isEraser: isEraser,
     mode: isEraser ? null : state.annotations.mode,
@@ -6194,7 +6198,8 @@ function startBlackboardStroke(event) {
   state.blackboard.activeStrokes.set(event.pointerId, {
     pointerId: event.pointerId,
     color: isEraser ? blackboardCanvasColor() : state.blackboard.currentColor,
-    width: isEraser ? state.blackboard.eraserWidth : state.annotations.penWidth + 2,
+    width: isEraser ? state.blackboard.eraserWidth
+      : (state.annotations.penWidth + 2) * VIEWER_PEN_WIDTH_SCALE,
     isEraser: isEraser,
     mode: isEraser ? null : state.blackboard.mode,
     lineMode: isLine,
