@@ -25,6 +25,8 @@ class ImportFlowInstrumentation : Instrumentation() {
     private var inkSpeed = false
     private var imageViewport = false
     private var cloudAndTablet = false
+    private var microLesson = false
+    private var microLessonUi = false
     private var notesVideosRoom: String? = null
     private var previewHoldMs = 0L
     override fun onCreate(arguments: Bundle?) {
@@ -37,11 +39,15 @@ class ImportFlowInstrumentation : Instrumentation() {
         inkSpeed = arguments?.getString("inkSpeed") == "true"
         imageViewport = arguments?.getString("imageViewport") == "true"
         cloudAndTablet = arguments?.getString("cloudAndTablet") == "true"
+        microLesson = arguments?.getString("microLesson") == "true"
+        microLessonUi = arguments?.getString("microLessonUi") == "true"
         notesVideosRoom = arguments?.getString("notesVideosRoom")
         previewHoldMs = arguments?.getString("previewHoldMs")?.toLongOrNull()?.coerceIn(0, 30000) ?: 0L
         start()
     }
     override fun onStart() {
+        if (microLessonUi) { MicroLessonCheck.showUi(this, previewHoldMs); return }
+        if (microLesson) { MicroLessonCheck.run(this); return }
         if(imageViewport) { ImageViewportCheck.run(this);return }
         if (quickPaging) { QuickPagingCheck.run(this); return }
         if (cloudAndTablet) { CloudAndTabletCheck.run(this, previewHoldMs); return }

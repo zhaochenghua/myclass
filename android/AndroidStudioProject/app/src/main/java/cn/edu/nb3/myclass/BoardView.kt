@@ -73,6 +73,19 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
     var onStrokeEnd: ((Long) -> Unit)? = null
     var onStrokeCountChanged: (() -> Unit)? = null
     var onViewportChanged: ((JSONObject) -> Unit)? = null
+    var onHoverPointerChanged: ((HoverPointerPosition?) -> Unit)? = null
+        set(value) { field = value; hoverPointer.onChanged = value }
+    private val hoverPointer = StylusHoverPointer(this) { x, y, radius ->
+        if (!syncReady) null else HoverPointerPosition(
+            (x - left) / (1600f * scale), (y - top) / (900f * scale), radius / (1600f * scale))
+    }.apply { enabled = true }
+    override fun onHoverEvent(event: MotionEvent): Boolean =
+        if (hoverPointer.handle(event, pointerId != -1)) true else super.onHoverEvent(event)
+    override fun onDetachedFromWindow() { hoverPointer.clear(); super.onDetachedFromWindow() }
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) hoverPointer.clear()
+    }
     val strokeCount get() = strokes.size + if (active != null) 1 else 0
     init { contentDescription = "板书画布，手写笔书写，手指移动缩放" }
     fun resetViewport() { finish(); zoom = 1f; panX = 0f; panY = 0f; invalidate(); notifyViewport() }
@@ -130,6 +143,7 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
             "commit" -> {
                 if(batch!=incomingBatch) return
                 if(boardPage!=incomingPage) {
+                    hoverPointer.clear()
                     // A page switch invalidates a locally unfinished stroke from the old page.
                     active=null; pending.clear(); pendingLocal.clear(); pointerId=-1
                 }
@@ -157,6 +171,7 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
         active?.let { drawStroke(canvas, it) }
         canvas.restoreToCount(layer)
         canvas.restore()
+        hoverPointer.draw(canvas)
     }
     private fun drawStroke(canvas: Canvas, stroke: Stroke) {
         if (stroke.points.isEmpty()) return
@@ -272,6 +287,7 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
         onStrokeEnd?.invoke(activeId); onStrokeCountChanged?.invoke(); invalidate()
     }
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        hoverPointer.clear()
         if (!syncReady) return true
         // A palm touching while the stylus writes must not turn ink into a gesture.
         if (stylus && active != null && (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN || e.actionMasked == MotionEvent.ACTION_POINTER_UP)) return true

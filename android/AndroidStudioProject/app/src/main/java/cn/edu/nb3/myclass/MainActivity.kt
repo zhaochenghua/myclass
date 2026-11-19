@@ -4262,6 +4262,8 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         val zoomable = ZoomableImageView(this).apply {
             mode = ImageCastMode.Pen
             fitMode = ImageFitMode.Contain
+            contentDescription = "微课画面"
+            stylusHoverPointerEnabled = true
             penColorHex = imageCastPenColor
             penEraser = imageCastPenEraser
             setBackgroundColor(stageColor)
@@ -4347,6 +4349,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         }
         val eraserButton = annotationToolButton("板擦").apply {
             setOnClickListener {
+                zoomable.mode = ImageCastMode.Pen
                 zoomable.penEraser = !zoomable.penEraser
                 imageCastPenEraser = zoomable.penEraser
                 imageCastPenColor = zoomable.penColorHex
@@ -4404,6 +4407,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 backgroundTintList = ColorStateList.valueOf(Color.parseColor(colorHex))
                 strokeColor = ColorStateList.valueOf(Color.WHITE)
                 setOnClickListener {
+                    zoomable.mode = ImageCastMode.Pen
                     zoomable.penColorHex = colorHex
                     zoomable.penEraser = false
                     imageCastPenColor = colorHex
@@ -4466,8 +4470,8 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         }
         if (sideRail) {
             // 横屏竖栏只有 214dp：3 个一行、色点缩小，保证不左右溢出
-            toolbar.addView(toolRow(penModeButton, penWidthButton, eraserButton, height = dp(36)))
-            toolbar.addView(toolRow(rotateButton, undoButton, clearButton, height = dp(36)))
+            toolbar.addView(toolRow(penModeButton, eraserButton, height = dp(36)))
+            toolbar.addView(toolRow(penWidthButton, rotateButton, undoButton, clearButton, height = dp(36)))
             toolbar.addView(colorRow)
             toolbar.addView(toolRow(prevButton, nextButton, height = dp(36)))
             val pageRow = LinearLayout(this).apply {
@@ -4783,6 +4787,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         val stage = microLessonStage ?: return
         val target = (session.page + delta).coerceIn(1, session.pageCount)
         if (target == session.page) return
+        stage.clearHoverPointer()
         session.pageStrokes[session.page] = stage.currentStrokes()
         session.page = target
         microLessonShowPage?.invoke()
@@ -6203,7 +6208,11 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             }
         }
-        val zoomable = ZoomableImageView(this).apply { matchViewerAspect = true }
+        val zoomable = ZoomableImageView(this).apply {
+            matchViewerAspect = true
+            stylusHoverPointerEnabled = true
+            onHoverPointerChanged = { signalingClient?.sendHoverPointer(it) }
+        }
         imageHost.addView(
             zoomable,
             FrameLayout.LayoutParams(
@@ -7329,6 +7338,8 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         imageHost.doOnLayout {
             refreshCoursewareViewportOverlay()
         }
+        zoomable.stylusHoverPointerEnabled = true
+        zoomable.onHoverPointerChanged = { signalingClient?.sendHoverPointer(it, page = coursewarePage) }
         zoomable.onStrokeBegin = { strokeId, colorHex, width, isEraser, first ->
             signalingClient?.sendAnnotationBegin(strokeId, colorHex, width, isEraser, first, coursewarePage)
         }
@@ -9124,6 +9135,9 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         }
         ink.onStrokeBegin = { strokeId, colorHex, widthNorm, isEraser, first ->
             signalingClient?.sendBoardAnnotationBegin(strokeId.toString(), colorHex, widthNorm, isEraser, first)
+        }
+        ink.onHoverPointerChanged = {
+            signalingClient?.sendHoverPointer(it, target = "board", page = ink.boardPage)
         }
         ink.onStrokePoints = { strokeId, points ->
             signalingClient?.sendBoardAnnotationPoints(strokeId.toString(), points)

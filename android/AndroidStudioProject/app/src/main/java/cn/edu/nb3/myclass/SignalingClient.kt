@@ -332,6 +332,14 @@ class SignalingClient(
                 .put("page", page)
         )
 
+    /** Ephemeral hover position; never part of annotation history or saved notes. */
+    fun sendHoverPointer(position: HoverPointerPosition?, target: String = "courseware", page: Int = 0): Boolean =
+        sendJson(JSONObject().put("type", "teacher.pointer").put("target", target).put("page", page)
+            .put("visible", position != null).apply {
+                if (target == "courseware") put("url", annotationUrl)
+                position?.let { put("x", it.x.toDouble()); put("y", it.y.toDouble()); put("radius", it.radius.toDouble()) }
+            })
+
     private fun pointsArray(points: List<AnnotationPoint>) = JSONArray().apply {
         points.forEach { point ->
             put(

@@ -5,6 +5,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaCodec
@@ -86,6 +88,7 @@ internal class MicroLessonRecorder(
 
     private val frameBitmap: Bitmap = Bitmap.createBitmap(frameWidth, frameHeight, Bitmap.Config.ARGB_8888)
     private val frameCanvas = Canvas(frameBitmap)
+    private var recordingStartedAt = 0L
     private val yuvSize = frameWidth * frameHeight * 3 / 2
     private val videoBytes = ByteArray(yuvSize)
     private val pixelBufferPool = ArrayDeque<IntArray>().apply {
@@ -144,6 +147,7 @@ internal class MicroLessonRecorder(
     /** @return 启动成功；失败时调用方提示用户 */
     fun start(): Boolean {
         if (isActive) return true
+        recordingStartedAt = System.currentTimeMillis()
         // 同一个实例只能录一次（复用期间位图会被回收），需要重录时由界面新建实例
         if (frameBitmap.isRecycled) {
             failure = "录制器已释放，请重新开始"
@@ -280,8 +284,9 @@ internal class MicroLessonRecorder(
         val pixels = synchronized(frameLock) { pixelBufferPool.removeFirstOrNull() }
             ?: IntArray(frameWidth * frameHeight)
         try {
-            // 探测帧填成页面底色：它会成为成片第 0 帧，白板/课件画面不会闪一下黑
-            java.util.Arrays.fill(pixels, background)
+            // 探测帧会保留为成片第 0 帧，直接绘制封面，避免黑色缩略图。
+            drawCover(frameCanvas)
+            frameBitmap.getPixels(pixels, 0, frameWidth, 0, 0, frameWidth, frameHeight)
             val index = encoder.dequeueInputBuffer(300_000)
             if (index < 0) {
                 android.util.Log.w(TAG, "probe: no input buffer within 300ms")
@@ -331,6 +336,29 @@ internal class MicroLessonRecorder(
         throw IllegalStateException(
             lastError?.message ?: "视频编码器无法接收画面（当前设备颜色格式不兼容）"
         )
+    }
+
+    private fun drawCover(canvas: Canvas) {
+        canvas.drawColor(Color.rgb(17, 24, 39))
+        val title = "宁波三中Myclass微课"
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = min(frameWidth * 0.065f, frameHeight * 0.12f)
+        }
+        // 横竖画幅都按实际文字宽度留出两侧边距。
+        paint.textSize *= min(1f, frameWidth * 0.84f / paint.measureText(title))
+        val titleSize = paint.textSize
+        val centerX = frameWidth / 2f
+        val centerY = frameHeight / 2f
+        canvas.drawText(title, centerX, centerY - titleSize * 0.25f, paint)
+        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        paint.textSize = titleSize * 0.46f
+        paint.color = Color.rgb(203, 213, 225)
+        val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA)
+            .format(java.util.Date(recordingStartedAt))
+        canvas.drawText("录制时间：$time", centerX, centerY + titleSize * 0.95f, paint)
     }
 
     /** 丢掉当前 muxer 和已写入的片段，重新开一个（尝试下一种颜色格式时用） */

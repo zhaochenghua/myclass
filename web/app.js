@@ -1350,6 +1350,7 @@ function setConnectionNotice(text) {
 
 // 只有手机端会发出的消息类型：收到即说明手机在线
 const TEACHER_ACTIVITY_TYPES = new Set([
+  'teacher.pointer',
   'courseware.open', 'courseware.navigate', 'courseware.page', 'courseware.close',
   'courseware.video.control', 'courseware.image.viewport', 'courseware.annotation',
   'courseware.original', 'courseware.embedded-video', 'webrtc.offer', 'webrtc.ice-candidate',
@@ -1504,6 +1505,9 @@ async function handleSignalMessage(message) {
       break;
     case 'courseware.annotation':
       handleTeacherAnnotation(message);
+      break;
+    case 'teacher.pointer':
+      handleTeacherHoverPointer(message);
       break;
     case 'courseware.original':
       handleCoursewareOriginal(message);
@@ -1927,6 +1931,7 @@ function updateHtmlCoursewareInteraction() {
 }
 
 function openCourseware(message) {
+  clearTeacherHoverPointer();
   elements.videoStatus.classList.remove('courseware-error');
   displayedFileUrl = message.url;
   coursewareLinkControls.then(links => links.clear());
@@ -2686,7 +2691,68 @@ function removeStrokesForCurrentPage(all, page = currentCoursewarePage()) {
   return false;
 }
 
+let teacherHoverPointer = null;
+let teacherHoverTimer = null;
+let teacherHoverElement = null;
+
+function clearTeacherHoverPointer() {
+  teacherHoverPointer = null;
+  clearTimeout(teacherHoverTimer);
+  if (teacherHoverElement) teacherHoverElement.hidden = true;
+}
+
+function handleTeacherHoverPointer(message) {
+  clearTeacherHoverPointer();
+  if (!message.visible || !['courseware', 'board'].includes(message.target) ||
+      ![message.x, message.y, message.radius].every(Number.isFinite)) return;
+  teacherHoverPointer = message;
+  updateTeacherHoverPointer();
+  // The sender refreshes stationary hovers; a lost connection cannot leave a stuck dot.
+  teacherHoverTimer = setTimeout(clearTeacherHoverPointer, 1800);
+}
+
+function updateTeacherHoverPointer() {
+  const pointer = teacherHoverPointer;
+  if (!pointer) return;
+  let x, y, radius;
+  if (pointer.target === 'board') {
+    if (!state.blackboard.active || pointer.page !== state.blackboard.currentPage) { clearTeacherHoverPointer(); return; }
+    const rect = elements.blackboardCanvas.getBoundingClientRect();
+    const frame = boardSync?.frame();
+    if (!frame) { clearTeacherHoverPointer(); return; }
+    x = rect.left + (frame.x + pointer.x * frame.width - state.blackboard.panX) * state.blackboard.scale;
+    y = rect.top + (frame.y + pointer.y * frame.height - state.blackboard.panY) * state.blackboard.scale;
+    radius = pointer.radius * frame.width * state.blackboard.scale;
+    if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) { clearTeacherHoverPointer(); return; }
+  } else {
+    let sameFile = false;
+    try { sameFile = new URL(pointer.url, location.href).pathname === new URL(displayedFileUrl, location.href).pathname; } catch {}
+    if (state.blackboard.active || !sameFile || elements.annotationCanvas.hidden ||
+        (pointer.page && pointer.page !== currentCoursewarePage())) { clearTeacherHoverPointer(); return; }
+    const rect = elements.annotationCanvas.getBoundingClientRect();
+    const content = currentVideoContentRect();
+    if (!content) { clearTeacherHoverPointer(); return; }
+    const point = sourcePointToCanvasPoint(pointer, rect, content, currentFrameCrop());
+    x = rect.left + point.x;
+    y = rect.top + point.y;
+    radius = pointer.radius * content.width;
+    if (!point.visible || x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) { clearTeacherHoverPointer(); return; }
+  }
+  if (!teacherHoverElement) {
+    teacherHoverElement = document.createElement('div');
+    teacherHoverElement.id = 'teacherHoverPointer';
+    teacherHoverElement.setAttribute('aria-hidden', 'true');
+    teacherHoverElement.style.cssText = 'position:fixed;pointer-events:none;border-radius:50%;background:rgba(239,35,60,0.25);transform:translate(-50%,-50%);z-index:1000';
+    document.body.appendChild(teacherHoverElement);
+  }
+  teacherHoverElement.style.left = `${x}px`;
+  teacherHoverElement.style.top = `${y}px`;
+  teacherHoverElement.style.width = teacherHoverElement.style.height = `${radius * 2}px`;
+  teacherHoverElement.hidden = false;
+}
+
 function handleTeacherAnnotation(message) {
+  if (message.action === 'begin') clearTeacherHoverPointer();
   // 黑板模式下手机端笔迹一律落到黑板上：不同版本 App 发的类型可能不一样，
   // 只要黑板开着，笔迹就该出现在老师眼前这块黑板上
   if (state.blackboard.active) { handleBoardAnnotation(message); return; }
@@ -3398,6 +3464,7 @@ elements.videoCloseBtn.addEventListener('click', () => {
 });
 
 function showCoursewarePage(page) {
+  clearTeacherHoverPointer();
   if (!state.courseware) {
     return;
   }
@@ -3528,6 +3595,7 @@ function endScreenPresentation() {
 }
 
 function closeCourseware(statusText = '课件播放已结束，等待教师连接...') {
+  clearTeacherHoverPointer();
   // 任何“结束课件”的动作都必须一并收起网页课件覆盖层，否则会残留 active 状态，
   // 下次手机重连再开同一网页时大屏可能停在首页却以为课件已经打开。
   hideHtmlCoursewareOverlay();
@@ -5301,6 +5369,7 @@ function prepareInkCache(cache, canvas, key, rebuild, paint) {
 }
 
 function drawAnnotations(rebuild = true) {
+  updateTeacherHoverPointer();
   if (rebuild) annotationInkCache.key = null;
   resizeAnnotationCanvas();
   const canvas = elements.annotationCanvas;
@@ -6015,6 +6084,7 @@ function showLinkPrompt(title, linkUrl) {
 
 // ---- 黑板系统 ----
 function toggleBlackboard(forceState, background) {
+  clearTeacherHoverPointer();
   if (background !== undefined) applyBlackboardBackground(background);
   const open = typeof forceState === 'boolean' ? forceState : !state.blackboard.active;
   if (open === state.blackboard.active) {
@@ -6077,6 +6147,7 @@ function boardWidthFromNormalized(width) {
  * undo / clear 只作用于当前页。手机端自己画的是本地预览，这里才是最终画面。
  */
 function handleBoardAnnotation(message) {
+  if (message.action === 'begin') clearTeacherHoverPointer();
   if (!state.blackboard.active) return;
   if (Number.isInteger(message.page) && message.page !== state.blackboard.currentPage) return;
   const action = message && message.action;
@@ -6389,6 +6460,7 @@ function resizeBlackboardCanvas() {
 }
 
 function renderBlackboard(rebuild = true) {
+  updateTeacherHoverPointer();
   boardSync?.schedule();
   resizeBlackboardCanvas();
   const canvas = elements.blackboardCanvas;

@@ -24,6 +24,7 @@ function logWs(message) {
 }
 
 const TEACHER_ONLY_MESSAGE_TYPES = new Set([
+  'teacher.pointer',
   'courseware.embedded-video',
   'courseware.annotation',
   'courseware.close',
@@ -171,6 +172,7 @@ function handleMessage(socket, rawMessage, roomManager, options) {
     case 'viewer.board.sync':
     case 'viewer.blackboard.state':
     case 'teacher.orientation':
+    case 'teacher.pointer':
     case 'teacher.video-fit':
     case 'teacher.stop':
     case 'viewer.courseware.open':
@@ -276,6 +278,30 @@ async function handleForward(socket, message, roomManager, options) {
   // viewer.* 仅允许大屏端发送
   if (VIEWER_ONLY_MESSAGE_TYPES.has(message.type) && binding.role !== 'viewer') {
     sendJson(socket, { type: 'error', message: '只有教室端可以发送该消息' });
+    return;
+  }
+
+  if (message.type === 'teacher.pointer') {
+    if (!['courseware', 'board'].includes(message.target) || typeof message.visible !== 'boolean' ||
+        !Number.isInteger(message.page) || message.page < 0) return;
+    const payload = { type: message.type, target: message.target, page: message.page, visible: message.visible };
+    if (message.target === 'courseware') {
+      const open = roomManager.rooms.get(binding.code)?.presentation.open;
+      if (!open || typeof message.url !== 'string') return;
+      try { if (new URL(message.url, 'http://local').pathname !== new URL(open.url, 'http://local').pathname) return; }
+      catch { return; }
+      payload.url = open.url;
+    }
+    if (message.visible) {
+      const limit = message.target === 'board' ? 1e6 : 1;
+      if (![message.x, message.y, message.radius].every(Number.isFinite) ||
+          Math.abs(message.x) > limit || Math.abs(message.y) > limit ||
+          message.radius <= 0 || message.radius > 1 ||
+          (message.target === 'courseware' && (message.x < 0 || message.y < 0))) return;
+      Object.assign(payload, { x: message.x, y: message.y, radius: message.radius });
+    }
+    // A hover is transient: bypass the file-note journal and recovery snapshot queue.
+    roomManager.forwardNow(socket, payload);
     return;
   }
 

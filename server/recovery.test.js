@@ -44,6 +44,32 @@ async function fixture(t) {
   return { connect, viewer, teacher, room, manager, send, barrier, annotation };
 }
 
+test('stylus hover forwards transient positions without writing notes or recovery ink', async t => {
+  const f = await fixture(t);
+  f.send({ type: 'courseware.open', url: '/test.png', page: 1 });
+  await f.viewer.take('courseware.open');
+  f.manager.fileNotes = async () => { throw new Error('Hover must never access saved notes'); };
+  const pointer = { type: 'teacher.pointer', target: 'courseware', page: 1, url: '/test.png',
+    visible: true, x: .4, y: .6, radius: .01 };
+  f.send({ ...pointer, points: ['discard'], color: 'discard' });
+  assert.deepEqual(await f.viewer.take('teacher.pointer'), pointer);
+  f.send({ type: 'teacher.pointer', target: 'courseware', page: 1, url: '/test.png', visible: false });
+  assert.equal((await f.viewer.take('teacher.pointer')).visible, false);
+  f.send({ ...pointer, target: 'board', page: 0, x: -2, y: 3 });
+  const board = await f.viewer.take('teacher.pointer');
+  assert.equal(board.x, -2);
+  assert.equal(board.url, undefined);
+  f.viewer.sendJson(pointer);
+  assert.match((await f.viewer.take('error')).message, /教师端/);
+  for (const change of [{ x: -1 }, { x: '0.5' }, { url: '/wrong.png' }, { radius: 0 }, { target: 'wrong' }]) {
+    f.send({ ...pointer, ...change });
+  }
+  await f.barrier();
+  assert.equal(f.viewer.messages.some(m => m.type === 'teacher.pointer'), false);
+  assert.equal(f.manager.rooms.get(f.room.code).presentation.strokes.length, 0);
+  assert.equal(f.manager.rooms.get(f.room.code).presentation.active.size, 0);
+});
+
 test('only the teacher may request a draw and only the viewer may report its result', async t => {
   const f = await fixture(t);
   f.viewer.sendJson({ type: 'student.roll', requestId: 'invalid-role' });

@@ -164,6 +164,36 @@ class ZoomableImageView(context: Context) : View(context) {
     /** 当前是否为板擦 */
     var penEraser: Boolean = false
 
+    /** 微课手写笔悬停指示：落笔仍走正常书写，stage.draw 会把悬停圆点录进视频。 */
+    var stylusHoverPointerEnabled = false
+        set(value) {
+            field = value
+            hoverPointer.enabled = value
+        }
+    var onHoverPointerChanged: ((HoverPointerPosition?) -> Unit)? = null
+        set(value) { field = value; hoverPointer.onChanged = value }
+    private val hoverPointer = StylusHoverPointer(this) { x, y, radius ->
+        val point = toNormalized(x, y)
+        val rect = imageDisplayRect()
+        if (point == null || rect == null) null else HoverPointerPosition(point.x, point.y, radius / rect.width())
+    }
+
+    fun clearHoverPointer() = hoverPointer.clear()
+
+    override fun onHoverEvent(event: MotionEvent): Boolean {
+        return if (hoverPointer.handle(event, localTouchActive)) true else super.onHoverEvent(event)
+    }
+
+    override fun onDetachedFromWindow() {
+        clearHoverPointer()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) clearHoverPointer()
+    }
+
     /** 已完成笔迹数量，用于撤销 / 清空按钮置灰 */
     val annotationCount: Int
         get() = strokes.size + remoteStrokes.size
@@ -248,6 +278,7 @@ class ZoomableImageView(context: Context) : View(context) {
     private val gestureDetector = GestureDetector(context, GestureListener()).apply { setOnDoubleTapListener(null) }
 
     fun setImage(next: Bitmap?, atBottom: Boolean = false) {
+        clearHoverPointer()
         reportedViewerRect = null
         bitmap = next
         // The owner restores the new file/page's saved notes immediately afterward.
@@ -371,6 +402,7 @@ class ZoomableImageView(context: Context) : View(context) {
 
     /** 释放离屏笔迹层，避免 Activity 重建时堆积 Bitmap */
     fun releaseAnnotationLayer() {
+        clearHoverPointer()
         activeStroke = null
         activeDrawnIndex = 0
         hasPendingStart = false
@@ -872,7 +904,11 @@ class ZoomableImageView(context: Context) : View(context) {
         canvas.drawBitmap(image, -image.width / 2f, -image.height / 2f, paint)
         canvas.restore()
 
-        if (strokes.isEmpty() && activeStroke == null && remoteStrokes.isEmpty()) { canvas.restoreToCount(viewportSave);return }
+        if (strokes.isEmpty() && activeStroke == null && remoteStrokes.isEmpty()) {
+            canvas.restoreToCount(viewportSave)
+            hoverPointer.draw(canvas)
+            return
+        }
         ensureAnnotationLayer()
         val layer = annotationBitmap ?: run { canvas.restoreToCount(viewportSave);return }
         if (annotationDirty) {
@@ -884,9 +920,11 @@ class ZoomableImageView(context: Context) : View(context) {
         // 一旦画进离屏层就擦不掉了。板擦例外，它必须写进离屏层才能只擦笔迹。
         activeStroke?.takeIf { !it.isEraser }?.let { drawStroke(canvas, it, 0) }
         canvas.restoreToCount(viewportSave)
+        hoverPointer.draw(canvas)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        clearHoverPointer()
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) localTouchActive = true
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
