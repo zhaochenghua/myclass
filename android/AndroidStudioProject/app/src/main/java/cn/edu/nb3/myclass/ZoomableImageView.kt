@@ -101,6 +101,42 @@ class ZoomableImageView(context: Context) : View(context) {
             invalidate()
         }
 
+    // Only image casting uses a viewport matching the classroom display.
+    // Recording and PDF keep their existing full-control layout.
+    var matchViewerAspect: Boolean = false
+    private var imageViewerAspect = 16f / 9f
+    private var pendingImageViewport: Runnable? = null
+    data class ImageViewport(val aspect: Float,val scale: Float,val x: Float,val y: Float,val rotation: Int)
+    fun captureImageViewport(): ImageViewport? = if(matchViewerAspect && fitWidth>0f && fitHeight>0f)
+        ImageViewport(imageViewerAspect,userScale,.5f-translateX/(fitWidth*userScale),.5f-translateY/(fitHeight*userScale),rotationDegrees) else null
+    fun restoreImageViewport(v: ImageViewport) {
+        viewerFollowBlockedUntil=0L
+        followImageViewport(v.aspect,v.scale,v.x,v.y,v.rotation)
+        notifyViewport(force=true)
+    }
+    private fun viewportWidth(): Float = if (matchViewerAspect) min(width.toFloat(), height * imageViewerAspect) else width.toFloat()
+    private fun viewportHeight(): Float = if (matchViewerAspect) viewportWidth() / imageViewerAspect else height.toFloat()
+    private fun imageViewportRect() = RectF((width-viewportWidth())/2f,(height-viewportHeight())/2f,
+        (width+viewportWidth())/2f,(height+viewportHeight())/2f)
+
+    fun followImageViewport(aspect: Float, scale: Float, centerX: Float, centerY: Float, rotation: Int) {
+        if (!matchViewerAspect || !aspect.isFinite() || aspect <= 0f) return
+        pendingImageViewport?.let { removeCallbacks(it) };pendingImageViewport=null
+        val cx = if (fitWidth > 0f) .5f-translateX/(fitWidth*userScale) else .5f
+        val cy = if (fitHeight > 0f) .5f-translateY/(fitHeight*userScale) else .5f
+        imageViewerAspect=aspect
+        val follow = !localTouchActive && SystemClock.uptimeMillis() >= viewerFollowBlockedUntil
+        if(!follow) {
+            pendingImageViewport=Runnable { followImageViewport(aspect,scale,centerX,centerY,rotation) }
+            postDelayed(pendingImageViewport!!,550L)
+        }
+        if(follow) { userScale=scale.coerceIn(1f,MAX_SCALE);rotationDegrees=normalizeRotation(rotation) }
+        measureFit()
+        translateX=(.5f-if(follow)centerX else cx)*fitWidth*userScale
+        translateY=(.5f-if(follow)centerY else cy)*fitHeight*userScale
+        clampTranslation();markAnnotationDirty();invalidate()
+    }
+
     /** 当前画笔颜色（#RRGGBB），取自 AnnotationPalette */
     var penColorHex: String = AnnotationPalette.DEFAULT_COLOR
 
@@ -481,8 +517,8 @@ class ZoomableImageView(context: Context) : View(context) {
 
     private fun measureFit() {
         val image = bitmap
-        val viewWidth = width.toFloat()
-        val viewHeight = height.toFloat()
+        val viewWidth = viewportWidth()
+        val viewHeight = viewportHeight()
         if (image == null || viewWidth <= 0f || viewHeight <= 0f) {
             fitScale = 1f
             fitWidth = 0f
@@ -616,11 +652,12 @@ class ZoomableImageView(context: Context) : View(context) {
     fun visiblePageRect(): RectF? {
         val image = imageDisplayRect() ?: return null
         if (image.width() <= 0f || image.height() <= 0f || width <= 0 || height <= 0) return null
+        val viewport=imageViewportRect()
         return RectF(
-            ((0f - image.left) / image.width()).coerceIn(0f, 1f),
-            ((0f - image.top) / image.height()).coerceIn(0f, 1f),
-            ((width - image.left) / image.width()).coerceIn(0f, 1f),
-            ((height - image.top) / image.height()).coerceIn(0f, 1f)
+            ((viewport.left - image.left) / image.width()).coerceIn(0f, 1f),
+            ((viewport.top - image.top) / image.height()).coerceIn(0f, 1f),
+            ((viewport.right - image.left) / image.width()).coerceIn(0f, 1f),
+            ((viewport.bottom - image.top) / image.height()).coerceIn(0f, 1f)
         ).takeIf { it.width() > 0f && it.height() > 0f }
     }
 
@@ -678,6 +715,7 @@ class ZoomableImageView(context: Context) : View(context) {
     }
 
     private fun toNormalized(viewX: Float, viewY: Float, timeMs: Int = 0, pressure: Float = 0.5f): AnnotationPoint? {
+        if(matchViewerAspect && !imageViewportRect().contains(viewX,viewY))return null
         val rect = imageDisplayRect() ?: return null
         if (rect.width() <= 0f || rect.height() <= 0f) return null
         val x = (viewX - rect.left) / rect.width()
@@ -688,6 +726,12 @@ class ZoomableImageView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        if(matchViewerAspect) {
+            val cx=if(fitWidth>0f)translateX/(fitWidth*userScale) else 0f
+            val cy=if(fitHeight>0f)translateY/(fitHeight*userScale) else 0f
+            measureFit();translateX=cx*fitWidth*userScale;translateY=cy*fitHeight*userScale
+            clampTranslation();markAnnotationDirty();invalidate();return
+        }
         // 切换画笔模式时，平板横屏底部工具栏会增减一行，导致预览区域高度变化。
         // 保留尺寸变化前的滚动位置，否则长页停在底部时会被强制跳回顶部，
         // 而大屏仍停在底部，造成手机与大屏显示区域不一致。
@@ -816,6 +860,8 @@ class ZoomableImageView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val image = bitmap ?: return
+        val viewportSave=canvas.save()
+        if(matchViewerAspect)canvas.clipRect(imageViewportRect())
         canvas.save()
         canvas.translate(width / 2f + translateX, height / 2f + translateY)
         if (rotationDegrees != 0) {
@@ -826,9 +872,9 @@ class ZoomableImageView(context: Context) : View(context) {
         canvas.drawBitmap(image, -image.width / 2f, -image.height / 2f, paint)
         canvas.restore()
 
-        if (strokes.isEmpty() && activeStroke == null && remoteStrokes.isEmpty()) return
+        if (strokes.isEmpty() && activeStroke == null && remoteStrokes.isEmpty()) { canvas.restoreToCount(viewportSave);return }
         ensureAnnotationLayer()
-        val layer = annotationBitmap ?: return
+        val layer = annotationBitmap ?: run { canvas.restoreToCount(viewportSave);return }
         if (annotationDirty) {
             redrawAnnotationLayer()
             annotationDirty = false
@@ -837,6 +883,7 @@ class ZoomableImageView(context: Context) : View(context) {
         // 进行中的画笔笔画实时绘制在离屏层之上：起收笔收尖要跟随笔画总长度变化，
         // 一旦画进离屏层就擦不掉了。板擦例外，它必须写进离屏层才能只擦笔迹。
         activeStroke?.takeIf { !it.isEraser }?.let { drawStroke(canvas, it, 0) }
+        canvas.restoreToCount(viewportSave)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -975,8 +1022,8 @@ class ZoomableImageView(context: Context) : View(context) {
     }
 
     private fun clampTranslation() {
-        val maxX = max(0f, (fitWidth * userScale - width) / 2f)
-        val maxY = max(0f, (fitHeight * userScale - height) / 2f)
+        val maxX = max(0f, (fitWidth * userScale - viewportWidth()) / 2f)
+        val maxY = max(0f, (fitHeight * userScale - viewportHeight()) / 2f)
         translateX = translateX.coerceIn(-maxX, maxX)
         translateY = translateY.coerceIn(-maxY, maxY)
     }
@@ -985,11 +1032,16 @@ class ZoomableImageView(context: Context) : View(context) {
 
     private fun notifyViewport(force: Boolean = false) {
         if (fitWidth <= 0f || fitHeight <= 0f) return
+        pendingImageViewport?.let { removeCallbacks(it) };pendingImageViewport=null
         val now = System.currentTimeMillis()
         if (!force && now - lastNotifyAt < NOTIFY_INTERVAL_MS) return
         lastNotifyAt = now
         // Ignore delayed viewer echoes briefly after local gestures, paging or layout.
         viewerFollowBlockedUntil = SystemClock.uptimeMillis() + 500L
+        if(matchViewerAspect) {
+            onViewportChanged?.invoke(userScale,.5f-translateX/(fitWidth*userScale),.5f-translateY/(fitHeight*userScale),rotationDegrees)
+            return
+        }
         val maxX = max(0f, (fitWidth * userScale - width) / 2f)
         val maxY = max(0f, (fitHeight * userScale - height) / 2f)
         // 滚动进度：0 = 顶部/左侧对齐，1 = 底部/右侧对齐；整页可显示时为 0（顶部对齐）。
@@ -1351,8 +1403,8 @@ class ZoomableImageView(context: Context) : View(context) {
         val scaleFactor = if (twoFingerSpan > 0f) span / twoFingerSpan else 1f
         val next = (previous * scaleFactor).coerceIn(1f, MAX_SCALE)
         val ratio = next / previous
-        val focusX = cx - width / 2f
-        val focusY = cy - height / 2f
+        val focusX = twoFingerCenterX - width / 2f
+        val focusY = twoFingerCenterY - height / 2f
         translateX = (translateX - focusX) * ratio + focusX
         translateY = (translateY - focusY) * ratio + focusY
 

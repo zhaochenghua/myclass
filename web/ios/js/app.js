@@ -1290,6 +1290,7 @@ function rotateCurrentMedia() {
   const item = state.media.queue[state.media.index];
   if (!item || item.kind === 'video') return;
   item.rotation = ((item.rotation || 0) + 90) % 360;
+  item.scale=1;item.panX=0;item.panY=0;
   applyMediaPreviewRotation();
   sendMediaViewport();
   toast(`已旋转 ${item.rotation}°，大屏同步`);
@@ -1300,6 +1301,8 @@ function rotateCurrentMedia() {
 function sendMediaViewport() {
   const item = state.media.queue[state.media.index];
   if (!item || item.kind === 'video') return;
+  state.media.followBlockedUntil=performance.now()+500;
+  clearTimeout(state.media.followTimer);
   state.signaling?.sendCoursewareImageViewport({
     scale: item.scale || 1,
     centerX: 0.5 + (item.panX || 0),
@@ -1315,6 +1318,21 @@ function handleViewerCoursewareViewport(message) {
   if (![width, height].every(value => Number.isFinite(value) && value > 0 && value <= 100000) ||
       !bounds.every(value => Number.isFinite(value) && value >= 0 && value <= 1) ||
       bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) return;
+  const item=state.media.queue[state.media.index];
+  if(state.screen==='MediaCast' && item?.kind==='image' && message.url===item.url && message.imageView) {
+    const v=message.imageView;
+    if(![v.scale,v.centerX,v.centerY].every(Number.isFinite) || ![0,90,180,270].includes(v.rotation))return;
+    state.media.viewerAspect=width/height;
+    clearTimeout(state.media.followTimer);
+    // Local gesture echoes must not rewind a newer finger position.
+    if(!state.media.gestureActive && performance.now()>(state.media.followBlockedUntil||0)) {
+      item.scale=clamp(v.scale,1,8);item.panX=v.centerX-.5;item.panY=v.centerY-.5;item.rotation=v.rotation;
+    } else {
+      state.media.followTimer=setTimeout(()=>handleViewerCoursewareViewport(message),550);
+    }
+    applyMediaPreviewRotation();
+    return;
+  }
   const cw = state.courseware;
   if (!cw || state.coursewareSuspended || message.url !== cw.url || Number(message.page) !== cw.page) return;
   viewerCoursewareViewport = { url: cw.url, page: cw.page, aspect: height / width,
@@ -1368,11 +1386,17 @@ const MAX_MEDIA_ZOOM = 8;
 const MIN_MEDIA_ZOOM = 1;
 
 /** 双指捏合缩放当前图片（factor 为相对上一间距的倍数） */
-function zoomByMedia(factor) {
+function zoomByMedia(factor, focus = null, dx = 0, dy = 0) {
   const item = state.media.queue[state.media.index];
   if (!item || item.kind !== 'image') return;
-  const next = clamp((item.scale || 1) * factor, MIN_MEDIA_ZOOM, MAX_MEDIA_ZOOM);
-  if (Math.abs(next - (item.scale || 1)) < 0.0005) return;
+  const previous=item.scale||1;
+  const next = clamp(previous * factor, MIN_MEDIA_ZOOM, MAX_MEDIA_ZOOM);
+  const geometry=currentMediaGeometry(item),box=layoutRect($('mediaViewport'));
+  if(!geometry.baseWidth || !geometry.baseHeight)return;
+  const ratio=next/previous;
+  const fx=focus?focus.x-box.left-box.width/2:0,fy=focus?focus.y-box.top-box.height/2:0;
+  item.panX=((item.panX||0)*previous*geometry.baseWidth*ratio+(ratio-1)*fx-dx)/(next*geometry.baseWidth);
+  item.panY=((item.panY||0)*previous*geometry.baseHeight*ratio+(ratio-1)*fy-dy)/(next*geometry.baseHeight);
   item.scale = next;
   clampMediaPan(item);
   applyMediaPreviewRotation();
@@ -1383,7 +1407,7 @@ function zoomByMedia(factor) {
 /** 屏幕像素位移转换成旋转后图片的归一化视口中心，单/双指共用。 */
 function panByMedia(dx, dy) {
   const item = state.media.queue[state.media.index];
-  if (!item || item.kind !== 'image' || (item.scale || 1) <= 1.02) return;
+  if (!item || item.kind !== 'image') return;
   const geometry = currentMediaGeometry(item);
   if (!geometry.baseWidth || !geometry.baseHeight) return;
   item.panX = (item.panX || 0) - dx / (geometry.baseWidth * item.scale);
@@ -1396,9 +1420,12 @@ function panByMedia(dx, dy) {
 
 /** 平移范围随放大倍数收紧，避免露出图片外的黑边 */
 function clampMediaPan(item) {
-  const limit = Math.max(0, (1 - 1 / (item.scale || 1)) / 2);
-  item.panX = clamp(item.panX || 0, -limit, limit);
-  item.panY = clamp(item.panY || 0, -limit, limit);
+  const {baseWidth,baseHeight}=currentMediaGeometry(item),box=layoutRect($('mediaViewport')),scale=item.scale||1;
+  if(!baseWidth || !baseHeight)return;
+  const limitX=Math.max(0,(1-box.width/(baseWidth*scale))/2);
+  const limitY=Math.max(0,(1-box.height/(baseHeight*scale))/2);
+  item.panX = clamp(item.panX || 0, -limitX, limitX);
+  item.panY = clamp(item.panY || 0, -limitY, limitY);
 }
 
 /** 缩放时在状态栏临时显示倍数，复位后清空（正常投屏不再常驻提示文字） */
@@ -1415,7 +1442,7 @@ function updateMediaZoomStatus() {
  */
 function currentMediaGeometry(item) {
   const img = $('mediaPreview');
-  const box = layoutRect($('mediaPreviewBox'));
+  const box = layoutRect($('mediaViewport'));
   return mediaPreviewGeometry(img.offsetWidth, img.offsetHeight, box.width, box.height,
     img.naturalWidth, img.naturalHeight, item.rotation || 0);
 }
@@ -1424,6 +1451,16 @@ function applyMediaPreviewRotation() {
   const img = $('mediaPreview');
   const item = state.media.queue[state.media.index];
   if (!img || img.hidden || !item) return;
+  const host=$('mediaPreviewBox'),viewport=$('mediaViewport');
+  const style=getComputedStyle(host),availableWidth=host.clientWidth,availableHeight=host.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom);
+  const aspect=state.media.viewerAspect||16/9;
+  const w=Math.min(availableWidth,availableHeight*aspect),h=w/aspect;
+  viewport.style.width=`${w}px`;viewport.style.height=`${h}px`;
+  if(img.naturalWidth && img.naturalHeight) {
+    const fit=Math.min(w/img.naturalWidth,h/img.naturalHeight);
+    img.style.width=`${img.naturalWidth*fit}px`;img.style.height=`${img.naturalHeight*fit}px`;
+  }
+  clampMediaPan(item);
   const rotation = item.rotation || 0;
   const scale = item.scale || 1;
   const panX = item.panX || 0;
@@ -1527,6 +1564,7 @@ function bindMediaGestures() {
     // 手写笔正在写：掌托 / 手指不参与翻页和缩放
     if (stylusBusy()) { lastSingle = null; return; }
     const pts = pointsOf(event);
+    state.media.gestureActive=pts.length>0;
     if (pts.length > 0) beginPaging(pts);
     if (pts.length >= 2) {
       // 第二根手指落下：先结束当前笔画，再进入双指缩放/平移（与 Android 一致）
@@ -1548,19 +1586,14 @@ function bindMediaGestures() {
     trackPaging(pts);
     if (pts.length >= 2) {
       pinchActive = true;
-      const box = layoutRect(stage);
       const current = distOf(pts);
+      const center = centerOf(pts);
       if (current > 0 && lastDist > 0) {
         // 两指间距明显变化 → 这一轮算"捏合缩放"，不再当成点动 / 滑动切换
         if (Math.abs(current - lastDist) >= CW_PINCH_SLOP_PX && paging) paging.pinched = true;
-        zoomByMedia(current / lastDist);
+        zoomByMedia(current / lastDist,lastCenter||center,lastCenter?center.x-lastCenter.x:0,lastCenter?center.y-lastCenter.y:0);
       }
       lastDist = current;
-      // 双指平移：按中点位移拖动画面（缩放状态下画笔模式也能用）
-      const center = centerOf(pts);
-      if (lastCenter && box.width && box.height) {
-        panByMedia(center.x - lastCenter.x, center.y - lastCenter.y);
-      }
       lastCenter = center;
       lastSingle = null;
       event.preventDefault();
@@ -1580,6 +1613,7 @@ function bindMediaGestures() {
 
   stage.addEventListener('touchend', (event) => {
     const remaining = pointsOf(event);
+    state.media.gestureActive=remaining.length>0;
     if (remaining.length < 2) {
       pinchActive = false;
       lastDist = 0;
@@ -1598,6 +1632,7 @@ function bindMediaGestures() {
   }, { passive: true });
 
   stage.addEventListener('touchcancel', () => {
+    state.media.gestureActive=false;
     pinchActive = false;
     lastDist = 0;
     lastSingle = null;
@@ -1609,8 +1644,9 @@ function bindMediaGestures() {
   stage.addEventListener('wheel', (event) => {
     if (!imageShown()) return;
     event.preventDefault();
-    zoomByMedia(event.deltaY < 0 ? 1.08 : 1 / 1.08);
+    zoomByMedia(event.deltaY < 0 ? 1.08 : 1 / 1.08,layoutPoint(event));
   }, { passive: false });
+  new ResizeObserver(()=>{if(imageShown())applyMediaPreviewRotation();}).observe(stage);
 }
 
 /** 投屏队列中的第 index 个文件：已上传的直接切换，未上传的先上传 */
@@ -1868,6 +1904,7 @@ function updateMediaCastUI(statusOverride) {
   $('mediaTitle').textContent = item ? (item.title || item.name) : '图片视频投屏';
 
   const isVideo = item?.kind === 'video';
+  $('mediaViewport').hidden=isVideo || !item;
   $('mediaVideoPanel').hidden = !isVideo;
   // 旋转只对图片有意义（视频自带方向信息）
   $('mediaImageActions').hidden = isVideo || !item;

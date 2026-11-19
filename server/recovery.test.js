@@ -226,6 +226,11 @@ test('viewer viewport reports validate geometry, roles and presentation revision
   assert.match((await f.teacher.take('error')).message, /教室端/);
   f.viewer.sendJson(report);
   assert.deepEqual(await f.teacher.take(report.type), report);
+  const imageReport={...report,imageView:{scale:3,centerX:.65,centerY:.4,rotation:90}};
+  f.viewer.sendJson(imageReport);
+  assert.deepEqual(await f.teacher.take(report.type),imageReport);
+  f.viewer.sendJson({...imageReport,imageView:{...imageReport.imageView,scale:Infinity}});
+  assert.deepEqual(await f.teacher.take(report.type),report,'invalid image transform is omitted');
   f.viewer.sendJson({ ...report, left: -1 });
   f.viewer.sendJson({ ...report, bottom: 0.1 });
   f.viewer.sendJson({ ...report, width: 0 });

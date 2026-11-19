@@ -20,7 +20,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261118-sync" />
+    <link rel="stylesheet" href="./style.css?v=20261119-image" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -186,9 +186,11 @@
         </header>
 
         <div class="media-body" id="mediaPreviewBox">
+          <div id="mediaViewport">
           <img class="media-preview" id="mediaPreview" alt="" hidden />
           <!-- 标注画布：仅在画笔模式显示，覆盖整个预览区 -->
           <canvas class="annotation-canvas" id="mediaAnnotationCanvas" hidden></canvas>
+          </div>
           <div class="media-video" id="mediaVideoPanel" hidden>
             <button class="btn btn-primary" id="mediaPlayToggle" type="button">播放</button>
             <div class="media-row">
@@ -566,7 +568,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261115-board-ink1"></script>
     <script src="../board-sync.js?v=20261118-ios"></script>
-    <script type="module" src="./js/app.js?v=20261118-sync"></script>
+    <script type="module" src="./js/app.js?v=20261119-image"></script>
   </body>
 </html>
 

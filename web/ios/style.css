@@ -743,6 +743,9 @@ button.file-thumbnail { cursor: pointer; }
   background: #000;
 }
 
+/* Match the display's aspect so both devices show the same image region. */
+#mediaViewport { position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;flex:none;max-width:100%;max-height:100%; }
+
 .media-video {
   width: 100%;
   display: flex;

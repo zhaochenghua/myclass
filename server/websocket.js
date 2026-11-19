@@ -312,7 +312,13 @@ async function handleForward(socket, message, roomManager, options) {
     if (![left, top, right, bottom].every(v => Number.isFinite(v) && v >= 0 && v <= 1) ||
         right <= left || bottom <= top || typeof url !== 'string' || url.length > 4096 ||
         !Number.isInteger(page) || page < 1 || !Number.isInteger(presentationRevision)) return;
+    const imageView = message.imageView;
     message = { type: message.type, width, height, page, left, top, right, bottom, url, presentationRevision };
+    if (imageView && Number.isFinite(imageView.scale) && imageView.scale >= 1 && imageView.scale <= 8 &&
+        [imageView.centerX, imageView.centerY].every(v => Number.isFinite(v) && v >= 0 && v <= 1) &&
+        [0, 90, 180, 270].includes(imageView.rotation)) {
+      message.imageView = {scale:imageView.scale,centerX:imageView.centerX,centerY:imageView.centerY,rotation:imageView.rotation};
+    }
   }
 
   if (message.type === 'student.roll' || message.type === 'student.roll.result') {

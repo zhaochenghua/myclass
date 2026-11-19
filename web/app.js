@@ -2142,6 +2142,7 @@ function showCoursewareViewForImage(info) {
   elements.coursewareImage.onload = () => {
     if (state.pendingTeacherViewport) handleCoursewareImageViewport(state.pendingTeacherViewport);
     resizeAnnotationCanvas();
+    applyCoursewareImageViewTransform();
   };
   elements.coursewareImage.alt = info.title || '图片';
   elements.imagePlayerOverlay.hidden = false;
@@ -2917,6 +2918,11 @@ function imageViewBaseSize() {
     return { baseWidth: courseware.cssWidth, baseHeight: courseware.cssHeight, refit: 1 };
   }
   const img = elements.coursewareImage;
+  const viewport=elements.imagePlayerOverlay;
+  if(img.naturalWidth && img.naturalHeight && viewport.clientWidth && viewport.clientHeight) {
+    const fit=Math.min(viewport.clientWidth/img.naturalWidth,viewport.clientHeight/img.naturalHeight);
+    img.style.width=`${img.naturalWidth*fit}px`;img.style.height=`${img.naturalHeight*fit}px`;
+  }
   const width = img.offsetWidth;
   const height = img.offsetHeight;
   if (!width || !height) return { baseWidth: 0, baseHeight: 0, refit: 1 };
@@ -3001,13 +3007,14 @@ function reportViewerCoursewareViewport() {
   if (viewerViewportTimer !== null) return;
   viewerViewportTimer = setTimeout(() => {
     viewerViewportTimer = null;
-    // 只依赖"能否发送"和"当前是否显示 PDF"，不看 teacherConnected：
+    // 图片和 PDF 都回报实际可见范围，不看 teacherConnected：
     // 那个标记跟推流/课件播放状态绑定，不能代表信令连接是否可用。
-    if (!isCoursewarePdfVisible() || elements.videoView.hidden ||
+    const image = currentContentKind() === 'image';
+    if ((!image && !isCoursewarePdfVisible()) || elements.videoView.hidden ||
         state.socket?.readyState !== WebSocket.OPEN) return;
-    if (state.courseware.displayedPage !== state.courseware.page) return;
-    const viewport = elements.videoView.getBoundingClientRect();
-    const content = elements.coursewareCanvas.getBoundingClientRect();
+    if (!image && state.courseware.displayedPage !== state.courseware.page) return;
+    const viewport = (image ? elements.imagePlayerOverlay : elements.videoView).getBoundingClientRect();
+    const content = (image ? elements.coursewareImage : elements.coursewareCanvas).getBoundingClientRect();
     if (viewport.width <= 0 || viewport.height <= 0 || content.width <= 0 || content.height <= 0) return;
     const left = clamp((viewport.left - content.left) / content.width, 0, 1);
     const top = clamp((viewport.top - content.top) / content.height, 0, 1);
@@ -3015,7 +3022,8 @@ function reportViewerCoursewareViewport() {
     const bottom = clamp((viewport.bottom - content.top) / content.height, 0, 1);
     if (right <= left || bottom <= top) return;
     sendMessage({ type: 'viewer.courseware.viewport', width: viewport.width, height: viewport.height,
-      left, top, right, bottom, url: state.courseware.url, page: state.courseware.page,
+      left, top, right, bottom, url: image ? displayedFileUrl : state.courseware.url, page: image ? 1 : state.courseware.page,
+      ...(image ? { imageView: {scale:state.imageView.scale,centerX:state.imageView.centerX,centerY:state.imageView.centerY,rotation:state.imageView.rotation} } : {}),
       presentationRevision: state.presentationRevision });
   }, 80);
 }
@@ -4060,6 +4068,7 @@ function handleViewportResize() {
     resizeAnnotationCanvas();
     // 图片尺寸随窗口变化，需按新尺寸重算缩放/平移（内部会重绘笔迹）
     if (isImageViewVisible()) {
+      clampImageViewCenter();
       applyCoursewareImageViewTransform();
       reportViewerCoursewareViewport(true);
       return;

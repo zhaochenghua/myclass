@@ -23,6 +23,7 @@ class ImportFlowInstrumentation : Instrumentation() {
     private var clearUndo = false
     private var quickPaging = false
     private var inkSpeed = false
+    private var imageViewport = false
     private var cloudAndTablet = false
     private var notesVideosRoom: String? = null
     private var previewHoldMs = 0L
@@ -34,12 +35,14 @@ class ImportFlowInstrumentation : Instrumentation() {
         clearUndo = arguments?.getString("clearUndo") == "true"
         quickPaging = arguments?.getString("quickPaging") == "true"
         inkSpeed = arguments?.getString("inkSpeed") == "true"
+        imageViewport = arguments?.getString("imageViewport") == "true"
         cloudAndTablet = arguments?.getString("cloudAndTablet") == "true"
         notesVideosRoom = arguments?.getString("notesVideosRoom")
         previewHoldMs = arguments?.getString("previewHoldMs")?.toLongOrNull()?.coerceIn(0, 30000) ?: 0L
         start()
     }
     override fun onStart() {
+        if(imageViewport) { ImageViewportCheck.run(this);return }
         if (quickPaging) { QuickPagingCheck.run(this); return }
         if (cloudAndTablet) { CloudAndTabletCheck.run(this, previewHoldMs); return }
         if (inkSpeed) { InkSpeedCheck.run(this); return }

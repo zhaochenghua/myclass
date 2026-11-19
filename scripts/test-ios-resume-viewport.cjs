@@ -172,9 +172,8 @@ function pdfFixture(height = 900) {
       }, server.base + '/resume-check.png');
       await viewer.waitForFunction(() => isImageViewVisible() && elements.coursewareImage.complete);
       await viewer.evaluate(() => zoomImageViewAt(2));
-      await phone.waitForTimeout(200);
-      assert.equal(await phone.evaluate(() => probe.state.media.queue[0].scale), 1);
-      await phone.evaluate(() => probe.zoomByMedia(3));
+      await phone.waitForFunction(() => probe.state.media.queue[0].scale === 2);
+      await phone.evaluate(() => probe.zoomByMedia(1.5));
       await viewer.waitForFunction(() => state.imageView.scale === 3);
       await reconnect();
       assert.equal(await phone.evaluate(() => probe.state.screen), 'MediaCast');

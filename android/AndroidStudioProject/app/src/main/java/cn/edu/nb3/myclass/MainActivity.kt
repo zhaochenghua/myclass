@@ -514,6 +514,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        val retainedImage = zoomableImageView?.captureImageViewport()
         val reopenClassPicker = classPickerDialog?.isShowing == true
         if (reopenClassPicker) classPickerDialog?.dismiss()
         val retainedBoard = boardOverlay
@@ -576,6 +577,9 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                     else -> showMicroLessonList(microLessonListItems, microLessonListMessage)
                 }
             }
+        }
+        if(retainedImage!=null && currentScreen==Screen.Courseware && coursewareSubScreen==CoursewareSubScreen.Playback) {
+            zoomableImageView?.let { view -> view.post { if(zoomableImageView===view)view.restoreImageViewport(retainedImage) } }
         }
         // 演讲者视图是独立的对话框窗口：主界面按新方向重建后，它也要按新布局重建
         if (currentScreen == Screen.Courseware && coursewareSubScreen == CoursewareSubScreen.Playback) {
@@ -6199,7 +6203,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             }
         }
-        val zoomable = ZoomableImageView(this)
+        val zoomable = ZoomableImageView(this).apply { matchViewerAspect = true }
         imageHost.addView(
             zoomable,
             FrameLayout.LayoutParams(
@@ -9323,6 +9327,14 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         runOnUiThread {
             if (message.optString("url") != coursewareUrl || message.optInt("page") != coursewarePage) return@runOnUiThread
             coursewareViewportAspect = (height / width).toFloat()
+            val imageView=message.optJSONObject("imageView")
+            if(mediaKindOf(coursewareUrl)==CastMediaKind.Image && imageView!=null) {
+                val values=listOf("scale","centerX","centerY").map { imageView.optDouble(it) }
+                val rotation=imageView.optInt("rotation",-1)
+                if(values.all { it.isFinite() } && rotation in listOf(0,90,180,270))
+                    zoomableImageView?.followImageViewport((width/height).toFloat(),values[0].toFloat(),values[1].toFloat(),values[2].toFloat(),rotation)
+                return@runOnUiThread
+            }
             viewerRectUrl = coursewareUrl
             viewerRectPage = coursewarePage
             viewerPageRect = android.graphics.RectF(bounds[0].toFloat(), bounds[1].toFloat(), bounds[2].toFloat(), bounds[3].toFloat())

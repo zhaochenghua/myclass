@@ -17,7 +17,7 @@ test('browser reports actual page intersection for 16:9, 4:3, zoom and pan', () 
   ]) {
     let run; let result;
     const context = vm.createContext({ setTimeout: callback => { run = callback; return 1; },
-      isCoursewarePdfVisible: () => true, clamp: (n,a,b) => Math.max(a,Math.min(b,n)),
+      currentContentKind: () => 'pdf', isCoursewarePdfVisible: () => true, clamp: (n,a,b) => Math.max(a,Math.min(b,n)),
       WebSocket: { OPEN: 1 }, state: { socket: { readyState: 1 }, teacherConnected: false, courseware: { url: '/test.pdf', page: 3, displayedPage: 3 }, presentationRevision: 2 },
       elements: { videoView: { hidden: false, getBoundingClientRect: () => viewport }, coursewareCanvas: { getBoundingClientRect: () => content } },
       sendMessage: payload => { result = payload; } });
@@ -38,7 +38,7 @@ test('viewport reporting recovers after stopped playback, disconnected socket an
     courseware: { url: '/book.pdf', page: 2, displayedPage: 2 }, presentationRevision: 4 };
   const context = vm.createContext({ WebSocket: { OPEN: 1 }, state,
     setTimeout: callback => { run = callback; return 1; },
-    isCoursewarePdfVisible: () => true, clamp: (n,a,b) => Math.max(a,Math.min(b,n)),
+    currentContentKind: () => 'pdf', isCoursewarePdfVisible: () => true, clamp: (n,a,b) => Math.max(a,Math.min(b,n)),
     elements: { videoView: { hidden: false, getBoundingClientRect: () => viewport },
       coursewareCanvas: { getBoundingClientRect: () => rect(0,0,1200,1800) } },
     sendMessage: payload => reports.push(payload) });
