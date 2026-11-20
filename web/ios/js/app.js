@@ -1,4 +1,4 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261118-sync';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261120-hover';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
 import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261118';
 let lessonToolbars=[];
@@ -37,7 +37,7 @@ import { MediaPipeline } from './pipeline.js?v=20260920a';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261031-classprogress';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261118-stylus';
+import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261120-hover';
 import { MicroLessonRecorder, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261104-release';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261107-legacyworker';
@@ -63,6 +63,7 @@ function openBoard(background, notify = true) {
   sheet.hidden = false;
   const board = new TeachingBoard({ canvas,
     emit: payload => state.signaling?.send({ ...payload, page:board.page, color: payload.colorHex, type: 'board.annotation' }),
+    onHover: position => sendTeacherHover(position, 'board', board.page),
     control: (action, extra) => state.signaling?.send({type:'board.control',action,page:board.page,...extra}),
     onChange: refreshBoardToolbar
   });
@@ -2191,6 +2192,7 @@ function createAnnotationBoards() {
     // 第一笔落下时的图片缩放，用于锚定整页笔迹粗细
     getZoom: () => state.media.queue[state.media.index]?.scale || 1,
     emit: (payload) => sendAnnotation(payload, 0),
+    onHover: position => sendTeacherHover(position, 'courseware', 0),
     onChange: () => {
       refreshAnnotationBar(MEDIA_BAR);
       syncAnnotationCanvas(MEDIA_BAR);
@@ -2203,6 +2205,7 @@ function createAnnotationBoards() {
     // 第一笔落下时的课件缩放，用于锚定整页笔迹粗细
     getZoom: () => state.cwView.scale || 1,
     emit: (payload) => sendAnnotation(payload, state.courseware?.page || 1),
+    onHover: position => sendTeacherHover(position, 'courseware', state.courseware?.page || 1),
     onChange: () => {
       refreshAnnotationBar(CW_BAR);
       syncAnnotationCanvas(CW_BAR);
@@ -2297,6 +2300,19 @@ function sendAnnotation(payload, page) {
     default:
       break;
   }
+}
+
+// Hover is a latest-position signal. Drop it while the WebSocket queue is backed up;
+// the next pen movement or 400ms heartbeat will send the freshest coordinate.
+function sendTeacherHover(position, target, page) {
+  const signaling = state.signaling;
+  if (!signaling?.isOpen()) return;
+  const socket = signaling.socket;
+  if (position && Number(socket?.bufferedAmount || 0) > 512) return;
+  const payload = { type: 'teacher.pointer', target, page, visible: Boolean(position) };
+  if (target === 'courseware') payload.url = signaling.annotationUrl || '';
+  if (position) Object.assign(payload, { x: position.x, y: position.y, radius: position.radius });
+  signaling.send(payload);
 }
 
 /** Server restores saved notes after opening a file; never emits clear/ink. */

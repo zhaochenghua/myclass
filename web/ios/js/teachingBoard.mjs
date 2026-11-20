@@ -3,8 +3,8 @@ import getStroke from './perfect-freehand.mjs';
 import { canWrite } from './stylusInput.mjs?v=20261118';
 
 export class TeachingBoard {
-  constructor({ canvas, emit, onChange, control = () => {} }) {
-    Object.assign(this, { canvas, emit, onChange, strokes: [], color: '#D00000', eraser: false, panMode: false, width: 6, zoom: 1, panX: 0, panY: 0 });
+  constructor({ canvas, emit, onChange, onHover = () => {}, control = () => {} }) {
+    Object.assign(this, { canvas, emit, onChange, onHover, strokes: [], color: '#D00000', eraser: false, panMode: false, width: 6, zoom: 1, panX: 0, panY: 0 });
     this.pointers = new Map();
     this.control=control;this.page=0;this.ready=false;this.remoteLive=[];this.completed=[];this.pendingLocal=new Map();
     this.abort = new AbortController();
@@ -12,6 +12,7 @@ export class TeachingBoard {
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) {
       canvas.addEventListener(type, e => this.input(e), { signal: this.abort.signal });
     }
+    canvas.addEventListener('pointerleave', () => this.clearHover(), { signal: this.abort.signal });
     this.observer = new ResizeObserver(() => { if(this.viewport)this.applyViewport(this.viewport);this.draw(); });
     this.observer.observe(canvas);
   }
@@ -28,6 +29,7 @@ export class TeachingBoard {
     if(!this.ready)return;
     e.preventDefault();
     if (e.type === 'pointerdown') {
+      this.clearHover();
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       if (this.active?.pen && e.pointerType !== 'pen') return;
       try { this.canvas.setPointerCapture(e.pointerId); } catch {}
@@ -42,7 +44,10 @@ export class TeachingBoard {
       this.begun = false;
     } else if (e.type === 'pointermove') {
       const previous = this.pointers.get(e.pointerId);
-      if (!previous) return;
+      if (!previous) {
+        if (e.pointerType === 'pen' && e.buttons === 0 && !this.panMode) this.setHover(e);
+        return;
+      }
       if (this.navigating) {
         const other = [...this.pointers.entries()].find(([id]) => id !== e.pointerId)?.[1];
         if (other) {
@@ -69,6 +74,35 @@ export class TeachingBoard {
       if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
     }
     this.draw();
+  }
+  setHover(e) {
+    const { r, scale, x, y } = this.geometry();
+    const px = e.clientX - r.left, py = e.clientY - r.top;
+    const nx = (px - x) / (scale * 1600), ny = (py - y) / (scale * 900);
+    if (nx < 0 || nx > 1 || ny < 0 || ny > 1) { this.clearHover(); return; }
+    this.hoverPoint = { x: nx, y: ny, radius: 10 / (scale * 1600) };
+    this.queueHover(this.hoverPoint);
+    if (!this.hoverHeartbeat) this.hoverHeartbeat = setInterval(() => {
+      if (this.hoverPoint) this.onHover(this.hoverPoint);
+    }, 400);
+    this.draw();
+  }
+  queueHover(position) {
+    this.pendingHover = position;
+    if (this.hoverFrame) return;
+    this.hoverFrame = requestAnimationFrame(() => {
+      this.hoverFrame = 0;
+      if (this.pendingHover) this.onHover(this.pendingHover);
+      this.pendingHover = null;
+    });
+  }
+  clearHover() {
+    if (this.hoverFrame) cancelAnimationFrame(this.hoverFrame);
+    this.hoverFrame = 0; this.pendingHover = null;
+    if (this.hoverHeartbeat) clearInterval(this.hoverHeartbeat);
+    this.hoverHeartbeat = 0;
+    if (!this.hoverPoint) return;
+    this.hoverPoint = null; this.onHover(null); this.draw();
   }
   append(e) {
     const point = this.point(e), last = this.active.points.at(-1);
@@ -113,7 +147,7 @@ export class TeachingBoard {
         const s=this.incoming.get(message.id);if(!s)return;s.points.push(...message.points);
         if(message.live)this.liveIds.add(message.id);
       } else if(message.action==='commit') {
-        if(this.page!==this.nextPage){this.active=null;this.pending=[];this.pendingLocal.clear();this.pointers.clear();}
+        if(this.page!==this.nextPage){this.clearHover();this.active=null;this.pending=[];this.pendingLocal.clear();this.pointers.clear();}
         this.page=this.nextPage;
         this.completed=[...this.incoming.values()].filter(s=>!this.liveIds.has(s.id));
         for(const s of this.completed)this.pendingLocal.delete(s.id);
@@ -124,10 +158,11 @@ export class TeachingBoard {
     }
   }
   suspend() {
+    this.clearHover();
     this.ready=false;this.active=null;this.pending=[];this.pendingLocal.clear();this.pointers.clear();this.onChange?.();
   }
   setEnabled(enabled) { if (!enabled) this.destroy(); }
-  destroy() { this.finish(); this.abort.abort(); this.observer.disconnect(); this.pointers.clear(); }
+  destroy() { this.clearHover(); this.finish(); this.abort.abort(); this.observer.disconnect(); this.pointers.clear(); }
   draw() {
     const { r, scale, x, y } = this.geometry(), dpr = Math.min(devicePixelRatio || 1, 2);
     const w = Math.max(1, Math.round(r.width*dpr)), h = Math.max(1, Math.round(r.height*dpr));
@@ -180,5 +215,13 @@ export class TeachingBoard {
       if (stroke.points.length === 1) { const p = stroke.points[0]; ink.arc(p.x*1600,p.y*900,ink.lineWidth/2,0,Math.PI*2); ink.fill(); } else ink.stroke();
     }
     ctx.setTransform(1,0,0,1,0,0); ctx.drawImage(this.ink,0,0);
+    if (this.hoverPoint) {
+      ctx.setTransform(dpr,0,0,dpr,0,0);
+      ctx.fillStyle = 'rgba(239,35,60,0.25)';
+      ctx.beginPath();
+      ctx.arc(x + this.hoverPoint.x * 1600 * scale, y + this.hoverPoint.y * 900 * scale,
+        this.hoverPoint.radius * 1600 * scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 }

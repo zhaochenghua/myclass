@@ -21,6 +21,12 @@ async function pointerStroke(page,id,type='pen',offset=0) {
       canvas.dispatchEvent(new PointerEvent(event,{bubbles:true,cancelable:true,pointerId:51,pointerType:type,isPrimary:true,button:0,buttons:event==='pointerup'?0:1,clientX:x+dx,clientY:y,pressure:.6}));
   },{type,offset});
 }
+async function pointerHover(page,id,type='pen',offset=0) {
+  await page.locator('#'+id).evaluate((canvas,{type,offset})=>{
+    const r=canvas.getBoundingClientRect();
+    canvas.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,cancelable:true,pointerId:83,pointerType:type,isPrimary:true,button:0,buttons:0,clientX:r.left+r.width*.4,clientY:r.top+r.height*.4+offset}));
+  },{type,offset});
+}
 async function touchDrag(page,id,{pinch=false}={}) {
   await page.locator('#'+id).evaluate((stage,pinch)=>{
     const r=stage.getBoundingClientRect(),x=r.left+r.width*.5,y=r.top+r.height*.5;
@@ -73,6 +79,17 @@ async function touchDrag(page,id,{pinch=false}={}) {
     await phone.evaluate(url=>probe.openCourseware({url,title:'Sync lesson'}),server.base+'/recent.png');
     await phone.waitForFunction(()=>probe.state.cwBoard.enabled);await viewer.waitForFunction(()=>elements.coursewareImage.naturalWidth===600);
     await phone.locator('#cwPenButton').click();assert.match(await phone.locator('#toast').textContent(),/已开启专用笔/);
+    await pointerHover(phone,'cwAnnotationCanvas');
+    await viewer.waitForFunction(()=>{const p=document.getElementById('teacherHoverPointer');return p&&!p.hidden;});
+    await pointerHover(phone,'cwAnnotationCanvas','touch');
+    assert.equal(await viewer.locator('#teacherHoverPointer').isVisible(),true,'touch movement must not replace or clear stylus hover');
+    await phone.locator('#cwAnnotationCanvas').dispatchEvent('pointerleave');
+    await viewer.waitForFunction(()=>document.getElementById('teacherHoverPointer')?.hidden===true);
+    await pointerHover(phone,'cwAnnotationCanvas');
+    await viewer.waitForFunction(()=>document.getElementById('teacherHoverPointer')&&!document.getElementById('teacherHoverPointer').hidden);
+    await phone.locator('#cwAnnotationCanvas').dispatchEvent('pointerdown',{pointerType:'pen',pointerId:83,button:0,buttons:1,clientX:200,clientY:160});
+    await viewer.waitForFunction(()=>document.getElementById('teacherHoverPointer')?.hidden===true);
+    await phone.locator('#cwAnnotationCanvas').dispatchEvent('pointercancel',{pointerType:'pen',pointerId:83,button:0,buttons:0});
     const count=await phone.evaluate(()=>probe.state.cwBoard.count);await pointerStroke(phone,'cwAnnotationCanvas','touch');
     assert.equal(await phone.evaluate(()=>probe.state.cwBoard.count),count);
     await pointerStroke(phone,'cwAnnotationCanvas');await phone.waitForFunction(n=>probe.state.cwBoard.count>n,count);
@@ -93,6 +110,10 @@ async function touchDrag(page,id,{pinch=false}={}) {
     await phone.screenshot({path:path.join(output,'toolbar.png')});
     await phone.evaluate(()=>probe.openBoard('light'));await phone.waitForFunction(()=>probe.boardSession?.board.ready);
     await viewer.waitForFunction(()=>state.blackboard.active);
+    await pointerHover(phone,'boardCanvas');
+    await viewer.waitForFunction(()=>{const p=document.getElementById('teacherHoverPointer');return p&&!p.hidden;});
+    await phone.locator('#boardCanvas').dispatchEvent('pointerleave');
+    await viewer.waitForFunction(()=>document.getElementById('teacherHoverPointer')?.hidden===true);
     await pointerStroke(phone,'boardCanvas','touch');assert.equal(await phone.evaluate(()=>probe.boardSession.board.strokes.length),0);
     await pointerStroke(phone,'boardCanvas');await viewer.waitForFunction(()=>state.blackboard.pages[0].strokes.length===1);
     await viewer.mouse.move(120,140);await viewer.mouse.down();await viewer.mouse.move(260,180,{steps:8});await viewer.mouse.up();
@@ -145,6 +166,12 @@ async function touchDrag(page,id,{pinch=false}={}) {
     await phone.evaluate(url=>probe.openCourseware({url,title:'Long document'}),server.base+'/recent.pdf');
     await phone.waitForFunction(()=>probe.state.cwPdf.doc&&!probe.state.cwPdf.rendering&&probe.state.cwBoard.enabled).catch(async e=>{console.error(await phone.evaluate(()=>({hint:document.getElementById('cwStageHint').textContent,doc:!!probe.state.cwPdf.doc,rendering:probe.state.cwPdf.rendering,enabled:probe.state.cwBoard.enabled})));throw e;});
     await viewer.waitForFunction(()=>state.courseware?.displayedPage===1);
+    await phone.evaluate(()=>probe.setCoursewarePenMode(true));
+    await pointerHover(phone,'cwAnnotationCanvas');
+    await viewer.waitForFunction(()=>{const p=document.getElementById('teacherHoverPointer');return p&&!p.hidden;});
+    await phone.locator('#cwAnnotationCanvas').dispatchEvent('pointerleave');
+    await viewer.waitForFunction(()=>document.getElementById('teacherHoverPointer')?.hidden===true);
+    console.log('PASS '+engine+' PDF hover pointer and exit');
     await phone.evaluate(()=>{window.outgoing=[];const send=probe.state.signaling.send.bind(probe.state.signaling);probe.state.signaling.send=m=>{outgoing.push(m);return send(m);};});
     await viewer.evaluate(()=>{state.imageView.centerY=.85;applyCoursewareImageViewTransform();});
     await phone.waitForFunction(()=>probe.state.cwView.translateY<0);
@@ -153,6 +180,10 @@ async function touchDrag(page,id,{pinch=false}={}) {
     await phone.evaluate(url=>{probe.state.media.queue=[{kind:'image',url,title:'Media pen',status:'ready',scale:1}];probe.switchToReadyMediaItem(0);},server.base+'/recent.png');
     await phone.waitForFunction(()=>probe.state.mediaBoard.enabled&&document.getElementById('mediaPreview').naturalWidth===600).catch(async e=>{console.error(await phone.evaluate(()=>({enabled:probe.state.mediaBoard.enabled,pen:probe.state.mediaBoard.penMode,item:probe.state.media.queue[0],src:document.getElementById('mediaPreview').src,image:document.getElementById('mediaPreview').naturalWidth,screen:probe.state.screen})));throw e;});
     await phone.locator('#mediaPenButton').click();
+    await pointerHover(phone,'mediaAnnotationCanvas');
+    await viewer.waitForFunction(()=>{const p=document.getElementById('teacherHoverPointer');return p&&!p.hidden;});
+    await phone.locator('#mediaAnnotationCanvas').dispatchEvent('pointerleave');
+    await viewer.waitForFunction(()=>document.getElementById('teacherHoverPointer')?.hidden===true);
     const mediaCount=await phone.evaluate(()=>probe.state.mediaBoard.count);
     await pointerStroke(phone,'mediaAnnotationCanvas','touch');assert.equal(await phone.evaluate(()=>probe.state.mediaBoard.count),mediaCount);
     await pointerStroke(phone,'mediaAnnotationCanvas');assert.ok(await phone.evaluate(n=>probe.state.mediaBoard.count>n,mediaCount));

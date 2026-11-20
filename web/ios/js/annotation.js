@@ -136,6 +136,7 @@ export class AnnotationBoard {
    * @param {HTMLCanvasElement} options.canvas  叠加在内容之上的标注画布
    * @param {() => HTMLElement|null} options.getSurface 返回内容元素（<img> / 页面画布），用于坐标换算
    * @param {(payload: object) => void} options.emit 上报动作，由调用方补 page 后发给大屏
+   * @param {(position: object|null) => void} [options.onHover] Apple Pencil 悬停位置回调
    * @param {() => void} [options.onChange] 笔迹数量变化回调（刷新工具栏可用态）
    */
   constructor(options = {}) {
@@ -143,6 +144,7 @@ export class AnnotationBoard {
     this.getSurface = options.getSurface || (() => null);
     this.getZoom = options.getZoom || (() => 1);
     this.emit = options.emit || (() => {});
+    this.onHover = options.onHover || (() => {});
     this.onChange = options.onChange || (() => {});
 
     this.penMode = false;
@@ -177,6 +179,9 @@ export class AnnotationBoard {
     this.frame = 0;
     this.dirty = true;
     this.lastContentKey = '';
+    this.hoverPoint = null;
+    this.hoverFrame = 0;
+    this.hoverHeartbeat = 0;
 
     this.#bindPointerEvents();
   }
@@ -191,12 +196,14 @@ export class AnnotationBoard {
     this.enabled = enabled === true;
     if (!this.enabled) {
       this.penMode = false;
+      this.#clearHover();
       this.endActiveStroke(false);
     }
   }
 
   setPenMode(on) {
     this.penMode = on === true;
+    if (!this.penMode) this.#clearHover();
     if (!this.penMode) this.endActiveStroke(true);
     this.invalidate();
   }
@@ -219,6 +226,7 @@ export class AnnotationBoard {
 
   /** 换图 / 翻页 / 换课件：丢弃笔迹且不产生同步副作用 */
   reset() {
+    this.#clearHover();
     this.endActiveStroke(false);
     this.strokes = [];
     this.remoteStrokes.clear();
@@ -231,6 +239,7 @@ export class AnnotationBoard {
   }
 
   replaceStrokes(list) {
+    this.#clearHover();
     this.endActiveStroke(false);
     this.strokes = Array.isArray(list) ? list.map((stroke) => ({ ...stroke, points: stroke.points.slice() })) : [];
     this.remoteStrokes.clear();
@@ -495,6 +504,52 @@ export class AnnotationBoard {
     ctx.drawImage(this.base, 0, 0, rect.width, rect.height);
     for (const stroke of this.remoteStrokes.values()) this.#drawStroke(ctx, stroke, content);
     if (this.activeStroke) this.#drawStroke(ctx, this.activeStroke, content);
+    if (this.hoverPoint && content) {
+      ctx.fillStyle = 'rgba(239,35,60,0.25)';
+      ctx.beginPath();
+      ctx.arc(content.left + this.hoverPoint.x * content.width,
+        content.top + this.hoverPoint.y * content.height, this.hoverPoint.radius * content.width, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  #setHover(event) {
+    if (!this.enabled || !this.penMode || event.pointerType !== 'pen' || event.buttons !== 0) return false;
+    const point = this.#toNormalized(event.clientX, event.clientY);
+    if (!point) { this.#clearHover(); return true; }
+    const content = this.#contentRect();
+    if (!content || content.width <= 0) { this.#clearHover(); return true; }
+    this.hoverPoint = { ...point, radius: 10 / content.width };
+    this.#queueHover(this.hoverPoint);
+    if (!this.hoverHeartbeat) {
+      this.hoverHeartbeat = window.setInterval(() => {
+        if (this.hoverPoint) this.onHover(this.hoverPoint);
+      }, 400);
+    }
+    this.invalidate();
+    return true;
+  }
+
+  #queueHover(point) {
+    this.pendingHover = point;
+    if (this.hoverFrame) return;
+    this.hoverFrame = requestAnimationFrame(() => {
+      this.hoverFrame = 0;
+      if (this.pendingHover) this.onHover(this.pendingHover);
+      this.pendingHover = null;
+    });
+  }
+
+  #clearHover() {
+    if (this.hoverFrame) cancelAnimationFrame(this.hoverFrame);
+    this.hoverFrame = 0;
+    this.pendingHover = null;
+    if (this.hoverHeartbeat) clearInterval(this.hoverHeartbeat);
+    this.hoverHeartbeat = 0;
+    if (!this.hoverPoint) return;
+    this.hoverPoint = null;
+    this.onHover(null);
+    this.invalidate();
   }
 
   #renderBase(dpr, content) {
@@ -588,6 +643,7 @@ export class AnnotationBoard {
     const canvas = this.canvas;
 
     canvas.addEventListener('pointerdown', (event) => {
+      this.#clearHover();
       if (!canWrite(event)) return;
       if (!this.penMode || !this.enabled) return;
       noteStylus(event);
@@ -618,6 +674,10 @@ export class AnnotationBoard {
     });
 
     canvas.addEventListener('pointermove', (event) => {
+      if (event.pointerType === 'pen' && event.buttons === 0 && !this.activeStroke && !this.hasPendingStart) {
+        this.#setHover(event);
+        return;
+      }
       noteStylus(event);
       if (!this.activeStroke && !this.hasPendingStart) return;
       if (event.pointerId !== this.activePointerId) return;
@@ -667,6 +727,7 @@ export class AnnotationBoard {
       }
     };
     canvas.addEventListener('pointerup', finish);
+    canvas.addEventListener('pointerleave', () => this.#clearHover());
     canvas.addEventListener('pointercancel', (event) => {
       // 手势被取消：丢弃待定落点，不补画点
       if (this.activePointerId === null || event.pointerId !== this.activePointerId) return;
