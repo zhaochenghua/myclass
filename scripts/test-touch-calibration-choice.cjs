@@ -137,18 +137,32 @@ const { startTestServer } = require('../server/testSupport');
     await page.reload(); await page.waitForFunction(() => !!state.roomCode);
     await select(calibrated.id);
     assert.deepEqual(await corrected(), [420, 400]);
-    // Small offsets also offer the choice when both positions still hit the same button.
+    // Small offsets keep calibration and activate once when both hits share a control.
     const smallOffset = { ...profile, matrix: [1, 0, -4 / 1280, 0, 1, 0] };
     assert.equal((await server.api(calibrationRoute, 'alice', 'PUT', { profile: smallOffset, revision: 1 })).status, 200);
-    await page.close();
-    await fresh(calibrated.id);
-    await page.evaluate(() => showVideoView());
-    raw = await point('#annotationEraserButton');
-    await page.mouse.click(raw.x, raw.y);
-    await page.locator('#touchCalibrationChoice').waitFor({ state: 'visible' });
-    const keep = await point('#touchCalibrationKeepOffset');
-    await page.mouse.click(keep.x + 4, keep.y);
-    assert.deepEqual(await corrected(), [496, 400]);
+    for (const prefix of ['annotation', 'blackboard']) {
+      for (const touch of [false, true]) {
+        await page.close();
+        await fresh(calibrated.id);
+        await page.evaluate(bb => bb ? toggleBlackboard(true) : showVideoView(), prefix === 'blackboard');
+        if (prefix === 'annotation') await page.locator('#screenEndButton').waitFor({ state: 'visible' });
+        const tap = p => touch ? page.touchscreen.tap(p.x, p.y) : page.mouse.click(p.x, p.y);
+        await page.evaluate(prefix => {
+          window.sameButtonClicks = 0;
+          document.getElementById(prefix + 'EraserButton').addEventListener('click', () => sameButtonClicks++);
+        }, prefix);
+        raw = await point(`#${prefix}EraserButton`);
+        await tap(raw);
+        assert.equal(await page.locator('#touchCalibrationChoice').isVisible(), false);
+        assert.equal(await page.evaluate(() => sameButtonClicks), 1);
+        assert.equal(await page.evaluate(bb => (bb ? state.blackboard : state.annotations).tool, prefix === 'blackboard'), 'eraser');
+        assert.deepEqual(await corrected(), [496, 400]);
+        // A later ambiguous edge hit still asks: the automatic keep is not a session override.
+        const edge = await page.locator(`#${prefix}LineToggle`).boundingBox();
+        await tap({ x: edge.x + 1, y: edge.y + edge.height / 2 });
+        await page.locator('#touchCalibrationChoice').waitFor({ state: 'visible' });
+      }
+    }
     // Other offset directions and an affine profile exercise the two hit policies
     // independently, including when the native Keep hit lies on dialog background.
     let revision = 2;
@@ -165,7 +179,21 @@ const { startTestServer } = require('../server/testSupport');
         await page.close();
         await fresh(calibrated.id);
         await page.evaluate(() => showVideoView());
-        const eraser = await point('#annotationEraserButton');
+        const box = await page.locator('#annotationEraserButton').boundingBox();
+        const eraser = await page.evaluate(({ box, matrix }) => {
+          const button = document.getElementById('annotationEraserButton');
+          for (const dx of [1, box.width / 2, box.width - 1]) {
+            for (const dy of [1, box.height / 2, box.height - 1]) {
+              const x = box.x + dx, y = box.y + dy;
+              const cx = matrix[0] * x + matrix[1] * y / innerHeight * innerWidth + matrix[2] * innerWidth;
+              const cy = matrix[3] * x / innerWidth * innerHeight + matrix[4] * y + matrix[5] * innerHeight;
+              if (document.elementFromPoint(x, y)?.closest('button') === button &&
+                  document.elementFromPoint(cx, cy)?.closest('button') !== button) return { x, y };
+            }
+          }
+          return null;
+        }, { box, matrix });
+        assert.ok(eraser, 'fixture must hit different controls before/after calibration');
         await page.touchscreen.tap(eraser.x, eraser.y);
         await page.locator('#touchCalibrationChoice').waitFor({ state: 'visible' });
         let decision = await point(choice === 'keep' ? '#touchCalibrationKeepOffset' : '#touchCalibrationDisableOffset');

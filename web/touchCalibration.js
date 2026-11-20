@@ -213,7 +213,8 @@
       const rawControl = controlFor(document.elementFromPoint(event.clientX, event.clientY));
       if (!offsetChoice && (!context.classId || classHasCalibration) &&
           event.button === 0 && event.isPrimary && rawControl?.closest(toolbarSelector) &&
-          !rawControl.closest(':disabled') && Math.hypot(p.x - event.clientX, p.y - event.clientY) > 1) {
+          !rawControl.closest(':disabled') && rawControl !== controlFor(hit) &&
+          Math.hypot(p.x - event.clientX, p.y - event.clientY) > 1) {
         // Both interpretations are plausible: ask before activating either button.
         gesture = { choice: true, control: rawControl, x: event.clientX, y: event.clientY, moved: false };
         toolbarPointers.set(event.pointerId, gesture);
