@@ -2416,13 +2416,8 @@ button[data-tool-icon]::before {
 @media (orientation:landscape) {
   #viewMenu .panel { max-height:100%; overflow:auto; }
   #viewMenu .panel-side { margin-block:auto; }
-  #viewMenu .panel-main { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:center; }
-  #viewMenu .panel-main button { min-width:0;min-height:48px;padding:6px;font-size:14px; }
-  #menuCourseware { grid-column:1;grid-row:1; }
-  #menuMedia { grid-column:2;grid-row:1; }
-  #menuCamera { grid-column:1;grid-row:2; }
-  #menuResumeCourseware { grid-column:2;grid-row:2; }
-  #menuDisconnect { grid-column:1 / -1;grid-row:3; }
+  /* 右侧功能按钮恢复一行一个：左侧标题/状态/设置不动，右侧按钮满宽纵向排列。 */
+  #viewMenu .panel-main button { width:100%; min-width:0; min-height:48px; padding:6px; font-size:14px; }
 }
 @media (orientation:landscape) and (max-height:500px) {
   #viewCoursewarePlay.has-lesson-rail,#viewMediaCast.has-lesson-rail {
