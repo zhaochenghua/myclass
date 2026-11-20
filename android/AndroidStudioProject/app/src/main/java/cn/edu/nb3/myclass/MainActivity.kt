@@ -6211,7 +6211,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         val zoomable = ZoomableImageView(this).apply {
             matchViewerAspect = true
             stylusHoverPointerEnabled = true
-            onHoverPointerChanged = { signalingClient?.sendHoverPointer(it) }
+            onHoverPointerChanged = { signalingClient?.sendHoverPointer(it) ?: false }
         }
         imageHost.addView(
             zoomable,
@@ -7339,7 +7339,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             refreshCoursewareViewportOverlay()
         }
         zoomable.stylusHoverPointerEnabled = true
-        zoomable.onHoverPointerChanged = { signalingClient?.sendHoverPointer(it, page = coursewarePage) }
+        zoomable.onHoverPointerChanged = { signalingClient?.sendHoverPointer(it, page = coursewarePage) ?: false }
         zoomable.onStrokeBegin = { strokeId, colorHex, width, isEraser, first ->
             signalingClient?.sendAnnotationBegin(strokeId, colorHex, width, isEraser, first, coursewarePage)
         }
@@ -9137,7 +9137,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             signalingClient?.sendBoardAnnotationBegin(strokeId.toString(), colorHex, widthNorm, isEraser, first)
         }
         ink.onHoverPointerChanged = {
-            signalingClient?.sendHoverPointer(it, target = "board", page = ink.boardPage)
+            signalingClient?.sendHoverPointer(it, target = "board", page = ink.boardPage) ?: false
         }
         ink.onStrokePoints = { strokeId, points ->
             signalingClient?.sendBoardAnnotationPoints(strokeId.toString(), points)

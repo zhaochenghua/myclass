@@ -170,7 +170,7 @@ class ZoomableImageView(context: Context) : View(context) {
             field = value
             hoverPointer.enabled = value
         }
-    var onHoverPointerChanged: ((HoverPointerPosition?) -> Unit)? = null
+    var onHoverPointerChanged: ((HoverPointerPosition?) -> Boolean)? = null
         set(value) { field = value; hoverPointer.onChanged = value }
     private val hoverPointer = StylusHoverPointer(this) { x, y, radius ->
         val point = toNormalized(x, y)

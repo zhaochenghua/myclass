@@ -9,6 +9,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+// 悬停坐标的发送队列积压超过这个字节数（约 4 帧）就不再入队：
+// 位置类消息只保留最新的，旧坐标没有回放价值。
+private const val HOVER_MAX_QUEUED_BYTES = 512L
+
 data class IceCandidatePayload(
     val sdpMid: String,
     val sdpMLineIndex: Int,
@@ -332,13 +336,22 @@ class SignalingClient(
                 .put("page", page)
         )
 
-    /** Ephemeral hover position; never part of annotation history or saved notes. */
-    fun sendHoverPointer(position: HoverPointerPosition?, target: String = "courseware", page: Int = 0): Boolean =
-        sendJson(JSONObject().put("type", "teacher.pointer").put("target", target).put("page", page)
+    /**
+     * 悬停坐标只保留最新位置：发送队列积压时返回 false，由调用方丢弃这一帧、
+     * 下一帧再发最新坐标；隐藏（position == null）总是立刻发出。
+     */
+    fun sendHoverPointer(position: HoverPointerPosition?, target: String = "courseware", page: Int = 0): Boolean {
+        val socket = webSocket ?: return true
+        if (position != null && socket.queueSize() > HOVER_MAX_QUEUED_BYTES) return false
+        val payload = JSONObject().put("type", "teacher.pointer").put("target", target).put("page", page)
             .put("visible", position != null).apply {
                 if (target == "courseware") put("url", annotationUrl)
                 position?.let { put("x", it.x.toDouble()); put("y", it.y.toDouble()); put("radius", it.radius.toDouble()) }
-            })
+            }
+        // 连接正在关闭时 send 返回 false，重试没有意义，这里仍按“已处理”返回。
+        socket.send(payload.toString())
+        return true
+    }
 
     private fun pointsArray(points: List<AnnotationPoint>) = JSONArray().apply {
         points.forEach { point ->

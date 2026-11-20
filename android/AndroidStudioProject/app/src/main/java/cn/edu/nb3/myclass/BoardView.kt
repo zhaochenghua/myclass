@@ -73,7 +73,7 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
     var onStrokeEnd: ((Long) -> Unit)? = null
     var onStrokeCountChanged: (() -> Unit)? = null
     var onViewportChanged: ((JSONObject) -> Unit)? = null
-    var onHoverPointerChanged: ((HoverPointerPosition?) -> Unit)? = null
+    var onHoverPointerChanged: ((HoverPointerPosition?) -> Boolean)? = null
         set(value) { field = value; hoverPointer.onChanged = value }
     private val hoverPointer = StylusHoverPointer(this) { x, y, radius ->
         if (!syncReady) null else HoverPointerPosition(
