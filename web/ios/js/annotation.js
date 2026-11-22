@@ -10,7 +10,7 @@
 // 渲染策略：已完成笔迹画在离屏 base 画布上，可见画布每帧只叠加"进行中的笔画"，
 // 避免每次手指移动都全量重绘（对齐 Android 的离屏层 + 增量追加思路）。
 
-import { layoutPoint, layoutRect } from './orientation.mjs?v=20261122-display';
+import { layoutPoint, layoutRect } from './orientation.mjs?v=20261123-micfullscreen';
 import getStroke from './perfect-freehand.mjs';
 import { canWrite } from './stylusInput.mjs?v=20261118';
 

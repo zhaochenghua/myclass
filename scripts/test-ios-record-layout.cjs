@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
     await phone.addInitScript(() => {
       localStorage.setItem('myclass.ios.token', JSON.stringify('alice-test-token'));
       Element.prototype.requestFullscreen = undefined;
+      Element.prototype.webkitRequestFullscreen = undefined;
     });
     let source = await fs.readFile(path.join(__dirname, '../web/ios/js/app.js'), 'utf8');
     if (process.env.MYCLASS_WEBKIT) source = source.replace('if (!microLessonRecordingSupported()) {', 'if (false) {');

@@ -1,5 +1,5 @@
 import { TeachingBoard } from './teachingBoard.mjs?v=20261123-recordboard';
-import { layoutPoint } from './orientation.mjs?v=20261122-display';
+import { layoutPoint } from './orientation.mjs?v=20261123-micfullscreen';
 
 // The classroom board's world coordinates and gestures, with a local document
 // instead of the classroom's authoritative websocket document.

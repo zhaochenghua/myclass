@@ -5,6 +5,8 @@
 // iOS Safari 没有 getDisplayMedia，这也是网页端唯一能"录内容"的路子；
 // 好处是工具栏、系统弹窗都不会进画面，和安卓端 MediaCodec 那套口径一致。
 
+import { prepareMicrophoneFullscreen, microphoneFullscreenSettled } from './fullscreen.mjs?v=20261123-micfullscreen';
+
 export const MICRO_LESSON_FPS = 30;
 const VIDEO_BITS_PER_SECOND = 1500000;
 const MAX_FRAME_EDGE = 1280;
@@ -180,6 +182,7 @@ export class MicroLessonRecorder {
     if (this.mediaRecorder) return this.audioEnabled;
     this.drawFrame?.();
     // 麦克风自己一路：和视频轨合到同一个 MediaStream，MediaRecorder 一并编码
+    const wasFullscreen = await prepareMicrophoneFullscreen();
     try {
       this.micStream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -189,6 +192,8 @@ export class MicroLessonRecorder {
       this.audioEnabled = true;
     } catch {
       this.audioEnabled = false;
+    } finally {
+      microphoneFullscreenSettled(wasFullscreen);
     }
     this.requestedMime = MIME_CANDIDATES.find((type) => {
       try {

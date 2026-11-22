@@ -1,5 +1,6 @@
 // Keep drawing and gesture coordinates in the app's logical axes when WeChat
 // locks the physical viewport. Native rotation still uses the ordinary path.
+import { nativeFullscreen, fullscreenRequest, changeNativeFullscreen } from './fullscreen.mjs?v=20261123-micfullscreen';
 let rotated = false;
 
 export function layoutSize() {
@@ -93,23 +94,24 @@ export function setupDisplayControls({ toast }) {
     if (!event.target.closest('.display-bar')) closeMenu();
   });
   menu.addEventListener('keydown', event => { if (event.key === 'Escape') { closeMenu(); orientation.focus(); } });
-  const nativeFullscreen = () => document.fullscreenElement || document.webkitFullscreenElement;
+  let fullscreenBusy = false;
   function syncFullscreen() {
     if (nativeFullscreen()) immersive = false;
     root.dataset.immersive = String(immersive);
-    fullscreen.textContent = nativeFullscreen() ? '退出全屏' : immersive ? '退出铺满' : '全屏';
+    fullscreen.textContent = nativeFullscreen() ? '退出全屏' : immersive ? (fullscreenRequest() ? '重试全屏' : '退出铺满') : '全屏';
     fullscreen.setAttribute('aria-pressed', String(!!nativeFullscreen() || immersive));
     update();
   }
   fullscreen.addEventListener('click', async () => {
+    if (fullscreenBusy) return;
+    fullscreenBusy = true;
     closeMenu();
     try {
       if (nativeFullscreen()) {
-        await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-      } else if (immersive) { immersive = false; }
+        await changeNativeFullscreen(false);
+      } else if (immersive && !fullscreenRequest()) { immersive = false; }
       else {
-        const request = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
-        if (request) await request.call(document.documentElement);
+        if (fullscreenRequest()) await changeNativeFullscreen(true);
         if (!nativeFullscreen()) {
           immersive = true;
           toast('已铺满网页。微信若不支持隐藏顶部栏，可在 Safari 中打开并添加到主屏幕。');
@@ -118,11 +120,19 @@ export function setupDisplayControls({ toast }) {
     } catch {
       immersive = true;
       toast('当前浏览器限制系统全屏，已改为铺满网页可用区域。');
+    } finally {
+      fullscreenBusy = false;
+      syncFullscreen();
     }
-    syncFullscreen();
   });
   document.addEventListener('fullscreenchange', syncFullscreen);
   document.addEventListener('webkitfullscreenchange', syncFullscreen);
+  window.addEventListener('focus', syncFullscreen);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncFullscreen(); });
+  window.addEventListener('appmediapermissionchange', event => {
+    if (event.detail?.wasFullscreen && !nativeFullscreen()) immersive = false;
+    syncFullscreen();
+  });
   window.addEventListener('resize', update);
   window.addEventListener('orientationchange', () => setTimeout(update, 100));
   // Presenter notes and the preview editor add responsive styles on demand.

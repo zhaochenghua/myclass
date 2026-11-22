@@ -1,7 +1,7 @@
 // Temporary teaching sheet: fixed document coordinates, disposable input handlers.
 import getStroke from './perfect-freehand.mjs';
 import { canWrite } from './stylusInput.mjs?v=20261118';
-import { layoutPoint, layoutRect } from './orientation.mjs?v=20261122-display';
+import { layoutPoint, layoutRect } from './orientation.mjs?v=20261123-micfullscreen';
 
 export class TeachingBoard {
   constructor({ canvas, emit, onChange, onHover = () => {}, control = () => {} }) {

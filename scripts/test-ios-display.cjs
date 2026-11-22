@@ -92,7 +92,7 @@ const { startTestServer } = require('../server/testSupport');
     await phone.locator('#cwPenButton').click();
     // Dispatch a stroke at the same document position in both UI orientations.
     const stroke = () => phone.evaluate(async () => {
-      const { layoutRect } = await import('./js/orientation.mjs?v=20261122-display');
+      const { layoutRect } = await import('./js/orientation.mjs?v=20261123-micfullscreen');
       const surface = document.getElementById('cwPageImage'), canvas = document.getElementById('cwAnnotationCanvas');
       const r = layoutRect(surface), root = document.getElementById('orientationRoot');
       const physical = (x, y) => root.dataset.rotated === 'true'
@@ -113,7 +113,7 @@ const { startTestServer } = require('../server/testSupport');
     await phone.evaluate(() => displayProbe.openBoard('dark'));
     await phone.waitForFunction(() => displayProbe.boardSession?.board.ready);
     const ink = await phone.evaluate(async () => {
-      const { layoutRect } = await import('./js/orientation.mjs?v=20261122-display');
+      const { layoutRect } = await import('./js/orientation.mjs?v=20261123-micfullscreen');
       const canvas = document.getElementById('boardCanvas'), root = document.getElementById('orientationRoot').getBoundingClientRect();
       const r = layoutRect(canvas), board = displayProbe.boardSession.board;
       const g = board.geometry(), x = r.left + g.x + 1600 * g.scale * .35, y = r.top + g.y + 900 * g.scale * .4;
@@ -153,7 +153,7 @@ const { startTestServer } = require('../server/testSupport');
       document.documentElement.requestFullscreen = () => Promise.reject(new DOMException('Blocked', 'NotAllowedError'));
     });
     await native.locator('#displayFullscreen').click();
-    assert.equal(await native.locator('#displayFullscreen').textContent(), '退出铺满');
+    assert.equal(await native.locator('#displayFullscreen').textContent(), '重试全屏');
     await nativeContext.close();
     await viewerContext.close();
     console.log('PASS: manual/automatic orientation, preference restore, landscape toolbar, annotation and board coordinates, fullscreen entry/exit and unsupported/rejected fallbacks. Evidence: ' + output);
