@@ -20,7 +20,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261122-display" />
+    <link rel="stylesheet" href="./style.css?v=20261122-auth" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -55,36 +55,58 @@
       <!-- ============ 登录 / 注册 ============ -->
       <section class="view view-center" id="viewAuth" hidden>
         <!-- 横屏时 panel-side / panel-main 变成左右两栏；竖屏用 display:contents 保持原有单列顺序 -->
-        <div class="panel">
+        <div class="panel auth-panel">
           <div class="panel-side">
-            <h1 class="title">上课投屏平台</h1>
-            <p class="subtitle" id="authHint">首次使用请注册账号</p>
+            <h1 class="title" id="authTitle">登录上课</h1>
+            <p class="subtitle" id="authHint">登录后保留课件，下次扫码自动登录</p>
             <p class="footnote">本应用由宁波三中人工智能实验室开发维护</p>
             <p class="footnote footnote-dim" id="authVersion"></p>
           </div>
-          <div class="panel-main">
-            <label class="field">
+          <form class="panel-main auth-form" id="authForm" novalidate>
+            <div class="field">
+              <label for="authUsername">账号</label>
               <input
                 id="authUsername"
+                name="username"
                 type="text"
                 inputmode="text"
                 autocomplete="username"
-                placeholder="用户名（2-20位）"
+                autocapitalize="none"
+                spellcheck="false"
+                maxlength="20"
+                aria-describedby="authUsernameHint authUsernameError"
+                placeholder="请输入注册时设置的账号"
               />
-            </label>
-            <label class="field">
-              <input
-                id="authPassword"
-                type="password"
-                autocomplete="current-password"
-                placeholder="密码（4-32位）"
-              />
-            </label>
-            <button class="btn btn-primary" id="authLogin" type="button">登录</button>
-            <button class="btn btn-ghost" id="authRegister" type="button">注册新账号</button>
-            <button class="btn btn-ghost" id="authGuest" type="button" hidden>不登录使用</button>
-            <p class="footnote" id="authGuestHint" hidden>不登录使用将创建本节课的临时账户，下课后账户及服务器上的全部资料都会删除。登录后保留资料，下次扫码可自动登录。</p>
-          </div>
+              <small class="auth-help" id="authUsernameHint" hidden>自己设置一个账号，可用姓名，如“张老师”。支持中英文、数字和下划线，2–20 个字。</small>
+              <span class="auth-field-error" id="authUsernameError" aria-live="polite" hidden></span>
+            </div>
+            <div class="field">
+              <label for="authPassword">密码</label>
+              <div class="auth-password">
+                <input id="authPassword" name="password" type="password" autocomplete="current-password"
+                  maxlength="32" aria-describedby="authPasswordHint authPasswordError" placeholder="请输入密码" />
+                <button type="button" data-password-toggle="authPassword" aria-label="显示密码" aria-pressed="false">显示</button>
+              </div>
+              <small class="auth-help" id="authPasswordHint" hidden>请设置 4–32 位密码，并记住它，供下次登录使用。</small>
+              <span class="auth-field-error" id="authPasswordError" aria-live="polite" hidden></span>
+            </div>
+            <div class="field" id="authConfirmField" hidden>
+              <label for="authPasswordConfirm">确认密码</label>
+              <div class="auth-password">
+                <input id="authPasswordConfirm" name="passwordConfirm" type="password" autocomplete="new-password"
+                  maxlength="32" aria-describedby="authPasswordConfirmError" placeholder="请再次输入刚才设置的密码" />
+                <button type="button" data-password-toggle="authPasswordConfirm" aria-label="显示确认密码" aria-pressed="false">显示</button>
+              </div>
+              <span class="auth-field-error" id="authPasswordConfirmError" aria-live="polite" hidden></span>
+            </div>
+            <p class="auth-error" id="authError" role="alert" hidden></p>
+            <button class="btn btn-primary" id="authLogin" type="submit">登录</button>
+            <button class="btn btn-primary" id="authRegister" type="submit" hidden>注册并登录</button>
+            <button class="btn btn-ghost" id="authGuest" type="button" hidden>不登录上课</button>
+            <p class="auth-help" id="authGuestHint" hidden>临时上课，下课后删除本节课的全部资料。需要保留资料请登录。</p>
+            <p class="auth-switch" id="authRegisterPrompt">没有账号？<button class="auth-link" id="authShowRegister" type="button">注册账号</button></p>
+            <p class="auth-switch" id="authLoginPrompt" hidden>已有账号？<button class="auth-link" id="authBackToLogin" type="button">返回登录</button></p>
+          </form>
         </div>
       </section>
 
@@ -582,7 +604,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261115-board-ink1"></script>
     <script src="../board-sync.js?v=20261122-display"></script>
-    <script type="module" src="./js/app.js?v=20261122-display"></script>
+    <script type="module" src="./js/app.js?v=20261122-auth"></script>
   </body>
 </html>
 

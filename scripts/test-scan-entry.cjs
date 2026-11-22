@@ -45,7 +45,7 @@ const { startTestServer } = require('../server/testSupport');
     await phone.goto(await scanUrl());
     await phone.locator('#viewAuth').waitFor({ state: 'visible' });
     assert.equal(await phone.locator('#authGuest').isVisible(), true);
-    assert.match(await phone.locator('#authHint').textContent(), /请选择登录或不登录使用/);
+    assert.match(await phone.locator('#authHint').textContent(), /请选择登录或不登录上课/);
     assert.equal(await phone.locator('#viewConnect').isVisible(), false);
     await phone.screenshot({ path: path.join(output, 'phone-choice.png') });
     await phone.locator('#authGuest').click();

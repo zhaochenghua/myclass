@@ -234,6 +234,22 @@ body::before {
   gap: 0.35rem;
 }
 
+/* Registration is a separate form reached through a quiet text link. */
+.auth-panel { max-height: 100%; overflow-y: auto; flex-shrink: 1; }
+.auth-panel .panel-main { justify-content: flex-start; }
+.auth-form [hidden] { display: none !important; }
+.auth-form .field > label { font-size: .9rem; }
+.auth-help { margin: 0; font-size: .76rem; line-height: 1.5; color: var(--muted); }
+.auth-password { position: relative; display: flex; align-items: center; }
+.auth-password input { min-width: 0; padding-right: 4.2rem; }
+.auth-password button { position: absolute; right: 4px; padding: 8px; min-width: 52px; min-height: 40px; background: transparent; color: var(--accent); border: 0; font: inherit; font-size: .8rem; cursor: pointer; }
+.auth-form input[aria-invalid="true"] { border-color: var(--alert); }
+.auth-field-error, .auth-error { margin: 0; color: var(--alert); font-size: .8rem; line-height: 1.5; }
+.auth-error { padding: .6rem .75rem; background: rgba(255, 107, 107, .08); border-radius: 8px; }
+.auth-switch { margin: .3rem 0 0; text-align: center; font-size: .8rem; color: var(--muted); }
+.auth-link { min-height: 36px; padding: 4px; background: transparent; border: 0; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.auth-form button:disabled { opacity: .5; cursor: default; }
+
 input,
 select {
   width: 100%;

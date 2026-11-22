@@ -478,24 +478,91 @@ function clearAuth() {
 
 // ---------------------------------------------------------------- 认证
 
+let authMode = 'login';
+let authBusy = false;
+
+function clearAuthErrors() {
+  for (const id of ['authUsername', 'authPassword', 'authPasswordConfirm']) {
+    $(id).removeAttribute('aria-invalid');
+    $(id + 'Error').hidden = true;
+    $(id + 'Error').textContent = '';
+  }
+  $('authError').hidden = true;
+  $('authError').textContent = '';
+}
+
+function authError(message, field) {
+  const error = field ? $(field + 'Error') : $('authError');
+  error.textContent = message;
+  error.hidden = false;
+  if (field) {
+    $(field).setAttribute('aria-invalid', 'true');
+    $(field).focus();
+  }
+}
+
+function resetAuthPasswords() {
+  for (const id of ['authPassword', 'authPasswordConfirm']) { $(id).value = ''; $(id).type = 'password'; }
+  $('authForm').querySelectorAll('[data-password-toggle]').forEach(button => {
+    button.textContent = '显示';
+    button.setAttribute('aria-pressed', 'false');
+    button.setAttribute('aria-label', button.dataset.passwordToggle === 'authPassword' ? '显示密码' : '显示确认密码');
+  });
+}
+
+function renderAuthForm() {
+  const register = authMode === 'register';
+  $('authTitle').textContent = register ? '注册账号' : '登录上课';
+  $('authHint').textContent = register
+    ? '设置账号和密码，注册成功后自动登录'
+    : scannedEntry ? `课堂 ${scannedEntry.code} · 请选择登录或不登录上课` : '登录后保留课件，下次扫码自动登录';
+  $('authUsername').placeholder = register ? '请设置账号，如：张老师' : '请输入注册时设置的账号';
+  $('authPassword').placeholder = register ? '请设置 4–32 位密码' : '请输入密码';
+  $('authPassword').autocomplete = register ? 'new-password' : 'current-password';
+  $('authPasswordConfirm').required = register;
+  for (const id of ['authConfirmField', 'authUsernameHint', 'authPasswordHint', 'authRegister', 'authLoginPrompt']) $(id).hidden = !register;
+  for (const id of ['authLogin', 'authRegisterPrompt']) $(id).hidden = register;
+  for (const id of ['authGuest', 'authGuestHint']) $(id).hidden = register || !scannedEntry;
+  $('authLogin').textContent = scannedEntry ? '登录并上课' : '登录';
+  $('authRegister').textContent = scannedEntry ? '注册并上课' : '注册并登录';
+  $('authGuest').textContent = '不登录上课';
+}
+
+function setAuthBusy(busy, action) {
+  authBusy = busy;
+  $('authForm').querySelectorAll('input,button').forEach(element => { element.disabled = busy; });
+  renderAuthForm();
+  if (busy) $(action === 'guest' ? 'authGuest' : authMode === 'register' ? 'authRegister' : 'authLogin').textContent =
+    action === 'guest' ? '正在进入课堂…' : authMode === 'register' ? '正在注册…' : '正在登录…';
+}
+
+function switchAuthMode(mode) {
+  if (authBusy) return;
+  authMode = mode;
+  clearAuthErrors();
+  resetAuthPasswords();
+  renderAuthForm();
+  (mode === 'login' && $('authUsername').value.trim() ? $('authPassword') : $('authUsername')).focus();
+}
+
 async function performAuth(isRegister) {
+  if (authBusy) return;
+  clearAuthErrors();
   const username = $('authUsername').value.trim();
   const password = $('authPassword').value;
 
-  if (username.length < 2) return toast('用户名至少2位', { warn: true });
-  if (password.length < 4) return toast('密码至少4位', { warn: true });
+  if (!username) return authError(isRegister ? '请先设置一个账号，可以直接用姓名。' : '请输入账号。', 'authUsername');
+  if (username.length < 2) return authError('账号至少需要 2 个字。', 'authUsername');
+  if (!password) return authError(isRegister ? '请设置登录密码。' : '请输入密码。', 'authPassword');
+  if (password.length < 4) return authError('密码至少需要 4 位。', 'authPassword');
   if (isRegister) {
-    if (username.length > 20) return toast('用户名最多20位', { warn: true });
-    if (!/^[一-龥a-zA-Z0-9_]+$/.test(username)) return toast('仅支持中英文数字下划线', { warn: true });
-    if (password.length > 32) return toast('密码最多32位', { warn: true });
+    if (username.length > 20 || !/^[一-龥a-zA-Z0-9_]+$/.test(username)) return authError('账号支持中英文、数字和下划线，长度为 2–20 个字。', 'authUsername');
+    if (password.length > 32) return authError('密码最多支持 32 位。', 'authPassword');
+    if (!$('authPasswordConfirm').value) return authError('请再次输入刚才设置的密码。', 'authPasswordConfirm');
+    if ($('authPasswordConfirm').value !== password) return authError('两次输入的密码不一致，请重新输入。', 'authPasswordConfirm');
   }
 
-  if ($('authLogin').disabled || $('authGuest').disabled) return;
-  const button = isRegister ? $('authRegister') : $('authLogin');
-  const original = button.textContent;
-  button.disabled = true;
-  $('authGuest').disabled = true;
-  button.textContent = isRegister ? '注册中...' : '登录中...';
+  setAuthBusy(true);
 
   try {
     const response = await campusFetch(`${state.apiBase}/auth/${isRegister ? 'register' : 'login'}`, {
@@ -513,16 +580,18 @@ async function performAuth(isRegister) {
     storage.set('token', payload.token);
     storage.set('username', payload.username);
     state.coursewareClient?.setToken(payload.token);
-    $('authPassword').value = '';
+    resetAuthPasswords();
+    if ($('authForm').contains(document.activeElement)) document.activeElement.blur();
     enterAfterAuth();
-    toast(isRegister ? '注册成功' : '登录成功');
+    toast(isRegister ? '注册成功，已自动登录' : '登录成功');
   } catch (error) {
-    if (error.status) toast(error.message || '操作失败', { warn: true });
-    else showNetwork();
+    // Keep the form and its contents visible so teachers can correct or retry.
+    setAuthBusy(false);
+    if (isRegister && error.status === 409) authError('这个账号已注册，请返回登录，或换一个账号。', 'authUsername');
+    else if (!isRegister && error.status === 401) authError('账号或密码不正确，请检查后重试。');
+    else authError(error.status ? error.message || '操作失败，请重试。' : '网络连接不稳定，请检查网络后重试。填写内容已保留。');
   } finally {
-    button.disabled = false;
-    $('authGuest').disabled = false;
-    button.textContent = original;
+    setAuthBusy(false);
   }
 }
 
@@ -530,10 +599,10 @@ function showAuth() {
   hideOverlay();
   state.screen = 'Auth';
   showView('Auth');
-  $('authHint').textContent = scannedEntry ? `课堂 ${scannedEntry.code} · 请选择登录或不登录使用` : '首次使用请注册账号';
-  $('authLogin').textContent = scannedEntry ? '登录并上课' : '登录';
-  $('authGuest').hidden = !scannedEntry;
-  $('authGuestHint').hidden = !scannedEntry;
+  authMode = 'login';
+  clearAuthErrors();
+  resetAuthPasswords();
+  renderAuthForm();
 }
 
 function enterAfterAuth() {
@@ -543,10 +612,9 @@ function enterAfterAuth() {
 }
 
 async function useGuestAccount() {
-  if (!scannedEntry || $('authGuest').disabled || $('authLogin').disabled || $('authRegister').disabled) return;
-  $('authGuest').disabled = true;
-  $('authLogin').disabled = true;
-  $('authRegister').disabled = true;
+  if (!scannedEntry || authBusy) return;
+  clearAuthErrors();
+  setAuthBusy(true, 'guest');
   try {
     const response = await campusFetch(`${state.apiBase}/auth/guest`, { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(scannedEntry) });
@@ -557,13 +625,10 @@ async function useGuestAccount() {
     state.temporary = true;
     state.coursewareClient.setToken(payload.token);
     try { sessionStorage.setItem(GUEST_SESSION_KEY, JSON.stringify({ token: payload.token, entry: scannedEntry.entry })); } catch {}
+    resetAuthPasswords();
     enterAfterAuth();
-  } catch (error) { toast(error.message || '连接失败，请重试', { warn: true }); }
-  finally {
-    $('authGuest').disabled = false;
-    $('authLogin').disabled = false;
-    $('authRegister').disabled = false;
-  }
+  } catch (error) { authError(error.message || '连接失败，请重试'); }
+  finally { setAuthBusy(false); }
 }
 
 function openUserMenu() {
@@ -5101,11 +5166,28 @@ function bindStaticEvents() {
   // 蓝牙翻页笔 / 外接键盘翻页（视图隐藏时下面这些按钮不存在，所以挂在 document 上）
   document.addEventListener('keydown', handleCoursewarePagingKey);
 
-  $('authLogin').addEventListener('click', () => performAuth(false));
+  $('authForm').addEventListener('submit', event => {
+    event.preventDefault();
+    performAuth(authMode === 'register');
+  });
   $('authGuest').addEventListener('click', useGuestAccount);
-  $('authRegister').addEventListener('click', () => performAuth(true));
-  $('authPassword').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') performAuth(false);
+  $('authShowRegister').addEventListener('click', () => switchAuthMode('register'));
+  $('authBackToLogin').addEventListener('click', () => switchAuthMode('login'));
+  $('authForm').addEventListener('input', event => {
+    const field = event.target.id;
+    if (!['authUsername', 'authPassword', 'authPasswordConfirm'].includes(field)) return;
+    $(field).removeAttribute('aria-invalid');
+    $(field + 'Error').hidden = true;
+    $('authError').hidden = true;
+  });
+  $('authForm').querySelectorAll('[data-password-toggle]').forEach(button => {
+    button.addEventListener('click', () => {
+      const field = $(button.dataset.passwordToggle), visible = field.type === 'password';
+      field.type = visible ? 'text' : 'password';
+      button.textContent = visible ? '隐藏' : '显示';
+      button.setAttribute('aria-pressed', String(visible));
+      button.setAttribute('aria-label', `${visible ? '隐藏' : '显示'}${field.id === 'authPassword' ? '密码' : '确认密码'}`);
+    });
   });
 
   $('connectButton').addEventListener('click', () => connectToRoom($('roomCodeInput').value.trim()));
