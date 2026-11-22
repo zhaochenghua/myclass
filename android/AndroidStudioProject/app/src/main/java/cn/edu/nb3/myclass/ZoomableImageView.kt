@@ -180,18 +180,35 @@ class ZoomableImageView(context: Context) : View(context) {
 
     fun clearHoverPointer() = hoverPointer.clear()
 
+    var onStylusShortcut: ((Int) -> Unit)? = null
+    private val stylusShortcuts = StylusShortcuts()
+    private fun handleStylusShortcut(event: MotionEvent): Boolean = stylusShortcuts.handle(event,
+        onStylusShortcut?.let { callback -> { action ->
+            hasPendingStart = false
+            finishActiveStroke(notify = true)
+            localTouchActive = false
+            callback(action)
+        } })
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        if (handleStylusShortcut(event)) true else super.dispatchTouchEvent(event)
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+        if (handleStylusShortcut(event)) true else super.dispatchGenericMotionEvent(event)
+
     override fun onHoverEvent(event: MotionEvent): Boolean {
         return if (hoverPointer.handle(event, localTouchActive)) true else super.onHoverEvent(event)
     }
 
     override fun onDetachedFromWindow() {
+        stylusShortcuts.reset()
         clearHoverPointer()
         super.onDetachedFromWindow()
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
-        if (!hasWindowFocus) clearHoverPointer()
+        if (!hasWindowFocus) { clearHoverPointer(); stylusShortcuts.reset() }
     }
 
     /** 已完成笔迹数量，用于撤销 / 清空按钮置灰 */

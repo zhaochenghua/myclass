@@ -81,10 +81,20 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
     }.apply { enabled = true }
     override fun onHoverEvent(event: MotionEvent): Boolean =
         if (hoverPointer.handle(event, pointerId != -1)) true else super.onHoverEvent(event)
-    override fun onDetachedFromWindow() { hoverPointer.clear(); super.onDetachedFromWindow() }
+    var onStylusShortcut: ((Int) -> Unit)? = null
+    private val stylusShortcuts = StylusShortcuts()
+    private fun handleStylusShortcut(event: MotionEvent): Boolean = stylusShortcuts.handle(event,
+        if (!syncReady) null else onStylusShortcut?.let { callback -> { action ->
+            finish(); pointerId = -1; callback(action)
+        } })
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        if (handleStylusShortcut(event)) true else super.dispatchTouchEvent(event)
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+        if (handleStylusShortcut(event)) true else super.dispatchGenericMotionEvent(event)
+    override fun onDetachedFromWindow() { hoverPointer.clear(); stylusShortcuts.reset(); super.onDetachedFromWindow() }
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
-        if (!hasWindowFocus) hoverPointer.clear()
+        if (!hasWindowFocus) { hoverPointer.clear(); stylusShortcuts.reset() }
     }
     val strokeCount get() = strokes.size + if (active != null) 1 else 0
     init { contentDescription = "板书画布，手写笔书写，手指移动缩放" }

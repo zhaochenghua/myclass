@@ -1,4 +1,5 @@
 import { TeachingBoard } from './teachingBoard.mjs?v=20261122-pointerframes';
+import { bindStylusShortcuts } from './stylusShortcuts.mjs?v=20261123';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
 import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261122-lessonbar';
 let lessonToolbars=[];
@@ -5425,6 +5426,31 @@ function bindStaticEvents() {
   bindMediaGestures();
   // 课件预览的缩放 / 平移 / 点动与滑动翻页（缺了这一步 iPad 上只能看不能操作画面）
   bindCoursewareGestures();
+
+  // Reuse toolbar actions so local ink, classroom sync and recording redraws agree.
+  for (const [canvasId, resolve] of [
+    ['cwAnnotationCanvas', () => state.screen === 'CoursewarePlay' && { board: state.cwBoard, colors: 'cwAnnotationColors', undo: 'cwUndoButton' }],
+    ['mediaAnnotationCanvas', () => state.screen === 'MediaCast' && { board: state.mediaBoard, colors: 'mediaAnnotationColors', undo: 'mediaUndoButton' }],
+    ['recordAnnotationCanvas', () => state.screen === 'Record' && { board: recordSession.board, colors: 'recordColors', undo: 'recordUndoButton' }],
+    ['boardCanvas', () => boardSession && { board: boardSession.board, colors: 'boardColors', undo: 'boardUndoButton', teaching: true }]
+  ]) {
+    bindStylusShortcuts($(canvasId), () => {
+      const context = resolve(), board = context?.board;
+      if (!board || (context.teaching ? !board.ready : !board.enabled)) return null;
+      return {
+        finish: () => {
+          if (context.teaching) { board.finish(); board.pointers.clear(); }
+          else board.endActiveStroke(true);
+        },
+        undo: () => $(context.undo).click(),
+        color: () => {
+          const dots = [...$(context.colors).querySelectorAll('[data-color]')];
+          const index = dots.findIndex(dot => dot.dataset.color.toLowerCase() === board.color.toLowerCase());
+          dots[(index + 1) % dots.length]?.click();
+        }
+      };
+    });
+  }
 
   for(const [prefix,viewId] of [['cw','viewCoursewarePlay'],['media','viewMediaCast']]) {
     const view=$(viewId),footer=view.querySelector('.list-footer');

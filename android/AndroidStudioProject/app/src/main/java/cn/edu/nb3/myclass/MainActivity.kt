@@ -4439,6 +4439,13 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             colorDots.add(dot)
             colorRow.addView(dot)
         }
+        zoomable.onStylusShortcut = { action ->
+            if (action == 1) undoButton.performClick()
+            else {
+                val index = AnnotationPalette.COLORS.indexOf(zoomable.penColorHex)
+                colorDots[(index + 1) % colorDots.size].performClick()
+            }
+        }
         prevButton = compactButton(secondaryButton("上一页"), 13f).apply {
             setOnClickListener { microLessonGoToPage(-1) }
         }
@@ -6410,6 +6417,13 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 }
             }
         }
+        zoomable.onStylusShortcut = { action ->
+            if (action == 1) undoButton.performClick()
+            else {
+                val index = AnnotationPalette.COLORS.indexOf(zoomable.penColorHex)
+                colorDots[(index + 1) % colorDots.size].performClick()
+            }
+        }
         val clearButton = annotationToolButton("清空").apply {
             setOnClickListener {
                 if (zoomable.clearAnnotations()) {
@@ -6948,6 +6962,13 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 if (zoomable.undoAnnotation()) {
                     signalingClient?.sendAnnotationUndo(coursewarePage)
                 }
+            }
+        }
+        zoomable.onStylusShortcut = { action ->
+            if (action == 1) undoButton.performClick()
+            else {
+                val index = AnnotationPalette.COLORS.indexOf(zoomable.penColorHex)
+                colorDots[(index + 1) % colorDots.size].performClick()
             }
         }
         val clearButton = annotationToolButton("清空").apply {
@@ -9307,6 +9328,13 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         }
         val undo = boardToolButton("撤销").apply {
             setOnClickListener { ink.finish(); signalingClient?.sendBoardAnnotationUndo() }
+        }
+        ink.onStylusShortcut = { action ->
+            if (action == 1) undo.performClick()
+            else {
+                val index = AnnotationPalette.COLORS.indexOfFirst { Color.parseColor(it) == ink.penColor }
+                dots[(index + 1) % dots.size].performClick()
+            }
         }
         val clear = boardToolButton("清空").apply {
             setOnClickListener { ink.finish(); signalingClient?.sendBoardAnnotationClear() }
