@@ -11,7 +11,7 @@ import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewar
 import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261122-display';
 import { createDocumentPreview } from './documentPreview.mjs?v=20261122-dialog';
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog';
-import { createQuickPagePicker } from './quickPage.mjs?v=20261107-legacyworker';
+import { createQuickPagePicker } from './quickPage.mjs?v=20261122-quickdrag';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：
 //   auth -> connect -> menu -> (live | coursewareSource -> coursewareList -> coursewarePlay)

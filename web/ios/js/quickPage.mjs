@@ -1,5 +1,6 @@
 import { renderPdfPage } from './pdfview.js?v=20261107-legacyworker';
 import { slideEntries, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
+import { layoutPoint, layoutRect } from './orientation.mjs?v=20261122-display';
 
 export function createQuickPagePicker({ root, getCourseware, getPdf, isConnected, onSelect, onUnavailable }) {
   let closeCurrent = null;
@@ -53,12 +54,49 @@ export function createQuickPagePicker({ root, getCourseware, getPdf, isConnected
       slider.setAttribute('aria-valuetext', `第 ${page.slide} 页`);
       preview.replaceChildren(); render();
     }
+    let dragPointer = null;
+    function setFromPointer(event) {
+      const rect = layoutRect(slider);
+      if (rect.width <= 0) return;
+      const ratio = Math.max(0, Math.min(1, (layoutPoint(event).x - rect.left) / rect.width));
+      const value = Math.round(ratio * (pages.length - 1));
+      if (String(value) === slider.value) return;
+      slider.value = String(value);
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    slider.addEventListener('pointerdown', event => {
+      if (event.isPrimary === false || event.button !== 0 || dragPointer !== null) return;
+      dragPointer = event.pointerId;
+      try { slider.setPointerCapture(event.pointerId); } catch { /* Safari range controls may not expose capture. */ }
+      event.preventDefault();
+      setFromPointer(event);
+    });
+    slider.addEventListener('pointermove', event => {
+      if (dragPointer !== event.pointerId) return;
+      event.preventDefault();
+      setFromPointer(event);
+    });
+    const finishDrag = event => {
+      if (dragPointer !== event.pointerId) return;
+      if (event.type === 'pointerup') setFromPointer(event);
+      dragPointer = null;
+      try { slider.releasePointerCapture(event.pointerId); } catch { /* ignore */ }
+      if (event.type === 'pointerup') commit();
+    };
+    slider.addEventListener('pointerup', finishDrag);
+    // iOS Safari may cancel a native range gesture; keep the picker open.
+    slider.addEventListener('pointercancel', finishDrag);
+    slider.addEventListener('lostpointercapture', () => { dragPointer = null; });
+    // Prevent WebKit's native range gesture from competing with our pointer
+    // handling, including when the app is virtually rotated inside WeChat.
+    slider.addEventListener('touchstart', event => event.preventDefault(), { passive: false });
     slider.addEventListener('input', refresh);
-    slider.addEventListener('change', () => {
+    function commit() {
+      if (closed) return;
       const page = pages[Number(slider.value)]; close();
       if (isConnected() && getCourseware() === cw && getPdf() === pdf) onSelect(page.first);
-    });
-    slider.addEventListener('pointercancel', close);
+    }
+    slider.addEventListener('change', () => { if (dragPointer === null) commit(); });
     cancel.onclick = close; modal.onclick = event => { if (event.target === modal) close(); };
     document.addEventListener('keydown', keydown, true); closeCurrent = close;
     slider.focus(); refresh();

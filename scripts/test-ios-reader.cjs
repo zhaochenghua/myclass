@@ -145,10 +145,63 @@ function pdfFixture() {
       await phone.locator('.quick-page-panel input').evaluate(slider => {slider.value=2;slider.dispatchEvent(new Event('input',{bubbles:true}));});
       await phone.waitForFunction(() => document.querySelector('.quick-page-preview canvas')?.getAttribute('aria-label') === '第 4 页预览');
       assert.equal(await phone.evaluate(() => sent.filter(message => message.type === 'courseware.page').length),before);
+      // Real pointer input: preview during drag, commit exactly once on release.
+      const slider = phone.locator('.quick-page-panel input'), sliderBox = await slider.boundingBox();
+      await slider.evaluate(el => { el.value = '0'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      assert(sliderBox && sliderBox.width > 40);
+      await phone.mouse.move(sliderBox.x + 2, sliderBox.y + sliderBox.height / 2);
+      await phone.mouse.down();
+      await phone.mouse.move(sliderBox.x + sliderBox.width * .95, sliderBox.y + sliderBox.height / 2, { steps: 8 });
+      assert.equal(await phone.locator('.quick-page-modal').count(), 1, 'drag must not close quick page picker');
+      assert.equal(await slider.inputValue(), '3', 'drag reaches the final visible slide');
+      await phone.waitForFunction(() => document.querySelector('.quick-page-preview canvas')?.getAttribute('aria-label') === '第 5 页预览');
+      assert.equal(await phone.evaluate(() => sent.filter(message => message.type === 'courseware.page').length), before);
+      await phone.mouse.move(sliderBox.x + sliderBox.width * .67, sliderBox.y + sliderBox.height / 2, { steps: 5 });
+      await phone.waitForFunction(() => document.querySelector('.quick-page-preview canvas')?.getAttribute('aria-label') === '第 4 页预览');
       await phone.screenshot({path:path.join(output,`quick-page-${viewport.width}.png`)});
-      await phone.locator('.quick-page-panel input').dispatchEvent('change');
+      await phone.mouse.up();
+      assert.equal(await phone.locator('.quick-page-modal').count(), 0, 'release commits and closes picker');
+      assert.equal(await phone.evaluate(() => sent.filter(message => message.type === 'courseware.page').length), before + 1);
       await viewer.waitForFunction(() => state.courseware?.displayedPage === 4);
       assert.equal(await phone.evaluate(() => probe.state.courseware.page),4,'commit first animation state of selected original slide');
+      if (viewport.width === 390) {
+        await phone.locator('#displayOrientation').click();
+        await phone.locator('[data-display-mode="landscape"]').click();
+        await phone.waitForFunction(() => document.getElementById('orientationRoot').dataset.rotated === 'true');
+        await tools(); await phone.locator('#cwQuickPage').click();
+        const track = phone.locator('.quick-page-panel input');
+        const rect = await track.boundingBox();
+        // Logical left-to-right becomes physical top-to-bottom after rotation.
+        const x = rect.x + rect.width / 2;
+        const startY = rect.y + rect.height * .67, endY = rect.y + rect.height * .95;
+        const client = process.env.MYCLASS_WEBKIT ? null : await context.newCDPSession(phone);
+        if (client) {
+          await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: startY }] });
+          for (let i = 1; i <= 8; i++) await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: startY + (endY - startY) * i / 8 }] });
+        } else {
+          await phone.mouse.move(x, startY); await phone.mouse.down();
+          await phone.mouse.move(x, endY, { steps: 8 });
+        }
+        assert.equal(await track.inputValue(), '3', 'rotated drag follows logical slider axis');
+        await phone.waitForFunction(() => document.querySelector('.quick-page-preview canvas')?.getAttribute('aria-label') === '第 5 页预览');
+        assert.equal(await viewer.evaluate(() => state.courseware.displayedPage), 4, 'touch drag only previews');
+        if (client) { await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await client.detach(); }
+        else await phone.mouse.up();
+        await viewer.waitForFunction(() => state.courseware?.displayedPage === 6);
+        await tools(); await phone.locator('#cwQuickPage').click();
+        await track.dispatchEvent('pointerdown', { pointerId: 90, pointerType: 'touch', isPrimary: true, button: 0, clientX: x, clientY: startY });
+        await track.dispatchEvent('pointercancel', { pointerId: 90, pointerType: 'touch' });
+        assert.equal(await phone.locator('.quick-page-modal').count(), 1, 'interrupted gesture keeps picker open');
+        assert.equal(await viewer.evaluate(() => state.courseware.displayedPage), 6, 'cancel does not commit');
+        await phone.keyboard.press('Escape');
+        await tools();
+        await phone.locator('#displayOrientation').click(); await phone.locator('[data-display-mode="auto"]').click();
+        await phone.waitForFunction(() => document.getElementById('orientationRoot').dataset.rotated === 'false');
+        await phone.locator('#cwQuickPage').click();
+        // Native keyboard changes still commit through the accessible range.
+        await phone.keyboard.press('ArrowLeft');
+        await viewer.waitForFunction(() => state.courseware?.displayedPage === 4);
+      }
       await tools();await phone.locator('#cwQuickPage').click(); await phone.keyboard.press('Escape');
       assert.equal(await phone.locator('.quick-page-modal').count(),0);
       await phone.locator('#cwLeaveButton').click();
