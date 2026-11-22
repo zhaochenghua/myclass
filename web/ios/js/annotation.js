@@ -136,7 +136,7 @@ export class AnnotationBoard {
    * @param {HTMLCanvasElement} options.canvas  叠加在内容之上的标注画布
    * @param {() => HTMLElement|null} options.getSurface 返回内容元素（<img> / 页面画布），用于坐标换算
    * @param {(payload: object) => void} options.emit 上报动作，由调用方补 page 后发给大屏
-   * @param {(position: object|null) => void} [options.onHover] Apple Pencil 悬停位置回调
+   * @param {(position: object|null) => void} [options.onHover] 手写笔悬停及书写位置回调
    * @param {() => void} [options.onChange] 笔迹数量变化回调（刷新工具栏可用态）
    */
   constructor(options = {}) {
@@ -532,12 +532,14 @@ export class AnnotationBoard {
   }
 
   #setHover(event) {
-    if (!this.enabled || !this.penMode || event.pointerType !== 'pen' || event.buttons !== 0) return false;
+    if (!this.enabled || !this.penMode || event.pointerType !== 'pen') return false;
     const point = this.#toNormalized(event.clientX, event.clientY);
     if (!point) { this.#clearHover(); return true; }
     const content = this.#contentRect();
     if (!content || content.width <= 0) { this.#clearHover(); return true; }
+    this.#markHoverDirty(this.hoverPoint);
     this.hoverPoint = { ...point, radius: 10 / content.width };
+    this.#markHoverDirty(this.hoverPoint);
     this.#queueHover(this.hoverPoint);
     if (!this.hoverHeartbeat) {
       this.hoverHeartbeat = window.setInterval(() => {
@@ -546,6 +548,24 @@ export class AnnotationBoard {
     }
     this.invalidate();
     return true;
+  }
+
+  // 位置圆属于临时叠加层：新旧位置都要补画，但不能扩大当前笔画的范围或存成笔迹。
+  #markHoverDirty(point) {
+    const surface = this.getSurface();
+    if (!point || !surface) return;
+    const rect = layoutRect(surface);
+    const x = rect.left + point.x * rect.width;
+    const y = rect.top + point.y * rect.height;
+    const radius = point.radius * rect.width + 2;
+    const box = { left: x - radius, top: y - radius, right: x + radius, bottom: y + radius };
+    if (!this.inkDirty) this.inkDirty = box;
+    else {
+      this.inkDirty.left = Math.min(this.inkDirty.left, box.left);
+      this.inkDirty.top = Math.min(this.inkDirty.top, box.top);
+      this.inkDirty.right = Math.max(this.inkDirty.right, box.right);
+      this.inkDirty.bottom = Math.max(this.inkDirty.bottom, box.bottom);
+    }
   }
 
   #queueHover(point) {
@@ -565,6 +585,7 @@ export class AnnotationBoard {
     if (this.hoverHeartbeat) clearInterval(this.hoverHeartbeat);
     this.hoverHeartbeat = 0;
     if (!this.hoverPoint) return;
+    this.#markHoverDirty(this.hoverPoint);
     this.hoverPoint = null;
     this.onHover(null);
     this.invalidate();
@@ -661,7 +682,6 @@ export class AnnotationBoard {
     const canvas = this.canvas;
 
     canvas.addEventListener('pointerdown', (event) => {
-      this.#clearHover();
       if (!canWrite(event)) return;
       if (!this.penMode || !this.enabled) return;
       noteStylus(event);
@@ -674,6 +694,8 @@ export class AnnotationBoard {
       this.activePointerId = null;
       const point = this.#toNormalized(event.clientX, event.clientY);
       if (!point) return;
+      if (event.pointerType === 'pen') this.#setHover(event);
+      else this.#clearHover();
       event.preventDefault();
       try {
         canvas.setPointerCapture(event.pointerId);
@@ -700,6 +722,7 @@ export class AnnotationBoard {
       if (!this.activeStroke && !this.hasPendingStart) return;
       if (event.pointerId !== this.activePointerId) return;
       event.preventDefault();
+      this.#setHover(event);
       // 尽量取回合并事件，快速划动时笔迹更平滑（不支持时退回单事件）
       let samples = [];
       try {
@@ -729,6 +752,7 @@ export class AnnotationBoard {
       noteStylus(event);
       if (this.activePointerId === null || event.pointerId !== this.activePointerId) return;
       event.preventDefault();
+      this.#setHover(event);
       if (this.hasPendingStart) {
         // 单指点击且未移动：补画一个点，保留"单击画点"的能力
         this.hasPendingStart = false;
@@ -745,10 +769,13 @@ export class AnnotationBoard {
       }
     };
     canvas.addEventListener('pointerup', finish);
-    canvas.addEventListener('pointerleave', () => this.#clearHover());
+    canvas.addEventListener('pointerleave', event => {
+      if (event.pointerType !== 'touch') this.#clearHover();
+    });
     canvas.addEventListener('pointercancel', (event) => {
       // 手势被取消：丢弃待定落点，不补画点
       if (this.activePointerId === null || event.pointerId !== this.activePointerId) return;
+      this.#clearHover();
       this.hasPendingStart = false;
       this.pendingStart = null;
       this.endActiveStroke(true);

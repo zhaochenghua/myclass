@@ -78,7 +78,8 @@ const assert = require('node:assert/strict');
     await page.screenshot({ path: path.join(output, 'viewer-hover.png') });
     send({ type: 'courseware.annotation', action: 'begin', strokeId: 'ink', color: '#0057B8', width: 4,
       page: 1, points: [{ x: .55, y: .5 }, { x: .6, y: .5 }] });
-    await dot.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => state.annotations.activeStrokes.size === 1);
+    assert.equal(await dot.isVisible(), true, 'position circle stays visible on pen down');
     send({ type: 'courseware.annotation', action: 'end', strokeId: 'ink', page: 1 });
     await page.waitForFunction(() => state.annotations.strokes.length === 1);
     await show({ ...pointer, url: imageUrl });
@@ -103,8 +104,8 @@ const assert = require('node:assert/strict');
     const boardPosition = await show({ ...pointer, target: 'board', page: 0, x: .7, y: .6 });
     send({ type: 'board.annotation', action: 'begin', page: 0, strokeId: 'board', aspect: 1600 / 900,
       color: '#0057B8', width: .006, points: [{ x: .7, y: .6 }] });
-    await dot.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => state.blackboard.activeStrokes.has('phone:board'));
+    assert.equal(await dot.isVisible(), true, 'board position circle stays visible on pen down');
     const inkPosition = await page.evaluate(() => {
       const r = elements.blackboardCanvas.getBoundingClientRect();
       const p = state.blackboard.activeStrokes.get('phone:board').points[0];

@@ -34,23 +34,25 @@ const FFMPEG = process.env.FFMPEG_PATH || 'C:\\ffmpeg\\bin\\ffmpeg.exe';
     await phone.locator('#recordToggle').click();
     await phone.waitForFunction(() => fpsProbe.recordSession.recorder?.recording);
     await phone.evaluate(slow => { window.slowFramePending = slow; }, Boolean(process.env.MYCLASS_FPS_SLOW_FRAME));
-    const result = await phone.evaluate(async () => {
+    const result = await phone.evaluate(async hoverOnly => {
       const recorder = fpsProbe.recordSession.recorder;
       const canvas = document.getElementById('recordAnnotationCanvas'), r = canvas.getBoundingClientRect();
       const send = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 51,
-        pointerType: 'pen', isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, pressure: .6,
+        pointerType: 'pen', isPrimary: true, button: 0, buttons: hoverOnly || type === 'pointerup' ? 0 : 1, pressure: .6,
         clientX: r.left + r.width * x, clientY: r.top + r.height * y }));
       const started = performance.now(); window.composeTimes = [];
-      send('pointerdown', .1, .5);
+      if (!hoverOnly) send('pointerdown', .1, .5);
       await new Promise(resolve => {
         const tick = now => {
           const t = Math.min(1, (now - started) / 4000);
           send('pointermove', .1 + .8 * t, .5 + .25 * Math.sin(t * Math.PI * 12));
-          if (t < 1) requestAnimationFrame(tick); else { send('pointerup', .9, .5); resolve(); }
+          if (t < 1) requestAnimationFrame(tick); else { if (!hoverOnly) send('pointerup', .9, .5); resolve(); }
         };
         requestAnimationFrame(tick);
       });
       const movingDraws = window.composeTimes.length;
+      const strokeCount = fpsProbe.recordSession.board.count;
+      const pointerVisible = Boolean(fpsProbe.recordSession.board.hoverPoint);
       await new Promise(resolve => setTimeout(resolve, 1000));
       recorder.pause(); const beforePause = recorder.durationMs;
       await new Promise(resolve => setTimeout(resolve, 500));
@@ -60,9 +62,10 @@ const FFMPEG = process.env.FFMPEG_PATH || 'C:\\ffmpeg\\bin\\ffmpeg.exe';
       const result = await recorder.stop(); fpsProbe.recordSession.recorder = null;
       if (!result?.blob?.size) throw new Error(`Empty recording: draws=${movingDraws}, mime=${result?.mimeType}`);
       const base64 = await new Promise(resolve => { const reader = new FileReader(); reader.onload = () => resolve(reader.result.split(';base64,')[1]); reader.readAsDataURL(result.blob); });
-      return { base64, bytes: result.blob.size, mimeType: result.mimeType, durationMs: result.durationMs, movingDraws, pauseDelta, audioEnabled: result.audioEnabled };
-    });
-    const file = path.join(output, `continuous-ink.${result.mimeType.includes('mp4') ? 'mp4' : 'webm'}`);
+      return { base64, bytes: result.blob.size, mimeType: result.mimeType, durationMs: result.durationMs,
+        movingDraws, pauseDelta, audioEnabled: result.audioEnabled, strokeCount, pointerVisible, hoverOnly };
+    }, Boolean(process.env.MYCLASS_FPS_HOVER));
+    const file = path.join(output, `continuous-${result.hoverOnly ? 'pointer' : 'ink'}.${result.mimeType.includes('mp4') ? 'mp4' : 'webm'}`);
     await fs.writeFile(file, Buffer.from(result.base64, 'base64')); delete result.base64;
     const probe = JSON.parse(execFileSync(FFPROBE, ['-v', 'error', '-select_streams', 'v:0', '-show_frames', '-show_entries',
       'frame=best_effort_timestamp_time:stream=avg_frame_rate,nb_frames:format=duration', '-of', 'json', file], { encoding: 'utf8', windowsHide: true }));
@@ -79,6 +82,8 @@ const FFMPEG = process.env.FFMPEG_PATH || 'C:\\ffmpeg\\bin\\ffmpeg.exe';
     await fs.writeFile(path.join(output, 'measurements.json'), JSON.stringify(result, null, 2));
     console.log(JSON.stringify(result));
     assert.deepEqual(errors, []); assert.equal(result.audioEnabled, true); assert.ok(Math.abs(result.pauseDelta) < 20);
+    assert.equal(result.pointerVisible, true, 'position circle stays visible during hover and handwriting');
+    assert.equal(result.strokeCount, result.hoverOnly ? 0 : 1, 'moving the position circle alone must not create ink');
     assert.ok(Math.abs(result.videoDuration - result.durationMs / 1000) < .6, 'audio/video duration follows active time');
     if (!process.env.MYCLASS_FPS_BASELINE) {
       assert.ok(result.movingFps >= 24, 'continuous ink should record at least 24 fps on this machine');

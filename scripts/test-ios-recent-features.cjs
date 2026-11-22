@@ -89,7 +89,8 @@ async function touchDrag(page,id,{pinch=false}={}) {
     await pointerHover(phone,'cwAnnotationCanvas');
     await viewer.waitForFunction(()=>document.getElementById('teacherHoverPointer')&&!document.getElementById('teacherHoverPointer').hidden);
     await phone.locator('#cwAnnotationCanvas').dispatchEvent('pointerdown',{pointerType:'pen',pointerId:83,button:0,buttons:1,clientX:200,clientY:160});
-    await viewer.waitForFunction(()=>document.getElementById('teacherHoverPointer')?.hidden===true);
+    assert.equal(await phone.evaluate(()=>!!probe.state.cwBoard.hoverPoint),true,'position circle remains on pen down');
+    assert.equal(await viewer.locator('#teacherHoverPointer').isVisible(),true);
     await phone.locator('#cwAnnotationCanvas').dispatchEvent('pointercancel',{pointerType:'pen',pointerId:83,button:0,buttons:0});
     const count=await phone.evaluate(()=>probe.state.cwBoard.count);await pointerStroke(phone,'cwAnnotationCanvas','touch');
     assert.equal(await phone.evaluate(()=>probe.state.cwBoard.count),count);
@@ -118,6 +119,8 @@ async function touchDrag(page,id,{pinch=false}={}) {
     await viewer.waitForFunction(()=>document.getElementById('teacherHoverPointer')?.hidden===true);
     await pointerStroke(phone,'boardCanvas','touch');assert.equal(await phone.evaluate(()=>probe.boardSession.board.strokes.length),0);
     await pointerStroke(phone,'boardCanvas');await viewer.waitForFunction(()=>state.blackboard.pages[0].strokes.length===1);
+    assert.equal(await phone.evaluate(()=>!!probe.boardSession.board.hoverPoint),true,'board circle follows the writing pen');
+    assert.equal(await viewer.locator('#teacherHoverPointer').isVisible(),true,'viewer keeps the circle while ink arrives');
     await viewer.mouse.move(120,140);await viewer.mouse.down();await viewer.mouse.move(260,180,{steps:8});await viewer.mouse.up();
     await phone.waitForFunction(()=>probe.boardSession.board.completed.length===2);
     await phone.locator('#boardUndoButton').click();await viewer.waitForFunction(()=>state.blackboard.pages[0].strokes.length===1);

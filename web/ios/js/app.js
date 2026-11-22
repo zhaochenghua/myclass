@@ -1,4 +1,4 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261122-display';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261122-pointerframes';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
 import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261122-tools';
 let lessonToolbars=[];
@@ -38,7 +38,7 @@ import { MediaPipeline } from './pipeline.js?v=20260920a';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261031-classprogress';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261122-recordalign';
+import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261122-pointerframes';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261122-recordfps';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261122-display';
@@ -3937,6 +3937,7 @@ function ensureRecordBoard() {
     getSurface: recordSurface,
     getZoom: () => recordSession.view?.zoom || 1,
     emit: () => {},
+    onHover: markRecordDirty,
     onChange: () => refreshRecordBar()
   });
   board.setPenWidth(state.penWidth);

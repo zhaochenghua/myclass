@@ -13,7 +13,9 @@ export class TeachingBoard {
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) {
       canvas.addEventListener(type, e => this.input(e), { signal: this.abort.signal });
     }
-    canvas.addEventListener('pointerleave', () => this.clearHover(), { signal: this.abort.signal });
+    canvas.addEventListener('pointerleave', e => {
+      if (e.pointerType !== 'touch') this.clearHover();
+    }, { signal: this.abort.signal });
     this.observer = new ResizeObserver(() => { if(this.viewport)this.applyViewport(this.viewport);this.draw(); });
     this.observer.observe(canvas);
   }
@@ -32,13 +34,14 @@ export class TeachingBoard {
     const point = layoutPoint(e);
     e.preventDefault();
     if (e.type === 'pointerdown') {
-      this.clearHover();
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       if (this.active?.pen && e.pointerType !== 'pen') return;
       try { this.canvas.setPointerCapture(e.pointerId); } catch {}
       this.pointers.set(e.pointerId, point);
-      if (this.pointers.size > 1) { if (!this.begun) this.active = null; this.finish(); this.navigating = true; return; }
+      if (this.pointers.size > 1) { this.clearHover(); if (!this.begun) this.active = null; this.finish(); this.navigating = true; return; }
       this.navigating = this.panMode || !canWrite(e);
+      if (e.pointerType === 'pen' && !this.navigating) this.setHover(e);
+      else this.clearHover();
       if (this.navigating) return;
       this.start = e.timeStamp;
       this.id = `${Date.now()}-${e.pointerId}`;
@@ -66,11 +69,14 @@ export class TeachingBoard {
         } else { this.panX += point.x-previous.x; this.panY += point.y-previous.y; }
         this.notifyViewport();
       } else if (this.active) {
+        if (e.pointerType === 'pen') this.setHover(e);
         for (const sample of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) this.append(sample);
       }
       this.pointers.set(e.pointerId, point);
     } else {
       if (!this.pointers.has(e.pointerId)) return;
+      if (e.type === 'pointerup' && e.pointerType === 'pen' && !this.navigating) this.setHover(e);
+      else if (e.type === 'pointercancel') this.clearHover();
       if (e.type === 'pointerup' && this.active) this.append(e);
       this.finish(); this.pointers.delete(e.pointerId);
       if(this.navigating)this.notifyViewport();

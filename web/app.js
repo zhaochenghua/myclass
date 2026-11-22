@@ -2804,7 +2804,6 @@ function updateTeacherHoverPointer() {
 }
 
 function handleTeacherAnnotation(message) {
-  if (message.action === 'begin') clearTeacherHoverPointer();
   // 黑板模式下手机端笔迹一律落到黑板上：不同版本 App 发的类型可能不一样，
   // 只要黑板开着，笔迹就该出现在老师眼前这块黑板上
   if (state.blackboard.active) { handleBoardAnnotation(message); return; }
@@ -6199,7 +6198,6 @@ function boardWidthFromNormalized(width) {
  * undo / clear 只作用于当前页。手机端自己画的是本地预览，这里才是最终画面。
  */
 function handleBoardAnnotation(message) {
-  if (message.action === 'begin') clearTeacherHoverPointer();
   if (!state.blackboard.active) return;
   if (Number.isInteger(message.page) && message.page !== state.blackboard.currentPage) return;
   const action = message && message.action;

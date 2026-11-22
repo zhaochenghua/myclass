@@ -74,13 +74,13 @@ const fs = require('node:fs/promises'), path = require('node:path');
         };
         const root = document.getElementById('orientationRoot');
         let timestamp = performance.now();
-        const send = (type, x, y, pressure = .6) => {
+        const send = (type, x, y, pressure = .6, buttons = type === 'pointerup' ? 0 : 1) => {
           x = rect.left + x * rect.width; y = rect.top + y * rect.height;
           const physical = root.dataset.rotated === 'true'
             ? { clientX: root.getBoundingClientRect().right - y, clientY: root.getBoundingClientRect().top + x }
             : { clientX: x, clientY: y };
           const event = new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 41,
-            pointerType: 'pen', isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1,
+            pointerType: 'pen', isPrimary: true, button: 0, buttons,
             pressure, ...physical });
           Object.defineProperty(event, 'timeStamp', { value: timestamp += 16.67 });
           annotation.dispatchEvent(event);
@@ -96,6 +96,7 @@ const fs = require('node:fs/promises'), path = require('node:path');
         ];
         for (const [index, points] of strokes.entries()) {
           send('pointerdown', ...points[0]); check(`stroke ${index} down`);
+          if (!session.board.hoverPoint) throw new Error('Position circle disappeared on pen down');
           for (let i = 1; i < points.length; i++) {
             send('pointermove', ...points[i]); check(`stroke ${index} move ${i}`);
           }
@@ -107,6 +108,15 @@ const fs = require('node:fs/promises'), path = require('node:path');
         send('pointerup', .6, .5); check('erase up');
         session.board.undo(); check('undo');
         session.board.clear(); check('clear');
+        // Hover-only movement must update both old and new circles, including a large jump.
+        for (const [x, y] of [[.1, .2], [.11, .21], [.9, .8], [.001, .001], [.999, .999]]) {
+          send('pointermove', x, y, 0, 0); check(`hover ${x},${y}`);
+        }
+        if (session.board.count !== 0) throw new Error('Position circle was stored as ink');
+        send('pointerleave', .999, .999, 0, 0); check('pointer leaves');
+        if (session.board.hoverPoint) throw new Error('Position circle did not clear on leave');
+        send('pointermove', .5, .5, 0, 0); check('hover returns');
+        session.board.setPenMode(false); check('exit pen mode');
         return { frames, worstPixels, maxChannelError, firstMismatch, size, rotated: root.dataset.rotated };
       });
       console.log(JSON.stringify({ scenario: scenario.name, ...result }));
