@@ -2494,7 +2494,7 @@ button[data-tool-icon]::before {
   .lesson-row.ink-row > [data-student-roll] { flex:1 1 64px; }
   .lesson-row.ink-row > [data-tool-icon] { font-size:0!important; }
   .lesson-row.ink-row > [data-tool-icon]::before { width:22px!important;height:22px!important;margin:0!important; }
-  .lesson-row .width-tool svg { width:24px; }
+  .lesson-row .width-tool svg { width:24px; height:24px; }
   .board-tools { width:176px; }
   .board-tools .annotation-actions { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px; }
   .board-tools .annotation-actions .tool { min-height:44px;width:auto; }
