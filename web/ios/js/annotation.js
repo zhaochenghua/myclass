@@ -158,8 +158,9 @@ export class AnnotationBoard {
     this.strokes = [];
     this.remoteStrokes = new Map();
     this.activeStroke = null;
-    // 录制合成用：这一笔新增的屏幕区域（客户端坐标），以及"整块变了"标记
+    // 录制合成用：待更新区域、当前整笔范围（逻辑屏幕坐标）及整屏更新标记。
     this.inkDirty = null;
+    this.activeInkBounds = null;
     this.inkFull = true;
     this.activePointerId = null;
     // 待定落点：按下时先只记录位置，确认为绘制（移动超过阈值）才真正起笔。
@@ -307,7 +308,10 @@ export class AnnotationBoard {
     }
     this.#flushPendingPoints();
     this.lastSyncedPoint = null;
+    // 落入缓存层后也更新整笔范围，单击画点与收笔无需等空闲心跳。
+    this.markInkDirty(this.pendingClientX, this.pendingClientY);
     this.activeStroke = null;
+    this.activeInkBounds = null;
     this.activePointerId = null;
     if (stroke.points.length > 0) {
       this.strokes.push(stroke);
@@ -433,7 +437,7 @@ export class AnnotationBoard {
     this.render();
   }
 
-  /** 这一笔落在哪：按位置增量重画录制画面用 */
+  /** 平滑、压感与收尖可能改变前面的点，录制需更新当前整笔的包围框。 */
   markInkDirty(clientX, clientY) {
     const point = layoutPoint({ x: clientX, y: clientY });
     clientX = point.x; clientY = point.y;
@@ -442,20 +446,24 @@ export class AnnotationBoard {
       return;
     }
     const radius = Math.max(8, this.penWidth / 2) + 20;
+    const active = this.activeInkBounds || {
+      left: clientX - radius, top: clientY - radius,
+      right: clientX + radius, bottom: clientY + radius
+    };
+    active.left = Math.min(active.left, clientX - radius);
+    active.top = Math.min(active.top, clientY - radius);
+    active.right = Math.max(active.right, clientX + radius);
+    active.bottom = Math.max(active.bottom, clientY + radius);
+    this.activeInkBounds = active;
     const box = this.inkDirty;
     if (!box) {
-      this.inkDirty = {
-        left: clientX - radius,
-        top: clientY - radius,
-        right: clientX + radius,
-        bottom: clientY + radius
-      };
+      this.inkDirty = { ...active };
       return;
     }
-    if (clientX - radius < box.left) box.left = clientX - radius;
-    if (clientY - radius < box.top) box.top = clientY - radius;
-    if (clientX + radius > box.right) box.right = clientX + radius;
-    if (clientY + radius > box.bottom) box.bottom = clientY + radius;
+    box.left = Math.min(box.left, active.left);
+    box.top = Math.min(box.top, active.top);
+    box.right = Math.max(box.right, active.right);
+    box.bottom = Math.max(box.bottom, active.bottom);
   }
 
   /** 取走待重画的笔迹区域：'full' 整块重画，null 表示没变化 */
@@ -800,6 +808,8 @@ export class AnnotationBoard {
       points: [point]
     };
     this.activeStroke = stroke;
+    this.activeInkBounds = null;
+    this.markInkDirty(this.pendingClientX, this.pendingClientY);
     // begin 已携带起点，无需再放入待发队列，避免首帧把起点重复发给大屏
     this.pendingPoints = [];
     this.lastSyncedPoint = point;

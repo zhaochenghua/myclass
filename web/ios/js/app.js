@@ -38,7 +38,7 @@ import { MediaPipeline } from './pipeline.js?v=20260920a';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261031-classprogress';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261122-recordfps';
+import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261122-recordalign';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261122-recordfps';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261122-display';
@@ -4143,8 +4143,7 @@ function recordFrameRect() {
  * 老设备（如 iPad mini 4）上，每帧"清屏 + 页面 + 笔迹"三块整屏绘制太贵，会把主线程占满、
  * 写字发涩。这里改成增量合成：
  * - 背景层（底色 + 课件页 / 图片）只在换页、旋转、开始录制时重建并整屏画一次；
- * - 之后每帧只把「这一笔新增的那一小块」从笔迹层补画到成片上（几十像素见方），
- *   开销从整屏 3 次降到两小块贴图；
+ * - 之后每帧只在当前笔画包围框内补画背景和笔迹，包含平滑与压感调整影响的旧点；
  * - 撤销 / 清空 / 橡皮这类"整块变了"的操作让笔迹层要求整屏重画。
  */
 function drawRecordFrame() {
@@ -4198,31 +4197,25 @@ function drawRecordFrame() {
       session.lastComposeAt = performance.now();
       return;
     }
-    const annScaleX = annotation.width / annRel.width;
-    const annScaleY = annotation.height / annRel.height;
-    const relLeft = ink.left - stageRect.left - annRel.left;
-    const relTop = ink.top - stageRect.top - annRel.top;
-    const relWidth = ink.right - ink.left;
-    const relHeight = ink.bottom - ink.top;
-    let dx = Math.floor(relLeft * scale + offsetX) - 2;
-    let dy = Math.floor(relTop * scale + offsetY) - 2;
-    let dw = Math.ceil(relWidth * scale) + 4;
-    let dh = Math.ceil(relHeight * scale) + 4;
-    dx = Math.max(0, Math.min(canvas.width - 1, dx));
-    dy = Math.max(0, Math.min(canvas.height - 1, dy));
-    dw = Math.max(1, Math.min(canvas.width - dx, dw));
-    dh = Math.max(1, Math.min(canvas.height - dy, dh));
-    // 先把这一小块背景补回来（橡皮会擦掉笔迹，必须盖回底色/页面），再贴这一小块笔迹
+    // 与整屏合成使用同一个映射；输出尺寸取整后，横纵比例可能略有不同。
+    const scaleX = canvas.width / annRel.width;
+    const scaleY = canvas.height / annRel.height;
+    const left = stageRect.left + annRel.left;
+    const top = stageRect.top + annRel.top;
+    const dx = Math.max(0, Math.floor((ink.left - left) * scaleX) - 2);
+    const dy = Math.max(0, Math.floor((ink.top - top) * scaleY) - 2);
+    const right = Math.min(canvas.width, Math.ceil((ink.right - left) * scaleX) + 2);
+    const bottom = Math.min(canvas.height, Math.ceil((ink.bottom - top) * scaleY) + 2);
+    // 只裁剪重画范围，不把原始笔迹小块拉伸到补边、取整后的目标矩形。
+    // 保持整幅贴图的采样位置，避免落笔时局部错位、抬笔整屏刷新后又恢复。
+    ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(session.baseCanvas, dx, dy, dw, dh, dx, dy, dw, dh);
-    ctx.drawImage(
-      annotation,
-      Math.max(0, relLeft * annScaleX),
-      Math.max(0, relTop * annScaleY),
-      Math.min(annotation.width, relWidth * annScaleX),
-      Math.min(annotation.height, relHeight * annScaleY),
-      dx, dy, dw, dh
-    );
+    ctx.beginPath();
+    ctx.rect(dx, dy, Math.max(0, right - dx), Math.max(0, bottom - dy));
+    ctx.clip();
+    ctx.drawImage(session.baseCanvas, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(annotation, 0, 0, canvas.width, canvas.height);
+    ctx.restore();
   }
   // 这一帧已经合成完：清掉脏标记，下一帧只有在画面真的变了时才重画
   session.composeDirty = false;
