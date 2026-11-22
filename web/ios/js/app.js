@@ -1,6 +1,6 @@
 import { TeachingBoard } from './teachingBoard.mjs?v=20261122-display';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
-import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261122-actions';
+import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261122-tools';
 let lessonToolbars=[];
 import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261122-display';
 let embeddedVideoControls = null;
@@ -5440,6 +5440,7 @@ function bindStaticEvents() {
     const more=[...footer.querySelectorAll('.embedded-launch,.presenter-launch')];
     lessonToolbars.push(createNarrowToolbar({view,compact:isCw,
       primary:isCw?[$('cwPrevPage'),$('cwNextPage'),$('cwPenButton'),$('cwUndoButton'),$('cwClearButton'),roll,$('cwLeaveButton')]:[],
+      bottom:isCw?[footer.querySelector('.embedded-launch')].filter(Boolean):[],
       penPrimary:isCw?[$('cwUndoButton')]:[],penMode:()=>!!(isCw?state.cwBoard:state.mediaBoard)?.penMode,groups:[
       {pen:true,className:'palette-row',nodes:nodes([prefix+'AnnotationColors',...(isCw?[]:[prefix+'ClearButton'])])},
       {pen:true,className:'ink-row',nodes:()=>[...(isCw?[]:[roll]),$(prefix+'WidthButton'),$(prefix+'EraserButton'),$(prefix+'UndoButton')]},

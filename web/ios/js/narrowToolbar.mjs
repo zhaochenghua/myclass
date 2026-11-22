@@ -1,9 +1,12 @@
 // Move existing controls, preserving their handlers and hidden state. Restore
 // exact DOM positions on rotation so portrait/tablet layouts keep working.
 import { layoutSize } from './orientation.mjs?v=20261122-display';
-export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[],penPrimary=[]}) {
+export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[],penPrimary=[],bottom=[]}) {
   const rail=document.createElement('aside');rail.className='lesson-rail';rail.hidden=true;view.append(rail);
   const root=document.getElementById('orientationRoot');
+  const displayBar=compact?root.querySelector('.display-bar'):null;
+  const displayAnchor=displayBar?document.createComment('display-controls'):null;
+  if(displayBar)displayBar.before(displayAnchor);
   let drawer,shade,toggle,close;
   if(compact){
     rail.classList.add('lesson-rail-compact');
@@ -35,7 +38,7 @@ export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[
     else if(!view.hidden)toggle.focus({preventScroll:true});
   }
   const anchors=new Map(),rows=groups.map(group=>{
-    const row=document.createElement('div');row.className='lesson-row '+(group.className||'');(drawer||rail).append(row);return {...group,row,items:group.nodes().filter(item=>!primary.includes(item))};
+    const row=document.createElement('div');row.className='lesson-row '+(group.className||'');(drawer||rail).append(row);return {...group,row,items:group.nodes().filter(item=>!primary.includes(item)&&!bottom.includes(item))};
   });
   drawer?.addEventListener('click',event=>{
     // Close before the action opens its own dialog, so its focus is preserved.
@@ -54,6 +57,10 @@ export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[
       const focused=narrow&&!view.hidden;
       if(root.dataset.coursewareFocus!==String(focused))root.dataset.coursewareFocus=String(focused);
       if((!focused)&&drawer&&!drawer.hidden)setOpen(false);
+      if(displayBar){
+        if(focused&&displayBar.parentNode!==drawer)drawer.querySelector('header').after(displayBar);
+        else if(!focused&&displayBar.parentNode!==root)displayAnchor.after(displayBar);
+      }
     }
     if(narrow) {
       view.classList.add('has-lesson-rail');rail.hidden=false;
@@ -67,6 +74,7 @@ export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[
           if(item?.parentNode!==rail){move(item,rail);toggle.before(item);}
         });
         move(primary.at(-1),rail);
+        bottom.forEach(item=>move(item,rail));
       }
       for(const group of rows) {
         const hide=(!!group.pen && !penMode()) || (!!group.visible && !group.visible()) || group.items.filter(Boolean).every(item=>item.hidden);

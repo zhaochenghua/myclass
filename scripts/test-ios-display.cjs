@@ -41,8 +41,10 @@ const { startTestServer } = require('../server/testSupport');
     await phone.locator('#connectButton').click();
     await phone.locator('#viewMenu').waitFor({ state: 'visible' });
     const mode = async value => {
+      if (!await phone.locator('#displayOrientation').isVisible()) await phone.locator('.lesson-tools-toggle').click();
       await phone.locator('#displayOrientation').click();
       await phone.locator(`[data-display-mode="${value}"]`).click();
+      if (await phone.locator('.lesson-tools').isVisible()) await phone.getByRole('button', { name: '收起课件工具', exact: true }).click();
       await phone.waitForTimeout(120);
     };
     await mode('landscape');

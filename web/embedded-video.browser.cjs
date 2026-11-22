@@ -33,6 +33,15 @@ function pdf() {
   await phone.goto(server.base+'/ios/');await phone.locator('#connectButton').waitFor({state:'visible'});const code=await viewer.evaluate(()=>state.roomCode);await phone.locator('#roomCodeInput').fill(code);await phone.locator('#connectButton').click();await phone.waitForFunction(()=>window.__myclassApp.joined);
   await viewer.evaluate(item=>{state.teacherToken='alice-test-token';openDirectCourseware(item)},item);
   await viewer.waitForFunction(()=>!!state.courseware?.pdfDocument);await viewer.locator('.embedded-launch').waitFor({state:'visible'});await phone.locator('.embedded-launch').waitFor({state:'visible'});
+  await phone.locator('#displayOrientation').click();await phone.locator('[data-display-mode="landscape"]').click();
+  await phone.locator('#cwPenButton').click();
+  assert.equal(await phone.locator('.lesson-rail-compact > button:last-child').evaluate(el=>el.classList.contains('embedded-launch')),true);
+  for(const viewport of [{width:568,height:320},{width:844,height:390},{width:390,height:844}]){
+    await phone.setViewportSize(viewport);
+    await phone.waitForFunction(({width,height})=>{const r=document.getElementById('orientationRoot');return r.clientWidth===Math.max(width,height)&&r.clientHeight===Math.min(width,height);},viewport);
+    const r=await phone.locator('.lesson-rail-compact > .embedded-launch').boundingBox();
+    assert.ok(r.x>=0&&r.y>=0&&r.x+r.width<=viewport.width+1&&r.y+r.height<=viewport.height+1,'video button is reachable with pen tools');
+  }
   const box=await viewer.locator('#annotationCanvas').boundingBox();await viewer.mouse.move(box.width*.3,box.height*.3);await viewer.mouse.down();await viewer.mouse.move(box.width*.6,box.height*.6,{steps:8});await viewer.mouse.up();await viewer.waitForTimeout(250);
   await viewer.evaluate(()=>{state.courseware.scale=1.8;updateCoursewareCanvasPlacement()});
   const launchVideo=async page=>{await page.locator('.embedded-launch').click();await page.getByRole('button',{name:'第 1 页视频 1',exact:true}).click()};
@@ -45,6 +54,7 @@ function pdf() {
   await launchVideo(viewer);await viewer.getByText('请点击视频上的播放按钮开始播放。',{exact:true}).waitFor();
   await viewer.locator('.embedded-card video').evaluate(v=>v.dispatchEvent(new Event('error')));await viewer.getByText(/视频暂时无法播放/).waitFor();await viewer.locator('.embedded-close').click();
   await viewer.waitForTimeout(2000);await viewer.evaluate(()=>showCoursewarePage(2));await viewer.locator('.embedded-launch').waitFor({state:'hidden'});await phone.locator('.embedded-launch').waitFor({state:'hidden'});
+  await viewer.evaluate(()=>showCoursewarePage(1));await phone.locator('.lesson-rail-compact > .embedded-launch').waitFor({state:'visible'});
   assert.deepEqual(errors,[]);console.log('PASS: real extracted video decoding, in-slide launch, return preserves zoom/page/ink, iOS remote open/pause/close, ended returns, page association');
  } finally {await browser.close();await server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

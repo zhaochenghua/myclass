@@ -21,6 +21,11 @@ const { startTestServer } = require('../server/testSupport');
     await phone.route('**/ios/js/app.js?*', r => r.fulfill({ contentType: 'application/javascript', body: source +
       '\nwindow.layoutProbe={state,openCourseware,showMenu};' }));
     await phone.goto(server.base + '/ios/');
+    const mode = async value => {
+      if (!await phone.locator('#displayOrientation').isVisible()) await phone.locator('.lesson-tools-toggle').click();
+      await phone.locator('#displayOrientation').click(); await phone.locator(`[data-display-mode="${value}"]`).click();
+      if (await phone.locator('.lesson-tools').isVisible()) await phone.getByRole('button', { name: '收起课件工具', exact: true }).click();
+    };
     await phone.locator('#roomCodeInput').fill(code); await phone.locator('#connectButton').click();
     await phone.locator('#viewMenu').waitFor({ state: 'visible' });
     const png = await phone.evaluate(() => {
@@ -39,7 +44,7 @@ const { startTestServer } = require('../server/testSupport');
     const metrics = [];
     for (const viewport of [{ width: 568, height: 320 }, { width: 844, height: 390 }, { width: 915, height: 412 }, { width: 960, height: 500 }, { width: 390, height: 844 }]) {
       await phone.setViewportSize(viewport);
-      await phone.locator('#displayOrientation').click(); await phone.locator('[data-display-mode="landscape"]').click();
+      await mode('landscape');
       await phone.waitForFunction(() => document.getElementById('orientationRoot').dataset.coursewareFocus === 'true');
       const measure = () => phone.evaluate(async () => {
         const { layoutRect, layoutSize } = await import('./js/orientation.mjs?v=20261122-display');
@@ -53,16 +58,20 @@ const { startTestServer } = require('../server/testSupport');
       assert.ok(before.rail.width <= 74);
       assert.ok(before.image.height <= before.stage.height + 1 && before.image.width <= before.stage.width + 1, 'whole slide fits');
       assert.equal(await phone.locator('#cwUndoButton').isVisible(), false, 'undo is hidden in gesture mode');
-      for (const id of ['displayOrientation', 'displayFullscreen', 'cwPrevPage', 'cwNextPage', 'cwPenButton', 'cwClearButton', 'cwLeaveButton']) {
+      for (const id of ['cwPrevPage', 'cwNextPage', 'cwPenButton', 'cwClearButton', 'cwLeaveButton']) {
         await phone.locator('#' + id).scrollIntoViewIfNeeded();
         const rect = await phone.locator('#' + id).boundingBox();
         assert.ok(rect && rect.x >= -1 && rect.y >= -1 && rect.x + rect.width <= viewport.width + 1 && rect.y + rect.height <= viewport.height + 1, id + ' clipped');
       }
       assert.equal(await phone.locator('.lesson-rail-compact > [data-student-roll]').count(), 1);
-      assert.equal(await phone.locator('#cwPenButton').evaluate(el => el.offsetHeight), 30);
+      assert.ok(await phone.locator('#cwPenButton').evaluate(el => el.offsetHeight >= 40));
+      assert.equal(await phone.locator('#displayOrientation').isVisible(), false);
+      assert.equal(await phone.locator('#displayFullscreen').isVisible(), false);
       await phone.locator('.lesson-rail-compact').evaluate(el => { el.scrollTop = 0; });
       await phone.screenshot({ path: path.join(output, `${engine}-${viewport.width}x${viewport.height}.png`) });
       await phone.locator('.lesson-tools-toggle').click();
+      assert.equal(await phone.locator('#displayOrientation').evaluate(el => !!el.closest('.lesson-tools')), true);
+      assert.equal(await phone.locator('#displayFullscreen').isVisible(), true);
       await phone.locator('#cwQuickPage').scrollIntoViewIfNeeded();
       await phone.locator('#cwCloseButton').scrollIntoViewIfNeeded();
       const after = await measure(); assert.deepEqual(after.stage, before.stage, 'opening tools must not shrink the slide');
@@ -104,18 +113,29 @@ const { startTestServer } = require('../server/testSupport');
     await phone.locator('#cwUndoButton').scrollIntoViewIfNeeded();
     await phone.screenshot({ path: path.join(output, `${engine}-tools.png`) });
     await phone.keyboard.press('Escape');
-    await phone.locator('#displayOrientation').click(); await phone.locator('[data-display-mode="portrait"]').click();
+    await mode('portrait');
     assert.equal(await phone.locator('#cwPenButton').evaluate(el => !!el.closest('.list-header')), true);
     assert.equal(await phone.locator('.lesson-tools').isVisible(), false);
-    await phone.locator('#displayOrientation').click(); await phone.locator('[data-display-mode="landscape"]').click();
-    assert.deepEqual(await phone.locator('.lesson-rail-compact > button').evaluateAll(buttons => buttons.map(b => b.id || b.textContent)),
+    await mode('landscape');
+    assert.deepEqual(await phone.locator('.lesson-rail-compact > button:not(.embedded-launch)').evaluateAll(buttons => buttons.map(b => b.id || b.textContent)),
       ['cwPrevPage', 'cwNextPage', 'cwPenButton', 'cwUndoButton', 'cwClearButton', '抽学生', '工具', 'cwLeaveButton']);
+    assert.equal(await phone.locator('.lesson-rail-compact > button:last-child').evaluate(el => el.classList.contains('embedded-launch')), true);
+    assert.equal(await phone.locator('.lesson-rail-compact > .embedded-launch').isVisible(), false);
+    await phone.locator('.lesson-tools-toggle').click();
+    await phone.evaluate(() => { document.documentElement.requestFullscreen = () => Promise.reject(new DOMException('Blocked', 'NotAllowedError')); });
+    await phone.locator('#displayFullscreen').click();
+    assert.equal(await phone.locator('#displayFullscreen').textContent(), '退出铺满');
+    await phone.locator('#displayFullscreen').click();
+    assert.equal(await phone.locator('#displayFullscreen').textContent(), '全屏');
+    await phone.getByRole('button', { name: '收起课件工具', exact: true }).click();
     await phone.locator('.lesson-tools-toggle').click();
     await phone.locator('#cwQuickPage').click();
     assert.equal(await phone.locator('.lesson-tools').isVisible(), false, 'quick page owns focus after the drawer closes');
     await phone.keyboard.press('Escape');
     await phone.locator('#cwLeaveButton').click();
     assert.equal(await phone.locator('#orientationRoot').getAttribute('data-courseware-focus'), 'false');
+    assert.equal(await phone.locator('#orientationRoot > .display-bar').count(), 1);
+    assert.equal(await phone.locator('#displayOrientation').isVisible(), true);
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ passed: true, engine, metrics, output }));
   } finally {
