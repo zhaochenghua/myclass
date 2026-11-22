@@ -10,7 +10,7 @@
 // 渲染策略：已完成笔迹画在离屏 base 画布上，可见画布每帧只叠加"进行中的笔画"，
 // 避免每次手指移动都全量重绘（对齐 Android 的离屏层 + 增量追加思路）。
 
-import { layoutPoint, layoutRect } from './orientation.mjs?v=20261022-reader';
+import { layoutPoint, layoutRect } from './orientation.mjs?v=20261122-display';
 import getStroke from './perfect-freehand.mjs';
 import { canWrite } from './stylusInput.mjs?v=20261118';
 
@@ -427,6 +427,8 @@ export class AnnotationBoard {
 
   /** 这一笔落在哪：按位置增量重画录制画面用 */
   markInkDirty(clientX, clientY) {
+    const point = layoutPoint({ x: clientX, y: clientY });
+    clientX = point.x; clientY = point.y;
     if (this.eraser) {
       this.inkFull = true;
       return;

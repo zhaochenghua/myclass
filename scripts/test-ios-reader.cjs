@@ -50,8 +50,10 @@ function pdfFixture() {
       const source = await fs.readFile(path.join(__dirname, '../web/ios/js/app.js'), 'utf8');
       await context.route('**/ios/js/app.js?*', route => route.fulfill({contentType:'application/javascript',body:source + '\nwindow.probe = {state,openCourseware,connectToRoom,showMenu,layoutRect,layoutPoint};'}));
       // Windows WebKit has no WebRTC; the classroom viewer runs in Edge while iOS uses WebKit.
-      const viewerContext = viewerBrowser ? await viewerBrowser.newContext({serviceWorkers:'block'}) : context;
-      if (viewerBrowser) {
+      // Playwright's SW-blocking shim throws in the viewer's sandboxed iframe.
+      // Give the display its own context; keep teacher requests interceptable.
+      const viewerContext = await (viewerBrowser || browser).newContext({serviceWorkers:'allow'});
+      {
         await viewerContext.route('**/reader.pdf', route => route.fulfill({contentType:'application/pdf',body:pdfFixture()}));
         await viewerContext.route('**/reader.pdf.metadata*', route => route.fulfill({json:{conversion:{slideCount:5,statePages:[1,1,3,4,4,5]},videos:[]}}));
       }
@@ -93,10 +95,10 @@ function pdfFixture() {
       assert.equal(await phone.locator('#cwClearButton').isVisible(), true, 'clear button visible in pen mode');
       const bounds = await phone.evaluate(() => {
         const root = document.getElementById('orientationRoot');
-        const side = document.querySelector('#viewCoursewarePlay > .cw-side');
+        const side = document.querySelector('#viewCoursewarePlay > .lesson-rail:not([hidden])') || document.querySelector('#viewCoursewarePlay > .cw-side');
         const nodes = ['cwPrevPage','cwNextPage','cwQuickPage','cwCloseButton','cwClearButton'];
         return {width:root.clientWidth,height:root.clientHeight,
-          // 与 style.css 的手机横屏块一致：竖栏收窄到 8rem，控件排不下时在竖栏内部滚动
+          // Short landscape screens move controls into a scrollable lesson rail.
           landscapePhone:window.innerWidth>window.innerHeight&&window.innerHeight<=480,
           stage:probe.layoutRect(document.getElementById('cwStage')),
           side:{...probe.layoutRect(side),scrollHeight:side.scrollHeight,clientHeight:side.clientHeight},
@@ -111,7 +113,7 @@ function pdfFixture() {
       if (bounds.landscapePhone) {
         assert.ok(bounds.side.bottom <= bounds.height+1 && bounds.side.right <= bounds.width+1, JSON.stringify(bounds.side));
         const reachable = await phone.evaluate(async () => {
-          const side = document.querySelector('#viewCoursewarePlay > .cw-side');
+          const side = document.querySelector('#viewCoursewarePlay > .lesson-rail:not([hidden])') || document.querySelector('#viewCoursewarePlay > .cw-side');
           side.scrollTop = side.scrollHeight;
           await new Promise(resolve => requestAnimationFrame(resolve));
           const root = document.getElementById('orientationRoot').getBoundingClientRect();
@@ -182,7 +184,7 @@ function pdfFixture() {
       assert.equal(await phone.evaluate(() => getComputedStyle(document.getElementById('orientationRoot')).transform), 'none');
       assert.deepEqual(errors,[]);
       await context.close();
-      if (viewerBrowser) await viewerContext.close();
+      await viewerContext.close();
       console.log(`PASS ${viewport.width}x${viewport.height}: 4:3 thumbnails, final-state continuous reader, quick paging, A4 controls, orientation and ink`);
     }
     console.log('Screenshots: '+output);

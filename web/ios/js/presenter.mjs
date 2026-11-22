@@ -12,14 +12,14 @@
 import { renderPdfPage } from './pdfview.js?v=20261107-legacyworker';
 
 export function createPresenter({ container, getContext, getSession, getDocument, slideFor, navigate,
-  hasVideo, openVideo, getMainPreview }) {
+  hasVideo, openVideo, getMainPreview, root = document.body }) {
   const style = document.createElement('style');
   style.textContent = `
     .presenter-launch {padding:8px 12px;border:1px solid #64748b;border-radius:8px;background:#1f3a5f;color:white;cursor:pointer;font:inherit;white-space:nowrap}
     .presenter-launch[hidden] {display:none!important}
     .presenter-overlay {position:fixed;left:0;right:0;top:0;height:100%;z-index:1300;background:#060b10;color:#e8edf3;
       display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;
-      padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+      padding:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left)}
     .presenter-overlay[hidden] {display:none!important}
     .presenter-head {display:flex;align-items:center;gap:.5rem;padding:.45rem .8rem;flex:0 0 auto;position:relative;z-index:2;background:#060b10}
     .presenter-head h2 {margin:0;font-size:1rem;font-weight:600;white-space:nowrap}
@@ -122,7 +122,7 @@ export function createPresenter({ container, getContext, getSession, getDocument
       <button type="button" class="presenter-next-page">下一页</button>
     </footer>
     <div class="presenter-progressbar"><i></i></div>`;
-  document.body.append(overlay);
+  root.append(overlay);
 
   const nodes = {
     progress: overlay.querySelector('.presenter-progress'),

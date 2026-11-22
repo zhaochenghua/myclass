@@ -134,7 +134,8 @@ const css = `
 @media(max-height:500px){.slide-adjust{gap:4px}.slide-adjust button,.slide-adjust select{padding:5px 9px;min-height:32px}.slide-adjust .adjust-warning{font-size:11px}}
 `;
 
-export function openSlideAdjustment({root, pdf, entry, item, renderPdfPage, onClose, persistence}) {
+export function openSlideAdjustment({root, pdf, entry, item, renderPdfPage, onClose, persistence,
+  getRect = element => element.getBoundingClientRect(), getPoint = event => ({x:event.clientX,y:event.clientY})}) {
   const panel=document.createElement('section'); panel.className='slide-adjust';panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label',`调整第 ${entry.slide} 页`);
   const style=document.createElement('style');style.textContent=css;panel.append(style);
   const make=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
@@ -187,7 +188,7 @@ export function openSlideAdjustment({root, pdf, entry, item, renderPdfPage, onCl
     }catch(error){if(!closed)status.textContent=`保存失败：${error.message}。调整尚未保存，可重试。`;}
     finally{saving=false;if(!closed)draw();}
   };
-  function point(e){const r=canvas.getBoundingClientRect();const scale=Math.min(r.width/canvas.width,r.height/canvas.height);return{x:(e.clientX-r.left-(r.width-canvas.width*scale)/2)/scale,y:(e.clientY-r.top-(r.height-canvas.height*scale)/2)/scale};}
+  function point(e){const r=getRect(canvas),p=getPoint(e);const scale=Math.min(r.width/canvas.width,r.height/canvas.height);return{x:(p.x-r.left-(r.width-canvas.width*scale)/2)/scale,y:(p.y-r.top-(r.height-canvas.height*scale)/2)/scale};}
   canvas.onpointerdown=e=>{if(!ready||original||saving)return;const p=point(e);let index=-1;for(let i=layers.length-1;i>=0;i--){const l=layers[i],b=l.bounds;if(l.start<=current&&p.x>=b.x+l.dx-8&&p.x<=b.x+l.dx+b.width+8&&p.y>=b.y+l.dy-8&&p.y<=b.y+l.dy+b.height+8){index=i;break;}}if(index<0)return;selected=index;const l=layers[index];drag={id:e.pointerId,x:p.x,y:p.y,dx:l.dx,dy:l.dy,saved:false};canvas.setPointerCapture(e.pointerId);draw();};
   canvas.onpointermove=e=>{if(saving||!drag||drag.id!==e.pointerId)return;const p=point(e);if(!drag.saved){remember();drag.saved=true;}shift(layers[selected],drag.dx+p.x-drag.x,drag.dy+p.y-drag.y);draw();};
   canvas.onpointerup=canvas.onpointercancel=()=>{drag=null;};

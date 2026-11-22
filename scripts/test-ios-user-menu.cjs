@@ -33,7 +33,8 @@ const { startTestServer } = require('../server/testSupport');
     await phone.screenshot({ path: path.join(output, 'user-menu.png') });
 
     // 点遮罩可关闭，且焦点回到入口按钮
-    await phone.mouse.click(8, 8);
+    const backdrop = await phone.locator('#userMenuDialog').boundingBox();
+    await phone.mouse.click(backdrop.x + 8, backdrop.y + 8);
     assert.equal(await phone.locator('#userMenuDialog').isVisible(), false);
     assert.equal(await phone.evaluate(() => document.activeElement?.id), 'userManageButton');
 

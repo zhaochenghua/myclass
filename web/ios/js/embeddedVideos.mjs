@@ -1,12 +1,12 @@
 // A separate player never changes the PDF document, viewport or annotations.
-export function createEmbeddedVideos({ container, getContext, send, remote = false }) {
+export function createEmbeddedVideos({ container, getContext, send, remote = false, root = document.body }) {
   const style = document.createElement('style');
   style.textContent = `
     .embedded-launch {padding:8px 12px;border:1px solid #64748b;border-radius:8px;background:#174b47;color:white;cursor:pointer;font:inherit;white-space:nowrap}
     .embedded-overlay {position:fixed;inset:0;z-index:1400;background:#000e;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
     .embedded-overlay[hidden],.embedded-launch[hidden] {display:none!important}
     .embedded-card {width:min(100%,1100px);max-height:100%;overflow:auto;background:#111c26;color:white;padding:16px;border-radius:12px;box-sizing:border-box}
-    .embedded-card video {display:block;position:relative;inset:auto;width:100%;height:auto;max-height:70dvh;object-fit:contain;background:black;transform:none}
+    .embedded-card video {display:block;position:relative;inset:auto;width:100%;height:auto;max-height:calc(var(--layout-height,100vh) * .7);object-fit:contain;background:black;transform:none}
     .embedded-card video[hidden] {display:none}
     .embedded-actions {display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
     .embedded-card button {padding:10px 16px;font:inherit;background:#263b4e;color:white;border:1px solid #8ba1b5;border-radius:8px;cursor:pointer}
@@ -21,7 +21,7 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
     <video playsinline controls preload="metadata" hidden></video><p class="embedded-status" role="status"></p>
     <div class="embedded-actions embedded-controls"></div>
     <div class="embedded-actions"><button type="button" class="embedded-close">返回课件</button></div></section>`;
-  document.body.append(overlay);
+  root.append(overlay);
   const video = overlay.querySelector('video'), status = overlay.querySelector('.embedded-status'), title = overlay.querySelector('.embedded-title');
   const choices = overlay.querySelector('.embedded-choices'), controls = overlay.querySelector('.embedded-controls');
   let context = null, metadata = null, generation = 0, active = null, previousFocus = null, warning = '', pending = null;

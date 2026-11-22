@@ -11,12 +11,16 @@ const {startTestServer}=require('../server/testSupport');
     await page.evaluate(()=>navigator.serviceWorker.ready);
     const cached=await page.evaluate(async()=>{const names=await caches.keys();const c=await caches.open(names.find(n=>n.startsWith('myclass-ios-')));return (await c.keys()).map(r=>new URL(r.url).pathname+new URL(r.url).search);});
     const references=await page.evaluate(()=>[...document.querySelectorAll('script[src],link[rel="stylesheet"]')].map(el=>new URL(el.src||el.href).pathname.replace(/^.*\/myclass\//,'')+new URL(el.src||el.href).search));
-    for(const asset of [...references,'ios/js/signaling.js?v=20261122-scan','ios/js/teachingBoard.mjs?v=20261120-hover','ios/js/stylusInput.mjs?v=20261118','ios/js/narrowToolbar.mjs?v=20261118'])
+    for(const asset of [...references,'ios/js/signaling.js?v=20261122-scan','ios/js/teachingBoard.mjs?v=20261122-display','ios/js/stylusInput.mjs?v=20261118','ios/js/narrowToolbar.mjs?v=20261122-display','ios/js/orientation.mjs?v=20261122-display','ios/js/annotation.js?v=20261122-display'])
       assert.ok(cached.some(url=>url.endsWith('/'+asset)),asset+' missing from offline shell');
     await context.setOffline(true);await page.reload();
+    await page.waitForFunction(()=>!!window.__myclassApp);
     await page.waitForFunction(()=>document.getElementById('networkRetry')&&!document.getElementById('networkRetry').disabled);
     assert.equal(await page.evaluate(()=>typeof createBoardSync),'function');
     assert.ok(await page.evaluate(()=>!!document.getElementById('stylusOnlyButton').textContent));
+    await page.locator('#displayOrientation').click();
+    await page.locator('[data-display-mode="landscape"]').click();
+    assert.equal(await page.locator('#orientationRoot').getAttribute('data-rotated'),'true');
     await page.goto(server.base+'/ios?code=1234&entry='+'a'.repeat(48));
     await page.waitForFunction(()=>document.getElementById('networkRetry')&&!document.getElementById('networkRetry').disabled);
     assert.equal(new URL(page.url()).searchParams.get('code'),'1234');

@@ -1,6 +1,7 @@
 // Temporary teaching sheet: fixed document coordinates, disposable input handlers.
 import getStroke from './perfect-freehand.mjs';
 import { canWrite } from './stylusInput.mjs?v=20261118';
+import { layoutPoint, layoutRect } from './orientation.mjs?v=20261122-display';
 
 export class TeachingBoard {
   constructor({ canvas, emit, onChange, onHover = () => {}, control = () => {} }) {
@@ -17,23 +18,25 @@ export class TeachingBoard {
     this.observer.observe(canvas);
   }
   geometry() {
-    const r = this.canvas.getBoundingClientRect();
+    const r = layoutRect(this.canvas);
     const scale = Math.max(.001, Math.min(r.width / 1600, r.height / 900)) * this.zoom;
     return { r, scale, x: (r.width - 1600 * scale) / 2 + this.panX, y: (r.height - 900 * scale) / 2 + this.panY };
   }
   point(e) {
     const { r, scale, x, y } = this.geometry();
-    return { x: (e.clientX-r.left-x)/scale/1600, y: (e.clientY-r.top-y)/scale/900, t: Math.max(0, e.timeStamp - this.start), p: e.pointerType === 'pen' && Number.isFinite(e.pressure) && e.pressure > 0 ? e.pressure : .5 };
+    const point = layoutPoint(e);
+    return { x: (point.x-r.left-x)/scale/1600, y: (point.y-r.top-y)/scale/900, t: Math.max(0, e.timeStamp - this.start), p: e.pointerType === 'pen' && Number.isFinite(e.pressure) && e.pressure > 0 ? e.pressure : .5 };
   }
   input(e) {
     if(!this.ready)return;
+    const point = layoutPoint(e);
     e.preventDefault();
     if (e.type === 'pointerdown') {
       this.clearHover();
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       if (this.active?.pen && e.pointerType !== 'pen') return;
       try { this.canvas.setPointerCapture(e.pointerId); } catch {}
-      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.pointers.set(e.pointerId, point);
       if (this.pointers.size > 1) { if (!this.begun) this.active = null; this.finish(); this.navigating = true; return; }
       this.navigating = this.panMode || !canWrite(e);
       if (this.navigating) return;
@@ -52,20 +55,20 @@ export class TeachingBoard {
         const other = [...this.pointers.entries()].find(([id]) => id !== e.pointerId)?.[1];
         if (other) {
           const oldDistance = Math.hypot(previous.x-other.x, previous.y-other.y);
-          const newDistance = Math.hypot(e.clientX-other.x, e.clientY-other.y);
+          const newDistance = Math.hypot(point.x-other.x, point.y-other.y);
           const g = this.geometry();
           const oldX = (previous.x+other.x)/2-g.r.left, oldY = (previous.y+other.y)/2-g.r.top;
           const worldX = (oldX-g.x)/g.scale, worldY = (oldY-g.y)/g.scale;
           this.zoom = Math.max(.1, Math.min(8, this.zoom * newDistance/Math.max(1,oldDistance)));
           const next = this.geometry();
-          this.panX += (e.clientX+other.x)/2-g.r.left-next.x-worldX*next.scale;
-          this.panY += (e.clientY+other.y)/2-g.r.top-next.y-worldY*next.scale;
-        } else { this.panX += e.clientX-previous.x; this.panY += e.clientY-previous.y; }
+          this.panX += (point.x+other.x)/2-g.r.left-next.x-worldX*next.scale;
+          this.panY += (point.y+other.y)/2-g.r.top-next.y-worldY*next.scale;
+        } else { this.panX += point.x-previous.x; this.panY += point.y-previous.y; }
         this.notifyViewport();
       } else if (this.active) {
         for (const sample of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) this.append(sample);
       }
-      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.pointers.set(e.pointerId, point);
     } else {
       if (!this.pointers.has(e.pointerId)) return;
       if (e.type === 'pointerup' && this.active) this.append(e);
@@ -77,7 +80,8 @@ export class TeachingBoard {
   }
   setHover(e) {
     const { r, scale, x, y } = this.geometry();
-    const px = e.clientX - r.left, py = e.clientY - r.top;
+    const point = layoutPoint(e);
+    const px = point.x - r.left, py = point.y - r.top;
     const nx = (px - x) / (scale * 1600), ny = (py - y) / (scale * 900);
     if (nx < 0 || nx > 1 || ny < 0 || ny > 1) { this.clearHover(); return; }
     this.hoverPoint = { x: nx, y: ny, radius: 10 / (scale * 1600) };

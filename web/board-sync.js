@@ -1,5 +1,7 @@
 /* Shared board document bridge. The viewer serializes mutations in websocket order. */
 function createBoardSync(api) {
+  const rect = element => api.getRect ? api.getRect(element) : element.getBoundingClientRect();
+  const point = event => api.getPoint ? api.getPoint(event) : { x: event.clientX, y: event.clientY };
   let timer = null, batch = 0, sequence = 0, lastInk = '', lastLive = '', lastViewport = '';
   let reference = null, referenceImage = null, savedFrame = null, referenceNode = null;
   let referenceObserver = null;
@@ -10,10 +12,10 @@ function createBoardSync(api) {
   function frame() {
     const page = api.board().pages[api.board().currentPage];
     if (!page.phoneFrame) {
-      const r = api.canvas().getBoundingClientRect(), fit = Math.min(r.width / 1600, r.height / 900) || 1;
+      const r = rect(api.canvas()), fit = Math.min(r.width / 1600, r.height / 900) || 1;
       page.phoneFrame = { x: (r.width - 1600*fit)/2, y: (r.height - 900*fit)/2, width:1600*fit, height:900*fit };
     }
-    const r=api.canvas().getBoundingClientRect(),ratio=(Math.min(r.width/1600,r.height/900)||1)*1600/page.phoneFrame.width;
+    const r=rect(api.canvas()),ratio=(Math.min(r.width/1600,r.height/900)||1)*1600/page.phoneFrame.width;
     api.board().MIN_SCALE=.1*ratio;api.board().MAX_SCALE=8*ratio;
     return page.phoneFrame;
   }
@@ -27,7 +29,7 @@ function createBoardSync(api) {
   }
   function report(force = false) {
     if (!api.board().active || !api.connected()) return;
-    const b = api.board(), f = frame(), r = api.canvas().getBoundingClientRect();
+    const b = api.board(), f = frame(), r = rect(api.canvas());
     const fit = Math.min(r.width/1600,r.height/900) || 1;
     const viewport = { x:(b.panX+r.width/(2*b.scale)-f.x)/f.width,
       y:(b.panY+r.height/(2*b.scale)-f.y)/f.height, zoom:Math.max(.1,Math.min(8,b.scale*f.width/(1600*fit))) };
@@ -113,8 +115,8 @@ function createBoardSync(api) {
       const drag=(target,kind)=>{
         const pointers=new Map();let previous=null;
         const sample=()=>{const a=[...pointers.values()];return {x:a.reduce((s,p)=>s+p.x,0)/a.length,y:a.reduce((s,p)=>s+p.y,0)/a.length,span:a.length>1?Math.hypot(a[1].x-a[0].x,a[1].y-a[0].y):0};};
-        target.onpointerdown=e=>{e.stopPropagation();e.preventDefault();target.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});previous=sample();};
-        target.onpointermove=e=>{if(!pointers.has(e.pointerId)||!reference) return;e.stopPropagation();e.preventDefault();pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});const now=sample(),r=api.canvas().getBoundingClientRect();
+        target.onpointerdown=e=>{e.stopPropagation();e.preventDefault();target.setPointerCapture(e.pointerId);pointers.set(e.pointerId,point(e));previous=sample();};
+        target.onpointermove=e=>{if(!pointers.has(e.pointerId)||!reference) return;e.stopPropagation();e.preventDefault();pointers.set(e.pointerId,point(e));const now=sample(),r=rect(api.canvas());
           if(kind==='move'){reference.x=Math.max(0,Math.min(1-reference.w,reference.x+(now.x-previous.x)/r.width));reference.y=Math.max(0,Math.min(1-reference.h,reference.y+(now.y-previous.y)/r.height));}
           if(kind==='resize'){reference.w=Math.max(.15,Math.min(1-reference.x,reference.w+(now.x-previous.x)/r.width));reference.h=Math.max(.15,Math.min(1-reference.y,reference.h+(now.y-previous.y)/r.height));}
           if(kind==='image'){if(now.span&&previous.span)reference.zoom=Math.max(1,Math.min(6,reference.zoom*now.span/previous.span));reference.offsetX=Math.max(-3,Math.min(3,reference.offsetX+(now.x-previous.x)/image.clientWidth));reference.offsetY=Math.max(-3,Math.min(3,reference.offsetY+(now.y-previous.y)/image.clientHeight));}
@@ -146,7 +148,7 @@ function createBoardSync(api) {
     if(message.action==='insert'){insert();return;}
     if(message.page!==api.board().currentPage)return;
     if(message.action==='viewport'){
-      const f=frame(),r=api.canvas().getBoundingClientRect(),v=message.viewport,b=api.board();
+      const f=frame(),r=rect(api.canvas()),v=message.viewport,b=api.board();
       b.scale=v.zoom*Math.min(r.width/1600,r.height/900)*1600/f.width;
       b.panX=f.x+v.x*f.width-r.width/(2*b.scale); b.panY=f.y+v.y*f.height-r.height/(2*b.scale);api.render();
     }

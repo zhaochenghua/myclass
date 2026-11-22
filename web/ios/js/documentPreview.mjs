@@ -1,7 +1,7 @@
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
 import { loadPageMapping, slideEntries } from './coursewarePages.mjs?v=20261022-reader';
-import { layoutRect } from './orientation.mjs?v=20261022-reader';
-import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261107-legacyworker';
+import { layoutPoint, layoutRect } from './orientation.mjs?v=20261122-display';
+import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261122-display';
 
 export function createDocumentPreview(root, {getSession, onSaved} = {}) {
   let closeCurrent = null;
@@ -115,7 +115,7 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
               if (adjustment || openingAdjustment) return;
               openingAdjustment=true;edit.disabled=true;let saved=false;
               try {
-                const editor=await startSavedAdjustment({root,item,entry:page,session:getSession(),
+                const editor=await startSavedAdjustment({root,item,entry:page,session:getSession(),getRect:layoutRect,getPoint:layoutPoint,
                   onSaved:result=>{saved=true;url=new URL(result.url,location.href).href;item.url=url;onSaved?.(item,result);},
                   onClose:async()=>{adjustment=null;if(closed)return;if(saved){generation++;observer?.disconnect();rows.forEach(r=>{r.canvas.width=r.canvas.height=0;});cache.clear();cachedBytes=0;await destroyPdfDocument(pdf);pdf=null;await load();}else edit.focus();}});
                 if(closed)editor.close();else adjustment=editor;

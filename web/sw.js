@@ -14,12 +14,26 @@
 
 // 每次发版请同时提升 CACHE_NAME 与下方资源上的 ?v= 版本号（与 ios/index.html 保持一致），
 // 否则旧设备会继续命中旧缓存；页面内的"清除缓存并更新"是用户的兜底手段。
-const CACHE_NAME = 'myclass-ios-v82-20261122-scan';
+const CACHE_NAME = 'myclass-ios-v83-20261122-display';
 // 注意：带 ?v= 的条目必须与源码里的引用完全一致（ios/index.html 的 link/script、
 // ios/js/*.js 里的 import）。漏一个带版本号的模块，设备首次离线打开时该 import 会失败，
 // 整个应用起不来、页面只剩初始的“连接投屏服务”屏（且不会有任何网络请求）。
 // 路径相对本脚本（<前缀>/sw.js），所以 iOS 网页版一律带 ios/ 前缀。
 const SHELL_FILES = [
+  './ios/style.css?v=20261122-display',
+  './ios/js/app.js?v=20261122-display',
+  './board-sync.js?v=20261122-display',
+  './ios/js/orientation.mjs?v=20261122-display',
+  './ios/js/annotation.js?v=20261122-display',
+  './ios/js/teachingBoard.mjs?v=20261122-display',
+  './ios/js/narrowToolbar.mjs?v=20261122-display',
+  './ios/js/documentPreview.mjs?v=20261122-display',
+  './ios/js/listPreviews.mjs?v=20261122-display',
+  './ios/js/presenter.mjs?v=20261122-display',
+  './ios/js/embeddedVideos.mjs?v=20261122-display',
+  './ios/js/adjustmentSession.mjs?v=20261122-display',
+  './ios/js/slideAdjustment.mjs?v=20261122-display',
+
   './ios/',
   './ios/index.html',
   './ios/style.css',
@@ -137,7 +151,10 @@ self.addEventListener('fetch', (event) => {
         return response;
       })
       .catch(() =>
-        caches.match(request).then((cached) => {
+        // Same-origin public shell files have identical bytes for every Origin.
+        // Module requests send Origin, while install-time cache.addAll does not;
+        // respecting the server's Vary: Origin here would miss cached modules.
+        caches.match(request, { ignoreVary: true }).then((cached) => {
           if (cached) return cached;
           // 连缓存都没有（例如首次安装失败），退回 iOS 网页版入口兜底
           if (request.mode === 'navigate') {

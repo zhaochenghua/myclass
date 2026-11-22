@@ -1,15 +1,15 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261120-hover';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261122-display';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
-import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261118';
+import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261122-display';
 let lessonToolbars=[];
-import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261029-videopreview';
+import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261122-display';
 let embeddedVideoControls = null;
-import { createPresenter } from './presenter.mjs?v=20261107-legacyworker';
+import { createPresenter } from './presenter.mjs?v=20261122-display';
 let presenterControls = null;
 import { setupClipboardLink } from './clipboardLink.mjs?v=20261014-clipboard';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
-import { layoutPoint, layoutRect } from './orientation.mjs?v=20261022-reader';
-import { createDocumentPreview } from './documentPreview.mjs?v=20261107-legacyworker';
+import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261122-display';
+import { createDocumentPreview } from './documentPreview.mjs?v=20261122-display';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261107-legacyworker';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：
@@ -37,10 +37,10 @@ import { MediaPipeline } from './pipeline.js?v=20260920a';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261031-classprogress';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261120-hover';
+import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261122-display';
 import { MicroLessonRecorder, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261104-release';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
-import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261107-legacyworker';
+import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261122-display';
 import { createCoursewareLinks } from './coursewareLinks.mjs?v=20261022-reader';
 
 let mediaListPreviews = null;
@@ -68,6 +68,7 @@ function openBoard(background, notify = true) {
     onChange: refreshBoardToolbar
   });
   const reference=globalThis.createBoardSync({board:()=>({currentPage:board.page}),canvas:()=>$('boardReferenceHost'),overlay:()=>$('boardReferenceHost'),
+    getRect: layoutRect, getPoint: layoutPoint,
     send:message=>board.control('reference',{reference:message.reference})});
   boardSession = { board, reference, background: mode };
   state.board.active = true;
@@ -2762,7 +2763,8 @@ const CW_FIT_TABLET_MAX_WIDTH_LOSS = 0.03; // 平板舞台与课件比例接近�
 
 /** 是否手机横屏布局（与 style.css 里 (orientation: landscape) and (max-height: 30rem) 对齐） */
 function coursewarePhoneLayout() {
-  return window.innerWidth > window.innerHeight && window.innerHeight <= 480;
+  const { width, height } = layoutSize();
+  return width > height && height <= 480;
 }
 
 /**
@@ -3549,7 +3551,7 @@ function ensureHtmlCoursewareBar() {
     action('刷新', () => state.signaling?.send({ type: 'courseware.html.reload' })),
     action('新窗口', () => state.signaling?.send({ type: 'courseware.html.window' })),
     action('关闭', () => closeHtmlCoursewareScreen()));
-  document.body.appendChild(bar);
+  $('displayContent').appendChild(bar);
   htmlCoursewareBar = { bar, title };
   return htmlCoursewareBar;
 }
@@ -4645,7 +4647,7 @@ function bindRecordTools() {
     if(!surface || !points.length || points.length!==recordTouches.length){recordTouches=points;return;}
     if(points.length===1 && session.board?.penMode && !stylusOnly())return;
     const center=p=>({x:p.reduce((s,v)=>s+v.x,0)/p.length,y:p.reduce((s,v)=>s+v.y,0)/p.length});
-    const before=center(recordTouches),after=center(points),r=surface.getBoundingClientRect();
+    const before=center(recordTouches),after=center(points),r=layoutRect(surface);
     const view=session.view ||= {x:0,y:0,zoom:1};
     const span=p=>Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);
     const next=points.length>1?clamp(view.zoom*span(points)/Math.max(1,span(recordTouches)),1,8):view.zoom;
@@ -5036,14 +5038,14 @@ function bindStaticEvents() {
   });
   for(const [id,entering] of [['cwPenButton',()=>!state.cwBoard?.penMode],['mediaPenButton',()=>!state.mediaBoard?.penMode],['recordPenButton',()=>!recordSession.board?.penMode],['boardPanButton',()=>boardSession?.board.panMode]])
     warnOnFingerPen($(id),entering,message=>toast(message,{warn:true,duration:4500}));
-  documentPreview = createDocumentPreview($('orientationRoot'), {
+  documentPreview = createDocumentPreview($('displayContent'), {
     getSession: () => ({ apiBase: state.apiBase, token: state.token }),
     onSaved: (item, result) => {
       // List entries are reused when the teacher starts the next lesson.
       item.url = result.url;
     }
   });
-  quickPagePicker = createQuickPagePicker({ root: $('orientationRoot'),
+  quickPagePicker = createQuickPagePicker({ root: $('displayContent'),
     getCourseware: () => state.courseware,
     getPdf: () => state.cwPdf.url === state.courseware?.url ? state.cwPdf.doc : null,
     isConnected: () => state.joined,
@@ -5051,6 +5053,7 @@ function bindStaticEvents() {
     onUnavailable: () => toast('课件预览加载完成后可快速翻页')
   });
   embeddedVideoControls = createEmbeddedVideos({
+    root: $('displayContent'),
     container: document.querySelector('.cw-footer .classroom-actions'), remote: true,
     // 只有 PDF 课件才可能有内嵌视频：图片课件也走课件播放页，但它没有 .metadata，
     // 不加这个判断就会在图片上冒出一个"视频信息"按钮。
@@ -5070,6 +5073,7 @@ function bindStaticEvents() {
   // 演讲者视图：与内嵌视频同一排按钮；备注按原幻灯片编号返回，
   // 动画展开后同一张幻灯片的多个状态页共用一段备注。
   presenterControls = createPresenter({
+    root: $('displayContent'),
     container: document.querySelector('.cw-footer .classroom-actions'),
     getContext: () => state.screen === 'CoursewarePlay' && state.courseware && !state.coursewareSuspended
       && coursewarePreviewKind(state.courseware) === 'pdf'
@@ -5343,14 +5347,15 @@ function bindStaticEvents() {
   window.addEventListener('orientationchange', () => {
     setTimeout(() => handleOrientationChange(), 300);
   });
-  window.addEventListener('resize', () => {
-    sendOrientationNow();
+  const refitDisplay = () => {
     // 容器尺寸变化后标注画布要重新按新尺寸绘制
     state.mediaBoard?.render();
     state.cwBoard?.render();
     // 课件预览要按新舞台尺寸重新适配并回到顶部对齐（同安卓 onSizeChanged）
     if (state.screen === 'CoursewarePlay') refitCoursewareViewport();
-  });
+  };
+  window.addEventListener('resize', () => { sendOrientationNow(); refitDisplay(); });
+  window.addEventListener('appdisplaychange', refitDisplay);
 
   // 舞台尺寸不一定伴随 window resize：底部横条换行、键盘/分屏压缩视口都会只改舞台。
   // 不重新适配的话，"整页放下"的宽度会停留在按旧舞台算出来的值上（可能又被裁掉底部）。
@@ -5639,6 +5644,7 @@ async function applyUpdate({ clearCache = false } = {}) {
 
 // ---------------------------------------------------------------- 启动
 
+setupDisplayControls({ toast });
 bootstrap();
 // 记录初始方向类别，供旋转时判断是否需要重建摄像头流
 lastOrientationCategory = orientationCategory();

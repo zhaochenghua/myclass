@@ -20,10 +20,21 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261120-menu" />
+    <link rel="stylesheet" href="./style.css?v=20261122-display" />
   </head>
   <body>
     <div id="orientationRoot">
+    <nav class="display-bar" aria-label="显示设置">
+      <span id="displayHint">转动设备可自动切换横竖屏</span>
+      <button id="displayOrientation" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="displayOptions">自动旋转</button>
+      <button id="displayFullscreen" type="button" aria-pressed="false">全屏</button>
+      <div id="displayOptions" role="menu" aria-label="屏幕方向" hidden>
+        <button type="button" role="menuitemradio" aria-checked="true" data-display-mode="auto">自动旋转</button>
+        <button type="button" role="menuitemradio" aria-checked="false" data-display-mode="landscape">横屏</button>
+        <button type="button" role="menuitemradio" aria-checked="false" data-display-mode="portrait">竖屏</button>
+      </div>
+    </nav>
+    <div id="displayContent">
     <!-- 采集用的隐藏 video / image 容器（不能 display:none，否则 iOS 会停止解码） -->
     <div class="source-holder" aria-hidden="true">
       <video id="sourceVideo" playsinline muted autoplay></video>
@@ -568,9 +579,10 @@
 
     <div class="toast" id="toast" hidden></div>
     </div>
+    </div>
     <script src="../inkRenderer.js?v=20261115-board-ink1"></script>
-    <script src="../board-sync.js?v=20261118-ios"></script>
-    <script type="module" src="./js/app.js?v=20261122-scan"></script>
+    <script src="../board-sync.js?v=20261122-display"></script>
+    <script type="module" src="./js/app.js?v=20261122-display"></script>
   </body>
 </html>
 
