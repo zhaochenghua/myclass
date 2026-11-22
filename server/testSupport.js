@@ -13,6 +13,7 @@ async function startTestServer({ port = 0, withWeb = false, env = {}, seed } = {
   const coursewareRoot = path.join(directory, 'courseware');
   await fs.mkdir(path.join(serverRoot, 'data'), { recursive: true });
   await fs.copyFile(path.join(__dirname, 'coursewareAdjustments.js'), path.join(serverRoot, 'coursewareAdjustments.js'));
+  await fs.copyFile(path.join(__dirname, 'guestAccounts.js'), path.join(serverRoot, 'guestAccounts.js'));
   for (const name of ['server.js', 'classStore.js', 'coursewareStore.js', 'expandAnimations.js', 'userStore.js', 'websocket.js', 'boardProtocol.js', 'roomManager.js', 'presentationState.js', 'annotationStore.js', 'pptxVideos.js', 'pptxNotes.js', 'usageStore.js', 'fontStore.js', 'fontHttp.js', 'fontArchive.js', 'fontNames.js', 'documentFonts.js', 'missingFonts.js', 'fontRegeneration.js']) {
     await fs.copyFile(path.join(__dirname, name), path.join(serverRoot, name));
   }

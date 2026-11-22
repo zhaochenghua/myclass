@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>上课投屏平台</title>
-    <link rel="stylesheet" href="./style.css?v=20261117-collapsed-background">
+    <link rel="stylesheet" href="./style.css?v=20261122-scan">
   </head>
   <body>
     <main class="stage" aria-live="polite">
@@ -15,6 +15,11 @@
             <div class="code-left">
               <div class="code-label">课堂连接码</div>
               <div class="code-value" id="roomCode">----</div>
+            </div>
+            <div class="classroom-entry" id="classroomEntry" hidden>
+              <img id="classroomQr" alt="微信扫码直接上课二维码" width="200" height="200">
+              <strong>微信扫码，直接上课</strong>
+              <span>无需输入连接码 · 可不登录使用</span>
             </div>
           </div>
           <div class="code-actions">
@@ -30,6 +35,7 @@
         <div class="user-row">
           <span class="direct-teach-user" id="directTeachUser" hidden></span>
           <button class="direct-teach-logout" id="directTeachLogout" hidden>退出</button>
+          <button class="direct-teach-logout" id="endLessonButton" hidden>下课</button>
         </div>
         <div class="maintenance-note">由宁波三中人工智能实验室开发维护</div>
       </section>
@@ -400,7 +406,7 @@
     <script defer src="./touchCalibrationMath.js?v=20261014-calibration"></script>
     <script defer src="./touchCalibration.js?v=20261120-same-button"></script>
     <script defer src="./inkRenderer.js?v=20261027-ink-anchor"></script>
-    <script defer src="./board-sync.js?v=20261118-board"></script><script defer src="./app.js?v=20261120-hover-smooth"></script>
+    <script defer src="./board-sync.js?v=20261118-board"></script><script defer src="./app.js?v=20261122-scan"></script>
   </body>
 </html>
 

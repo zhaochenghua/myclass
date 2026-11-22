@@ -32,6 +32,7 @@ class RoomManager {
     this.savePlayback = options.savePlayback;
     this.fileNotes = options.fileNotes;
     this.recordUsage = options.recordUsage;
+    this.onLessonEnd = options.onLessonEnd;
     this.rooms = new Map();
     this.socketIndex = new Map();
   }
@@ -51,6 +52,8 @@ class RoomManager {
     const room = {
       code,
       recoveryKey: crypto.randomBytes(24).toString('hex'),
+      entryKey: crypto.randomBytes(24).toString('hex'),
+      guestIds: [],
       viewerSocket,
       teacherSocket: null,
       teacherInfo: null,
@@ -108,6 +111,7 @@ class RoomManager {
     // Keep the room/code, but do not carry the previous teacher's lesson forward.
     // Automatic network recovery still preserves an offline teacher's lesson.
     if (freshPage && !isOpen(room.teacherSocket)) {
+      this.#retireGuests(room);
       room.presentation.reset();
       room.presentationRevision++;
       room.teacherInfo = null;
@@ -142,11 +146,13 @@ class RoomManager {
     }
 
     if (room.teacherInfo?.username !== teacherInfo?.username) {
+      this.#retireGuests(room, teacherInfo?.id);
       room.presentation.reset();
       room.classId = '';
     }
     room.teacherSocket = teacherSocket;
     room.teacherInfo = teacherInfo ? { id: teacherInfo.id, username: teacherInfo.username, token: teacherInfo.token,
+      temporary: teacherInfo.temporary === true,
       supportsStudentSelection: teacherInfo.supportsStudentSelection === true } : null;
     this.socketIndex.set(teacherSocket, { code, role: 'teacher' });
 
@@ -155,6 +161,7 @@ class RoomManager {
     if (teacherInfo) {
       onlineMsg.username = teacherInfo.username;
       onlineMsg.token = teacherInfo.token;
+      onlineMsg.temporary = teacherInfo.temporary === true;
       onlineMsg.supportsStudentSelection = teacherInfo.supportsStudentSelection === true;
     }
     sendJson(room.viewerSocket, onlineMsg);
@@ -163,6 +170,35 @@ class RoomManager {
     this.#recordUsage(teacherInfo, 'connections');
 
     return { ok: true, room };
+  }
+
+  endLesson(socket) {
+    const binding = this.getBinding(socket);
+    const room = binding && this.rooms.get(binding.code);
+    if (!room) return false;
+    const teacher = room.teacherSocket;
+    this.socketIndex.delete(teacher);
+    room.teacherSocket = null;
+    room.teacherInfo = null;
+    room.notesUserId = null;
+    room.classId = '';
+    room.presentation.reset();
+    room.presentationRevision++;
+    room.entryKey = crypto.randomBytes(24).toString('hex');
+    this.#retireGuests(room);
+    sendJson(teacher, { type: 'lesson.ended', message: '已下课，临时账户已失效，正在清除资料' });
+    sendJson(room.viewerSocket, { type: 'lesson.ended', entryKey: room.entryKey, message: '已下课，等待下一次连接' });
+    if (isOpen(teacher)) teacher.close(4000, 'lesson ended');
+    return true;
+  }
+
+  #retireGuests(room, keepId) {
+    const ids = room.guestIds.filter(id => id !== keepId);
+    room.guestIds = room.guestIds.filter(id => id === keepId);
+    if (ids.length) {
+      Promise.resolve(this.onLessonEnd?.(ids, room.operations))
+        .catch(error => console.error('Temporary account cleanup failed:', error.message));
+    }
   }
 
   forward(senderSocket, payload, directUser = null) {
@@ -378,6 +414,7 @@ class RoomManager {
   }
 
   #closeRoom(room, type, message) {
+    this.#retireGuests(room);
     clearTimeout(room.graceTimer);
     room.graceTimer = null;
     clearTimeout(room.hoverTimer);

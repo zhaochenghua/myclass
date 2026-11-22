@@ -26,8 +26,8 @@ const { startTestServer } = require('../server/testSupport');
 
     await phone.locator('#userManageButton').click();
     assert.equal(await phone.locator('#userMenuDialog').isVisible(), true);
-    assert.equal(await phone.locator('#userMenuDialog .user-menu-item').count(), 2);
-    assert.deepEqual(await phone.locator('#userMenuDialog .user-menu-item-title').allInnerTexts(), ['后台管理', '切换用户']);
+    assert.equal(await phone.locator('#userMenuDialog .user-menu-item').count(), 3);
+    assert.deepEqual(await phone.locator('#userMenuDialog .user-menu-item-title').allInnerTexts(), ['录制微课', '后台管理', '切换用户']);
     const card = await phone.locator('#userMenuDialog .user-menu-card').boundingBox();
     assert.ok(card.x >= 0 && card.y >= 0 && card.x + card.width <= 390 && card.y + card.height <= 844, JSON.stringify(card));
     await phone.screenshot({ path: path.join(output, 'user-menu.png') });

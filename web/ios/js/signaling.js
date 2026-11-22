@@ -59,8 +59,8 @@ export class SignalingClient {
   }
 
   /** 加入课堂（教师端）。断线重连后会用相同的参数自动重新加入。 */
-  join(code, token) {
-    this.joinPayload = { code, token: token || null };
+  join(code, token, entryKey) {
+    this.joinPayload = { code, token: token || null, ...(entryKey ? { entryKey } : {}) };
     if (this.isOpen()) {
       this.#sendJoin();
     } else if (!this.socket || this.socket.readyState === WebSocket.CLOSED) {
@@ -308,6 +308,7 @@ export class SignalingClient {
           this.handlers.onKicked?.(message.message || '本设备已下线');
           break;
         case 'viewer.disconnected':
+        case 'lesson.ended':
         case 'room.expired':
           this.joined = false;
           this.joinPayload = null;
@@ -367,6 +368,7 @@ export class SignalingClient {
     if (!this.joinPayload) return;
     const payload = { type: 'teacher.join', code: this.joinPayload.code, supportsStudentSelection: true };
     if (this.joinPayload.token) payload.token = this.joinPayload.token;
+    if (this.joinPayload.entryKey) payload.entryKey = this.joinPayload.entryKey;
     this.send(payload);
   }
 }

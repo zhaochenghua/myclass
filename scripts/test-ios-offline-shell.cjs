@@ -9,13 +9,18 @@ const {startTestServer}=require('../server/testSupport');
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(server.base+'/ios/');await page.waitForFunction(()=>!document.getElementById('viewAuth').hidden);
     await page.evaluate(()=>navigator.serviceWorker.ready);
-    const cached=await page.evaluate(async()=>{const names=await caches.keys();const c=await caches.open(names.find(n=>n.includes('v79')));return (await c.keys()).map(r=>new URL(r.url).pathname+new URL(r.url).search);});
-    for(const asset of ['board-sync.js?v=20261118-ios','ios/js/app.js?v=20261119-image','ios/style.css?v=20261119-image','ios/js/teachingBoard.mjs?v=20261118-sync','ios/js/stylusInput.mjs?v=20261118','ios/js/narrowToolbar.mjs?v=20261118','inkRenderer.js?v=20261115-board-ink1'])
+    const cached=await page.evaluate(async()=>{const names=await caches.keys();const c=await caches.open(names.find(n=>n.startsWith('myclass-ios-')));return (await c.keys()).map(r=>new URL(r.url).pathname+new URL(r.url).search);});
+    const references=await page.evaluate(()=>[...document.querySelectorAll('script[src],link[rel="stylesheet"]')].map(el=>new URL(el.src||el.href).pathname.replace(/^.*\/myclass\//,'')+new URL(el.src||el.href).search));
+    for(const asset of [...references,'ios/js/signaling.js?v=20261122-scan','ios/js/teachingBoard.mjs?v=20261120-hover','ios/js/stylusInput.mjs?v=20261118','ios/js/narrowToolbar.mjs?v=20261118'])
       assert.ok(cached.some(url=>url.endsWith('/'+asset)),asset+' missing from offline shell');
     await context.setOffline(true);await page.reload();
     await page.waitForFunction(()=>document.getElementById('networkRetry')&&!document.getElementById('networkRetry').disabled);
     assert.equal(await page.evaluate(()=>typeof createBoardSync),'function');
     assert.ok(await page.evaluate(()=>!!document.getElementById('stylusOnlyButton').textContent));
+    await page.goto(server.base+'/ios?code=1234&entry='+'a'.repeat(48));
+    await page.waitForFunction(()=>document.getElementById('networkRetry')&&!document.getElementById('networkRetry').disabled);
+    assert.equal(new URL(page.url()).searchParams.get('code'),'1234');
+    assert.equal(new URL(page.url()).searchParams.get('entry'),'a'.repeat(48));
     assert.deepEqual(errors,[]);console.log('PASS iOS shell update, all new modules cached, shared board renderer and offline reload');
   } finally {await browser?.close();await server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

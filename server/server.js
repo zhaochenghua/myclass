@@ -15,6 +15,7 @@ const { createCoursewareAdjustments } = require('./coursewareAdjustments');
 const { expandAnimations, PROFILE: ANIMATION_PROFILE, STATIC_PROFILE } = require('./expandAnimations');
 const { createClassStore } = require('./classStore');
 const { createUsageStore, chinaDay } = require('./usageStore');
+const { createGuestAccounts } = require('./guestAccounts');
 const { createFontStore } = require('./fontStore');
 const { mountFontRoutes } = require('./fontHttp');
 const { extractDocumentFonts, FONT_DETECTION_VERSION } = require('./documentFonts');
@@ -118,6 +119,15 @@ function getIosUrl(req) {
   const base = req && !isInternalViewerHost(req.hostname) ? getDownloadBaseUrl(req) : IOS_BASE_URL;
   return `${base}/ios/?v=${encodeURIComponent(iosVersion)}`;
 }
+// A classroom displayed on the campus IP must still provide a publicly trusted
+// HTTPS entry for WeChat. Keep this origin stable so saved phone tokens work.
+const CLASSROOM_BASE_URL = removeTrailingSlash(process.env.CLASSROOM_BASE_URL || 'https://sz.imst.xyz' + PATH_PREFIX);
+function getClassroomUrl(room) {
+  const url = new URL(`${CLASSROOM_BASE_URL}/ios/`);
+  url.searchParams.set('code', room.code);
+  url.searchParams.set('entry', room.entryKey);
+  return url.href;
+}
 const ROOM_TTL_MS = Number(process.env.ROOM_TTL_MS || 2 * 60 * 60 * 1000);
 // 大屏断开后保留房间（连接码）的宽限期，默认 5 分钟，设为 0 可恢复“断开即失效”
 const VIEWER_GRACE_MS = Number(process.env.VIEWER_GRACE_MS || 5 * 60 * 1000);
@@ -147,6 +157,7 @@ const classStore = createClassStore(path.join(dataDir, 'classes.json'));
 const usageStore = createUsageStore(path.join(dataDir, 'usage'));
 usageStore.initialize().catch(error => console.error('Usage statistics unavailable:', error.message));
 function recordUsage(user, metric, details) {
+  if (user?.temporary) return;
   // Analytics failure must never reject a login, upload or classroom message.
   usageStore.record(user, metric, details).catch(error => console.error('Usage recording failed:', error.message));
 }
@@ -213,6 +224,17 @@ const {
   rename: renameStoredCourseware,
   readIndex: readCoursewareIndex
 } = coursewareStore;
+
+const guestAccounts = createGuestAccounts({ readUsers, writeUsers,
+  removeData: async id => {
+    for (const item of await readCoursewareIndex()) {
+      if (item.userId === id) await coursewareAdjustments.remove(item.id);
+    }
+    await coursewareStore.removeOwner(id);
+    await classStore.removeOwner(id);
+  }
+});
+guestAccounts.ready.catch(error => console.error('Temporary account recovery failed:', error.message));
 
 // The admin font page shows which fonts courseware still lacks and re-converts
 // affected Office files once an installed font can be applied.
@@ -356,6 +378,48 @@ app.get(`${PATH_PREFIX}/api/ios-qrcode.svg`, async (req, res, next) => {
   }
 });
 
+app.get(`${PATH_PREFIX}/api/classroom-qrcode.svg`, async (req, res, next) => {
+  try {
+    const room = roomManager.rooms.get(String(req.query.code || ''));
+    if (!room || room.entryKey !== req.query.entry || room.expiresAt <= Date.now()) {
+      return res.status(410).json({ error: '二维码已失效，请等待大屏刷新' });
+    }
+    const svg = await QRCode.toString(getClassroomUrl(room), { type: 'svg', margin: 3, width: 360 });
+    res.set('Cache-Control', 'no-store').type('image/svg+xml').send(svg);
+  } catch (error) { next(error); }
+});
+
+app.post(`${PATH_PREFIX}/api/auth/guest`, async (req, res, next) => {
+  try {
+    const { code, entry } = req.body || {};
+    const room = typeof code === 'string' && roomManager.rooms.get(code);
+    if (!room || !entry || room.entryKey !== entry || room.expiresAt <= Date.now() || !room.viewerSocket) {
+      return res.status(410).json({ error: '二维码已失效，请重新扫描大屏二维码' });
+    }
+    const user = await guestAccounts.create(room);
+    if (roomManager.rooms.get(code) !== room || room.entryKey !== entry || room.expiresAt <= Date.now() || !room.viewerSocket) {
+      await guestAccounts.destroy([user.id]);
+      return res.status(410).json({ error: '课堂已结束，请重新扫码' });
+    }
+    room.guestIds.push(user.id);
+    res.set('Cache-Control', 'no-store').json({ token: user.token, username: user.username, temporary: true });
+  } catch (error) { next(error); }
+});
+
+// Also permits abandoning a temporary account before its WebSocket joined.
+app.post(`${PATH_PREFIX}/api/auth/guest/end`, async (req, res, next) => {
+  try {
+    const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+    const user = guestAccounts.get(token);
+    if (user) {
+      const room = [...roomManager.rooms.values()].find(room => room.entryKey === user.roomKey);
+      if (room?.teacherInfo?.id === user.id) roomManager.endLesson(room.teacherSocket);
+      await guestAccounts.destroy([user.id]);
+    }
+    res.set('Cache-Control', 'no-store').json({ ok: true });
+  } catch (error) { next(error); }
+});
+
 // -- 认证接口 --
 app.post(`${PATH_PREFIX}/api/auth/register`, async (req, res, next) => {
   try {
@@ -425,7 +489,8 @@ app.post(`${PATH_PREFIX}/api/auth/login`, async (req, res, next) => {
 });
 
 app.get(`${PATH_PREFIX}/api/auth/me`, requireAuth, async (req, res) => {
-  res.json({ id: req.user.id, username: req.user.username, role: req.user.role });
+  res.set('Cache-Control', 'no-store').json({ id: req.user.id, username: req.user.username, role: req.user.role,
+    temporary: req.user.temporary === true });
 });
 
 // 修改自己的密码（需验证旧密码）
@@ -659,7 +724,9 @@ app.get(`${PATH_PREFIX}/api/courseware`, requireAuth, async (req, res, next) => 
       res.status(400).json({ error: '无效班级' });
       return;
     }
-    const items = await Promise.all((await listStoredCourseware(userId, classId)).map(item => coursewareAdjustments.decorate(item)));
+    const items = await Promise.all((await listStoredCourseware(userId, classId))
+      .filter(item => !req.user.temporary || item.userId === req.user.id)
+      .map(item => coursewareAdjustments.decorate(item)));
     if (req.query.all === 'true' && isAdmin) {
       const users = await readUsers();
       const userMap = Object.fromEntries(users.map(u => [u.id, u.username]));
@@ -694,6 +761,7 @@ app.delete(`${PATH_PREFIX}/api/courseware/:id`, requireAuth, async (req, res, ne
 // 学生看不到备注。修改按「课件 id + 用户」保存，共享课件不会把一位老师的
 // 讲稿串到另一位老师那里；提取失败只降级为「没有备注」，不影响课件播放。
 function canReadCourseware(user, item) {
+  if (user.temporary) return item?.userId === user.id;
   return Boolean(item) && (user.role === 'admin' || !item.userId || ['admin', 'legacy', user.id].includes(item.userId));
 }
 
@@ -780,13 +848,17 @@ app.put(`${PATH_PREFIX}/api/courseware/:id/rename`, requireAuth, express.json(),
 });
 
 app.post(`${PATH_PREFIX}/api/courseware`, requireAuth, upload.single('file'), async (req, res, next) => {
+  // Keep cleanup behind conversion/publishing even if the phone aborts its HTTP
+  // connection. A response close alone does not mean conversion has stopped.
+  const release = req.user.temporary ? guestAccounts.hold((req.headers.authorization || '').slice(7)) : null;
   try {
+    if (req.user.temporary && !release) throw Object.assign(new Error('课堂已结束，请重新扫码'), { status: 401 });
     if (!req.file) {
       res.status(400).json({ error: '请选择课件文件' });
       return;
     }
     // share=true → 所有人可见(owner=admin)；否则仅上传者可见(owner=userId)
-    const ownerId = req.body.share === 'true' ? 'admin' : req.user.id;
+    const ownerId = req.body.share === 'true' && !req.user.temporary ? 'admin' : req.user.id;
     const result = await publishCourseware(req.file, req.body, ownerId, req.get('X-Upload-Id') || '');
     recordUsage(req.user, 'uploads', { bytes: result.size, uniqueId: result.id });
     res.json(result);
@@ -798,6 +870,7 @@ app.post(`${PATH_PREFIX}/api/courseware`, requireAuth, upload.single('file'), as
         console.warn('清理课件上传临时文件失败:', error.message);
       });
     }
+    release?.();
   }
 });
 
@@ -987,8 +1060,19 @@ app.use(
 // HTTP 与 HTTPS 共用一个 RoomManager，保证两种协议下拿到的连接码属于同一间教室。
 const roomManager = new RoomManager({
   recordUsage,
+  onLessonEnd: (ids, pending) => guestAccounts.destroy(ids, pending),
   savePlayback: (...args) => coursewareStore.savePlayback(...args),
-  fileNotes: (...args) => coursewareStore.fileNotes(...args),
+  fileNotes: async (userId, url, ...args) => {
+    // Shared-file journals belong to their permanent owner. A guest may only
+    // persist handwriting on files owned by this temporary account.
+    if (guestAccounts.isTemporaryId(userId)) {
+      let pathname;
+      try { pathname = new URL(url, 'http://local').pathname; } catch { return null; }
+      const item = (await readCoursewareIndex()).find(item => item.url === pathname);
+      if (item?.userId !== userId) return null;
+    }
+    return coursewareStore.fileNotes(userId, url, ...args);
+  },
   roomTtlMs: ROOM_TTL_MS,
   viewerGraceMs: VIEWER_GRACE_MS
 });
@@ -1005,8 +1089,9 @@ const websocketOptions = {
   verifyTeacherToken: async (token) => {
     if (!token) return null;
     const users = await readUsers();
-    const user = users.find((u) => u.token === token);
+    const user = guestAccounts.get(token) || users.find((u) => u.token === token && !u.temporary);
     if (!user) return null;
+    if (user.temporary) return user;
     user.lastLoginAt = new Date().toISOString();
     await writeUsers(users);
     return { id: user.id, username: user.username, token: user.token };
@@ -1285,16 +1370,26 @@ async function requireAuth(req, res, next) {
     return;
   }
   const users = await readUsers();
-  const user = users.find((u) => u.token === token);
+  const user = guestAccounts.get(token) || users.find((u) => u.token === token && !u.temporary);
   if (!user) {
     res.status(401).json({ error: '登录已过期，请重新登录' });
     return;
   }
-  user.lastLoginAt = new Date().toISOString();
-  await writeUsers(users);
+  if (user.temporary) {
+    const release = guestAccounts.hold(token);
+    if (!release) return res.status(401).json({ error: '临时课堂已结束，请重新扫码' });
+    res.once('finish', release);
+    res.once('close', release);
+    if (req.path.startsWith(`${PATH_PREFIX}/api/auth/`) && !req.path.endsWith('/me')) {
+      return res.status(403).json({ error: '临时账户不支持修改账号，请使用正式账户登录' });
+    }
+  } else {
+    user.lastLoginAt = new Date().toISOString();
+    await writeUsers(users);
+  }
   // 兼容旧数据：无 role 字段时按用户名判断
   const role = user.role || (user.username === 'admin' ? 'admin' : 'user');
-  req.user = { id: user.id, username: user.username, role };
+  req.user = { id: user.id, username: user.username, role, ...(user.temporary ? { temporary: true } : {}) };
   next();
 }
 

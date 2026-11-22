@@ -150,6 +150,9 @@ function handleMessage(socket, rawMessage, roomManager, options) {
       break;
     case 'teacher.join':
       return handleTeacherJoin(socket, message, roomManager, options);
+    case 'lesson.end':
+      roomManager.endLesson(socket);
+      break;
     case 'webrtc.offer':
     case 'webrtc.answer':
     case 'webrtc.ice-candidate':
@@ -213,6 +216,7 @@ function handleViewerJoin(socket, message, roomManager, options) {
     type: 'room.created',
     code: room.code,
     recoveryKey: room.recoveryKey,
+    entryKey: room.entryKey,
     resumed,
     expiresAt: room.expiresAt,
     ttlSeconds: Math.floor((room.expiresAt - Date.now()) / 1000),
@@ -231,13 +235,30 @@ async function handleTeacherJoin(socket, message, roomManager, options) {
     return;
   }
 
+  const room = roomManager.rooms.get(code);
+  if (message.entryKey !== undefined && (!room || message.entryKey !== room.entryKey)) {
+    sendJson(socket, { type: 'join.rejected', message: '二维码已失效，请重新扫描大屏二维码' });
+    return;
+  }
+
   // 如果教师手机端已登录，验证 token 并获取用户信息用于大屏同步登录
   let teacherInfo = null;
   if (typeof message.token === 'string' && message.token && typeof options.verifyTeacherToken === 'function') {
     teacherInfo = await options.verifyTeacherToken(message.token);
+    if (!teacherInfo || (teacherInfo.temporary && teacherInfo.roomKey !== room?.entryKey)) {
+      sendJson(socket, { type: 'join.rejected', message: '登录已过期，请重新登录或重新扫码' });
+      return;
+    }
     if (teacherInfo) teacherInfo = { ...teacherInfo, supportsStudentSelection: message.supportsStudentSelection === true };
   }
 
+  // Credential lookup can yield while the viewer ends this lesson. Validate
+  // the scanned room again after that await, before it can replace a teacher.
+  if (message.entryKey !== undefined &&
+      (roomManager.rooms.get(code) !== room || message.entryKey !== room?.entryKey)) {
+    sendJson(socket, { type: 'join.rejected', message: '二维码已失效，请重新扫描大屏二维码' });
+    return;
+  }
   const result = roomManager.joinAsTeacher(code, socket, teacherInfo);
   logWs(
     `teacher.join code=${code} ok=${result.ok} reason=${result.reason || '-'} ` +

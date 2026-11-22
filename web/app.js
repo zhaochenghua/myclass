@@ -316,6 +316,9 @@ const elements = {
   iosQr: document.getElementById('iosQr'),
   iosUrlText: document.getElementById('iosUrlText'),
   iosCaQr: document.getElementById('iosCaQr'),
+  classroomEntry: document.getElementById('classroomEntry'),
+  classroomQr: document.getElementById('classroomQr'),
+  endLessonButton: document.getElementById('endLessonButton'),
 };
 
 // Keep raster cache state initialized before bootstrap can request a redraw.
@@ -480,6 +483,7 @@ async function bootstrap() {
       btn.disabled = false; btn.textContent = '登录';
     });
     elements.directTeachLogout.addEventListener('click', () => {
+      if (state.syncedFromTeacher) sendMessage({ type: 'lesson.end' });
       state.teacherToken = null;
       studentRoller?.setTeacher(null);
       state.syncedFromTeacher = false;
@@ -489,6 +493,7 @@ async function bootstrap() {
       elements.directTeachLogout.hidden = true;
       elements.coursewarePicker.hidden = true;
     });
+    elements.endLessonButton.addEventListener('click', () => sendMessage({ type: 'lesson.end' }));
     elements.closePickerButton.addEventListener('click', () => {
       elements.coursewarePicker.hidden = true;
     });
@@ -1388,10 +1393,13 @@ async function handleSignalMessage(message) {
       state.roomCode = message.code;
       storeRoomCode(message.code);
       elements.roomCode.textContent = message.code;
+      updateClassroomQr(message.entryKey);
       elements.coursewareConnCode.textContent = message.code;
       setWaitingStatus(message.resumed ? '已恢复原连接码，等待教师连接...' : '等待教师连接...');
       break;
     case 'teacher.online':
+      if (state.teacherToken && state.teacherToken !== message.token) resetLessonPresentation();
+      elements.endLessonButton.hidden = false;
       boardSync?.report(true);
       reportViewerCoursewareViewport();
       // 手机端重连后要立刻知道黑板是否开着，否则按钮显示会和实际相反
@@ -1405,7 +1413,7 @@ async function handleSignalMessage(message) {
         studentRoller?.setTeacher(message.token, !message.supportsStudentSelection);
         state.syncedFromTeacher = true;
         state.directTeach = true;
-        elements.directTeachUser.textContent = `已登录：${message.username}`;
+        elements.directTeachUser.textContent = message.temporary ? '临时使用 · 下课后清除全部资料' : `已登录：${message.username}`;
         elements.directTeachUser.hidden = false;
         elements.directTeachLogout.hidden = false;
       } else {
@@ -1414,6 +1422,20 @@ async function handleSignalMessage(message) {
       }
       updateCoursewareConnectionIndicator();
       setWaitingStatus('教师已连接，等待直播...');
+      break;
+    case 'lesson.ended':
+      resetLessonPresentation();
+      state.teacherConnected = false;
+      state.teacherToken = null;
+      state.syncedFromTeacher = false;
+      state.directTeach = false;
+      studentRoller?.setTeacher(null);
+      hideDirectTeachUI();
+      showDirectTeachUI();
+      elements.endLessonButton.hidden = true;
+      updateClassroomQr(message.entryKey);
+      showJoinView();
+      setWaitingStatus('已下课，等待下一次连接');
       break;
     case 'student.roll':
       studentRoller?.requestRoll(message.requestId);
@@ -1542,6 +1564,24 @@ async function handleSignalMessage(message) {
     default:
       break;
   }
+}
+
+function updateClassroomQr(entryKey) {
+  if (!entryKey || !state.roomCode) return;
+  elements.classroomEntry.hidden = false;
+  elements.classroomQr.src = `./api/classroom-qrcode.svg?code=${encodeURIComponent(state.roomCode)}&entry=${encodeURIComponent(entryKey)}`;
+}
+
+function resetLessonPresentation() {
+  cleanupPeerConnection();
+  closeCourseware('已下课');
+  if (state.blackboard.active) toggleBlackboard(false);
+  state.blackboard.pages = [{ strokes: [] }];
+  state.blackboard.currentPage = 0;
+  state.blackboard.activeStrokes.clear();
+  clearBlackboardSelection();
+  boardSync?.opened();
+  elements.coursewareGrid.replaceChildren();
 }
 
 async function handleOffer(sdp) {

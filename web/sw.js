@@ -14,7 +14,7 @@
 
 // 每次发版请同时提升 CACHE_NAME 与下方资源上的 ?v= 版本号（与 ios/index.html 保持一致），
 // 否则旧设备会继续命中旧缓存；页面内的"清除缓存并更新"是用户的兜底手段。
-const CACHE_NAME = 'myclass-ios-v81-20261120-menu';
+const CACHE_NAME = 'myclass-ios-v82-20261122-scan';
 // 注意：带 ?v= 的条目必须与源码里的引用完全一致（ios/index.html 的 link/script、
 // ios/js/*.js 里的 import）。漏一个带版本号的模块，设备首次离线打开时该 import 会失败，
 // 整个应用起不来、页面只剩初始的“连接投屏服务”屏（且不会有任何网络请求）。
@@ -26,6 +26,8 @@ const SHELL_FILES = [
   './ios/style.css?v=20261120-menu',
   './ios/manifest.webmanifest',
   './ios/js/app.js',
+  './ios/js/app.js?v=20261122-scan',
+  './ios/js/signaling.js?v=20261122-scan',
   './ios/js/teachingBoard.mjs?v=20261115',
   './ios/js/clipboardLink.mjs?v=20261014-clipboard',
   './ios/js/app.js?v=20261119-image',
@@ -120,7 +122,7 @@ self.addEventListener('fetch', (event) => {
   // （./js/app.js → <前缀>/js/app.js）从而全部 404，所以先归一化到 <前缀>/ios/。
   // 在线时服务器本来就会给这个 301，离线时给不了——这里自己补上，两种情况下行为一致。
   if (request.mode === 'navigate' && url.pathname === APP_PATH) {
-    event.respondWith(Response.redirect(new URL(APP_DIR, self.location.origin).href, 302));
+    event.respondWith(Response.redirect(new URL(APP_DIR + url.search, self.location.origin).href, 302));
     return;
   }
 

@@ -646,6 +646,21 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     });
   }
 
+  async function removeOwner(userId) {
+    checkUserId(userId);
+    const owned = await mutate(async () => (await readIndex()).filter(item => item.userId === userId));
+    for (const item of owned) await remove(item.id, userId);
+    await mutate(async () => {
+      const items = await readIndex();
+      for (const item of items) {
+        if (item.playbackByUser) delete item.playbackByUser[userId];
+        if (item.playbackByClass) delete item.playbackByClass[userId];
+        await fs.promises.rm(overridesFile(item.id, userId), { force: true });
+      }
+      await saveIndex(items);
+    });
+  }
+
   // File IDs, not titles or content hashes, own notes. Copies belonging to
   // different teachers therefore never inherit each other's handwriting.
   function fileNotes(userId, url, message, role) {
@@ -802,7 +817,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     });
   }
 
-  return { publish, list, remember, remove, rename, readIndex, savePlayback, removeClassPlayback, hasLink, fileNotes,
+  return { publish, list, remember, remove, rename, readIndex, savePlayback, removeClassPlayback, removeOwner, hasLink, fileNotes,
     embeddedVideos, notes, saveNote, notesSupported, scanMissingFonts, regenerate };
 }
 

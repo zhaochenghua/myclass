@@ -47,7 +47,7 @@
         <div class="panel">
           <div class="panel-side">
             <h1 class="title">上课投屏平台</h1>
-            <p class="subtitle">首次使用请注册账号</p>
+            <p class="subtitle" id="authHint">首次使用请注册账号</p>
             <p class="footnote">本应用由宁波三中人工智能实验室开发维护</p>
             <p class="footnote footnote-dim" id="authVersion"></p>
           </div>
@@ -71,6 +71,8 @@
             </label>
             <button class="btn btn-primary" id="authLogin" type="button">登录</button>
             <button class="btn btn-ghost" id="authRegister" type="button">注册新账号</button>
+            <button class="btn btn-ghost" id="authGuest" type="button" hidden>不登录使用</button>
+            <p class="footnote" id="authGuestHint" hidden>不登录使用将创建本节课的临时账户，下课后账户及服务器上的全部资料都会删除。登录后保留资料，下次扫码可自动登录。</p>
           </div>
         </div>
       </section>
@@ -124,7 +126,7 @@
             <button class="btn btn-primary" id="menuCamera" type="button">摄像头直播</button>
             <button class="btn btn-primary" id="menuMedia" type="button">图片视频投屏</button>
             <button class="btn btn-primary" id="menuCourseware" type="button">播放课件</button>
-            <button class="btn btn-ghost" id="menuDisconnect" type="button">断开连接</button>
+            <button class="btn btn-ghost" id="menuDisconnect" type="button">下课</button>
           </div>
         </div>
       </section>
@@ -568,7 +570,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261115-board-ink1"></script>
     <script src="../board-sync.js?v=20261118-ios"></script>
-    <script type="module" src="./js/app.js?v=20261120-hover"></script>
+    <script type="module" src="./js/app.js?v=20261122-scan"></script>
   </body>
 </html>
 

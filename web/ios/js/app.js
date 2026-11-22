@@ -30,7 +30,7 @@ import {
   isStandalone,
   isIos
 } from './util.js?v=20260919f';
-import { SignalingClient, resolveWebSocketUrl } from './signaling.js?v=20261118-board';
+import { SignalingClient, resolveWebSocketUrl } from './signaling.js?v=20261122-scan';
 import { createClassroom } from './classroom.js?v=20261031-classprogress';
 import { LivePublisher } from './publisher.js';
 import { MediaPipeline } from './pipeline.js?v=20260920a';
@@ -188,6 +188,7 @@ const state = {
   apiBase: '',
   token: null,
   username: null,
+  temporary: false,
   signaling: null,
   pipeline: null,
   publisher: null,
@@ -233,6 +234,24 @@ const state = {
   uploadAbort: null,
   lastHiddenAt: 0
 };
+let scannedEntry = (() => {
+  const params = new URL(window.location.href).searchParams;
+  const code = params.get('code'), entry = params.get('entry');
+  return /^\d{4}$/.test(code || '') && /^[a-f0-9]{48}$/.test(entry || '') ? { code, entry } : null;
+})();
+const GUEST_SESSION_KEY = 'myclass.ios.guest';
+function savedGuestSession() {
+  try {
+    const guest = JSON.parse(sessionStorage.getItem(GUEST_SESSION_KEY));
+    return guest?.entry === scannedEntry?.entry ? guest : null;
+  } catch { return null; }
+}
+function clearScannedEntry() {
+  scannedEntry = null;
+  const url = new URL(window.location.href);
+  url.searchParams.delete('code'); url.searchParams.delete('entry');
+  window.history.replaceState(null, '', url.href);
+}
 let viewerCoursewareViewport = null;
 
 // ---------------------------------------------------------------- 引导
@@ -388,7 +407,8 @@ async function connectCampus() {
     if (document.visibilityState === 'visible') void refreshConfigAndCheckUpdate();
   }, 10 * 60 * 1000);
 
-  const token = storage.get('token');
+  const guest = savedGuestSession();
+  const token = guest?.token || storage.get('token');
   if (!token) {
     campusChecking = false;
     $('networkRetry').disabled = false;
@@ -402,9 +422,10 @@ async function connectCampus() {
   try {
     const me = await apiMe();
     state.username = me.username;
-    storage.set('username', me.username);
+    state.temporary = me.temporary === true;
+    if (!state.temporary) storage.set('username', me.username);
     $('menuVersion').textContent = `已登录：${me.username}${versionText ? ` · ${versionText}` : ''}`;
-    showConnect();
+    enterAfterAuth();
   } catch (error) {
     if (error.status === 401) {
       clearAuth(); showAuth(); toast('登录已过期，请重新登录', { warn: true });
@@ -445,6 +466,8 @@ function clearAuth() {
   resetManageClasses();
   state.token = null;
   state.username = null;
+  state.temporary = false;
+  try { sessionStorage.removeItem(GUEST_SESSION_KEY); } catch {}
   storage.remove('token');
   storage.remove('username');
   state.coursewareClient?.setToken(null);
@@ -466,9 +489,11 @@ async function performAuth(isRegister) {
     if (password.length > 32) return toast('密码最多32位', { warn: true });
   }
 
+  if ($('authLogin').disabled || $('authGuest').disabled) return;
   const button = isRegister ? $('authRegister') : $('authLogin');
   const original = button.textContent;
   button.disabled = true;
+  $('authGuest').disabled = true;
   button.textContent = isRegister ? '注册中...' : '登录中...';
 
   try {
@@ -482,25 +507,62 @@ async function performAuth(isRegister) {
 
     state.token = payload.token;
     state.username = payload.username;
+    state.temporary = false;
     resetManageClasses();
     storage.set('token', payload.token);
     storage.set('username', payload.username);
     state.coursewareClient?.setToken(payload.token);
     $('authPassword').value = '';
-    showConnect();
+    enterAfterAuth();
     toast(isRegister ? '注册成功' : '登录成功');
   } catch (error) {
     if (error.status) toast(error.message || '操作失败', { warn: true });
     else showNetwork();
   } finally {
     button.disabled = false;
+    $('authGuest').disabled = false;
     button.textContent = original;
   }
 }
 
 function showAuth() {
+  hideOverlay();
   state.screen = 'Auth';
   showView('Auth');
+  $('authHint').textContent = scannedEntry ? `课堂 ${scannedEntry.code} · 请选择登录或不登录使用` : '首次使用请注册账号';
+  $('authLogin').textContent = scannedEntry ? '登录并上课' : '登录';
+  $('authGuest').hidden = !scannedEntry;
+  $('authGuestHint').hidden = !scannedEntry;
+}
+
+function enterAfterAuth() {
+  if (!scannedEntry) { showConnect(); return; }
+  showOverlay(`正在连接课堂 ${scannedEntry.code}…`);
+  connectToRoom(scannedEntry.code);
+}
+
+async function useGuestAccount() {
+  if (!scannedEntry || $('authGuest').disabled || $('authLogin').disabled || $('authRegister').disabled) return;
+  $('authGuest').disabled = true;
+  $('authLogin').disabled = true;
+  $('authRegister').disabled = true;
+  try {
+    const response = await campusFetch(`${state.apiBase}/auth/guest`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(scannedEntry) });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || '创建临时账户失败');
+    state.token = payload.token;
+    state.username = payload.username;
+    state.temporary = true;
+    state.coursewareClient.setToken(payload.token);
+    try { sessionStorage.setItem(GUEST_SESSION_KEY, JSON.stringify({ token: payload.token, entry: scannedEntry.entry })); } catch {}
+    enterAfterAuth();
+  } catch (error) { toast(error.message || '连接失败，请重试', { warn: true }); }
+  finally {
+    $('authGuest').disabled = false;
+    $('authLogin').disabled = false;
+    $('authRegister').disabled = false;
+  }
 }
 
 function openUserMenu() {
@@ -550,7 +612,7 @@ function showMenu() {
   state.screen = 'Menu';
   showView('Menu');
   const version = state.config?.iosVersion || state.config?.apkVersion || '';
-  $('menuVersion').textContent = `已登录：${state.username || ''}${version ? ` · v${version}` : ''}`;
+  $('menuVersion').textContent = state.temporary ? '临时使用 · 下课后清除全部资料' : `已登录：${state.username || ''}${version ? ` · v${version}` : ''}`;
   $('menuStatus').textContent = `已连接课堂 ${state.roomCode || ''}`;
   // 课件仍在大屏播放时才给"继续播放课件"入口（上课途中临时投摄像头/图片后回到课件用）
   $('menuResumeCourseware').hidden = !state.courseware;
@@ -610,21 +672,24 @@ function ensureSignaling() {
         if(boardSession){boardSession.board.suspend();if(online)boardSession.board.control('request');}
       },
       onJoinRejected: (message) => {
+        hideOverlay();
         state.joined = false;
         classroom.reset();
         toast(message, { warn: true });
         state.roomCode = null;
-        showConnect();
+        if (state.temporary) endTemporarySession();
+        else if (/登录已过期/.test(message)) { clearAuth(); showAuth(); }
+        else { clearScannedEntry(); showConnect(); }
       },
       onKicked: (message) => {
         toast(message, { warn: true });
         leaveRoom();
-        showConnect();
+        finishLessonLocally();
       },
       onServerClosed: (message) => {
         toast(message, { warn: true });
         leaveRoom();
-        showConnect();
+        finishLessonLocally();
       },
       onAnswer: async (sdp) => {
         try {
@@ -667,6 +732,7 @@ function ensureSignaling() {
 }
 
 function handleJoinAccepted() {
+  hideOverlay();
   state.joined = true;
   classroom.joined();
   if(boardSession) { boardSession.board.control('request');return; }
@@ -728,7 +794,7 @@ function connectToRoom(code) {
   }
   state.roomCode = code;
   $('connectHint').textContent = '正在连接...';
-  ensureSignaling().join(code, state.token);
+  ensureSignaling().join(code, state.token, scannedEntry?.code === code ? scannedEntry.entry : undefined);
 }
 
 function leaveRoom() {
@@ -743,11 +809,35 @@ function leaveRoom() {
 }
 
 function disconnectAndBack() {
+  state.signaling?.send({ type: 'lesson.end' });
   stopLive({ notify: true });
   stopCourseware({ silent: true });
   closeHtmlCoursewareScreen(false);
   resetMediaCastState();
   leaveRoom();
+  finishLessonLocally();
+}
+
+function endTemporarySession() {
+  const token = state.token;
+  // This endpoint also reclaims an account when joining failed before binding.
+  if (token) fetch(`${state.apiBase}/auth/guest/end`, { method: 'POST', keepalive: true,
+    headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+  leaveRoom();
+  state.uploadAbort?.abort();
+  resetMediaCastState();
+  stopCourseware({ silent: true });
+  closeHtmlCoursewareScreen(false);
+  try { sessionStorage.removeItem(PENDING_IMAGE_KEY); } catch {}
+  clearAuth();
+  clearScannedEntry();
+  showAuth();
+}
+
+function finishLessonLocally() {
+  hideOverlay();
+  if (state.temporary) { endTemporarySession(); return; }
+  clearScannedEntry();
   showConnect();
 }
 
@@ -5008,6 +5098,7 @@ function bindStaticEvents() {
   document.addEventListener('keydown', handleCoursewarePagingKey);
 
   $('authLogin').addEventListener('click', () => performAuth(false));
+  $('authGuest').addEventListener('click', useGuestAccount);
   $('authRegister').addEventListener('click', () => performAuth(true));
   $('authPassword').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') performAuth(false);
