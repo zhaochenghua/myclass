@@ -1,0 +1,80 @@
+// Keep dialogs inside the rotated page. Browser dialogs and the native dialog
+// top layer do not follow the phone's CSS orientation lock.
+let active = null;
+let sequence = 0;
+
+const css = `
+.app-dialog-shade{position:fixed;inset:0;z-index:30000;display:flex;align-items:center;justify-content:center;padding:12px;background:#10233d80;box-sizing:border-box;overscroll-behavior:contain}
+.app-dialog{box-sizing:border-box;width:min(460px,100%);max-height:100%;display:flex;flex-direction:column;overflow:hidden;background:#fff;color:#172b4d;border:1px solid #d8e3ed;border-radius:18px;box-shadow:0 18px 60px #0c213c40;font:16px/1.6 system-ui,-apple-system,sans-serif;text-align:left}
+.app-dialog header{display:flex;align-items:center;gap:12px;padding:14px 18px 8px;flex:none}.app-dialog h2{flex:1;margin:0;font:600 19px/1.4 system-ui;overflow-wrap:anywhere}
+.app-dialog button{font:inherit;cursor:pointer;min-height:44px;border-radius:10px;padding:8px 14px;border:1px solid #cbd8e5;background:#f5f8fb;color:#294966;touch-action:manipulation}
+.app-dialog button:focus-visible{outline:3px solid #6fa9eb;outline-offset:-3px}
+.app-dialog .app-dialog-close{width:40px;min-height:40px;padding:0;flex:none;font-size:24px;border:0;background:transparent;color:#60758b}
+.app-dialog-message{margin:0;padding:2px 18px 16px;min-height:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;overscroll-behavior:contain}
+.app-dialog footer{display:flex;flex-wrap:wrap;gap:10px;padding:12px 18px 16px;border-top:1px solid #e9eff5;flex:none}.app-dialog footer button{flex:1;min-width:120px}
+.app-dialog .app-dialog-confirm{background:#1769c2;border-color:#1769c2;color:#fff}.app-dialog .app-dialog-danger{background:#bd3444;border-color:#bd3444}
+`;
+
+export function dismissAppDialog() { active?.(); }
+
+// true = primary action, false = explicit secondary action, null = dismissed.
+// Callers must never treat dismissal as permission to delete or discard work.
+export function showAppDialog({ title = '提示', message, confirmText = '确定', cancelText = '取消', danger = false,
+  root = document.getElementById('displayContent') || document.body, signal } = {}) {
+  if (active || signal?.aborted) return Promise.resolve(null);
+  return new Promise(resolve => {
+    const focus = document.activeElement;
+    const shade = document.createElement('div'); shade.className = 'app-dialog-shade';
+    const style = document.createElement('style'); style.textContent = css;
+    const panel = document.createElement('section'); panel.className = 'app-dialog';
+    panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true');
+    const id = `app-dialog-${++sequence}`;
+    panel.setAttribute('aria-labelledby', `${id}-title`); panel.setAttribute('aria-describedby', `${id}-message`);
+    const header = document.createElement('header');
+    const heading = document.createElement('h2'); heading.id = `${id}-title`; heading.textContent = title;
+    const close = document.createElement('button'); close.type = 'button'; close.className = 'app-dialog-close';
+    close.textContent = '×'; close.setAttribute('aria-label', '关闭提示');
+    header.append(heading, close);
+    const body = document.createElement('p'); body.className = 'app-dialog-message'; body.id = `${id}-message`;
+    body.textContent = message || ''; body.tabIndex = 0;
+    const footer = document.createElement('footer');
+    const button = (label, className, value) => {
+      const element = document.createElement('button'); element.type = 'button'; element.className = className;
+      element.textContent = label; element.onclick = () => finish(value); footer.append(element); return element;
+    };
+    const cancel = cancelText ? button(cancelText, 'app-dialog-cancel', false) : null;
+    const confirm = button(confirmText, `app-dialog-confirm${danger ? ' app-dialog-danger' : ''}`, true);
+    panel.append(header, body, footer); shade.append(style, panel);
+    // Inert siblings protect underlying editors and keep background controls out
+    // of the accessibility tree. The separate display bar can still rotate us.
+    const siblings = [...root.children].map(node => [node, node.inert]);
+    siblings.forEach(([node]) => { node.inert = true; });
+    root.append(shade);
+    let settled = false;
+    function finish(value = null) {
+      if (settled) return;
+      settled = true; shade.remove();
+      siblings.forEach(([node, inert]) => { node.inert = inert; });
+      window.removeEventListener('keydown', keydown, true);
+      signal?.removeEventListener('abort', abort);
+      if (active === abort) active = null;
+      if (focus?.isConnected && !focus.closest('[inert]')) focus.focus({ preventScroll: true });
+      resolve(value);
+    }
+    function abort() { finish(null); }
+    function keydown(event) {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); finish(null); }
+      if (event.key === 'Tab') {
+        event.preventDefault(); event.stopImmediatePropagation();
+        const targets = [close, body, cancel, confirm].filter(Boolean);
+        const i = targets.indexOf(document.activeElement);
+        targets[(i + (event.shiftKey ? -1 : 1) + targets.length) % targets.length].focus();
+      }
+    }
+    // Window capture runs before parent dialogs' document-level Escape handlers.
+    window.addEventListener('keydown', keydown, true);
+    signal?.addEventListener('abort', abort, { once: true }); active = abort;
+    close.onclick = abort;
+    (danger && cancel ? cancel : confirm).focus({ preventScroll: true });
+  });
+}

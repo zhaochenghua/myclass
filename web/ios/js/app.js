@@ -9,7 +9,8 @@ let presenterControls = null;
 import { setupClipboardLink } from './clipboardLink.mjs?v=20261014-clipboard';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261122-display';
-import { createDocumentPreview } from './documentPreview.mjs?v=20261122-display';
+import { createDocumentPreview } from './documentPreview.mjs?v=20261122-dialog';
+import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261107-legacyworker';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：
@@ -157,6 +158,7 @@ function toggleBoard(mode) {
 }
 
 function showView(name) {
+  dismissAppDialog();
   documentPreview?.close();
   quickPagePicker?.close();
   if (name !== 'MediaQueue') { mediaListPreviews?.destroy(); mediaListPreviews = null; }
@@ -463,6 +465,7 @@ async function apiMe() {
 }
 
 function clearAuth() {
+  dismissAppDialog();
   classroom.reset();
   resetManageClasses();
   state.token = null;
@@ -784,6 +787,7 @@ function ensureSignaling() {
       onEmbeddedVideo: message => embeddedVideoControls?.receive(message),
       onSignalError: (message) => toast(message, { warn: true }),
       onDisconnected: () => {
+        dismissAppDialog();
         boardSession?.board.suspend();
         if (state.screen === 'Live' && state.liveActive) state.resumeLiveAfterJoin = true;
         if (state.joined) $('connectHint').textContent = '连接已断开，正在重新连接...';
@@ -864,6 +868,7 @@ function connectToRoom(code) {
 }
 
 function leaveRoom() {
+  dismissAppDialog();
   closeBoard();
   classroom.reset();
   state.joined = false;
@@ -2214,7 +2219,8 @@ function stopMediaCast() {
  */
 async function confirmDeleteMedia(item) {
   if (!item?.id) return;
-  if (!window.confirm(`确定删除《${item.title || item.name}》？`)) return;
+  const token = state.token;
+  if (await showAppDialog({ title: '删除图片或视频', message: `确定删除《${item.title || item.name}》？删除后不能恢复。`, confirmText: '删除', danger: true }) !== true || state.token !== token) return;
   const index = state.media.queue.indexOf(item);
   const casting = index >= 0 && index === state.media.index;
   try {
@@ -3496,7 +3502,8 @@ function formatDate(value) {
 }
 
 async function confirmDeleteCourseware(item) {
-  if (!window.confirm(`确定删除《${item.title || item.fileName}》？`)) return;
+  const token = state.token;
+  if (await showAppDialog({ title: '删除课件', message: `确定删除《${item.title || item.fileName}》？删除后不能恢复。`, confirmText: '删除', danger: true }) !== true || state.token !== token) return;
   try {
     await state.coursewareClient.remove(item.id);
     toast('课件已删除');
@@ -3648,7 +3655,7 @@ function closeHtmlCoursewareScreen(notify = true) {
   if (notify) state.signaling?.send({ type: 'courseware.close' });
 }
 
-function openCourseware(item) {
+async function openCourseware(item) {
   if (!state.joined) {
     toast('请先连接教室端', { warn: true });
     return;
@@ -3661,7 +3668,13 @@ function openCourseware(item) {
   const saved = Number(item.playbackProgress?.page) || 1;
   const savedClass = classroom.currentClassName();
   const savedScope = savedClass ? `（${savedClass}）` : '';
-  const startPage = saved > 1 && window.confirm(`上次播放到第 ${saved} 页${savedScope}。确定继续，取消从第一页开始。`) ? saved : 1;
+  let startPage = 1;
+  if (saved > 1) {
+    const token = state.token, signaling = state.signaling, room = state.roomCode;
+    const choice = await showAppDialog({ title: '继续上次播放？', message: `上次播放到第 ${saved} 页${savedScope}。`, confirmText: '继续播放', cancelText: '从第一页开始' });
+    if (choice === null || !state.joined || state.token !== token || state.signaling !== signaling || state.roomCode !== room || classroom.currentClassName() !== savedClass) return;
+    if (choice) startPage = saved;
+  }
   // 改播课件时清掉图片视频队列，避免投屏界面残留切换按钮
   resetMediaCastState();
   stopLive({ notify: false });
@@ -4371,18 +4384,27 @@ async function finishRecord() {
     return;
   }
   if (session.busy) return;
+  const wasPaused = recorder.paused;
+  session.busy = true;
   recorder.pause();
   refreshRecordBar();
-  const save = window.confirm(
-    `已录制 ${formatRecordTime(recorder.durationMs)}，要保存这段微课吗？\n\n点「取消」则不保存。`
-  );
-  if (!save) {
+  const save = await showAppDialog({ title: '保存这段微课？', message: `已录制 ${formatRecordTime(recorder.durationMs)}。关闭提示可继续录制。`, confirmText: '保存微课', cancelText: '放弃录制' });
+  if (session.recorder !== recorder) return;
+  if (save === null) {
+    session.busy = false;
+    if (!wasPaused) recorder.resume();
+    refreshRecordBar();
+    return;
+  }
+  if (save === false) {
+    session.busy = false;
     discardRecord();
     return;
   }
   session.busy = true;
   refreshRecordBar();
   const result = await recorder.stop();
+  if (session.recorder !== recorder) return;
   session.recorder = null;
   stopRecordTimer();
   session.busy = false;
@@ -4623,7 +4645,7 @@ async function shareRecordLibraryEntry(entry) {
 }
 
 async function deleteRecordLibraryEntry(entry) {
-  if (!window.confirm(`删除《${entry.title || '微课'}》？删除后不能恢复。`)) return;
+  if (await showAppDialog({ title: '删除微课', message: `删除《${entry.title || '微课'}》？删除后不能恢复。`, confirmText: '删除', danger: true }) !== true) return;
   try {
     await microLessonLibrary.remove(entry.id);
     const entries = await microLessonLibrary.list();
@@ -4638,10 +4660,15 @@ async function restartRecordRecording() {
   const session = recordSession;
   const recorder = session.recorder;
   if (!recorder || session.busy) return;
+  const wasPaused = recorder.paused;
+  session.busy = true;
   recorder.pause();
   refreshRecordBar();
-  if (!window.confirm('重新录制会丢弃当前这段，从现在的画面重新开始。')) {
-    recorder.resume();
+  const restart = await showAppDialog({ title: '重新录制？', message: '将丢弃当前这段微课，从现在的画面重新开始。', confirmText: '重新录制', cancelText: '保留当前录制', danger: true });
+  if (session.recorder !== recorder) return;
+  session.busy = false;
+  if (restart !== true) {
+    if (!wasPaused) recorder.resume();
     refreshRecordBar();
     return;
   }
@@ -5099,7 +5126,7 @@ function bindStaticEvents() {
   stylusButton.addEventListener('click',()=>{
     state.mediaBoard?.endActiveStroke(true);state.cwBoard?.endActiveStroke(true);recordSession.board?.endActiveStroke(true);
     setStylusOnly(!stylusOnly());refreshStylus();
-    alert(stylusOnly()?'专用笔已开启，全局生效。\n\n图片、课件、微课及黑板白板只能用设备识别的手写笔书写或擦除，手指单指移动、双指缩放。普通电容笔会被识别为手指。\n\n手写笔落下书写时忽略掌托触点。':'专用笔已关闭，已恢复手指和手写笔书写，双指仍可移动、缩放。');
+    showAppDialog({ title: stylusOnly() ? '专用笔已开启' : '专用笔已关闭', message: stylusOnly()?'图片、课件、微课及黑板白板只能用设备识别的手写笔书写或擦除，手指单指移动、双指缩放。普通电容笔会被识别为手指。\n\n手写笔落下书写时忽略掌托触点。':'已恢复手指和手写笔书写，双指仍可移动、缩放。', confirmText: '知道了', cancelText: null });
   });
   for(const [id,entering] of [['cwPenButton',()=>!state.cwBoard?.penMode],['mediaPenButton',()=>!state.mediaBoard?.penMode],['recordPenButton',()=>!recordSession.board?.penMode],['boardPanButton',()=>boardSession?.board.panMode]])
     warnOnFingerPen($(id),entering,message=>toast(message,{warn:true,duration:4500}));

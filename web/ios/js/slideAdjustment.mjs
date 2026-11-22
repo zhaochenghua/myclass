@@ -1,5 +1,6 @@
 import { capturePdfState, extractPdfAddition } from './pdfAddition.mjs?v=20261107-legacyworker';
 import { loadPdfJs } from './pdfview.js?v=20261107-legacyworker';
+import { showAppDialog } from './dialogs.mjs?v=20261122-dialog';
 
 // Compatibility for saved adjustments made by the original red-ink engine.
 // solve after = alpha * ink + (1-alpha) * before at each changed pixel.
@@ -153,8 +154,9 @@ export function openSlideAdjustment({root, pdf, entry, item, renderPdfPage, onCl
   const count=entry.last-entry.first+1;
   const identity=JSON.stringify([item.id||item.url,pdf.fingerprints?.[0],entry.slide,entry.first,entry.last]);
   const key='myclass.test.slide-adjust.v2:'+identity;
-  function finish(){if(closed)return;closed=true;document.removeEventListener('keydown',keydown,true);panel.remove();snapshots.forEach(c=>{c.width=c.height=0;});layers.forEach(l=>{l.canvas.width=l.canvas.height=0;});canvas.width=canvas.height=0;onClose?.();}
-  close.onclick=()=>{if(saving)return;if(!dirty||confirm('放弃尚未保存的预览调整？'))finish();};
+  const dialogController=new AbortController();
+  function finish(){if(closed)return;closed=true;dialogController.abort();document.removeEventListener('keydown',keydown,true);panel.remove();snapshots.forEach(c=>{c.width=c.height=0;});layers.forEach(l=>{l.canvas.width=l.canvas.height=0;});canvas.width=canvas.height=0;onClose?.();}
+  close.onclick=async()=>{if(saving||closed)return;if(!dirty){finish();return;}const discard=await showAppDialog({title:'放弃预览调整？',message:'尚未保存的调整将丢失。',confirmText:'放弃调整',cancelText:'继续调整',danger:true,root,signal:dialogController.signal});if(discard===true&&!closed&&!saving)finish();};
   function keydown(e){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close.click();}if(e.key==='Tab'){const all=[...panel.querySelectorAll('button')].filter(b=>!b.disabled);const first=all[0],last=all[all.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}}
   document.addEventListener('keydown',keydown,true);
   const positions=()=>layers.map(l=>[l.dx,l.dy]);

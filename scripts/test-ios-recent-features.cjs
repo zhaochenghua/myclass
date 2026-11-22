@@ -70,6 +70,7 @@ async function touchDrag(page,id,{pinch=false}={}) {
     }
     await phone.setViewportSize({width:667,height:375});
     await phone.locator('#stylusOnlyButton').click();assert.equal(await phone.locator('#stylusOnlyButton').getAttribute('aria-pressed'),'true');
+    await phone.getByRole('button',{name:'知道了',exact:true}).click();
     assert.equal(await phone.locator('#liveTools [data-board-mode]').count(),0);
     await phone.screenshot({path:path.join(output,'menu.png')});console.log('PASS '+engine+' menu sizes, global switch and camera entry removal');
     const png=await viewer.evaluate(()=>{const c=document.createElement('canvas');c.width=600;c.height=900;const x=c.getContext('2d');x.fillStyle='#eef5ff';x.fillRect(0,0,600,900);x.fillStyle='#0057b8';x.fillRect(50,50,100,100);return c.toDataURL();});

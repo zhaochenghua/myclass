@@ -37,6 +37,14 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
     assert.equal(await page.locator('.adjust-objects button').count(),2);
     await page.locator('.adjust-objects button').first().click();
     for(let i=0;i<15;i++)await page.getByRole('button',{name:'微调↑',exact:true}).click();
+    await page.getByRole('button',{name:'返回预览',exact:true}).click();
+    await page.getByRole('button',{name:'继续调整',exact:true}).click();
+    assert.equal(await page.locator('.slide-adjust').count(),1);
+    await page.getByRole('button',{name:'返回预览',exact:true}).click();
+    await page.locator('.app-dialog').waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.app-dialog').count(),0);
+    assert.equal(await page.locator('.slide-adjust').count(),1,'Escape must not close the parent editor');
     await page.getByRole('button',{name:'保存调整',exact:true}).click();
     await page.getByText('已保存到课件，预览和下次播放将使用此调整。',{exact:true}).waitFor();
     const saved=await (await server.api('/courseware/lesson/adjustments')).json();

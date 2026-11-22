@@ -285,6 +285,7 @@ async function main() {
     const finishAndSave = async (screenshotName) => {
       const waiting = phone.waitForEvent('download', { timeout: 20000 });
       await phone.locator('#recordFinish').click();
+      await phone.getByRole('button', { name: '保存微课', exact: true }).click();
       const download = await waiting;
       const file = path.join(outputDir, `${screenshotName}-${download.suggestedFilename()}`);
       await download.saveAs(file);
@@ -302,6 +303,16 @@ async function main() {
     await phone.locator('#recordToggle').click();
     await phone.waitForFunction(() => document.getElementById('recordToggle').textContent === '暂停录制');
     await phone.waitForTimeout(600);
+    // Closing a save prompt resumes a running recording; canceling restart
+    // preserves a paused recording instead of silently restarting the mic.
+    await phone.locator('#recordFinish').click();
+    await phone.locator('.app-dialog-close').click();
+    await phone.waitForFunction(() => document.getElementById('recordToggle').textContent === '暂停录制');
+    await phone.locator('#recordToggle').click();
+    await phone.locator('#recordRestart').click();
+    await phone.getByRole('button', { name: '保留当前录制', exact: true }).click();
+    assert.equal(await phone.locator('#recordToggle').textContent(), '继续录制');
+    await phone.locator('#recordToggle').click();
     await phone.mouse.move(stage.x + stage.width * 0.25, stage.y + stage.height * 0.35);
     await phone.mouse.down();
     for (let step = 1; step <= 12; step += 1) {
@@ -416,15 +427,17 @@ async function main() {
     await phone.waitForFunction((count) => (window.__sharedFiles || []).length > count, beforeLibraryShare);
     const libraryShared = await phone.evaluate(() => window.__sharedFiles);
     assert.match(libraryShared[libraryShared.length - 1], /\.mp4$/, '库里转发出去的不是 mp4');
-    // 删除：确认框由 dialog handler 自动确认
+    // 删除：必须经过页面内确认框，不再使用无法旋转的浏览器弹窗。
     const beforeDelete = await phone.locator('#recordLibraryList .record-library-row').count();
     await phone.locator('#recordLibraryList .record-library-row').first()
       .locator('.tool').filter({ hasText: '删除' }).click();
+    assert.match(await phone.locator('.app-dialog-message').textContent(), /删除后不能恢复/);
+    await phone.locator('.app-dialog-confirm').click();
     await phone.waitForFunction(
       (count) => document.querySelectorAll('#recordLibraryList .record-library-row').length === count - 1,
       beforeDelete
     );
-    assert.ok(dialogs.some((message) => message.includes('删除')), '删除前没有确认框');
+    assert.deepEqual(dialogs, [], '手机端不应出现浏览器原生弹窗');
     await phone.locator('#recordLibraryClose').click();
     await phone.waitForFunction(() => document.getElementById('recordLibraryDialog').hidden);
 

@@ -1,7 +1,8 @@
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
 import { loadPageMapping, slideEntries } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261122-display';
-import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261122-display';
+import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261122-dialog';
+import { showAppDialog } from './dialogs.mjs?v=20261122-dialog';
 
 export function createDocumentPreview(root, {getSession, onSaved} = {}) {
   let closeCurrent = null;
@@ -119,7 +120,7 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
                   onSaved:result=>{saved=true;url=new URL(result.url,location.href).href;item.url=url;onSaved?.(item,result);},
                   onClose:async()=>{adjustment=null;if(closed)return;if(saved){generation++;observer?.disconnect();rows.forEach(r=>{r.canvas.width=r.canvas.height=0;});cache.clear();cachedBytes=0;await destroyPdfDocument(pdf);pdf=null;await load();}else edit.focus();}});
                 if(closed)editor.close();else adjustment=editor;
-              }catch(error){if(!closed)alert(error.message);}
+              }catch(error){if(!closed)await showAppDialog({title:'无法调整课件',message:error.message,confirmText:'知道了',cancelText:null,root,signal:controller.signal});}
               finally{openingAdjustment=false;edit.disabled=false;}
             };
             node.style.position='relative';node.append(canvas, retry, edit); list.append(node); return row;
