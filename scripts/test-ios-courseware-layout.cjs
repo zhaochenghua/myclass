@@ -52,10 +52,15 @@ const { startTestServer } = require('../server/testSupport');
       assert.ok(before.stage.width >= before.width - 88, 'toolbar must not reserve a wide column');
       assert.ok(before.rail.width <= 74);
       assert.ok(before.image.height <= before.stage.height + 1 && before.image.width <= before.stage.width + 1, 'whole slide fits');
-      for (const id of ['displayOrientation', 'displayFullscreen', 'cwPrevPage', 'cwNextPage', 'cwPenButton', 'cwLeaveButton']) {
+      assert.equal(await phone.locator('#cwUndoButton').isVisible(), false, 'undo is hidden in gesture mode');
+      for (const id of ['displayOrientation', 'displayFullscreen', 'cwPrevPage', 'cwNextPage', 'cwPenButton', 'cwClearButton', 'cwLeaveButton']) {
+        await phone.locator('#' + id).scrollIntoViewIfNeeded();
         const rect = await phone.locator('#' + id).boundingBox();
         assert.ok(rect && rect.x >= -1 && rect.y >= -1 && rect.x + rect.width <= viewport.width + 1 && rect.y + rect.height <= viewport.height + 1, id + ' clipped');
       }
+      assert.equal(await phone.locator('.lesson-rail-compact > [data-student-roll]').count(), 1);
+      assert.equal(await phone.locator('#cwPenButton').evaluate(el => el.offsetHeight), 30);
+      await phone.locator('.lesson-rail-compact').evaluate(el => { el.scrollTop = 0; });
       await phone.screenshot({ path: path.join(output, `${engine}-${viewport.width}x${viewport.height}.png`) });
       await phone.locator('.lesson-tools-toggle').click();
       await phone.locator('#cwQuickPage').scrollIntoViewIfNeeded();
@@ -64,6 +69,35 @@ const { startTestServer } = require('../server/testSupport');
       await phone.keyboard.press('Escape'); assert.equal(await phone.locator('.lesson-tools').isVisible(), false);
     }
     await phone.locator('#cwPenButton').click();
+    assert.equal(await phone.locator('#cwUndoButton').isVisible(), true);
+    assert.equal(await phone.locator('#cwUndoButton').isDisabled(), true, 'empty board cannot undo');
+    const stroke = () => phone.evaluate(() => {
+      const canvas = document.getElementById('cwAnnotationCanvas'), r = canvas.getBoundingClientRect();
+      for (const [type, dy] of [['pointerdown', 0], ['pointermove', 20], ['pointermove', 45], ['pointerup', 65]])
+        canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 51, pointerType: 'pen',
+          isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, pressure: .6,
+          clientX: r.left + r.width * .5, clientY: r.top + r.height * .4 + dy }));
+    });
+    await stroke(); await phone.waitForFunction(() => layoutProbe.state.cwBoard.count === 1);
+    await phone.locator('#cwUndoButton').click();
+    await phone.waitForFunction(() => layoutProbe.state.cwBoard.count === 0);
+    await stroke(); await phone.waitForFunction(() => layoutProbe.state.cwBoard.count === 1);
+    await phone.locator('#cwPenButton').click();
+    assert.equal(await phone.locator('#cwUndoButton').isVisible(), false);
+    await phone.locator('#cwClearButton').click();
+    await phone.waitForFunction(() => layoutProbe.state.cwBoard.count === 0);
+    await phone.evaluate(() => {
+      const send = layoutProbe.state.signaling.send.bind(layoutProbe.state.signaling);
+      window.rollRequests = 0;
+      layoutProbe.state.signaling.send = message => { if (message.type === 'student.roll') window.rollRequests++; return send(message); };
+    });
+    await phone.locator('.lesson-rail-compact > [data-student-roll]').click();
+    await phone.waitForFunction(() => window.rollRequests === 1);
+    await phone.locator('#classroomDialog').waitFor({ state: 'visible' });
+    await phone.locator('#classroomCancel').click();
+    await phone.locator('#cwPenButton').click();
+    await phone.locator('#toast').waitFor({ state: 'hidden' });
+    await phone.screenshot({ path: path.join(output, `${engine}-pen-actions.png`) });
     await phone.locator('.lesson-tools-toggle').click();
     await phone.locator('#cwEraserButton').click();
     assert.equal(await phone.evaluate(() => layoutProbe.state.cwBoard.eraser), true);
@@ -75,7 +109,7 @@ const { startTestServer } = require('../server/testSupport');
     assert.equal(await phone.locator('.lesson-tools').isVisible(), false);
     await phone.locator('#displayOrientation').click(); await phone.locator('[data-display-mode="landscape"]').click();
     assert.deepEqual(await phone.locator('.lesson-rail-compact > button').evaluateAll(buttons => buttons.map(b => b.id || b.textContent)),
-      ['cwPrevPage', 'cwNextPage', 'cwPenButton', '工具', 'cwLeaveButton']);
+      ['cwPrevPage', 'cwNextPage', 'cwPenButton', 'cwUndoButton', 'cwClearButton', '抽学生', '工具', 'cwLeaveButton']);
     await phone.locator('.lesson-tools-toggle').click();
     await phone.locator('#cwQuickPage').click();
     assert.equal(await phone.locator('.lesson-tools').isVisible(), false, 'quick page owns focus after the drawer closes');

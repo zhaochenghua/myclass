@@ -1,6 +1,6 @@
 import { TeachingBoard } from './teachingBoard.mjs?v=20261122-display';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
-import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261122-stage';
+import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261122-actions';
 let lessonToolbars=[];
 import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261122-display';
 let embeddedVideoControls = null;
@@ -5438,7 +5438,9 @@ function bindStaticEvents() {
     const roll=footer.querySelector('[data-student-roll]'),classes=footer.querySelector('[data-classroom-settings]');
     const boardButtons=[...(isCw?footer:$(prefix+'AnnotationBar')).querySelectorAll('[data-board-mode]')];
     const more=[...footer.querySelectorAll('.embedded-launch,.presenter-launch')];
-    lessonToolbars.push(createNarrowToolbar({view,compact:isCw,primary:isCw?['cwPrevPage','cwNextPage','cwPenButton','cwLeaveButton'].map($):[],penMode:()=>!!(isCw?state.cwBoard:state.mediaBoard)?.penMode,groups:[
+    lessonToolbars.push(createNarrowToolbar({view,compact:isCw,
+      primary:isCw?[$('cwPrevPage'),$('cwNextPage'),$('cwPenButton'),$('cwUndoButton'),$('cwClearButton'),roll,$('cwLeaveButton')]:[],
+      penPrimary:isCw?[$('cwUndoButton')]:[],penMode:()=>!!(isCw?state.cwBoard:state.mediaBoard)?.penMode,groups:[
       {pen:true,className:'palette-row',nodes:nodes([prefix+'AnnotationColors',...(isCw?[]:[prefix+'ClearButton'])])},
       {pen:true,className:'ink-row',nodes:()=>[...(isCw?[]:[roll]),$(prefix+'WidthButton'),$(prefix+'EraserButton'),$(prefix+'UndoButton')]},
       {pen:!isCw,nodes:()=>boardButtons},

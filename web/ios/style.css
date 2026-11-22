@@ -2556,8 +2556,11 @@ button[data-tool-icon]::before {
   #orientationRoot[data-courseware-focus="true"] #displayOptions { top:0;right:calc(100% + 6px);min-width:100px; }
   #viewCoursewarePlay.has-lesson-rail { grid-template-columns:minmax(0,1fr) 72px;gap:4px; }
   #viewCoursewarePlay.has-lesson-rail > .cw-stage { border-radius:4px; }
-  .lesson-rail-compact { position:relative;z-index:41;margin-top:70px;padding:0;gap:4px; }
-  .lesson-rail-compact > button { flex:none;width:100%;min-width:0;min-height:44px;padding:4px 2px;font-size:12px;border:1px solid var(--line);border-radius:9px;background:#142c32;color:var(--text); }
+  .lesson-rail-compact { position:relative;z-index:41;margin-top:70px;padding:0;gap:3px; }
+  .lesson-rail-compact > button { flex:0 0 auto;width:100%;min-width:0;min-height:36px;height:36px;padding:2px;font-size:12px;border:1px solid var(--line);border-radius:9px;background:#142c32;color:var(--text); }
+  .lesson-rail-compact > #cwPrevPage,.lesson-rail-compact > #cwNextPage { min-height:44px;height:44px; }
+  .lesson-rail-compact > #cwPenButton,.lesson-rail-compact > .lesson-tools-toggle,.lesson-rail-compact > #cwLeaveButton { min-height:30px;height:30px; }
+  .lesson-rail-compact:not(.is-pen-mode) > .lesson-pen-action { display:none!important; }
   .lesson-rail-compact > button.is-active { background:var(--accent);border-color:var(--accent);color:#062724; }
   .lesson-tools-toggle[aria-expanded="true"] { border-color:var(--accent);color:var(--accent); }
   .lesson-tools-shade { position:absolute;inset:0;z-index:30;background:#06131966;touch-action:none; }

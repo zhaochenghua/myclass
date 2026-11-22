@@ -1,7 +1,7 @@
 // Move existing controls, preserving their handlers and hidden state. Restore
 // exact DOM positions on rotation so portrait/tablet layouts keep working.
 import { layoutSize } from './orientation.mjs?v=20261122-display';
-export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[]}) {
+export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[],penPrimary=[]}) {
   const rail=document.createElement('aside');rail.className='lesson-rail';rail.hidden=true;view.append(rail);
   const root=document.getElementById('orientationRoot');
   let drawer,shade,toggle,close;
@@ -58,6 +58,8 @@ export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[
     if(narrow) {
       view.classList.add('has-lesson-rail');rail.hidden=false;
       if(compact){
+        rail.classList.toggle('is-pen-mode',penMode());
+        penPrimary.forEach(item=>item?.classList.add('lesson-pen-action'));
         // Keep paging and writing one tap away; less frequent actions open over
         // the stage instead of reserving a wide column throughout the lesson.
         if(toggle.parentNode!==rail)rail.append(toggle);
