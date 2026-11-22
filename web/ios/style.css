@@ -2547,7 +2547,7 @@ button[data-tool-icon]::before {
   /* Display settings live in the tools drawer during phone lessons, leaving
      the full-height side strip for larger teaching controls. */
   #orientationRoot[data-courseware-focus="true"] #displayHint { display:none; }
-  .lesson-tools > .display-bar { position:relative;flex:none;flex-direction:row;padding:0;gap:6px;background:transparent;border:0;z-index:1; }
+  .lesson-tools > .display-bar { position:relative;grid-column:1 / -1;flex:none;flex-direction:row;padding:0;gap:6px;background:transparent;border:0;z-index:1; }
   .lesson-tools > .display-bar > button { flex:1;min-height:40px;font-size:12px; }
   .lesson-tools #displayOptions { top:100%;right:0;min-width:120px;z-index:2; }
   #viewCoursewarePlay.has-lesson-rail { grid-template-columns:minmax(0,1fr) 72px;gap:4px; }
@@ -2559,14 +2559,33 @@ button[data-tool-icon]::before {
   .lesson-rail-compact > button.is-active { background:var(--accent);border-color:var(--accent);color:#062724; }
   .lesson-tools-toggle[aria-expanded="true"] { border-color:var(--accent);color:var(--accent); }
   .lesson-tools-shade { position:absolute;inset:0;z-index:30;background:#06131966;touch-action:none; }
-  .lesson-tools { position:absolute;right:calc(var(--safe-right) + 82px);top:calc(var(--safe-top) + 4px);bottom:calc(var(--safe-bottom) + 4px);width:min(264px,calc(100% - 94px - var(--safe-left) - var(--safe-right)));z-index:40;display:flex;flex-direction:column;gap:8px;overflow-y:auto;padding:10px;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;background:#102429;box-shadow:0 8px 32px #0007;overscroll-behavior:contain; }
-  .lesson-tools header { display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none; }
+  .lesson-tools { position:absolute;right:calc(var(--safe-right) + 82px);top:calc(var(--safe-top) + 4px);bottom:calc(var(--safe-bottom) + 4px);width:min(360px,calc(100% - 94px - var(--safe-left) - var(--safe-right)));z-index:40;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-content:start;gap:8px;overflow:hidden;padding:10px;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;background:#102429;box-shadow:0 8px 32px #0007;overscroll-behavior:contain; }
+  .lesson-tools header { grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;gap:8px; }
   .lesson-tools h2 { margin:0;font-size:15px; }
-  .lesson-tools header button { min-height:44px;padding:4px 12px;background:#18383e;border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit;font-size:13px; }
-  .lesson-tools .subtitle { flex:1;margin:0;align-self:center;font-size:12px; }
+  .lesson-tools header button { min-height:36px;padding:4px 12px;background:#18383e;border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit;font-size:13px; }
+  .lesson-tools .lesson-row { min-width:0;flex-wrap:nowrap;align-items:center;gap:6px; }
+  .lesson-tools .palette-row,.lesson-tools .board-row { grid-column:1 / span 2; }
+  .lesson-tools .ink-row,.lesson-tools .class-row,.lesson-tools .session-row { grid-column:3; }
+  .lesson-tools .paging-row { grid-column:1; }
+  .lesson-tools .more-row { grid-column:2; }
+  .lesson-tools .status-row { grid-column:1 / -1;order:1;padding-top:6px;border-top:1px solid var(--line); }
+  .lesson-tools .lesson-row > button { flex:1 1 0;width:100%;height:44px;max-height:44px; }
+  .lesson-tools .ink-row > button { flex:1 1 0; }
+  .lesson-tools .annotation-colors { justify-content:space-between;gap:4px; }
+  .lesson-tools .annotation-color { width:32px;height:32px;min-width:32px; }
+  .lesson-tools #cwCloseButton { color:#ffb7ad;border-color:#82524f;background:#35272a; }
+  .lesson-tools .subtitle { flex:1;margin:0;min-width:0;align-self:center;font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
   .board-tools { width:176px; }
   .board-tools .annotation-actions { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px; }
   .board-tools .annotation-actions .tool { min-height:44px;width:auto; }
   .board-top { right:176px; }
   #boardReferenceHost { inset:48px 184px 8px 8px; }
+}
+@media (orientation:landscape) and (max-height:350px) {
+  .lesson-tools { gap:6px;padding:8px; }
+  .lesson-tools header button { min-height:32px; }
+  .lesson-tools > .display-bar > button { min-height:36px; }
+  .lesson-tools .lesson-row > button { min-height:36px!important;height:36px;max-height:36px; }
+  .lesson-tools .annotation-color { width:28px;height:28px;min-width:28px; }
+  .lesson-tools .status-row { padding-top:4px; }
 }

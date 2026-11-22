@@ -2,6 +2,7 @@ const { chromium, webkit } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises'), path = require('node:path'), os = require('node:os');
 const { startTestServer } = require('../server/testSupport');
+const { PDFDocument } = require('../server/node_modules/pdf-lib');
 
 (async () => {
   const server = await startTestServer({ withWeb: true });
@@ -25,6 +26,22 @@ const { startTestServer } = require('../server/testSupport');
       if (!await phone.locator('#displayOrientation').isVisible()) await phone.locator('.lesson-tools-toggle').click();
       await phone.locator('#displayOrientation').click(); await phone.locator(`[data-display-mode="${value}"]`).click();
       if (await phone.locator('.lesson-tools').isVisible()) await phone.getByRole('button', { name: '收起课件工具', exact: true }).click();
+    };
+    const assertToolsFit = async () => {
+      const result = await phone.evaluate(async () => {
+        const { layoutRect } = await import('./js/orientation.mjs?v=20261122-display');
+        const panel = document.querySelector('.lesson-tools'), bounds = layoutRect(panel);
+        const buttons = [...panel.querySelectorAll('button')].filter(el => el.getClientRects().length);
+        return { width: panel.clientWidth, height: panel.clientHeight, scrollWidth: panel.scrollWidth, scrollHeight: panel.scrollHeight,
+          clipped: buttons.filter(el => { const r = layoutRect(el); return r.left < bounds.left || r.right > bounds.right + 1 || r.top < bounds.top || r.bottom > bounds.bottom + 1; }).map(el => el.id || el.textContent),
+          overlaps: buttons.flatMap((a, i) => buttons.slice(i + 1).filter(b => {
+            const x = layoutRect(a), y = layoutRect(b);
+            return Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 1;
+          }).map(b => [a.id || a.textContent, b.id || b.textContent])) };
+      });
+      assert.ok(result.scrollHeight <= result.height + 1 && result.scrollWidth <= result.width + 1, 'tools must not scroll: ' + JSON.stringify(result));
+      assert.deepEqual(result.clipped, [], 'every tool fits without scrolling');
+      assert.deepEqual(result.overlaps, [], 'tool buttons must not overlap');
     };
     await phone.locator('#roomCodeInput').fill(code); await phone.locator('#connectButton').click();
     await phone.locator('#viewMenu').waitFor({ state: 'visible' });
@@ -72,8 +89,11 @@ const { startTestServer } = require('../server/testSupport');
       await phone.locator('.lesson-tools-toggle').click();
       assert.equal(await phone.locator('#displayOrientation').evaluate(el => !!el.closest('.lesson-tools')), true);
       assert.equal(await phone.locator('#displayFullscreen').isVisible(), true);
-      await phone.locator('#cwQuickPage').scrollIntoViewIfNeeded();
-      await phone.locator('#cwCloseButton').scrollIntoViewIfNeeded();
+      await assertToolsFit();
+      await phone.locator('#cwPenButton').click();
+      await assertToolsFit();
+      await phone.locator('#cwPenButton').click();
+      await phone.screenshot({ path: path.join(output, `${engine}-tools-${viewport.width}.png`) });
       const after = await measure(); assert.deepEqual(after.stage, before.stage, 'opening tools must not shrink the slide');
       await phone.keyboard.press('Escape'); assert.equal(await phone.locator('.lesson-tools').isVisible(), false);
     }
@@ -110,7 +130,7 @@ const { startTestServer } = require('../server/testSupport');
     await phone.locator('.lesson-tools-toggle').click();
     await phone.locator('#cwEraserButton').click();
     assert.equal(await phone.evaluate(() => layoutProbe.state.cwBoard.eraser), true);
-    await phone.locator('#cwUndoButton').scrollIntoViewIfNeeded();
+    await assertToolsFit();
     await phone.screenshot({ path: path.join(output, `${engine}-tools.png`) });
     await phone.keyboard.press('Escape');
     await mode('portrait');
@@ -132,6 +152,26 @@ const { startTestServer } = require('../server/testSupport');
     await phone.locator('#cwQuickPage').click();
     assert.equal(await phone.locator('.lesson-tools').isVisible(), false, 'quick page owns focus after the drawer closes');
     await phone.keyboard.press('Escape');
+    // Exercise the fullest panel: PDF notes make the presenter entry visible.
+    const pdf = await PDFDocument.create(); pdf.addPage([960, 540]);
+    const pdfBytes = Buffer.from(await pdf.save());
+    await phone.route('**/toolgrid.pdf', r => r.fulfill({ contentType: 'application/pdf', body: pdfBytes }));
+    await phone.route('**/toolgrid.pdf.metadata*', r => r.fulfill({ json: { conversion: { statePages: [1] }, videos: [] } }));
+    await phone.route('**/courseware/toolgrid/notes', r => r.fulfill({ json: { supported: true, slides: [{ slide: 1, text: '测试演讲备注' }] } }));
+    await phone.evaluate(url => layoutProbe.openCourseware({ url, title: '全部课件工具', id: 'toolgrid' }), server.base + '/public/courseware/toolgrid.pdf');
+    await phone.waitForFunction(() => layoutProbe.state.cwPdf.doc && !layoutProbe.state.cwPdf.rendering);
+    await phone.locator('#cwPenButton').click();
+    await phone.locator('.lesson-tools-toggle').click();
+    await phone.locator('.lesson-tools .presenter-launch').waitFor({ state: 'visible' });
+    for (const size of [{ width: 568, height: 280 }, { width: 568, height: 320 }, { width: 844, height: 390 }, { width: 320, height: 568 }]) {
+      await phone.setViewportSize(size);
+      await phone.waitForFunction(({ width, height }) => { const r = document.getElementById('orientationRoot'); return r.clientWidth === Math.max(width, height) && r.clientHeight === Math.min(width, height); }, size);
+      await assertToolsFit();
+      await phone.screenshot({ path: path.join(output, `${engine}-all-tools-${size.width}x${size.height}.png`) });
+    }
+    await phone.locator('.lesson-tools .presenter-launch').click();
+    await phone.locator('.presenter-overlay').waitFor({ state: 'visible' });
+    await phone.locator('.presenter-close').click();
     await phone.locator('#cwLeaveButton').click();
     assert.equal(await phone.locator('#orientationRoot').getAttribute('data-courseware-focus'), 'false');
     assert.equal(await phone.locator('#orientationRoot > .display-bar').count(), 1);

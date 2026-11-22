@@ -5444,11 +5444,11 @@ function bindStaticEvents() {
       penPrimary:isCw?[$('cwUndoButton')]:[],penMode:()=>!!(isCw?state.cwBoard:state.mediaBoard)?.penMode,groups:[
       {pen:true,className:'palette-row',nodes:nodes([prefix+'AnnotationColors',...(isCw?[]:[prefix+'ClearButton'])])},
       {pen:true,className:'ink-row',nodes:()=>[...(isCw?[]:[roll]),$(prefix+'WidthButton'),$(prefix+'EraserButton'),$(prefix+'UndoButton')]},
-      {pen:!isCw,nodes:()=>boardButtons},
-      {nodes:()=>isCw?[roll,$('cwClearButton'),$('cwPlayStatus')]:[]},
-      {visible:()=>isCw || !$('mediaImageActions').hidden,nodes:()=>[$(prefix+'PenButton'),classes,...(isCw?[]:[$('mediaRotate'),$('mediaCameraButton')])]},
-      {visible:()=>isCw || !$('mediaSwitchRow').hidden,nodes:nodes(isCw?['cwPrevPage','cwNextPage','cwQuickPage']:['mediaPrev','mediaListButton','mediaNext'])},
-      {nodes:()=>more},
+      {className:'board-row',pen:!isCw,nodes:()=>boardButtons},
+      {className:'status-row',nodes:()=>isCw?[roll,$('cwClearButton'),$('cwPlayStatus')]:[]},
+      {className:'class-row',visible:()=>isCw || !$('mediaImageActions').hidden,nodes:()=>[$(prefix+'PenButton'),classes,...(isCw?[]:[$('mediaRotate'),$('mediaCameraButton')])]},
+      {className:'paging-row',visible:()=>isCw || !$('mediaSwitchRow').hidden,nodes:nodes(isCw?['cwPrevPage','cwNextPage','cwQuickPage']:['mediaPrev','mediaListButton','mediaNext'])},
+      {className:'more-row',nodes:()=>more},
       {className:'session-row',nodes:nodes(isCw?['cwLeaveButton','cwCloseButton']:['mediaBack','mediaEndButton'])}
     ]}));
     for(const suffix of ['EraserButton','UndoButton']) {
