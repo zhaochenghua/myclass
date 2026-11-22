@@ -20,7 +20,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261122-auth" />
+    <link rel="stylesheet" href="./style.css?v=20261122-class" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -499,18 +499,30 @@
     </div>
 
     <div class="classroom-modal" id="classroomDialog" hidden>
-      <section class="classroom-card" role="dialog" aria-modal="true" aria-labelledby="classroomTitle">
-        <h2 id="classroomTitle">选择上课班级</h2>
-        <div class="classroom-fields">
-          <label>上课班级<select id="classroomClass"><option value="">不选择班级（按人数抽学号）</option></select></label>
-          <div><label>抽取时显示<select id="classroomMode"><option value="name">学生姓名</option><option value="number">学生学号</option></select></label>
-            <div id="classroomCountGroup"><label for="classroomCount">抽取人数：<output id="classroomCountValue">50 人</output></label>
-              <div class="classroom-range"><button id="classroomMinus" aria-label="人数减一" type="button">−</button><input id="classroomCount" type="range" min="1" max="80" value="50"><button id="classroomPlus" aria-label="人数加一" type="button">＋</button></div>
+      <section class="classroom-card lesson-class-card" role="dialog" aria-modal="true" aria-labelledby="classroomTitle" aria-describedby="classroomIntro">
+        <header class="lesson-class-header">
+          <div><h2 id="classroomTitle">选择上课班级</h2><p id="classroomIntro">选择班级，记录本班进度并从名单中抽学生。</p></div>
+          <button class="user-menu-close" id="classroomClose" type="button" aria-label="关闭班级选择">×</button>
+        </header>
+        <div class="lesson-class-body">
+          <p class="lesson-class-current" id="classroomCurrent"></p>
+          <div class="lesson-class-label"><span>我的班级</span><button id="classroomRetry" class="auth-link" type="button">刷新</button></div>
+          <label class="lesson-class-search" id="classroomSearchGroup" hidden><span class="auth-help">搜索班级</span><input id="classroomSearch" type="search" placeholder="输入班级名称" autocomplete="off" /></label>
+          <select id="classroomClass" aria-label="上课班级" hidden><option value="">暂不选择班级</option></select>
+          <div id="classroomChoices" class="lesson-class-choices" role="group" aria-label="可选班级"></div>
+          <p class="lesson-class-empty" id="classroomEmpty" hidden></p>
+          <details class="lesson-class-settings" id="classroomSettings">
+            <summary>抽学生设置<span id="classroomSettingsSummary">按学号 · 50 人</span></summary>
+            <div class="classroom-fields">
+              <div id="classroomModeGroup"><label>抽取时显示<select id="classroomMode"><option value="name">学生姓名</option><option value="number">学生学号</option></select></label></div>
+              <div id="classroomCountGroup"><label for="classroomCount">班级人数：<output id="classroomCountValue">50 人</output></label>
+                <div class="classroom-range"><button id="classroomMinus" aria-label="人数减一" type="button">−</button><input id="classroomCount" type="range" min="1" max="80" value="50"><button id="classroomPlus" aria-label="人数加一" type="button">＋</button></div>
+                <p class="auth-help">每次抽取 1 名学生，学号范围为 1 至所设人数。</p>
+              </div>
             </div>
-          </div>
+          </details>
         </div>
-        <p id="classroomError" role="status"></p>
-        <footer class="classroom-actions"><button class="tool" id="classroomRetry" type="button">刷新班级</button><button class="tool" id="classroomCancel" type="button">稍后设置</button><button class="btn btn-primary" id="classroomApply" type="button">同步到大屏</button></footer>
+        <footer class="lesson-class-footer"><div class="lesson-class-status"><p id="classroomSelection" aria-live="polite">暂不选择班级</p><p id="classroomError" role="status" aria-live="polite"></p></div><div class="classroom-actions"><button class="tool" id="classroomCancel" type="button">取消</button><button class="btn btn-primary" id="classroomApply" type="button">确认班级</button></div></footer>
       </section>
     </div>
 
@@ -604,7 +616,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261115-board-ink1"></script>
     <script src="../board-sync.js?v=20261122-display"></script>
-    <script type="module" src="./js/app.js?v=20261122-auth"></script>
+    <script type="module" src="./js/app.js?v=20261122-class"></script>
   </body>
 </html>
 

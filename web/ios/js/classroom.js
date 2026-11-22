@@ -4,6 +4,7 @@ export function createClassroom(state, { onChange } = {}) {
   let classes = [], selected = { classId: '', mode: 'name', count: 50, confirmed: false };
   let room = null, generation = 0, selectionRequest = null, rollRequest = null, viewerOnline = true;
   let selectionTimer, rollTimer, openGeneration = 0;
+  let loading = false, loadFailed = false, previousFocus = null;
   const dialog = $('classroomDialog');
   const id = () => `phone-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const send = payload => state.joined && state.signaling?.joined && viewerOnline && state.signaling.send(payload);
@@ -14,16 +15,66 @@ export function createClassroom(state, { onChange } = {}) {
   const render = () => {
     const item = classes.find(item => item.id === selected.classId);
     $('menuClassroom').textContent = item ? `班级：${item.name} · ${selected.mode === 'name' ? '抽姓名' : '抽学号'}` : '班级 / 抽取设置';
-    $('classroomMode').disabled = !$('classroomClass').value;
-    $('classroomCountGroup').hidden = !!$('classroomClass').value;
+    const draft = classes.find(item => item.id === $('classroomClass').value);
+    const busy = loading || !!selectionRequest;
+    $('classroomModeGroup').hidden = !draft;
+    $('classroomCountGroup').hidden = !!draft;
     $('classroomCountValue').textContent = `${$('classroomCount').value} 人`;
+    $('classroomCurrent').textContent = selected.confirmed ? `当前：${item?.name || '未指定班级'}` : '本节课尚未选择班级';
+    $('classroomSelection').textContent = draft ? `已选：${draft.name} · ${draft.students.length} 人` : '暂不选择班级，仍可正常上课';
+    $('classroomSettingsSummary').textContent = draft ? ($('classroomMode').value === 'name' ? '显示姓名' : '显示学号') : `按学号 · ${$('classroomCount').value} 人`;
+    $('classroomApply').textContent = selectionRequest ? '正在确认…' : draft ? '确认班级' : '不选班级，继续';
+    $('classroomApply').disabled = busy || loadFailed || !!(draft && !draft.students.length);
+    $('classroomRetry').disabled = busy;
+    for (const field of ['classroomClass', 'classroomMode', 'classroomCount', 'classroomMinus', 'classroomPlus', 'classroomSearch']) $(field).disabled = busy || loadFailed;
+    for (const button of ['classroomClose', 'classroomCancel']) $(button).disabled = !!selectionRequest;
+    $('classroomChoices').querySelectorAll('input').forEach(input => {
+      input.checked = input.value === $('classroomClass').value;
+      input.disabled = busy || loadFailed || input.dataset.empty === 'true';
+      input.closest('label').classList.toggle('is-selected', input.checked);
+    });
+    dialog.querySelector('[role="dialog"]').setAttribute('aria-busy', String(busy));
   };
-  async function open(automatic = false) {
+  function show(trigger) {
+    if (dialog.hidden) { previousFocus = trigger || document.activeElement; dialog.hidden = false; $('classroomClose').focus({ preventScroll: true }); }
+  }
+  function close() {
+    if (selectionRequest) return;
+    openGeneration++; loading = false;
+    dialog.hidden = true;
+    if (previousFocus?.isConnected && previousFocus.getClientRects().length) previousFocus.focus({ preventScroll: true });
+  }
+  function renderChoices() {
+    const query = $('classroomSearch').value.trim().toLocaleLowerCase();
+    const matching = classes.filter(item => item.name.toLocaleLowerCase().includes(query));
+    $('classroomChoices').replaceChildren();
+    function choice(value, title, description, unavailable = false) {
+      const label = document.createElement('label'); label.className = 'lesson-class-choice';
+      label.classList.toggle('is-unavailable', unavailable);
+      const radio = document.createElement('input'); radio.type = 'radio'; radio.name = 'lessonClass'; radio.value = value;
+      radio.dataset.empty = String(unavailable);
+      const text = document.createElement('span'), name = document.createElement('strong'), detail = document.createElement('small');
+      name.textContent = title; detail.textContent = description; text.append(name, detail); label.append(radio, text);
+      if (selected.confirmed && value === selected.classId) { const badge = document.createElement('em'); badge.textContent = value ? '当前班级' : '当前设置'; label.append(badge); }
+      $('classroomChoices').append(label);
+    }
+    for (const item of matching) choice(item.id, item.name, item.students.length ? `${item.students.length} 人 · 已有学生名单` : '暂无学生，请先在后台管理录入名单', !item.students.length);
+    choice('', '暂不选择班级', '直接上课，抽学生时按人数抽学号');
+    $('classroomEmpty').hidden = !!classes.length && !!matching.length;
+    $('classroomEmpty').textContent = !classes.length
+      ? state.temporary ? '临时使用暂无班级，可直接继续上课。登录正式账号后可使用已保存的班级名单。' : '还没有任教班级。可先直接上课，之后在“用户管理 → 后台管理 → 任教班级”中添加班级和学生。'
+      : '没有找到这个班级，请换个名称搜索。';
+    render();
+  }
+  async function open(automatic = false, trigger = null) {
+    if (selectionRequest) return;
     if (automatic && !dialog.hidden) return;
     const token = state.token, code = state.roomCode, current = generation;
     if (!token || !state.joined) return;
     const attempt = ++openGeneration;
-    if (!automatic) { dialog.hidden = false; $('classroomError').textContent = '正在加载班级…'; $('classroomApply').disabled = true; }
+    loading = true; loadFailed = false;
+    if (!automatic) { show(trigger); $('classroomError').textContent = '正在加载班级…'; }
+    render();
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 6000);
@@ -34,35 +85,40 @@ export function createClassroom(state, { onChange } = {}) {
       const data = await response.json();
       if (attempt !== openGeneration || current !== generation || token !== state.token || code !== state.roomCode || !state.joined) return;
       classes = data.items;
+      loading = false;
       if (automatic && (!classes.length || selected.confirmed)) { render(); return; }
       $('classroomClass').replaceChildren(new Option('不选择班级（按人数抽学号）', ''),
         ...classes.map(item => new Option(`${item.name}（${item.students.length} 人）`, item.id)));
-      $('classroomClass').value = selected.classId;
+      $('classroomClass').value = classes.some(item => item.id === selected.classId) ? selected.classId : '';
       $('classroomMode').value = selected.mode;
       $('classroomCount').value = selected.count;
+      $('classroomSearch').value = '';
+      $('classroomSearchGroup').hidden = classes.length < 6;
+      $('classroomSettings').open = false;
       $('classroomError').textContent = '';
-      $('classroomApply').disabled = false;
-      dialog.hidden = false;
-      render();
+      show();
+      renderChoices();
     } catch (error) {
       if (attempt !== openGeneration || current !== generation) return;
+      loading = false; loadFailed = true; render();
       if (automatic) toast('班级加载失败，请点击班级设置重试', { warn: true });
-      else $('classroomError').textContent = error.name === 'AbortError' ? '网络超时，请确认校园 Wi-Fi 后重试' : error.message;
+      else $('classroomError').textContent = error.name === 'AbortError' ? '网络超时，请检查网络后点击“刷新”重试' : error.message;
     }
   }
   function apply(value = null) {
-    if (selectionRequest) return;
+    if (selectionRequest || (!value && (loading || loadFailed))) return;
     const next = value || { classId: $('classroomClass').value, mode: $('classroomMode').value, count: Number($('classroomCount').value) };
+    if (!next.classId) next.mode = 'number';
     const item = classes.find(item => item.id === next.classId);
     if (item && !item.students.length) { $('classroomError').textContent = '此班级没有学生，请先在管理页面录入名单'; return; }
     const requestId = id();
     if (!send({ type: 'student.selection.set', requestId, ...next })) { toast('请等待大屏连接恢复后重试', { warn: true }); return; }
     selectionRequest = requestId;
-    $('classroomApply').disabled = true;
+    render();
     $('classroomError').textContent = '正在同步…';
     clearTimeout(selectionTimer);
     selectionTimer = setTimeout(() => {
-      selectionRequest = null; $('classroomApply').disabled = false;
+      selectionRequest = null; render();
       $('classroomError').textContent = '大屏未确认，请刷新大屏后重试';
       toast('大屏未确认班级设置', { warn: true });
     }, 8000);
@@ -71,12 +127,12 @@ export function createClassroom(state, { onChange } = {}) {
     if (!state.joined || (message.requestId && message.requestId !== selectionRequest) || (selectionRequest && !message.requestId)) return;
     const pending = !!selectionRequest;
     const previous = { classId: selected.classId, confirmed: selected.confirmed };
-    clearTimeout(selectionTimer); selectionRequest = null; $('classroomApply').disabled = false;
+    clearTimeout(selectionTimer); selectionRequest = null; render();
     if (message.error) { $('classroomError').textContent = message.error; toast(message.error, { warn: true }); return; }
     selected = { classId: message.classId, mode: message.mode, count: message.count, confirmed: message.confirmed };
     render();
     notifyChange(previous);
-    if (pending) { dialog.hidden = true; toast('班级与抽取设置已同步到大屏'); }
+    if (pending) { close(); toast('班级与抽取设置已同步到大屏'); }
   }
   function draw() {
     if (!['Live', 'MediaCast', 'CoursewarePlay'].includes(state.screen)) return;
@@ -94,6 +150,12 @@ export function createClassroom(state, { onChange } = {}) {
   }
   function reset() {
     generation++; openGeneration++; room = null; classes = []; selectionRequest = null;
+    loading = false; loadFailed = false;
+    $('classroomChoices').replaceChildren();
+    $('classroomClass').replaceChildren(new Option('暂不选择班级', ''));
+    $('classroomSearch').value = '';
+    $('classroomEmpty').hidden = true;
+    $('classroomError').textContent = '';
     const previous = { classId: selected.classId, confirmed: selected.confirmed };
     selected = { classId: '', mode: 'name', count: 50, confirmed: false };
     clearTimeout(selectionTimer); finishRoll(); dialog.hidden = true; render();
@@ -103,15 +165,34 @@ export function createClassroom(state, { onChange } = {}) {
     if (selected.confirmed) apply({ classId: selected.classId, mode: selected.mode, count: selected.count });
     else send({ type: 'student.selection.get', requestId: '' });
   }
-  document.querySelectorAll('[data-classroom-settings]').forEach(button => button.addEventListener('click', () => open()));
+  document.querySelectorAll('[data-classroom-settings]').forEach(button => button.addEventListener('click', event => open(false, event.currentTarget)));
   document.querySelectorAll('[data-student-roll]').forEach(button => button.addEventListener('click', draw));
   $('classroomClass').addEventListener('change', render);
+  $('classroomMode').addEventListener('change', render);
+  $('classroomChoices').addEventListener('change', event => {
+    if (event.target.name !== 'lessonClass') return;
+    $('classroomClass').value = event.target.value;
+    $('classroomError').textContent = '';
+    render();
+  });
+  $('classroomSearch').addEventListener('input', renderChoices);
   $('classroomCount').addEventListener('input', render);
   for (const [button, delta] of [['classroomMinus', -1], ['classroomPlus', 1]]) $(button).addEventListener('click', () => {
     $('classroomCount').value = Math.max(1, Math.min(80, Number($('classroomCount').value) + delta)); render();
   });
   $('classroomApply').addEventListener('click', () => apply());
-  $('classroomCancel').addEventListener('click', () => { openGeneration++; dialog.hidden = true; });
+  $('classroomCancel').addEventListener('click', close);
+  $('classroomClose').addEventListener('click', close);
+  dialog.addEventListener('click', event => { if (event.target === dialog) close(); });
+  dialog.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+    if (event.key === 'Tab') {
+      const focusable = [...dialog.querySelectorAll('button,input,select,summary')].filter(element => !element.disabled && element.getClientRects().length);
+      const first = focusable[0], last = focusable.at(-1);
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    }
+  });
   $('classroomRetry').addEventListener('click', () => open());
   return {
     reset, receive,

@@ -1994,6 +1994,54 @@ button.file-thumbnail { cursor: pointer; }
 #classroomError { margin: 0.4rem 0; color: #ffd166; }
 #menuClassroom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* The class list scrolls independently; confirmation stays within reach. */
+#classroomDialog { padding: max(10px, var(--safe-top)) max(10px, var(--safe-right)) max(10px, var(--safe-bottom)) max(10px, var(--safe-left)); }
+.lesson-class-card { width: min(36rem, 100%); display: flex; flex-direction: column; overflow: hidden; padding: 0; border-radius: 18px; box-shadow: 0 20px 70px #0008; }
+.lesson-class-card [hidden] { display: none !important; }
+.lesson-class-header { display: flex; align-items: flex-start; gap: 12px; padding: 18px 18px 12px; flex-shrink: 0; }
+.lesson-class-header > div { flex: 1; min-width: 0; }
+.lesson-class-header h2 { margin: 0 0 6px; }
+.lesson-class-header p { margin: 0; color: var(--muted); font-size: .8rem; line-height: 1.5; }
+.lesson-class-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 18px 12px; }
+.lesson-class-current { margin: 0 0 10px; color: var(--accent); font-size: .8rem; overflow-wrap: anywhere; }
+.lesson-class-label { display: flex; align-items: center; justify-content: space-between; font-size: .85rem; color: var(--muted); }
+.lesson-class-label .auth-link { font-size: .8rem; }
+.lesson-class-search { margin-bottom: 10px; }
+.lesson-class-search input { margin-top: 4px; }
+.lesson-class-choices { display: grid; gap: 8px; }
+.lesson-class-choice { display: flex !important; align-items: center; gap: 10px; min-height: 66px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #ffffff05; cursor: pointer; }
+.lesson-class-choice:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lesson-class-choice.is-selected { border-color: var(--accent); background: #65f0c812; }
+.lesson-class-choice input { flex: 0 0 20px; width: 20px; height: 20px; margin: 0; padding: 0; appearance: auto; -webkit-appearance: auto; accent-color: var(--accent); }
+.lesson-class-choice > span { flex: 1; min-width: 0; }
+.lesson-class-choice strong { display: block; font-size: .98rem; overflow-wrap: anywhere; }
+.lesson-class-choice small { display: block; margin-top: 4px; color: var(--muted); font-size: .76rem; }
+.lesson-class-choice em { font-size: .7rem; font-style: normal; color: var(--accent); white-space: nowrap; }
+.lesson-class-choice.is-unavailable { opacity: .65; cursor: default; }
+.lesson-class-empty { margin: 10px 0; padding: 12px; border-radius: 10px; background: #ffffff06; color: var(--muted); font-size: .8rem; line-height: 1.6; }
+.lesson-class-settings { margin-top: 14px; border-top: 1px solid var(--line); }
+.lesson-class-settings summary { padding: 12px 0; cursor: pointer; font-size: .85rem; }
+.lesson-class-settings summary span { margin-left: 10px; color: var(--muted); font-size: .75rem; }
+.lesson-class-settings .classroom-fields { padding-bottom: 6px; font-size: .85rem; }
+.lesson-class-footer { flex-shrink: 0; padding: 12px 18px 16px; border-top: 1px solid var(--line); background: #0d1a1e; }
+.lesson-class-status { margin-bottom: 10px; min-width: 0; font-size: .8rem; }
+#classroomSelection { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+#classroomError:empty { display: none; }
+.lesson-class-footer .classroom-actions { margin: 0; }
+.lesson-class-footer #classroomCancel { flex: 0 0 30%; }
+.lesson-class-card button:disabled { opacity: .5; cursor: default; }
+@media (orientation: landscape) and (max-height: 500px) {
+  .lesson-class-card { width: min(44rem, 100%); }
+  .lesson-class-header { padding: 10px 16px 8px; align-items: center; }
+  .lesson-class-header h2 { font-size: 1rem; margin-bottom: 2px; }
+  .lesson-class-body { padding: 0 16px 8px; }
+  .lesson-class-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lesson-class-footer { padding: 8px 16px; display: flex; align-items: center; gap: 12px; }
+  .lesson-class-footer .lesson-class-status { flex: 1; margin: 0; }
+  .lesson-class-footer .classroom-actions { flex: 0 0 52%; }
+  .lesson-class-footer .btn { min-height: 44px; font-size: .9rem; }
+}
+
 /* ---------- 用户管理菜单 ---------- */
 .user-menu-card { width: min(24rem, 100%); }
 .user-menu-header { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.85rem; }

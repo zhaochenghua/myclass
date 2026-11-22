@@ -31,7 +31,7 @@ import {
   isIos
 } from './util.js?v=20260919f';
 import { SignalingClient, resolveWebSocketUrl } from './signaling.js?v=20261122-scan';
-import { createClassroom } from './classroom.js?v=20261031-classprogress';
+import { createClassroom } from './classroom.js?v=20261122-class';
 import { LivePublisher } from './publisher.js';
 import { MediaPipeline } from './pipeline.js?v=20260920a';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
