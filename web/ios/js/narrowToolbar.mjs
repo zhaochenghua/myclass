@@ -5,6 +5,7 @@ export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[
   const rail=document.createElement('aside');rail.className='lesson-rail';rail.hidden=true;view.append(rail);
   const root=document.getElementById('orientationRoot');
   const displayBar=compact?root.querySelector('.display-bar'):null;
+  const recordView=compact?document.getElementById('viewRecord'):null;
   const displayAnchor=displayBar?document.createComment('display-controls'):null;
   if(displayBar)displayBar.before(displayAnchor);
   let drawer,shade,toggle,close;
@@ -58,7 +59,13 @@ export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[
       if(root.dataset.coursewareFocus!==String(focused))root.dataset.coursewareFocus=String(focused);
       if((!focused)&&drawer&&!drawer.hidden)setOpen(false);
       if(displayBar){
-        if(focused&&displayBar.parentNode!==drawer)drawer.querySelector('header').after(displayBar);
+        const recording=narrow&&recordView&&!recordView.hidden;
+        root.dataset.recordFocus=String(!!recording);
+        if(recording){
+          const tools=recordView.querySelector('.record-tools');
+          if(displayBar.parentNode!==tools)tools.prepend(displayBar);
+        }
+        else if(focused&&displayBar.parentNode!==drawer)drawer.querySelector('header').after(displayBar);
         else if(!focused&&displayBar.parentNode!==root)displayAnchor.after(displayBar);
       }
     }
@@ -95,5 +102,6 @@ export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[
   // Parent visibility still controls optional video/page buttons after moving
   // their children into the rail. Only observe hidden, not layout/style changes.
   new MutationObserver(update).observe(view,{attributes:true,attributeFilter:['hidden'],subtree:true});
+  if(recordView)new MutationObserver(update).observe(recordView,{attributes:true,attributeFilter:['hidden']});
   return {update};
 }

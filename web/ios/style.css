@@ -2591,3 +2591,35 @@ button[data-tool-icon]::before {
   .lesson-tools .annotation-color { width:28px;height:28px;min-width:28px; }
   .lesson-tools .status-row { padding-top:4px; }
 }
+
+/* Short landscape recording: stage spans the full height, controls stay beside it. */
+@media (orientation: landscape) and (max-height: 500px) {
+  #viewRecord {
+    padding:calc(var(--safe-top) + 4px) calc(var(--safe-right) + 6px) calc(var(--safe-bottom) + 4px) calc(var(--safe-left) + 6px);
+    grid-template-columns:minmax(0,1fr) 192px;
+    grid-template-rows:44px minmax(0,1fr);
+    grid-template-areas:'stage head' 'stage side';gap:4px 6px;
+  }
+  #viewRecord > .list-header { grid-area:head;display:grid;grid-template-columns:1fr auto;grid-template-rows:20px 24px;gap:0 4px;min-width:0;margin:0;padding:0;border:0; }
+  #viewRecord #recordTitle { grid-column:1 / -1;grid-row:1;min-width:0;margin:0;font-size:12px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
+  #viewRecord #recordBack,#viewRecord #recordTimer { min-height:24px;padding:2px 8px;font-size:12px;line-height:20px; }
+  #viewRecord #recordTimer { font-variant-numeric:tabular-nums; }
+  #viewRecord > .record-stage { grid-area:stage;min-width:0;margin:0;border-radius:6px; }
+  #viewRecord > .record-tools { display:flex;flex-direction:column;grid-area:side;min-width:0;min-height:0;overflow:visible;gap:4px;padding:0; }
+  #orientationRoot[data-record-focus='true'] #displayHint { display:none; }
+  #viewRecord .display-bar { flex:0 0 28px;display:flex;gap:4px;min-width:0;padding:0;border:0;background:transparent;z-index:5; }
+  #viewRecord .display-bar > button { flex:1;min-width:0;min-height:28px;padding:2px;font-size:11px; }
+  #viewRecord #displayOptions { right:0;min-width:120px; }
+  #viewRecord .record-pen-bar { display:flex;flex-direction:column;gap:4px;min-width:0;padding:0; }
+  #viewRecord .annotation-colors { display:flex;flex-wrap:nowrap;justify-content:space-between;gap:4px; }
+  #viewRecord .annotation-color { width:24px;height:24px;min-width:24px; }
+  #viewRecord .annotation-actions { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;width:100%; }
+  #viewRecord .annotation-actions .tool { min-width:0;min-height:28px;height:28px;padding:2px;font-size:11px;line-height:16px; }
+  #viewRecord .annotation-actions [data-tool-icon]::before { width:12px;height:12px;margin-right:2px; }
+  #viewRecord .page-row { display:grid;grid-template-columns:1fr 1fr;gap:3px;margin:0; }
+  #viewRecord .page-row .btn { min-width:0;min-height:28px;padding:2px;font-size:12px; }
+  #viewRecord #recordPageLabel { grid-column:1 / -1;order:3;padding:0 6px;font-size:11px;min-height:18px;line-height:18px; }
+  #viewRecord #recordActions { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:0; }
+  #viewRecord #recordActions .tool { min-width:0;min-height:28px;padding:2px;font-size:12px;line-height:20px; }
+  #viewRecord #recordFinish { grid-column:auto; }
+}

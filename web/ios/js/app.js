@@ -1,6 +1,6 @@
 import { TeachingBoard } from './teachingBoard.mjs?v=20261122-pointerframes';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
-import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261122-tools';
+import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261122-recordlayout';
 let lessonToolbars=[];
 import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261122-display';
 let embeddedVideoControls = null;
@@ -5468,6 +5468,15 @@ function bindStaticEvents() {
   // 舞台尺寸不一定伴随 window resize：底部横条换行、键盘/分屏压缩视口都会只改舞台。
   // 不重新适配的话，"整页放下"的宽度会停留在按旧舞台算出来的值上（可能又被裁掉底部）。
   if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => {
+      if (state.screen !== 'Record') return;
+      const session = recordSession;
+      const image = session.kind === 'image' ? session.images.get(session.page) : null;
+      if (image) renderRecordImageCanvas(image);
+      session.board?.requestFullRedraw();
+      session.board?.render();
+      markRecordBaseDirty();
+    }).observe($('recordStage'));
     const stage = coursewareStage();
     if (stage) {
       new ResizeObserver(() => {
