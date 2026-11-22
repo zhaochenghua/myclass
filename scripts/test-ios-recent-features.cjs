@@ -103,10 +103,11 @@ async function touchDrag(page,id,{pinch=false}={}) {
     console.log('PASS '+engine+' finger cannot draw, pen can draw, finger-only warning and gestures');
     for(const size of [{width:568,height:320},{width:667,height:375},{width:844,height:390},{width:390,height:844},{width:1024,height:768},{width:667,height:375}]) {
       await phone.setViewportSize(size);
+      if(size.height<=500)await phone.locator('.lesson-tools-toggle').click();
       for(const id of ['cwClearButton','cwWidthButton','cwEraserButton','cwUndoButton','cwLeaveButton','cwCloseButton','cwQuickPage']) {
         const b=phone.locator('#'+id);await b.scrollIntoViewIfNeeded();const r=await b.boundingBox();assert.ok(r&&r.x>=0&&r.y>=0&&r.x+r.width<=size.width+1&&r.y+r.height<=size.height+1,id+' toolbar clipped '+JSON.stringify(size));
       }
-      if(size.height<=500){const a=await phone.locator('#cwLeaveButton').boundingBox(),b=await phone.locator('#cwCloseButton').boundingBox();assert.ok(Math.abs(a.y-b.y)<2);}
+      if(size.height<=500){assert.ok((await phone.locator('.lesson-rail-compact').boundingBox()).width<=74);await phone.keyboard.press('Escape');}
     }
     await phone.screenshot({path:path.join(output,'toolbar.png')});
     await phone.evaluate(()=>probe.openBoard('light'));await phone.waitForFunction(()=>probe.boardSession?.board.ready);

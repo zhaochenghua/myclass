@@ -81,6 +81,10 @@ const { startTestServer } = require('../server/testSupport');
     const longName = '<img src=x onerror=alert(1)>' + '这是较长的课件名称'.repeat(80);
     for (const size of [{ width: 320, height: 568 }, { width: 390, height: 844 }, { width: 568, height: 320 }, { width: 1024, height: 768 }]) {
       await phone.setViewportSize(size);
+      await phone.waitForFunction(({ width, height }) => {
+        const root = document.getElementById('orientationRoot');
+        return root.clientWidth === Math.max(width, height) && root.clientHeight === Math.min(width, height);
+      }, size);
       await phone.evaluate(({ item, longName }) => { void dialogProbe.confirmDeleteCourseware({ ...item, title: longName }); }, { item, longName });
       await phone.locator('.app-dialog').waitFor(); await bounds();
       assert.equal(await phone.locator('.app-dialog img').count(), 0, 'filenames must be rendered as text');

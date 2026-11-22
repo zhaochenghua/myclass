@@ -89,40 +89,23 @@ function pdfFixture() {
       await phone.evaluate(item => probe.openCourseware(item), item);
       await phone.waitForFunction(() => probe.state.cwPdf.doc && !probe.state.cwPdf.rendering && probe.state.cwBoard.enabled);
       await viewer.waitForFunction(() => state.courseware?.displayedPage === 1);
-      // 「清空」与安卓一致：手势模式下也常驻，只在没有笔迹时置灰
+      // Phone landscape keeps less frequent actions in the tools drawer.
+      const tools = async () => {
+        const toggle = phone.locator('.lesson-tools-toggle');
+        if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+      };
+      await tools();
+      // 「清空」在手势模式下也可用，只在没有笔迹时置灰。
       assert.equal(await phone.locator('#cwClearButton').isVisible(), true, 'clear button visible in hand mode');
       await phone.locator('#cwPenButton').click();
       assert.equal(await phone.locator('#cwClearButton').isVisible(), true, 'clear button visible in pen mode');
-      const bounds = await phone.evaluate(() => {
-        const root = document.getElementById('orientationRoot');
-        const side = document.querySelector('#viewCoursewarePlay > .lesson-rail:not([hidden])') || document.querySelector('#viewCoursewarePlay > .cw-side');
-        const nodes = ['cwPrevPage','cwNextPage','cwQuickPage','cwCloseButton','cwClearButton'];
-        return {width:root.clientWidth,height:root.clientHeight,
-          // Short landscape screens move controls into a scrollable lesson rail.
-          landscapePhone:window.innerWidth>window.innerHeight&&window.innerHeight<=480,
-          stage:probe.layoutRect(document.getElementById('cwStage')),
-          side:{...probe.layoutRect(side),scrollHeight:side.scrollHeight,clientHeight:side.clientHeight},
-          buttons:nodes.map(id => ({id,...probe.layoutRect(document.getElementById(id))}))};
-      });
-      assert.ok(bounds.stage.height >= 80, JSON.stringify(bounds));
-      for (const button of bounds.buttons) {
-        assert.ok(button.left >= 0 && button.right <= bounds.width+1, JSON.stringify(button));
-        const bottom = bounds.landscapePhone ? bounds.side.top + bounds.side.scrollHeight : bounds.height;
-        assert.ok(button.top >= 0 && button.bottom <= bottom+1, JSON.stringify(button));
+      assert.ok((await phone.locator('#cwStage').boundingBox()).height >= 80);
+      for (const id of ['cwPrevPage','cwNextPage','cwQuickPage','cwCloseButton','cwClearButton']) {
+        await phone.locator('#'+id).scrollIntoViewIfNeeded();
+        const r=await phone.locator('#'+id).boundingBox();
+        assert.ok(r.x>=0&&r.y>=0&&r.x+r.width<=viewport.width+1&&r.y+r.height<=viewport.height+1,id+' must be reachable');
       }
-      if (bounds.landscapePhone) {
-        assert.ok(bounds.side.bottom <= bounds.height+1 && bounds.side.right <= bounds.width+1, JSON.stringify(bounds.side));
-        const reachable = await phone.evaluate(async () => {
-          const side = document.querySelector('#viewCoursewarePlay > .lesson-rail:not([hidden])') || document.querySelector('#viewCoursewarePlay > .cw-side');
-          side.scrollTop = side.scrollHeight;
-          await new Promise(resolve => requestAnimationFrame(resolve));
-          const root = document.getElementById('orientationRoot').getBoundingClientRect();
-          const button = document.getElementById('cwCloseButton').getBoundingClientRect();
-          side.scrollTop = 0;
-          return button.top >= root.top - 1 && button.bottom <= root.bottom + 1;
-        });
-        assert.ok(reachable, 'landscape phone can scroll to the close button');
-      }
+      if(await phone.locator('.lesson-tools').isVisible())await phone.keyboard.press('Escape');
       // iPad 横屏（≥960px）：控件收在底部横条（标题在左、工具在右），课件独占整屏。
       // 旧 Safari 不支持 @container 时曾经退化成竖排大按钮，这条断言防止再退回去。
       if (viewport.width >= 960 && viewport.width > viewport.height) {
@@ -151,9 +134,11 @@ function pdfFixture() {
       // 手势模式下「清空」也要能用：切到手势后按钮应可用，点一下真的清掉笔迹
       await phone.locator('#cwPenButton').click();
       await phone.waitForFunction(() => probe.state.cwBoard.penMode === false);
+      await tools();
       assert.equal(await phone.locator('#cwClearButton').isEnabled(), true, 'clear button usable in hand mode after strokes');
       await phone.locator('#cwClearButton').click();
       await phone.waitForFunction(() => probe.state.cwBoard.count === 0);
+      await tools();
       await phone.locator('#cwQuickPage').click();
       await phone.waitForFunction(() => document.querySelector('.quick-page-preview canvas')?.width > 0);
       const before = await phone.evaluate(() => sent.filter(message => message.type === 'courseware.page').length);
@@ -164,7 +149,7 @@ function pdfFixture() {
       await phone.locator('.quick-page-panel input').dispatchEvent('change');
       await viewer.waitForFunction(() => state.courseware?.displayedPage === 4);
       assert.equal(await phone.evaluate(() => probe.state.courseware.page),4,'commit first animation state of selected original slide');
-      await phone.locator('#cwQuickPage').click(); await phone.keyboard.press('Escape');
+      await tools();await phone.locator('#cwQuickPage').click(); await phone.keyboard.press('Escape');
       assert.equal(await phone.locator('.quick-page-modal').count(),0);
       await phone.locator('#cwLeaveButton').click();
       await phone.locator('#menuCourseware').click(); await phone.locator('#cwServerButton').click();

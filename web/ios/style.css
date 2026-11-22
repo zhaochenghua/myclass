@@ -2517,6 +2517,7 @@ button[data-tool-icon]::before {
   top:min(var(--reference-y),calc(100% - max(100px,var(--reference-h))))!important;
 }
 .lesson-rail[hidden] { display:none!important; }
+.lesson-tools[hidden],.lesson-tools-shade[hidden],.lesson-row[hidden] { display:none!important; }
 @media (orientation:landscape) {
   #viewMenu .panel { max-height:100%; overflow:auto; }
   #viewMenu .panel-side { margin-block:auto; }
@@ -2543,6 +2544,28 @@ button[data-tool-icon]::before {
   .lesson-row.ink-row > [data-tool-icon] { font-size:0!important; }
   .lesson-row.ink-row > [data-tool-icon]::before { width:22px!important;height:22px!important;margin:0!important; }
   .lesson-row .width-tool svg { width:24px; height:24px; }
+  /* Phone courseware: reserve only a thumb-width strip, including display
+     controls. The slide gets the full height even outside native fullscreen. */
+  #orientationRoot[data-courseware-focus="true"] > .display-bar {
+    position:absolute;top:calc(var(--safe-top) + 4px);right:calc(var(--safe-right) + 4px);
+    width:72px;box-sizing:border-box;flex-direction:column;gap:4px;padding:0;
+    background:transparent;border:0;border-radius:0;
+  }
+  #orientationRoot[data-courseware-focus="true"] #displayHint { display:none; }
+  #orientationRoot[data-courseware-focus="true"] .display-bar > button { width:100%;padding:2px;font-size:11px;min-height:30px;background:#142c32; }
+  #orientationRoot[data-courseware-focus="true"] #displayOptions { top:0;right:calc(100% + 6px);min-width:100px; }
+  #viewCoursewarePlay.has-lesson-rail { grid-template-columns:minmax(0,1fr) 72px;gap:4px; }
+  #viewCoursewarePlay.has-lesson-rail > .cw-stage { border-radius:4px; }
+  .lesson-rail-compact { position:relative;z-index:41;margin-top:70px;padding:0;gap:4px; }
+  .lesson-rail-compact > button { flex:none;width:100%;min-width:0;min-height:44px;padding:4px 2px;font-size:12px;border:1px solid var(--line);border-radius:9px;background:#142c32;color:var(--text); }
+  .lesson-rail-compact > button.is-active { background:var(--accent);border-color:var(--accent);color:#062724; }
+  .lesson-tools-toggle[aria-expanded="true"] { border-color:var(--accent);color:var(--accent); }
+  .lesson-tools-shade { position:absolute;inset:0;z-index:30;background:#06131966;touch-action:none; }
+  .lesson-tools { position:absolute;right:calc(var(--safe-right) + 82px);top:calc(var(--safe-top) + 4px);bottom:calc(var(--safe-bottom) + 4px);width:min(264px,calc(100% - 94px - var(--safe-left) - var(--safe-right)));z-index:40;display:flex;flex-direction:column;gap:8px;overflow-y:auto;padding:10px;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;background:#102429;box-shadow:0 8px 32px #0007;overscroll-behavior:contain; }
+  .lesson-tools header { display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none; }
+  .lesson-tools h2 { margin:0;font-size:15px; }
+  .lesson-tools header button { min-height:44px;padding:4px 12px;background:#18383e;border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit;font-size:13px; }
+  .lesson-tools .subtitle { flex:1;margin:0;align-self:center;font-size:12px; }
   .board-tools { width:176px; }
   .board-tools .annotation-actions { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px; }
   .board-tools .annotation-actions .tool { min-height:44px;width:auto; }

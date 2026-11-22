@@ -1,6 +1,6 @@
 import { TeachingBoard } from './teachingBoard.mjs?v=20261122-display';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
-import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261122-display';
+import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261122-stage';
 let lessonToolbars=[];
 import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261122-display';
 let embeddedVideoControls = null;
@@ -2832,10 +2832,10 @@ const CW_FIT_PAGE_MIN_ASPECT = 1.2; // 宽高比 ≥ 1.2 视为横向课件（4:
 const CW_FIT_WIDTH_SAFETY_PX = 1; // 收窄时再多留 1px，避免亚像素舍入把高度重新顶出舞台
 const CW_FIT_TABLET_MAX_WIDTH_LOSS = 0.03; // 平板舞台与课件比例接近，只处理"差几个像素"的情况
 
-/** 是否手机横屏布局（与 style.css 里 (orientation: landscape) and (max-height: 30rem) 对齐） */
+/** 是否手机横屏布局（与紧凑工具栏的 500px 高度上限一致） */
 function coursewarePhoneLayout() {
   const { width, height } = layoutSize();
-  return width > height && height <= 480;
+  return width > height && height <= 500;
 }
 
 /**
@@ -5051,7 +5051,7 @@ function bindPageLongPress(buttonId, delta) {
  * 万一某个浏览器确实派发了音量键事件，也按安卓的规则处理（音量+ 上一页、音量- 下一页）。
  */
 function handleCoursewarePagingKey(event) {
-  if (document.querySelector('.document-preview, .quick-page-modal')) return;
+  if (document.querySelector('.document-preview, .quick-page-modal, .lesson-tools:not([hidden])')) return;
   if (state.screen !== 'CoursewarePlay' || !state.courseware || !state.joined) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   // 正在输入页码 / 密码时不抢按键
@@ -5438,10 +5438,11 @@ function bindStaticEvents() {
     const roll=footer.querySelector('[data-student-roll]'),classes=footer.querySelector('[data-classroom-settings]');
     const boardButtons=[...(isCw?footer:$(prefix+'AnnotationBar')).querySelectorAll('[data-board-mode]')];
     const more=[...footer.querySelectorAll('.embedded-launch,.presenter-launch')];
-    lessonToolbars.push(createNarrowToolbar({view,penMode:()=>!!(isCw?state.cwBoard:state.mediaBoard)?.penMode,groups:[
-      {pen:true,className:'palette-row',nodes:nodes([prefix+'AnnotationColors',prefix+'ClearButton'])},
-      {pen:true,className:'ink-row',nodes:()=>[roll,$(prefix+'WidthButton'),$(prefix+'EraserButton'),$(prefix+'UndoButton')]},
-      {pen:true,nodes:()=>boardButtons},
+    lessonToolbars.push(createNarrowToolbar({view,compact:isCw,primary:isCw?['cwPrevPage','cwNextPage','cwPenButton','cwLeaveButton'].map($):[],penMode:()=>!!(isCw?state.cwBoard:state.mediaBoard)?.penMode,groups:[
+      {pen:true,className:'palette-row',nodes:nodes([prefix+'AnnotationColors',...(isCw?[]:[prefix+'ClearButton'])])},
+      {pen:true,className:'ink-row',nodes:()=>[...(isCw?[]:[roll]),$(prefix+'WidthButton'),$(prefix+'EraserButton'),$(prefix+'UndoButton')]},
+      {pen:!isCw,nodes:()=>boardButtons},
+      {nodes:()=>isCw?[roll,$('cwClearButton'),$('cwPlayStatus')]:[]},
       {visible:()=>isCw || !$('mediaImageActions').hidden,nodes:()=>[$(prefix+'PenButton'),classes,...(isCw?[]:[$('mediaRotate'),$('mediaCameraButton')])]},
       {visible:()=>isCw || !$('mediaSwitchRow').hidden,nodes:nodes(isCw?['cwPrevPage','cwNextPage','cwQuickPage']:['mediaPrev','mediaListButton','mediaNext'])},
       {nodes:()=>more},
