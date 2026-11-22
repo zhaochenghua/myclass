@@ -1790,59 +1790,80 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         }
 
         if (isLandscape) {
-            // Fill both columns before centering, including on short landscape phones.
+            // 左侧设置、右侧单列入口；按实际窗口高度收紧按钮，不依赖滚动露出入口。
             val root = landscapeRoot().apply {
                 setPadding(dp(16), dp(12), dp(16), dp(12))
                 gravity = Gravity.CENTER
             }
-            val leftPanel = baseColumn().apply { gravity = Gravity.CENTER }
-            leftPanel.addView(titleText("功能菜单", 22f))
-            leftPanel.addView(buildOrientationSelector())
-            leftPanel.addView(buildTeachingSettingsRow())
-            leftPanel.addView(statusText)
-            leftPanel.addView(versionLabel())
-
-            val rightPanel = baseColumn().apply {
-                gravity = Gravity.CENTER
-            }
-            fun menuRow(vararg buttons: MaterialButton) {
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER
-                    layoutParams = LinearLayout.LayoutParams(-1, dp(52)).apply {
-                        if (rightPanel.childCount > 0) topMargin = dp(10)
+            val leftPanel = object : LinearLayout(this) {
+                private val rowHeights = intArrayOf(28, 44, 52, 22, 18).map { dp(it) }
+                private val gaps = intArrayOf(0, 8, 6, 8, 4).map { dp(it) }
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val available = MeasureSpec.getSize(heightMeasureSpec).coerceAtLeast(0)
+                    val scale = minOf(1f, available.toFloat() / (rowHeights.sum() + gaps.sum()))
+                    for (index in 0 until childCount) {
+                        (getChildAt(index).layoutParams as LinearLayout.LayoutParams).apply {
+                            height = (rowHeights[index] * scale).toInt()
+                            topMargin = (gaps[index] * scale).toInt()
+                        }
+                    }
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                }
+            }.apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+            leftPanel.addView(titleText("功能菜单", 22f).apply {
+                androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                    this, 10, 22, 1, android.util.TypedValue.COMPLEX_UNIT_SP
+                )
+            })
+            leftPanel.addView(buildOrientationSelector().apply {
+                (layoutParams as LinearLayout.LayoutParams).apply { height = dp(44); topMargin = dp(8) }
+            })
+            leftPanel.addView(buildTeachingSettingsRow().apply {
+                for (index in 0 until childCount) {
+                    (getChildAt(index) as MaterialButton).apply {
+                        layoutParams.height = ViewGroup.LayoutParams.MATCH_PARENT
+                        minHeight = 0; minimumHeight = 0; insetTop = 0; insetBottom = 0
+                        androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                            this, 10, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP
+                        )
                     }
                 }
-                buttons.forEachIndexed { index, button ->
-                    compactButton(button, 14f)
-                    button.setPadding(dp(6), 0, dp(6), 0)
-                    androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
-                        button, 11, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP
-                    )
-                    row.addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply {
-                        if (index > 0) marginStart = dp(8)
-                    })
-                }
-                rightPanel.addView(row)
-            }
-            // Group lesson content together, then live sources, with exit below.
-            menuRow(coursewareBtn, mediaBtn)
-            menuRow(cameraBtn, screenBtn)
-            menuRow(disconnectBtn)
+            })
+            leftPanel.addView(statusText?.apply {
+                textSize = 13f
+                (layoutParams as LinearLayout.LayoutParams).topMargin = dp(8)
+            })
+            leftPanel.addView(versionLabel().apply {
+                (layoutParams as LinearLayout.LayoutParams).topMargin = dp(4)
+            })
 
-            // 矮横屏（手机横过来）按钮可能比可视高度还高，套一层滚动容器避免被裁掉
-            root.addView(ScrollView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(16) }
-                isFillViewport = true
-                addView(leftPanel.apply {
-                    layoutParams = android.widget.FrameLayout.LayoutParams(-1, -2)
-                })
+            val rightPanel = object : LinearLayout(this) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val available = (MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom).coerceAtLeast(0)
+                    val count = childCount.coerceAtLeast(1)
+                    val gap = minOf(dp(6), available / (count * 12))
+                    val buttonHeight = minOf(dp(52), (available - gap * (count - 1)) / count)
+                    for (index in 0 until childCount) {
+                        (getChildAt(index).layoutParams as LinearLayout.LayoutParams).apply {
+                            height = buttonHeight
+                            topMargin = if (index == 0) 0 else gap
+                        }
+                    }
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                }
+            }.apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+            }
+            listOf(coursewareBtn, mediaBtn, cameraBtn, screenBtn, disconnectBtn).forEach { button ->
+                compactButton(button, 14f)
+                rightPanel.addView(button, LinearLayout.LayoutParams(-1, dp(52)))
+            }
+
+            root.addView(leftPanel, LinearLayout.LayoutParams(0, -1, 1f).apply {
+                marginEnd = dp(16)
             })
-            root.addView(ScrollView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-                isFillViewport = true
-                addView(rightPanel, android.widget.FrameLayout.LayoutParams(-1, -2))
-            })
+            root.addView(rightPanel, LinearLayout.LayoutParams(0, -1, 1f))
             showScreenView(root)
         } else {
             // 竖屏：垂直结构

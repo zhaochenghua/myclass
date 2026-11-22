@@ -75,20 +75,40 @@ internal class StylusHoverPointer(
         if (!enabled || (tool != MotionEvent.TOOL_TYPE_STYLUS && tool != MotionEvent.TOOL_TYPE_ERASER)) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
-                val position = normalize(event.x, event.y, radius)
-                if (touching || position == null) { clear(); return true }
-                val first = !visible
-                visible = true
-                x = event.x
-                y = event.y
-                latest = position
-                if (first) view.postDelayed(heartbeat, 400L)
-                schedule()
-                view.invalidate()
+                if (!touching) update(event.x, event.y)
             }
-            MotionEvent.ACTION_HOVER_EXIT -> clear()
+            // Some pens send a delayed hover-exit after contact begins.
+            MotionEvent.ACTION_HOVER_EXIT -> if (!touching) clear()
         }
         return true
+    }
+
+    /** Contact uses the same transient overlay; it never becomes a saved ink stroke. */
+    fun handleTouch(event: MotionEvent, pointerIndex: Int = 0) {
+        if (event.actionMasked == MotionEvent.ACTION_CANCEL) { clear(); return }
+        if (!enabled || pointerIndex !in 0 until event.pointerCount) return
+        val tool = event.getToolType(pointerIndex)
+        if (tool != MotionEvent.TOOL_TYPE_STYLUS && tool != MotionEvent.TOOL_TYPE_ERASER) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) clear()
+            return
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP ->
+                update(event.getX(pointerIndex), event.getY(pointerIndex))
+        }
+    }
+
+    private fun update(nextX: Float, nextY: Float) {
+        val position = normalize(nextX, nextY, radius)
+        if (position == null) { clear(); return }
+        val first = !visible
+        visible = true
+        x = nextX
+        y = nextY
+        latest = position
+        if (first) view.postDelayed(heartbeat, 400L)
+        schedule()
+        view.invalidate()
     }
 
     private fun schedule() {

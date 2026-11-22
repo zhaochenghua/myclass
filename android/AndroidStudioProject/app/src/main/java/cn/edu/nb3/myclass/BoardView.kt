@@ -287,10 +287,11 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
         onStrokeEnd?.invoke(activeId); onStrokeCountChanged?.invoke(); invalidate()
     }
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        hoverPointer.clear()
         if (!syncReady) return true
         // A palm touching while the stylus writes must not turn ink into a gesture.
         if (stylus && active != null && (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN || e.actionMasked == MotionEvent.ACTION_POINTER_UP)) return true
+        if (!panMode) hoverPointer.handleTouch(e, if (pointerId == -1) 0 else e.findPointerIndex(pointerId))
+        else hoverPointer.clear()
         if (!stylus || active == null) detector.onTouchEvent(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {

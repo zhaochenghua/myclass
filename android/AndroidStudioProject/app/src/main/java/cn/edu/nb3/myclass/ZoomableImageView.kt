@@ -164,7 +164,7 @@ class ZoomableImageView(context: Context) : View(context) {
     /** 当前是否为板擦 */
     var penEraser: Boolean = false
 
-    /** 微课手写笔悬停指示：落笔仍走正常书写，stage.draw 会把悬停圆点录进视频。 */
+    /** 手写笔悬停及落笔位置指示，stage.draw 会把位置圆点录进视频。 */
     var stylusHoverPointerEnabled = false
         set(value) {
             field = value
@@ -924,7 +924,6 @@ class ZoomableImageView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        clearHoverPointer()
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) localTouchActive = true
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
@@ -945,6 +944,8 @@ class ZoomableImageView(context: Context) : View(context) {
         // 手写笔书写期间，多出来的触点（掌托 / 手指）不参与双指缩放和翻页
         if (stylusInk && action == MotionEvent.ACTION_POINTER_DOWN) return true
         if (stylusInk && action == MotionEvent.ACTION_POINTER_UP) return true
+        if (mode == ImageCastMode.Pen) hoverPointer.handleTouch(event)
+        else clearHoverPointer()
         when (action) {
             MotionEvent.ACTION_DOWN -> {
                 twoFingerActive = false

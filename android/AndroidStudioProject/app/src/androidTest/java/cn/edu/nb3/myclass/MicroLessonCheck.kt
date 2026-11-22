@@ -128,10 +128,10 @@ object MicroLessonCheck {
                 main(test) { recorder.resume() }
                 send(MotionEvent.ACTION_DOWN)
                 main(test) {
-                    check(published.last() == null) { "Contact did not hide remote pointer" }
-                    assertDot(stage, x.toInt(), y.toInt(), false)
-                    event(stage, MotionEvent.ACTION_HOVER_MOVE, x, y)
-                    assertDot(stage, x.toInt(), y.toInt(), false)
+                    check(published.last() != null) { "Contact hid remote pointer" }
+                    assertDot(stage, x.toInt(), y.toInt(), true)
+                    event(stage, MotionEvent.ACTION_HOVER_EXIT, x, y)
+                    assertDot(stage, x.toInt(), y.toInt(), true)
                 }
                 send(MotionEvent.ACTION_MOVE, x + 40)
                 send(MotionEvent.ACTION_MOVE, x + 80)
@@ -160,7 +160,9 @@ object MicroLessonCheck {
                     check(Color.red(color) > 230 && Color.green(color) in 170..220) { "Translucent hover not encoded: $color" }
                     pointer.recycle()
                     val ink = frame(1_800_000, "ink")
-                    check(Color.green(ink.getPixel(x.toInt(), y.toInt() + 15)) > 240) { "Hover remained while writing" }
+                    check(Color.green(ink.getPixel(x.toInt(), y.toInt() + 15)) > 240) { "Old pointer position left a trail" }
+                    val contactDot = ink.getPixel(x.toInt() + 80, y.toInt() + 15)
+                    check(Color.red(contactDot) > 230 && Color.green(contactDot) in 170..220) { "Contact pointer missing in MP4" }
                     val blue = ink.getPixel(x.toInt() + 40, y.toInt())
                     check(Color.blue(blue) > Color.red(blue) + 60) { "Ordinary blue ink missing in MP4" }
                     ink.recycle()
@@ -192,18 +194,19 @@ object MicroLessonCheck {
                 layout(board, 960, 540)
                 board.applyViewport(JSONObject().put("x", 2.0).put("y", 1.2).put("zoom", 2.0))
                 var hover: HoverPointerPosition? = null
-                board.onHoverPointerChanged = { hover = it }
+                board.onHoverPointerChanged = { hover = it; true }
                 event(board, MotionEvent.ACTION_HOVER_ENTER, 480f, 270f)
                 val position = checkNotNull(hover)
                 check(kotlin.math.abs(position.x - 2f) < .001f && kotlin.math.abs(position.y - 1.2f) < .001f)
                 assertDot(board, 480, 270, true)
                 event(board, MotionEvent.ACTION_DOWN, 480f, 270f)
-                check(hover == null)
+                check(hover != null)
+                assertDot(board, 480, 270, true)
                 event(board, MotionEvent.ACTION_UP, 480f, 270f)
                 val point = board.snapshot().single().points.first()
                 check(point.x == position.x && point.y == position.y) { "Board hover and ink coordinates differ" }
             }
-            result.putString("stream", "PASS: portrait/landscape MP4 cover/audio, translucent stylus hover/move/exit, contact ink, no hover during contact, mouse ignored, focus loss, zoom/rotation and infinite board coordinates. Evidence: $output\n")
+            result.putString("stream", "PASS: portrait/landscape MP4 cover/audio, translucent stylus hover/move/exit, persistent contact pointer and ink, mouse ignored, focus loss, zoom/rotation and infinite board coordinates. Evidence: $output\n")
             test.finish(Activity.RESULT_OK, result)
         } catch (error: Throwable) {
             result.putString("stream", "FAIL: ${android.util.Log.getStackTraceString(error)}")
