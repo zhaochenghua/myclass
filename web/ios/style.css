@@ -2518,7 +2518,21 @@ button[data-tool-icon]::before {
 }
 .lesson-rail[hidden] { display:none!important; }
 .lesson-tools[hidden],.lesson-tools-shade[hidden],.lesson-row[hidden] { display:none!important; }
+/* Display controls share the lesson's tools instead of reserving a top row.
+   This also covers media/camera casting and landscape heights above 500px. */
+.lesson-display-inline { flex:0 0 auto;gap:4px;padding:0;background:transparent;border:0; }
+.lesson-display-inline #displayHint { display:none; }
+.lesson-display-inline > button { min-height:30px;padding:3px 6px;font-size:12px; }
+.lesson-display-inline #displayOptions { right:0; }
+.lesson-rail > .lesson-display-inline > button { flex:1; }
+.live-top > .lesson-display-inline { margin-left:auto;pointer-events:auto; }
+#viewRecord > .list-header .list-title { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+@media (orientation:landscape) and (min-width:60rem) {
+  #viewCoursewarePlay > .list-header > .lesson-display-inline #displayOptions,
+  #viewMediaCast > .list-header > .lesson-display-inline #displayOptions { top:auto;bottom:100%; }
+}
 @media (orientation:landscape) {
+  .live-top { z-index:4; }
   #viewMenu .panel { max-height:100%; overflow:auto; }
   #viewMenu .panel-side { margin-block:auto; }
   /* 右侧功能按钮恢复一行一个：左侧标题/状态/设置不动，右侧按钮满宽纵向排列。 */

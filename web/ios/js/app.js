@@ -1,6 +1,6 @@
 import { TeachingBoard } from './teachingBoard.mjs?v=20261122-pointerframes';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
-import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261122-recordlayout';
+import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261122-lessonbar';
 let lessonToolbars=[];
 import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261122-display';
 let embeddedVideoControls = null;

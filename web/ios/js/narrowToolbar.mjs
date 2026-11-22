@@ -6,6 +6,8 @@ export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[
   const root=document.getElementById('orientationRoot');
   const displayBar=compact?root.querySelector('.display-bar'):null;
   const recordView=compact?document.getElementById('viewRecord'):null;
+  const mediaView=compact?document.getElementById('viewMediaCast'):null;
+  const liveView=compact?document.getElementById('viewLive'):null;
   const displayAnchor=displayBar?document.createComment('display-controls'):null;
   if(displayBar)displayBar.before(displayAnchor);
   let drawer,shade,toggle,close;
@@ -59,14 +61,26 @@ export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[
       if(root.dataset.coursewareFocus!==String(focused))root.dataset.coursewareFocus=String(focused);
       if((!focused)&&drawer&&!drawer.hidden)setOpen(false);
       if(displayBar){
-        const recording=narrow&&recordView&&!recordView.hidden;
+        const landscape=width>height;
+        const recording=landscape&&recordView&&!recordView.hidden;
         root.dataset.recordFocus=String(!!recording);
-        if(recording){
-          const tools=recordView.querySelector('.record-tools');
-          if(displayBar.parentNode!==tools)tools.prepend(displayBar);
+        // One owner for the shared controls. Every landscape teaching view
+        // uses its existing tools, including heights outside the phone cutoff.
+        // Keeping the bar at the app root would reserve another full top row.
+        let host=null;
+        if(recording)host=recordView.querySelector(narrow?'.record-tools':'.list-header');
+        else if(focused)host=drawer;
+        else if(landscape&&!view.hidden)host=view.querySelector('.list-header');
+        else if(landscape&&mediaView&&!mediaView.hidden)
+          host=mediaView.querySelector(narrow?'.lesson-rail':'.list-header');
+        else if(landscape&&liveView&&!liveView.hidden)host=liveView.querySelector('.live-top');
+        displayBar.classList.toggle('lesson-display-inline',!!host&&host!==drawer);
+        if(host&&displayBar.parentNode!==host){
+          if(host===drawer)drawer.querySelector('header').after(displayBar);
+          else if(host.matches('.record-tools,.lesson-rail'))host.prepend(displayBar);
+          else host.append(displayBar);
         }
-        else if(focused&&displayBar.parentNode!==drawer)drawer.querySelector('header').after(displayBar);
-        else if(!focused&&displayBar.parentNode!==root)displayAnchor.after(displayBar);
+        else if(!host&&displayBar.parentNode!==root)displayAnchor.after(displayBar);
       }
     }
     if(narrow) {
@@ -102,6 +116,7 @@ export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[
   // Parent visibility still controls optional video/page buttons after moving
   // their children into the rail. Only observe hidden, not layout/style changes.
   new MutationObserver(update).observe(view,{attributes:true,attributeFilter:['hidden'],subtree:true});
-  if(recordView)new MutationObserver(update).observe(recordView,{attributes:true,attributeFilter:['hidden']});
+  for(const lessonView of [recordView,mediaView,liveView])
+    if(lessonView)new MutationObserver(update).observe(lessonView,{attributes:true,attributeFilter:['hidden']});
   return {update};
 }
