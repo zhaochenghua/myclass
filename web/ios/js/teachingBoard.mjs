@@ -180,6 +180,7 @@ export class TeachingBoard {
     this.ink.width = w; this.ink.height = h;
     const ctx = this.canvas.getContext('2d'), ink = this.ink.getContext('2d');
     ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle = this.light ? '#ffffff' : '#2c2f36';ctx.fillRect(0,0,r.width,r.height);
+    this.drawBackground?.(ctx, { r, scale, x, y });
     ink.setTransform(dpr*scale,0,0,dpr*scale,x*dpr,y*dpr);
     for (const stroke of [...this.strokes, ...this.remoteLive, ...(this.active ? [this.active] : [])]) {
       ink.globalCompositeOperation = stroke.isEraser ? 'destination-out' : 'source-over';
@@ -233,5 +234,6 @@ export class TeachingBoard {
         this.hoverPoint.radius * 1600 * scale, 0, Math.PI * 2);
       ctx.fill();
     }
+    this.onRender?.();
   }
 }

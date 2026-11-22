@@ -297,7 +297,7 @@ async function main() {
     // 2) 白板：录制中写一笔 → 完成 → 保存完弹窗里可以直接分享
     //    笔迹故意放在"开录之后"画：只有增量合成真的生效，这一段才会进画面
     await openRecordItem('白板');
-    await phone.waitForFunction(() => !document.getElementById('recordBoard').hidden);
+    await phone.waitForFunction(() => !document.getElementById('recordInfiniteCanvas').hidden);
     const stage = await phone.locator('#recordStage').boundingBox();
     assert.equal(await phone.locator('#recordToggle').innerText(), '开始录制');
     await phone.locator('#recordToggle').click();

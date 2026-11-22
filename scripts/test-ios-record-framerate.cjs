@@ -36,7 +36,7 @@ const FFMPEG = process.env.FFMPEG_PATH || 'C:\\ffmpeg\\bin\\ffmpeg.exe';
     await phone.evaluate(slow => { window.slowFramePending = slow; }, Boolean(process.env.MYCLASS_FPS_SLOW_FRAME));
     const result = await phone.evaluate(async hoverOnly => {
       const recorder = fpsProbe.recordSession.recorder;
-      const canvas = document.getElementById('recordAnnotationCanvas'), r = canvas.getBoundingClientRect();
+      const canvas = document.getElementById('recordInfiniteCanvas'), r = canvas.getBoundingClientRect();
       const send = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 51,
         pointerType: 'pen', isPrimary: true, button: 0, buttons: hoverOnly || type === 'pointerup' ? 0 : 1, pressure: .6,
         clientX: r.left + r.width * x, clientY: r.top + r.height * y }));

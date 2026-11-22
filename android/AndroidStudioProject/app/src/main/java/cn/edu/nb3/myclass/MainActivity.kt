@@ -89,9 +89,6 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 
-/** 白板进入时默认放大倍数：四周留出平移余量，写满也能继续往边上挪 */
-private const val MICRO_LESSON_WHITEBOARD_ZOOM = 2f
-
 /** 微课保存后自动上传课件列表的状态 */
 private const val UPLOAD_RUNNING = 0
 private const val UPLOAD_DONE = 1
@@ -761,6 +758,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         microLessonSession?.close()
         microLessonSession = null
         microLessonStage = null
+        microLessonInfiniteBoard?.releasePictures(); microLessonInfiniteBoard = null
         microLessonRefresh = null
         microLessonShowPage = null
         super.onDestroy()
@@ -3569,6 +3567,21 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
     private var microLessonSession: MicroLessonSession? = null
     private var microLessonRecorder: MicroLessonRecorder? = null
     private var microLessonStage: ZoomableImageView? = null
+    private var microLessonInfiniteBoard: BoardInkView? = null
+    private var microLessonWhiteboardActive = false
+    private val microLessonImagePicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        val board = microLessonInfiniteBoard ?: return@registerForActivityResult
+        Thread {
+            for (uri in uris) {
+                val bitmap = runCatching { decodeBitmapFromUri(uri) }.getOrNull()
+                runOnUiThread {
+                    if (board !== microLessonInfiniteBoard || !microLessonWhiteboardActive) bitmap?.recycle()
+                    else if (bitmap != null) { board.insertPicture(bitmap); microLessonRefresh?.invoke() }
+                    else toast("图片无法打开")
+                }
+            }
+        }.start()
+    }
     private var microLessonRefresh: (() -> Unit)? = null
     private var microLessonShowPage: (() -> Unit)? = null
     private var microLessonPageLoading = 0
@@ -4309,6 +4322,15 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         }
         stageHost.addView(hint)
         microLessonStage = zoomable
+        val infinite = microLessonInfiniteBoard ?: BoardInkView(this).apply {
+            localDocument = true; syncReady = true; light = true
+            penColor = Color.parseColor(imageCastPenColor)
+            stylusOnly = StylusOnlyInput.enabled
+        }.also { microLessonInfiniteBoard = it; microLessonWhiteboardActive = whiteboard }
+        (infinite.parent as? ViewGroup)?.removeView(infinite)
+        stageHost.addView(infinite, FrameLayout.LayoutParams(-1, -1))
+        infinite.visibility = if (microLessonWhiteboardActive) View.VISIBLE else View.GONE
+        infinite.onStrokeCountChanged = { microLessonRefresh?.invoke() }
 
         val timerText = TextView(this).apply {
             text = "00:00"
@@ -4349,6 +4371,11 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         val colorDots = mutableListOf<MaterialButton>()
         val penModeButton = annotationToolButton("画笔").apply {
             configurePenModeClick(this, { zoomable.mode == ImageCastMode.Pen }) {
+                if (microLessonWhiteboardActive) {
+                    infinite.finish(); infinite.panMode = if (infinite.editImages) false else !infinite.panMode; infinite.editImages = false
+                    microLessonRefresh?.invoke()
+                    return@configurePenModeClick
+                }
                 zoomable.mode = if (zoomable.mode == ImageCastMode.Pen) ImageCastMode.Gesture
                 else ImageCastMode.Pen
                 imageCastPenMode = zoomable.mode == ImageCastMode.Pen
@@ -4370,6 +4397,10 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         }
         val eraserButton = annotationToolButton("板擦").apply {
             setOnClickListener {
+                if (microLessonWhiteboardActive) {
+                    infinite.finish(); infinite.penEraser = !infinite.penEraser; infinite.panMode = false; infinite.editImages = false
+                    microLessonRefresh?.invoke(); return@setOnClickListener
+                }
                 zoomable.mode = ImageCastMode.Pen
                 zoomable.penEraser = !zoomable.penEraser
                 imageCastPenEraser = zoomable.penEraser
@@ -4388,13 +4419,13 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         }
         undoButton = annotationToolButton("撤销").apply {
             setOnClickListener {
-                zoomable.undoAnnotation()
+                if (microLessonWhiteboardActive) infinite.undo() else zoomable.undoAnnotation()
                 microLessonRefresh?.invoke()
             }
         }
         clearButton = annotationToolButton("清空").apply {
             setOnClickListener {
-                zoomable.clearAnnotations()
+                if (microLessonWhiteboardActive) infinite.clear() else zoomable.clearAnnotations()
                 microLessonRefresh?.invoke()
             }
         }
@@ -4428,6 +4459,10 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 backgroundTintList = ColorStateList.valueOf(Color.parseColor(colorHex))
                 strokeColor = ColorStateList.valueOf(Color.WHITE)
                 setOnClickListener {
+                    if (microLessonWhiteboardActive) {
+                        infinite.finish(); infinite.penColor = Color.parseColor(colorHex); infinite.penEraser = false
+                        infinite.panMode = false; infinite.editImages = false
+                    }
                     zoomable.mode = ImageCastMode.Pen
                     zoomable.penColorHex = colorHex
                     zoomable.penEraser = false
@@ -4444,6 +4479,47 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             else {
                 val index = AnnotationPalette.COLORS.indexOf(zoomable.penColorHex)
                 colorDots[(index + 1) % colorDots.size].performClick()
+            }
+        }
+        infinite.onStylusShortcut = { action ->
+            if (action == 1) undoButton.performClick()
+            else {
+                val index = AnnotationPalette.COLORS.indexOfFirst { Color.parseColor(it) == infinite.penColor }
+                colorDots[(index + 1) % colorDots.size].performClick()
+            }
+        }
+        fun showWhiteboard(active: Boolean) {
+            if (active && zoomable.visibility != View.VISIBLE) { toast("课件还没有准备好"); return }
+            if (active) {
+                val bitmap = Bitmap.createBitmap(zoomable.width.coerceAtLeast(1), zoomable.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                zoomable.clearHoverPointer(); zoomable.draw(Canvas(bitmap))
+                infinite.insertPicture(bitmap)
+            } else infinite.finish()
+            microLessonWhiteboardActive = active
+            infinite.visibility = if (active) View.VISIBLE else View.GONE
+            microLessonRefresh?.invoke()
+        }
+        val whiteboardButton = annotationToolButton("白板").apply {
+            visibility = if (whiteboard) View.GONE else View.VISIBLE
+            setOnClickListener { showWhiteboard(!microLessonWhiteboardActive) }
+        }
+        val insertPictureButton = annotationToolButton("插入图片").apply {
+            setOnClickListener { microLessonImagePicker.launch("image/*") }
+        }
+        val boardToolsButton = annotationToolButton("白板工具").apply {
+            setOnClickListener {
+                val choices = arrayOf(if (infinite.editImages) "完成图片调整" else "调整图片（拖动 / 双指缩放）", "放大选中图片", "缩小选中图片", "删除选中图片", "画布回到中心")
+                AlertDialog.Builder(this@MainActivity).setTitle("白板工具").setItems(choices) { _, which ->
+                    infinite.finish()
+                    when (which) {
+                        0 -> infinite.editImages = !infinite.editImages
+                        1 -> infinite.resizePicture(1.2f)
+                        2 -> infinite.resizePicture(1f / 1.2f)
+                        3 -> infinite.removePicture()
+                        4 -> infinite.resetViewport()
+                    }
+                    microLessonRefresh?.invoke()
+                }.show()
             }
         }
         prevButton = compactButton(secondaryButton("上一页"), 13f).apply {
@@ -4572,6 +4648,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             toolbar.addView(toolRow(recordButton, restartButton, finishButton))
         }
 
+        toolbar.addView(toolRow(whiteboardButton, insertPictureButton, boardToolsButton, height = dp(34)))
         val statusRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -4624,7 +4701,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
 
         // ---- 页面 / 白板 ----
         var appliedPage = 0
-        var whiteboardKey = ""
+
         fun applyPage() {
             val page = session.page
             val bitmap = session.pageBitmaps[page]
@@ -4650,21 +4727,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         microLessonShowPage = { applyPage() }
         fun ensureStageContent() {
             if (zoomable.width <= 0 || zoomable.height <= 0) return
-            if (whiteboard) {
-                val key = "${zoomable.width}x${zoomable.height}"
-                if (key == whiteboardKey) return
-                whiteboardKey = key
-                val strokes = zoomable.currentStrokes()
-                // 白板位图按录制帧尺寸（长边 1280、16 对齐）建，比例与成片完全一致，缩放后正好铺满
-                val size = MicroLessonRecorder.frameSizeFor(zoomable.width, zoomable.height)
-                zoomable.setImage(MicroLessonStore.whiteboardBitmap(size[0], size[1]))
-                zoomable.replaceStrokes(strokes)
-                hint.visibility = View.GONE
-                // 默认放大 2 倍：四周留出平移余量，否则写满整屏就没法再往边上挪
-                zoomable.post { zoomable.setZoom(MICRO_LESSON_WHITEBOARD_ZOOM) }
-                refreshMicroLessonFrameRect(zoomable)
-                return
-            }
+            if (whiteboard) { hint.visibility = View.GONE; return }
             if (appliedPage == session.page) return
             appliedPage = session.page
             applyPage()
@@ -4699,8 +4762,18 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             statusLabel.setTextColor(
                 if (recording) Color.parseColor("#F87171") else Color.argb(200, 255, 255, 255)
             )
-            undoButton?.isEnabled = zoomable.canUndoAnnotation
-            clearButton?.isEnabled = zoomable.annotationCount > 0
+            val boardActive = microLessonWhiteboardActive
+            infinite.penWidthPx = PenSettings.width * resources.displayMetrics.density
+            whiteboardButton.text = if (boardActive) "返回课件" else "白板"
+            insertPictureButton.visibility = if (boardActive) View.VISIBLE else View.GONE
+            boardToolsButton.visibility = if (boardActive) View.VISIBLE else View.GONE
+            rotateButton.visibility = if (!boardActive && session.isImage) View.VISIBLE else View.GONE
+            prevButton?.visibility = if (boardActive) View.GONE else View.VISIBLE
+            nextButton?.visibility = if (boardActive) View.GONE else View.VISIBLE
+            pageLabel?.visibility = if (boardActive) View.GONE else View.VISIBLE
+            if (boardActive) titleView.text = if (infinite.editImages) "白板 · 调整图片" else "白板"
+            undoButton?.isEnabled = if (boardActive) infinite.strokeCount > 0 else zoomable.canUndoAnnotation
+            clearButton?.isEnabled = if (boardActive) infinite.strokeCount > 0 else zoomable.annotationCount > 0
             undoButton?.alpha = if (undoButton?.isEnabled == true) 1f else 0.4f
             clearButton?.alpha = if (clearButton?.isEnabled == true) 1f else 0.4f
             prevButton?.isEnabled = session.page > 1
@@ -4709,18 +4782,18 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             nextButton?.alpha = if (session.page < session.pageCount) 1f else 0.4f
             pageLabel?.text = "第 ${session.page} / ${session.pageCount} ${session.pageUnit}"
             eraserButton.backgroundTintList = ColorStateList.valueOf(
-                if (zoomable.penEraser) Color.argb(0.22f, 1f, 1f, 1f) else Color.TRANSPARENT
+                if (if (boardActive) infinite.penEraser else zoomable.penEraser) Color.argb(0.22f, 1f, 1f, 1f) else Color.TRANSPARENT
             )
             colorDots.forEach { dot ->
-                val selected = !zoomable.penEraser &&
-                    dot.backgroundTintList?.defaultColor == Color.parseColor(zoomable.penColorHex)
+                val selected = !(if (boardActive) infinite.penEraser else zoomable.penEraser) &&
+                    dot.backgroundTintList?.defaultColor == (if (boardActive) infinite.penColor else Color.parseColor(zoomable.penColorHex))
                 dot.strokeWidth = if (selected) dp(2) else dp(1)
                 dot.strokeColor = ColorStateList.valueOf(
                     if (selected) Color.parseColor("#4DA6FF") else Color.argb(0.6f, 1f, 1f, 1f)
                 )
             }
             penWidthButton.level = PenSettings.index
-            updateCastModeButton(penModeButton, zoomable.mode == ImageCastMode.Pen)
+            updateCastModeButton(penModeButton, if (boardActive) !infinite.panMode && !infinite.editImages else zoomable.mode == ImageCastMode.Pen)
         }
         microLessonRefresh = { refreshControls() }
         refreshControls()
@@ -4784,7 +4857,8 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                 )
                 canvas.scale(scale, scale)
                 canvas.translate(-rect.left, -rect.top)
-                stage.draw(canvas)
+                val source: View = if (microLessonWhiteboardActive) microLessonInfiniteBoard ?: stage else stage
+                source.draw(canvas)
                 canvas.restore()
             }
         }
@@ -5081,6 +5155,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         microLessonSaving = false
         microLessonStage?.let { stage -> runCatching { stage.releaseAnnotationLayer() } }
         microLessonStage = null
+        microLessonInfiniteBoard?.releasePictures(); microLessonInfiniteBoard = null; microLessonWhiteboardActive = false
         microLessonFrameRect = null
         microLessonSession?.close()
         microLessonSession = null

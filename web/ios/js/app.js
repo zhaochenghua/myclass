@@ -1,5 +1,6 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261122-pointerframes';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261123-recordboard';
 import { bindStylusShortcuts } from './stylusShortcuts.mjs?v=20261123';
+import { RecordingBoard } from './recordingBoard.mjs?v=20261123-recordboard';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
 import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261122-lessonbar';
 let lessonToolbars=[];
@@ -3856,6 +3857,10 @@ async function startMicroLesson(item) {
     return;
   }
   const session = recordSession;
+  session.infiniteBoard?.destroy();
+  session.infiniteBoard = null;
+  session.whiteboardActive = false;
+  if (session.pageBoard) session.board = session.pageBoard;
   session.item = item || null;
   session.kind = item ? recordCoursewareKind(item) : 'whiteboard';
   session.page = 1;
@@ -3881,6 +3886,14 @@ async function startMicroLesson(item) {
   $('recordBoard').hidden = true;
   $('recordRotateButton').hidden = session.kind !== 'image';
   ensureRecordBoard();
+  session.pageBoard = session.board;
+  session.infiniteBoard = new RecordingBoard($('recordInfiniteCanvas'), () => {
+    markRecordDirty();
+  });
+  session.infiniteBoard.onChange = refreshRecordBar;
+  session.infiniteBoard.setPenWidth(state.penWidth);
+  session.infiniteBoard.setColor(session.pageBoard.color);
+  session.infiniteBoard.setEnabled(false);
 
   if (session.kind === 'whiteboard') {
     $('recordTitle').textContent = '白板';
@@ -3890,6 +3903,7 @@ async function startMicroLesson(item) {
     session.board.replaceStrokes([]);
     session.board.render();
     updateRecordPageBar();
+    setRecordWhiteboard(true);
     return;
   }
 
@@ -3952,6 +3966,7 @@ function ensureRecordBoard() {
 /** 当前要取景的内容元素：课件页画布、图片画布，或白板背景 */
 function recordSurface() {
   const session = recordSession;
+  if (session.whiteboardActive) return $('recordInfiniteCanvas');
   if (session.kind === 'image') {
     const canvas = $('recordImageCanvas');
     return canvas.hidden ? null : canvas;
@@ -4019,6 +4034,7 @@ async function renderRecordPage(page) {
   } finally {
     session.rendering = false;
     updateRecordPageBar();
+    refreshRecordBar();
   }
 }
 
@@ -4109,16 +4125,16 @@ function updateRecordPageBar() {
   $('recordPageLabel').textContent = `第 ${session.page} / ${session.pageCount} ${unit}`;
   $('recordPrevPage').disabled = session.page <= 1;
   $('recordNextPage').disabled = session.page >= session.pageCount;
-  $('recordPageRow').hidden = session.pageCount <= 1;
-  $('recordRotateButton').hidden = session.kind !== 'image';
-  if (session.kind === 'image') {
+  $('recordPageRow').hidden = session.whiteboardActive || session.pageCount <= 1;
+  $('recordRotateButton').hidden = session.whiteboardActive || session.kind !== 'image';
+  if (session.kind === 'image' && !session.whiteboardActive) {
     $('recordTitle').textContent = session.imageTitles[session.page - 1] || '图片';
   }
 }
 
 function recordGoToPage(delta) {
   const session = recordSession;
-  if (session.rendering) return;
+  if (session.rendering || session.whiteboardActive) return;
   if (!session.pdf && session.kind !== 'image') return;
   const target = clamp(session.page + delta, 1, session.pageCount);
   if (target === session.page) return;
@@ -4153,6 +4169,16 @@ function drawRecordFrame() {
   const canvas = session.compose;
   const ctx = session.composeCtx;
   if (!canvas || !ctx) return;
+  if (session.whiteboardActive) {
+    session.infiniteBoard.draw();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const source = $('recordInfiniteCanvas');
+    const fit = Math.min(canvas.width / source.width, canvas.height / source.height);
+    ctx.drawImage(source, (canvas.width - source.width * fit) / 2, (canvas.height - source.height * fit) / 2, source.width * fit, source.height * fit);
+    session.composeDirty = false; session.lastComposeAt = performance.now();
+    return;
+  }
   session.board?.flushPendingRender();
   const stage = $('recordStage');
   const content = recordRelativeRect(stage);
@@ -4348,6 +4374,14 @@ function refreshRecordBar() {
   $('recordRestart').disabled = !active || session.busy;
   $('recordFinish').disabled = !active || session.busy;
   $('recordTimer').classList.toggle('is-recording', recording);
+  const whiteboard = !!session.whiteboardActive;
+  $('recordWhiteboardButton').hidden = !session.item;
+  $('recordWhiteboardButton').textContent = whiteboard ? '返回课件' : '白板';
+  $('recordWhiteboardButton').disabled = session.rendering || session.busy;
+  $('recordInsertImage').hidden = !whiteboard;
+  $('recordEditImage').hidden = !whiteboard || !session.infiniteBoard?.images.length;
+  $('recordResetBoard').hidden = !whiteboard;
+  $('recordImageTools').hidden = !whiteboard || !session.infiniteBoard?.editImages;
   if (board) {
     $('recordColors')
       .querySelectorAll('.annotation-color')
@@ -4368,7 +4402,8 @@ function syncRecordCanvas() {
   const board = recordSession.board;
   const canvas = $('recordAnnotationCanvas');
   if (!board || !canvas) return;
-  canvas.hidden = !(board.penMode || board.count > 0);
+  canvas.hidden = recordSession.whiteboardActive || !(board.penMode || board.count > 0);
+  $('recordInfiniteCanvas').hidden = !recordSession.whiteboardActive;
   canvas.classList.toggle('is-pen', board.penMode);
 }
 
@@ -4691,6 +4726,8 @@ function exitRecord() {
   stopRecordTimer();
   session.board?.reset();
   session.board?.setEnabled(false);
+  session.infiniteBoard?.destroy(); session.infiniteBoard = null; session.whiteboardActive = false;
+  session.board = session.pageBoard;
   if (session.pdf) destroyPdfDocument(session.pdf);
   session.pdf = null;
   session.strokes.clear();
@@ -4709,6 +4746,8 @@ function exitRecord() {
   $('recordPageCanvas').hidden = true;
   $('recordImageCanvas').hidden = true;
   $('recordBoard').hidden = true;
+  $('recordInfiniteCanvas').hidden = true;
+  $('recordImageTools').hidden = true;
   $('recordTimer').textContent = '00:00';
   openMicroLessonList();
 }
@@ -4718,18 +4757,82 @@ function resetRecordViewport() {
   for(const id of ['recordPageCanvas','recordImageCanvas','recordBoard'])$(id).style.transform='';
 }
 
+function captureRecordPicture() {
+  const s = recordSession;
+  s.board?.endActiveStroke(true);
+  // The live pointer is a tool indicator, not part of the inserted illustration.
+  const penMode = s.board.penMode;
+  s.board.setPenMode(false);
+  s.board.setPenMode(penMode);
+  const saved = { compose: s.compose, composeCtx: s.composeCtx, baseCanvas: s.baseCanvas, baseCtx: s.baseCtx };
+  const picture = document.createElement('canvas'), rect = recordFrameRect();
+  const size = recordFrameSize(rect.width, rect.height);
+  picture.width = size.width; picture.height = size.height;
+  try {
+    s.compose = picture; s.composeCtx = picture.getContext('2d'); s.baseCanvas = null; s.baseDirty = true;
+    drawRecordFrame();
+  } finally { Object.assign(s, saved); markRecordBaseDirty(); }
+  return picture;
+}
+
+function setRecordWhiteboard(active, picture = null) {
+  const s = recordSession;
+  s.board?.endActiveStroke(true);
+  if (active && !s.whiteboardActive) s.sourcePenMode = s.pageBoard.penMode;
+  s.whiteboardActive = active;
+  s.board = active ? s.infiniteBoard : s.pageBoard;
+  s.infiniteBoard.setEnabled(active); s.pageBoard.setEnabled(!active);
+  if (!active) s.pageBoard.setPenMode(s.sourcePenMode ?? true);
+  $('recordPageCanvas').hidden = active || s.kind !== 'pdf';
+  $('recordImageCanvas').hidden = active || s.kind !== 'image';
+  $('recordBoard').hidden = true;
+  $('recordHint').hidden = true;
+  $('recordTitle').textContent = active ? '白板' : s.item?.title || '课件';
+  if (picture) s.infiniteBoard.addImage(picture);
+  s.board.render(); markRecordBaseDirty(); updateRecordPageBar(); refreshRecordBar();
+}
+
 function bindRecordTools() {
   const session = recordSession;
+  $('recordWhiteboardButton').addEventListener('click', () => {
+    if (session.rendering || session.busy) return;
+    if (session.whiteboardActive) setRecordWhiteboard(false);
+    else setRecordWhiteboard(true, captureRecordPicture());
+  });
+  $('recordInsertImage').addEventListener('click', () => $('recordImageInput').click());
+  $('recordImageInput').addEventListener('change', async event => {
+    const board = session.infiniteBoard, files = [...event.target.files]; event.target.value = '';
+    for (const file of files) {
+      const url = URL.createObjectURL(file);
+      try {
+        const image = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = () => reject(new Error('图片无法打开')); i.src = url; });
+        if (board !== session.infiniteBoard || !session.whiteboardActive || state.screen !== 'Record') return;
+        const canvas = document.createElement('canvas'), fit = Math.min(1, 1920 / Math.max(image.width, image.height));
+        canvas.width = Math.max(1, Math.round(image.width * fit)); canvas.height = Math.max(1, Math.round(image.height * fit));
+        canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height); board.addImage(canvas);
+      } catch (error) { toast(error.message || '图片无法打开', { warn: true }); }
+      finally { URL.revokeObjectURL(url); }
+    }
+    refreshRecordBar();
+  });
+  $('recordEditImage').addEventListener('click', () => { session.board.endActiveStroke(); session.infiniteBoard.editImages = true; refreshRecordBar(); });
+  $('recordImageDone').addEventListener('click', () => { session.infiniteBoard.editImages = false; refreshRecordBar(); });
+  $('recordImageSmaller').addEventListener('click', () => session.infiniteBoard.resizeImage(1 / 1.2));
+  $('recordImageLarger').addEventListener('click', () => session.infiniteBoard.resizeImage(1.2));
+  $('recordImageDelete').addEventListener('click', () => { session.infiniteBoard.removeImage(); refreshRecordBar(); });
+  $('recordResetBoard').addEventListener('click', () => session.infiniteBoard.resetViewport());
   // 任何落笔/拖动都算画面变了：录制时按这个标记重画合成帧，
   // 没在写的时候不再每 67ms 合成一次，主线程专心处理笔迹。
   const stage = $('recordStage');
   let recordTouches=[];
   stage.addEventListener('touchstart',event=>{
+    if(session.whiteboardActive)return;
     if(stylusBusy())return;
     recordTouches=fingerTouches(event).map(layoutPoint);
     if(recordTouches.length>1)session.board?.endActiveStroke(true);
   },{passive:true});
   stage.addEventListener('touchmove',event=>{
+    if(session.whiteboardActive)return;
     if(stylusBusy()){recordTouches=[];return;}
     const points=fingerTouches(event).map(layoutPoint),surface=recordSurface();
     if(!surface || !points.length || points.length!==recordTouches.length){recordTouches=points;return;}
@@ -5432,6 +5535,7 @@ function bindStaticEvents() {
     ['cwAnnotationCanvas', () => state.screen === 'CoursewarePlay' && { board: state.cwBoard, colors: 'cwAnnotationColors', undo: 'cwUndoButton' }],
     ['mediaAnnotationCanvas', () => state.screen === 'MediaCast' && { board: state.mediaBoard, colors: 'mediaAnnotationColors', undo: 'mediaUndoButton' }],
     ['recordAnnotationCanvas', () => state.screen === 'Record' && { board: recordSession.board, colors: 'recordColors', undo: 'recordUndoButton' }],
+    ['recordInfiniteCanvas', () => state.screen === 'Record' && recordSession.whiteboardActive && { board: recordSession.board, colors: 'recordColors', undo: 'recordUndoButton' }],
     ['boardCanvas', () => boardSession && { board: boardSession.board, colors: 'boardColors', undo: 'boardUndoButton', teaching: true }]
   ]) {
     bindStylusShortcuts($(canvasId), () => {

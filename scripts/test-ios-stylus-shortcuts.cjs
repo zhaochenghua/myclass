@@ -38,7 +38,7 @@ const assert = require('node:assert/strict');
         const board = shortcutBoard, send = board.emit;
         window.penEvents = [];
         board.emit = message => { penEvents.push(message); send(message); };
-        window.penCanvas = document.getElementById(context === 'board' ? 'boardCanvas' : context + 'AnnotationCanvas');
+        window.penCanvas = document.getElementById(context === 'board' ? 'boardCanvas' : context === 'record' ? 'recordInfiniteCanvas' : context + 'AnnotationCanvas');
         window.penEvent = (type, buttons, x = .5, pointerType = 'pen') => {
           const r = penCanvas.getBoundingClientRect();
           penCanvas.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 91, pointerType,

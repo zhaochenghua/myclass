@@ -20,7 +20,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261122-mediaswitch" />
+    <link rel="stylesheet" href="./style.css?v=20261123-recordboard" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -444,6 +444,13 @@
           <canvas id="recordPageCanvas" hidden></canvas>
           <canvas id="recordImageCanvas" hidden></canvas>
           <canvas class="annotation-canvas" id="recordAnnotationCanvas"></canvas>
+          <canvas class="annotation-canvas is-pen" id="recordInfiniteCanvas" hidden></canvas>
+          <div id="recordImageTools" hidden>
+            <button type="button" id="recordImageSmaller">缩小</button>
+            <button type="button" id="recordImageLarger">放大</button>
+            <button type="button" id="recordImageDelete">删除图片</button>
+            <button type="button" id="recordImageDone">完成调整</button>
+          </div>
           <p class="cw-stage-hint" id="recordHint">正在打开课件...</p>
         </div>
 
@@ -469,6 +476,10 @@
               <button class="tool" id="recordRotateButton" type="button" hidden>旋转</button>
               <button class="tool" id="recordUndoButton" data-tool-icon="undo" type="button">撤销</button>
               <button class="tool" id="recordClearButton" data-tool-icon="clear" type="button">清空</button>
+              <button class="tool" id="recordWhiteboardButton" type="button" hidden>白板</button>
+              <button class="tool" id="recordInsertImage" type="button" hidden>插入图片</button>
+              <button class="tool" id="recordEditImage" type="button" hidden>调整图片</button>
+              <button class="tool" id="recordResetBoard" type="button" hidden>回到中心</button>
             </div>
           </div>
           <div class="page-row page-row-3" id="recordPageRow">
@@ -482,6 +493,7 @@
             <button class="tool" id="recordFinish" type="button">完成</button>
           </div>
         </footer>
+        <input type="file" id="recordImageInput" accept="image/*" multiple hidden />
       </section>
     </main>
 
@@ -616,7 +628,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261115-board-ink1"></script>
     <script src="../board-sync.js?v=20261122-display"></script>
-    <script type="module" src="./js/app.js?v=20261123-stylus"></script>
+    <script type="module" src="./js/app.js?v=20261123-recordboard"></script>
   </body>
 </html>
 

@@ -59,7 +59,7 @@ const assert = require('node:assert/strict');
           } else { barProbe.state.screen = screen; barProbe.showView(screen); }
         }, { screen, item });
         await phone.waitForTimeout(150);
-        if (screen === 'Record') assert.equal(await phone.locator('#recordBoard').isVisible(), true);
+        if (screen === 'Record') assert.equal(await phone.locator('#recordInfiniteCanvas').isVisible(), true);
         assert.equal(await phone.locator('#displayHint').isVisible(), false, screen + ' must not show the WeChat hint');
         assert.equal(await phone.locator('#orientationRoot > .display-bar').count(), 0, screen + ' must not reserve a top row');
         const gap = await phone.evaluate(() => {

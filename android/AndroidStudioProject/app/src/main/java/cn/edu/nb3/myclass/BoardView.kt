@@ -19,6 +19,32 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
     var penColor = Color.rgb(208, 0, 0)
     var penEraser = false
     var panMode = false
+    /** Recording uses the same infinite board locally, without classroom sync. */
+    var localDocument = false
+    var editImages = false
+    data class Picture(val bitmap: Bitmap, var x: Float, var y: Float, var w: Float, var h: Float)
+    private val pictures = mutableListOf<Picture>()
+    private var selectedPicture: Picture? = null
+    val pictureCount get() = pictures.size
+    fun insertPicture(bitmap: Bitmap) {
+        finish()
+        val factor = minOf(width * .7f / bitmap.width, height * .7f / bitmap.height) / scale
+        val w = bitmap.width * factor; val h = bitmap.height * factor
+        val center = point(width / 2f, height / 2f)
+        selectedPicture = Picture(bitmap, center.x - w / 2, center.y - h / 2, w, h)
+        pictures.add(selectedPicture!!); editImages = true; invalidate(); onStrokeCountChanged?.invoke()
+    }
+    fun resizePicture(factor: Float) {
+        val p = selectedPicture ?: return
+        val next = (p.w * factor).coerceIn(24f, 20000f); val ratio = next / p.w
+        p.x -= (next - p.w) / 2; p.y -= (p.h * ratio - p.h) / 2; p.w = next; p.h *= ratio
+        invalidate()
+    }
+    fun removePicture() {
+        selectedPicture?.let { pictures.remove(it); it.bitmap.recycle() }
+        selectedPicture = null; invalidate(); onStrokeCountChanged?.invoke()
+    }
+    fun releasePictures() { pictures.forEach { it.bitmap.recycle() }; pictures.clear(); selectedPicture = null }
     /** When enabled, fingers only navigate; a stylus is required to draw. */
     var stylusOnly = false
     var penWidthPx = 6f
@@ -58,6 +84,7 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
     private val top get() = (height - 900f * scale) / 2f + panY
     private val detector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: ScaleGestureDetector): Boolean {
+            if (editImages) { resizePicture(d.scaleFactor); return true }
             val x = (d.focusX - left) / scale
             val y = (d.focusY - top) / scale
             zoom = (zoom * d.scaleFactor).coerceIn(.1f, 8f)
@@ -174,6 +201,7 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
         canvas.save()
         canvas.translate(left, top)
         canvas.scale(scale, scale)
+        for (p in pictures) canvas.drawBitmap(p.bitmap, null, RectF(p.x, p.y, p.x + p.w, p.y + p.h), null)
         // Erasing affects only ink, so switching background cannot reveal colored erase marks.
         val layer = canvas.saveLayer(null, null)
         for (stroke in strokes) drawStroke(canvas, stroke)
@@ -293,11 +321,35 @@ class BoardInkView @JvmOverloads constructor(context: Context, attrs: AttributeS
     }
     fun finish() {
         val stroke = active ?: return
-        begin(); flush(lastSentAt); active = null; strokes.add(stroke); pendingLocal[stroke.id]=stroke
+        begin(); flush(lastSentAt); active = null; strokes.add(stroke)
+        if (!localDocument) pendingLocal[stroke.id]=stroke
         onStrokeEnd?.invoke(activeId); onStrokeCountChanged?.invoke(); invalidate()
     }
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!syncReady) return true
+        if (editImages) {
+            detector.onTouchEvent(e)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    finish(); parent?.requestDisallowInterceptTouchEvent(true)
+                    val p = point(e.x, e.y)
+                    selectedPicture = pictures.asReversed().firstOrNull { p.x >= it.x && p.x <= it.x + it.w && p.y >= it.y && p.y <= it.y + it.h }
+                    lastX = e.x; lastY = e.y
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (e.pointerCount == 1 && !detector.isInProgress) selectedPicture?.let {
+                        it.x += (e.x - lastX) / scale; it.y += (e.y - lastY) / scale
+                    }
+                    lastX = e.x; lastY = e.y
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    val remaining = if (e.actionIndex == 0) 1 else 0
+                    lastX = e.getX(remaining); lastY = e.getY(remaining)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            invalidate(); return true
+        }
         // A palm touching while the stylus writes must not turn ink into a gesture.
         if (stylus && active != null && (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN || e.actionMasked == MotionEvent.ACTION_POINTER_UP)) return true
         if (!panMode) hoverPointer.handleTouch(e, if (pointerId == -1) 0 else e.findPointerIndex(pointerId))
