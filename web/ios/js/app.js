@@ -38,8 +38,8 @@ import { MediaPipeline } from './pipeline.js?v=20260920a';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261031-classprogress';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261122-display';
-import { MicroLessonRecorder, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261104-release';
+import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261122-recordfps';
+import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261122-recordfps';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261122-display';
 import { createCoursewareLinks } from './coursewareLinks.mjs?v=20261022-reader';
@@ -3716,7 +3716,7 @@ async function openCourseware(item) {
 // 成片不是录屏：把「课件页 + 笔迹层」逐帧重画到合成画布，再和麦克风一起交给系统
 // MediaRecorder 编码（见 microLesson.js）。所以工具栏、系统弹窗都不会进画面。
 
-const RECORD_FPS = 15;
+const RECORD_FPS = MICRO_LESSON_FPS;
 const RECORD_IMAGE_PATTERN = /\.(jpe?g|png|gif|webp|bmp)(\?|$)/i;
 
 /** 最近一次拉到的课件列表：图片模式要按列表顺序把整组图片串成"页" */
@@ -3755,8 +3755,8 @@ function markRecordDirty() {
 }
 
 function recordComposeNeeded() {
-  // 笔迹层还没画完这一帧就先等等：否则会把旧像素贴进成片，那一笔就漏了
-  if (recordSession.board?.hasPendingRender?.()) return false;
+  // Continuous input can keep a pending RAF forever; flush it when composing
+  // instead of starving the recording until the idle heartbeat.
   if (recordSession.composeDirty) return true;
   return performance.now() - (recordSession.lastComposeAt || 0) > 400;
 }
@@ -4152,6 +4152,7 @@ function drawRecordFrame() {
   const canvas = session.compose;
   const ctx = session.composeCtx;
   if (!canvas || !ctx) return;
+  session.board?.flushPendingRender();
   const stage = $('recordStage');
   const content = recordRelativeRect(stage);
   if (!content) return;
@@ -4166,7 +4167,7 @@ function drawRecordFrame() {
 
   const board = session.board;
   const ink = board?.takeInkDirty ? board.takeInkDirty() : 'full';
-  if (ink === null) {
+  if (ink === null && !session.baseFullDraw) {
     // 画面没变（例如只是按了一下还没落笔）：不合成，视频轨沿用上一帧。
     // 但每 300ms 整屏重贴一次，保证录制器一直有新帧、成片时间轴不卡住。
     const now = performance.now();

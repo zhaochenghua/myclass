@@ -5,7 +5,7 @@
 // iOS Safari 没有 getDisplayMedia，这也是网页端唯一能"录内容"的路子；
 // 好处是工具栏、系统弹窗都不会进画面，和安卓端 MediaCodec 那套口径一致。
 
-const DEFAULT_FPS = 15;
+export const MICRO_LESSON_FPS = 30;
 const VIDEO_BITS_PER_SECOND = 1500000;
 const MAX_FRAME_EDGE = 1280;
 
@@ -130,7 +130,7 @@ export class MicroLessonRecorder {
    * @param {() => boolean} [options.shouldDraw] 返回 false 表示画面没变，可跳过这一帧
    * @param {number} [options.fps]
    */
-  constructor({ canvas, stream, drawFrame, shouldDraw, fps = DEFAULT_FPS }) {
+  constructor({ canvas, stream, drawFrame, shouldDraw, fps = MICRO_LESSON_FPS }) {
     this.canvas = canvas;
     this.stream = stream;
     this.drawFrame = drawFrame;
@@ -294,38 +294,29 @@ export class MicroLessonRecorder {
   /**
    * 合成帧循环。
    *
-   * 之前用 setInterval 每 67ms 无条件重画一次：iPad 上每帧要把页面 + 笔迹两块大画布
-   * 缩放合成一次，主线程被占住，写字的笔迹就发涩。现在改成 requestAnimationFrame +
-   * 两项让步：
-   * 1. 画面没变就不画（shouldDraw 返回 false），空闲时几乎不占 CPU；
-   * 2. 上一帧画得太久（超过一帧间隔的 80%）就跳过一次，优先把主线程还给笔迹渲染。
-   * 同时每隔 400ms 至少补画一帧，避免长时间静止导致视频轨没有新帧。
+   * 有变化时按目标帧率合成，静止时每 400ms 补一帧以降低耗电。
+   * 用累计截止时间避免 RAF 的 16.7ms 取整导致 30fps 降成 20fps。
+   * 一次慢帧只让出下一个时隙，不得反复沿用它的耗时停更到 400ms。
    */
   #startFrameLoop() {
     this.#stopFrameLoop();
     this.running = true;
-    const interval = Math.max(16, Math.round(1000 / this.fps));
+    const interval = 1000 / Math.max(1, Math.min(60, this.fps));
     let lastDrawAt = 0;
-    let lastCost = 0;
-    let lastFrameAt = 0;
+    let nextFrameAt = 0;
     const tick = (now) => {
       if (!this.running) return;
       this.timer = requestAnimationFrame(tick);
-      if (now - lastFrameAt < interval) return;
-      if (lastCost > interval * 0.8) {
-        // 刚才那帧把主线程拖住了：这次让出去，只在超时后补一帧
-        if (now - lastDrawAt < 400) return;
-      }
+      if (now + 0.5 < nextFrameAt) return;
       const dirty = this.shouldDraw ? this.shouldDraw() : true;
-      if (!dirty && now - lastDrawAt < 400) {
-        lastFrameAt = now;
-        return;
-      }
+      if (!dirty && now - lastDrawAt < 400) return;
       const started = performance.now();
       this.drawFrame?.();
-      lastCost = performance.now() - started;
+      const cost = performance.now() - started;
       lastDrawAt = now;
-      lastFrameAt = now;
+      // Advance past missed slots without a burst of catch-up draws.
+      nextFrameAt = nextFrameAt ? nextFrameAt + Math.max(1, Math.floor((now + 0.5 - nextFrameAt) / interval) + 1) * interval : now + interval;
+      if (cost > interval * 0.8) nextFrameAt = Math.max(nextFrameAt, now + interval * 2);
     };
     this.timer = requestAnimationFrame(tick);
   }

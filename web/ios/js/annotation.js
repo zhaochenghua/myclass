@@ -425,6 +425,14 @@ export class AnnotationBoard {
     return Boolean(this.frame);
   }
 
+  /** Recording needs the latest ink pixels even when its RAF runs first. */
+  flushPendingRender() {
+    if (!this.frame) return;
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.render();
+  }
+
   /** 这一笔落在哪：按位置增量重画录制画面用 */
   markInkDirty(clientX, clientY) {
     const point = layoutPoint({ x: clientX, y: clientY });
