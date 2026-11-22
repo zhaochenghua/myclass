@@ -808,7 +808,11 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
                     closeCoursewareAndReturnMenu()
                 }
                 Screen.Recording -> {
-                    confirmExitMicroLesson()
+                    if (coursewareSubScreen == CoursewareSubScreen.MicroLesson && microLessonRecorder != null) {
+                        // An edge-back gesture must not open the finish dialog, which pauses capture.
+                        // The visible Back/Finish buttons remain the deliberate exit path.
+                        toast("录课中，请使用界面的“返回”或“完成”按钮")
+                    } else confirmExitMicroLesson()
                 }
                 Screen.Menu -> {
                     signalingClient?.close()
@@ -1630,6 +1634,10 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
      */
     private var immersiveFullscreen = false
 
+    private fun shouldUseImmersiveFullscreen(): Boolean =
+        (currentScreen == Screen.Recording && coursewareSubScreen == CoursewareSubScreen.MicroLesson) ||
+            (currentScreen == Screen.Courseware && coursewareSubScreen == CoursewareSubScreen.Playback)
+
     /** 更新管理器：保存实例，便于从「允许安装未知应用」设置页返回后继续安装 */
     private var updateManager: UpdateManager? = null
 
@@ -1658,6 +1666,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
      */
     private fun showScreenView(view: View) {
         quickPagePopup?.dismiss()
+        recordingGestureGuard.setTarget(null)
         // 离开拍照页（内容视图不再是它）时释放相机，避免相机被一直占用
         val captureRoot = captureUiRoot
         if (captureRoot != null && captureRoot !== view) releaseCaptureCamera()
@@ -1669,11 +1678,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             microLessonHandler.removeCallbacks(microLessonTicker)
         }
         setContentView(view)
-        applyImmersiveFullscreen(
-            (currentScreen == Screen.Recording && coursewareSubScreen == CoursewareSubScreen.MicroLesson) ||
-                (currentScreen == Screen.Courseware &&
-                    coursewareSubScreen == CoursewareSubScreen.Playback)
-        )
+        applyImmersiveFullscreen(shouldUseImmersiveFullscreen())
         if (currentScreen == Screen.Recording && coursewareSubScreen != CoursewareSubScreen.MicroLesson) {
             val left = view.paddingLeft
             val top = view.paddingTop
@@ -3442,8 +3447,9 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) window.decorView.post {
-            applyImmersiveFullscreen(currentScreen == Screen.Courseware &&
-                coursewareSubScreen == CoursewareSubScreen.Playback)
+            if (!hasWindowFocus()) return@post
+            // Dialogs and the notification shade must restore the recording window too.
+            applyImmersiveFullscreen(shouldUseImmersiveFullscreen())
             checkClipboardLink()
         }
     }
@@ -3569,6 +3575,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
     private var microLessonStage: ZoomableImageView? = null
     private var microLessonInfiniteBoard: BoardInkView? = null
     private var microLessonWhiteboardActive = false
+    private val recordingGestureGuard = RecordingGestureGuard()
     private val microLessonImagePicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         val board = microLessonInfiniteBoard ?: return@registerForActivityResult
         Thread {
@@ -4794,6 +4801,11 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
             }
             penWidthButton.level = PenSettings.index
             updateCastModeButton(penModeButton, if (boardActive) !infinite.panMode && !infinite.editImages else zoomable.mode == ImageCastMode.Pen)
+            recordingGestureGuard.setTarget(
+                if (boardActive) {
+                    if (!infinite.panMode && !infinite.editImages) infinite else null
+                } else if (zoomable.mode == ImageCastMode.Pen) zoomable else null
+            )
         }
         microLessonRefresh = { refreshControls() }
         refreshControls()
@@ -4804,15 +4816,15 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         // 沉浸式：内容会顶到状态栏/手势条，按 Android 15 的要求一并收系统栏
         applyMicroLessonInsets(root, headerView, railColumnView, toolbar)
         root.requestApplyInsets()
+        refreshControls()
         zoomable.post { ensureStageContent() }
     }
 
     /**
      * 录制页的边距处理。
      *
-     * 系统栏隐藏时（真机沉浸式）什么都不加，白板/课件铺满整屏；
-     * 系统栏真的显示时，只把这段高度加进**顶栏**和**底栏**自己的内边距里（两块都是深色背景），
-     * 让画面左右顶边、顶底栏贴着屏幕边缘，不会出现上下两条黑边。
+     * 只避让固定的刘海/挖孔。临时系统栏覆盖在录课页上方，不参与布局，
+     * 避免关闭弹窗、收起下拉栏或首次触摸隐藏系统栏时，画布和按钮位置跳动。
      */
     private fun applyMicroLessonInsets(
         root: View,
@@ -4827,12 +4839,12 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
         val toolbarTop = dp(6)
         val toolbarBottom = dp(6)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars())
+            val safe = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout())
             // 只留横向（刘海/圆角），纵向交给顶栏和底栏吃掉
             view.setPadding(safe.left, 0, safe.right, 0)
             header?.setPadding(headerSide, headerTop + safe.top, headerSide, headerBottom)
             rail?.setPadding(dp(8), dp(8) + safe.top, dp(8), dp(12) + safe.bottom)
-            toolbar.setPadding(toolbarSide, toolbarTop, toolbarSide, toolbarBottom + safe.bottom)
+            toolbar.setPadding(toolbarSide, toolbarTop, toolbarSide, toolbarBottom + if (rail == null) safe.bottom else 0)
             insets
         }
     }
@@ -5148,6 +5160,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
     }
 
     private fun closeMicroLessonSession() {
+        recordingGestureGuard.setTarget(null)
         microLessonHandler.removeCallbacks(microLessonTicker)
         microLessonRefresh = null
         microLessonShowPage = null
@@ -8073,12 +8086,18 @@ class MainActivity : AppCompatActivity(), SignalingClient.Callback {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        recordingGestureGuard.onPointerEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN && immersiveFullscreen &&
             ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(WindowInsetsCompat.Type.systemBars()) == true
         ) {
             applyImmersiveFullscreen(true)
         }
         return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        recordingGestureGuard.onPointerEvent(event)
+        return super.dispatchGenericMotionEvent(event)
     }
 
     private fun isCoursewarePlayingForVolumeKeys(): Boolean {
