@@ -151,7 +151,15 @@
     try {
       // Refuse before rendering a key field or transmitting research data over
       // plaintext HTTP, even if a reverse proxy is misconfigured.
-      if (location.protocol !== 'https:' && !['localhost','127.0.0.1','[::1]'].includes(location.hostname)) throw new Error('请通过学校 HTTPS 地址打开管理后台，再使用课题研究和填写密钥');
+      if (location.protocol !== 'https:' && !['localhost','127.0.0.1','[::1]'].includes(location.hostname)) {
+        status('课题研究和 API 密钥需要安全连接。教室当前的 HTTP 投屏入口可继续使用。');
+        const link = document.createElement('a');
+        link.href = 'https://sz.imst.xyz/myclass/admin.html';
+        link.textContent = '打开 HTTPS 管理后台（需重新登录）';
+        link.target = '_blank'; link.rel = 'noopener noreferrer'; link.className = 'btn-secondary';
+        root.append(link);
+        return;
+      }
       const results = await Promise.all([api('/classes'), api('/research/studies'), api('/research/settings')]);
       if (version !== epoch) return;
       classes = results[0].items; studies = results[1].items; settings = results[2];
