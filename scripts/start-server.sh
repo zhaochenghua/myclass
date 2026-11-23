@@ -6,6 +6,18 @@ export PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 APP_DIR="/opt/1panel/apps/openresty/openresty/www/sites/10.30.13.1/index/myclass"
 LOG_FILE="/home/zch/myclass-server.log"
+# Keep production encryption keys outside the site/repository and load them on
+# both manual restarts and cron @reboot. Never print the file or its values.
+ENV_FILE="${MYCLASS_ENV_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/myclass/server.env}"
+if [ -f "$ENV_FILE" ]; then
+  if [ "$(stat -c %u "$ENV_FILE")" != "$(id -u)" ] || [ "$(stat -c %a "$ENV_FILE")" != "600" ]; then
+    echo "MyClass environment file must be owned by the service user with mode 600" >&2
+    exit 1
+  fi
+  set -a
+  . "$ENV_FILE"
+  set +a
+fi
 PORT="${PORT:-3000}"
 
 # 已在监听则跳过（防重复启动）

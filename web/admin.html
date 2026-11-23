@@ -6,6 +6,7 @@
   <title>管理后台 - 上课投屏平台</title>
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./admin.css?v=20261106-fontdelete">
+  <link rel="stylesheet" href="./research.css?v=20261123a">
 </head>
 <body>
   <main class="admin-page">
@@ -60,6 +61,7 @@
     <section class="admin-main" id="mainPanel" hidden>
       <!-- 标签切换（根据角色动态渲染） -->
       <nav class="admin-tabs" id="adminTabs"></nav>
+      <div class="tab-panel research" id="tab-research" hidden></div>
 
       <div class="tab-panel" id="tab-usage" hidden>
         <div class="panel-header">
@@ -136,7 +138,7 @@
             </label>
             <label class="upload-btn">
               上传课件
-              <input type="file" id="coursewareFileInput" accept=".pdf,.ppt,.pptx" hidden>
+              <input type="file" id="coursewareFileInput" accept=".pdf,.ppt,.pptx,.html,.htm" hidden>
             </label>
             <button class="btn-secondary" id="refreshCoursewareButton">刷新</button>
           </div>
@@ -427,6 +429,7 @@
   </main>
 
   <script src="./studentRoster.js?v=20260919a"></script>
-  <script src="./admin.js?v=20261112-cwdownload"></script>
+  <script src="./research.js?v=20261123a"></script>
+  <script src="./admin.js?v=20261123-research"></script>
 </body>
 </html>

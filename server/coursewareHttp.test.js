@@ -14,6 +14,9 @@ test('HTTP upload/list/download/range/delete work on a separate storage root', {
   const storageRoot = path.join(directory, 'separate-storage');
   await fs.mkdir(path.join(serverRoot, 'data'), { recursive: true });
   await fs.copyFile(path.join(__dirname, 'guestAccounts.js'), path.join(serverRoot, 'guestAccounts.js'));
+  for (const name of ['researchData.js', 'researchStore.js', 'researchAi.js', 'researchHttp.js']) {
+    await fs.copyFile(path.join(__dirname, name), path.join(serverRoot, name));
+  }
   for (const name of ['coursewareAdjustments.js', 'server.js', 'coursewareStore.js', 'expandAnimations.js', 'classStore.js', 'userStore.js', 'websocket.js', 'boardProtocol.js', 'roomManager.js', 'presentationState.js', 'annotationStore.js', 'pptxVideos.js', 'pptxNotes.js', 'usageStore.js', 'fontStore.js', 'fontHttp.js', 'fontArchive.js', 'fontNames.js', 'documentFonts.js', 'missingFonts.js', 'fontRegeneration.js']) {
     await fs.copyFile(path.join(__dirname, name), path.join(serverRoot, name));
   }

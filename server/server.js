@@ -14,6 +14,8 @@ const { createCoursewareStore } = require('./coursewareStore');
 const { createCoursewareAdjustments } = require('./coursewareAdjustments');
 const { expandAnimations, PROFILE: ANIMATION_PROFILE, STATIC_PROFILE } = require('./expandAnimations');
 const { createClassStore } = require('./classStore');
+const { createResearchStore } = require('./researchStore');
+const { mountResearchRoutes } = require('./researchHttp');
 const { createUsageStore, chinaDay } = require('./usageStore');
 const { createGuestAccounts } = require('./guestAccounts');
 const { createFontStore } = require('./fontStore');
@@ -154,6 +156,7 @@ const INACTIVE_USER_DELETE_DAYS = Number(process.env.INACTIVE_USER_DELETE_DAYS |
 const usersPath = path.join(dataDir, 'users.json');
 const { readUsers, writeUsers } = require('./userStore').createUserStore(usersPath);
 const classStore = createClassStore(path.join(dataDir, 'classes.json'));
+const researchStore = createResearchStore(path.join(dataDir, 'research'));
 const usageStore = createUsageStore(path.join(dataDir, 'usage'));
 usageStore.initialize().catch(error => console.error('Usage statistics unavailable:', error.message));
 function recordUsage(user, metric, details) {
@@ -251,7 +254,8 @@ server.headersTimeout = Math.min(120000, COURSEWARE_REQUEST_TIMEOUT_MS);
 
 app.disable('x-powered-by');
 app.use(`${PATH_PREFIX}/api/courseware/:id/adjustments`, requireAuth, express.json({ limit: '16mb' }));
-app.use(express.json({ limit: '256kb' }));
+const parseDefaultJson = express.json({ limit: '256kb' });
+app.use((req, res, next) => req.path.startsWith(`${PATH_PREFIX}/api/research/`) ? next() : parseDefaultJson(req, res, next));
 
 app.use((req, res, next) => {
   if (!isAllowedHost(req.headers.host)) {
@@ -282,6 +286,7 @@ app.use((req, res, next) => {
 
 mountFontRoutes(app, { prefix: PATH_PREFIX, requireAuth, store: fontStore, tempRoot,
   missingState: fontRegeneration.state, regenerate: fontRegeneration.regenerate });
+const researchRoutes = mountResearchRoutes(app, { prefix: PATH_PREFIX, requireAuth, store: researchStore, classStore });
 
 app.get('/', (req, res) => {
   res.redirect(`${PATH_PREFIX}/`);
@@ -612,6 +617,8 @@ app.delete(`${PATH_PREFIX}/api/admin/users/:id`, requireAuth, requireAdmin, asyn
     if (index === -1) { res.status(404).json({ error: '用户不存在' }); return; }
     const removed = users.splice(index, 1)[0];
     await classStore.removeOwner(removed.id);
+    await researchStore.removeOwner(removed.id);
+    researchRoutes.clearOwner(removed.id);
     await writeUsers(users);
 
     res.json({ ok: true });
@@ -1407,7 +1414,10 @@ async function cleanupInactiveUsers() {
   try {
     const users = await readUsers();
     const cutoff = Date.now() - INACTIVE_USER_DELETE_DAYS * 24 * 60 * 60 * 1000;
-    const inactive = users.filter((u) => new Date(u.lastLoginAt).getTime() < cutoff);
+    const inactive = [];
+    for (const u of users) {
+      if (new Date(u.lastLoginAt).getTime() < cutoff && !(await researchStore.hasData(u.id))) inactive.push(u);
+    }
     if (inactive.length === 0) return;
     const index = await readCoursewareIndex();
     const inactiveIds = new Set(inactive.map((u) => u.id));
@@ -1419,6 +1429,8 @@ async function cleanupInactiveUsers() {
     for (let i = users.length - 1; i >= 0; i -= 1) {
       if (inactiveIds.has(users[i].id)) {
         await classStore.removeOwner(users[i].id);
+        await researchStore.removeOwner(users[i].id);
+        researchRoutes.clearOwner(users[i].id);
         users.splice(i, 1);
       }
     }

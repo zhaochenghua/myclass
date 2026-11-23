@@ -84,6 +84,7 @@ async function bootstrap() {
 }
 
 function showLogin() {
+  window.MyClassResearch?.reset();
   fontRequest++;
   fontItems = [];
   fontSupported = false;
@@ -123,6 +124,7 @@ function showLogin() {
 }
 
 function showMain(user) {
+  window.MyClassResearch?.reset();
   resetClassEditor();
   currentUser = user;
   $('#loginPanel').hidden = true;
@@ -147,6 +149,7 @@ function renderTabs(role) {
     items.push({ id: 'courseware', label: '我的课件' });
   }
   items.push({ id: 'classes', label: '任教班级' });
+  items.push({ id: 'research', label: '课题研究' });
   items.push({ id: 'fonts', label: '字体管理' });
   items.push({ id: 'account', label: '账户设置' });
 
@@ -157,6 +160,7 @@ function renderTabs(role) {
   tabs.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (classBusy || (rosterDirty && !confirm('名单尚未保存，确定离开并放弃修改吗？'))) return;
+      if (window.MyClassResearch?.canLeave() === false) return;
       rosterDirty = false;
       tabs.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('is-active'));
       btn.classList.add('is-active');
@@ -167,12 +171,14 @@ function renderTabs(role) {
       $('#tab-account').hidden = tab !== 'account';
       $('#tab-classes').hidden = tab !== 'classes';
       $('#tab-fonts').hidden = tab !== 'fonts';
+      $('#tab-research').hidden = tab !== 'research';
       if (tab === 'users') loadUsers();
       if (tab === 'usage') loadUsage();
       if (tab === 'courseware') loadCourseware();
       if (tab === 'account') loadProfile();
       if (tab === 'classes') loadTeachingClasses();
       if (tab === 'fonts') loadFonts();
+      if (tab === 'research') window.MyClassResearch.open({ apiBase: API_BASE, getToken: () => token });
     });
   });
 }
@@ -211,6 +217,7 @@ $('#loginForm').addEventListener('submit', async (e) => {
 });
 
 $('#logoutButton').addEventListener('click', async () => {
+  if (window.MyClassResearch?.canLeave() === false) return;
   if (homeworkPending.size) await flushAllHomework();
   token = '';
   currentUser = null;
@@ -220,12 +227,14 @@ $('#logoutButton').addEventListener('click', async () => {
 
 // --- 回到主页（安全退出会话并跳转） ---
 $('#homeButton').addEventListener('click', async () => {
+  if (window.MyClassResearch?.canLeave() === false) return;
   if (homeworkPending.size) await flushAllHomework();
   token = '';
   currentUser = null;
   localStorage.removeItem('admin_token');
   // 从 iPhone 网页版进入后台时，回到 iOS 端（iOS 的登录态仍在 myclass.ios.token）
   const fromIos = new URLSearchParams(window.location.search).get('from') === 'ios';
+  window.MyClassResearch?.reset();
   window.location.href = fromIos ? './ios/' : './index.html';
 });
 
