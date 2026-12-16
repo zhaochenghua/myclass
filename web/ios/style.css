@@ -44,6 +44,7 @@ body {
   user-select: none;
   -webkit-touch-callout: none;
   touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
 
 /* iOS 专用兜底：overflow:hidden 挡不住 iOS 为了"聚焦输入框"自动滚动整页——一旦滚走，
@@ -288,6 +289,44 @@ input::placeholder {
   font-weight: 800;
   letter-spacing: 0.6rem;
   padding: 0.75rem 0.5rem 0.75rem 0.9rem;
+}
+
+.code-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.code-input-wrap .code-input {
+  min-width: 0;
+  padding-left: 2.5rem;
+  padding-right: 2.5rem;
+}
+
+.code-input-clear {
+  position: absolute;
+  right: 0.55rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(168, 184, 189, 0.18);
+  color: var(--muted);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.code-input-clear:active {
+  background: rgba(168, 184, 189, 0.3);
+}
+
+.code-input-clear[hidden] {
+  display: none;
 }
 
 .code-input-sm {
@@ -1868,6 +1907,14 @@ button.file-thumbnail { cursor: pointer; }
     font-size: 0.78rem;
   }
 
+  #viewMediaCast .list-header > .btn {
+    flex: 0 0 auto;
+    min-height: 2.5rem;
+    padding: 0.3rem 0.7rem;
+    font-size: 0.78rem;
+    border-radius: 999px;
+  }
+
   /* 画笔模式下横条按钮多，标题让位：只保留返回 / 张数，避免标题被硬生生截成"图片视" */
   #viewMediaCast:has(#mediaAnnotationBar:not([hidden])) .list-title {
     display: none;
@@ -1908,6 +1955,12 @@ button.file-thumbnail { cursor: pointer; }
     border-top: none;
     border-left: none;
     overflow: visible;
+  }
+
+  /* 画笔模式下会多出标注条与图片操作，单行不换行会在 1024px 宽 iPad 上向左溢出，
+     盖住左下角的返回按钮；仅在画笔模式允许换行，避免平时舞台高度跳动 */
+  #viewMediaCast:has(#mediaAnnotationBar:not([hidden])) > .list-footer {
+    flex-wrap: wrap;
   }
 
   #viewMediaCast .annotation-bar {
@@ -2304,6 +2357,7 @@ button.file-thumbnail { cursor: pointer; }
 button[data-tool-icon] { white-space: nowrap; }
 /* 笔画粗细：图标按钮，不写字，避免把标注条挤换行 */
 button.width-tool { display: inline-flex; align-items: center; justify-content: center; padding-left: 0.55rem; padding-right: 0.55rem; }
+.pen-type-btn { min-width: 0; white-space: nowrap; }
 button.width-tool svg { display: block; }
 button[data-tool-icon]::before {
   content: "";
@@ -2321,6 +2375,8 @@ button[data-tool-icon]::before {
 [data-tool-icon="eraser"] { --tool-icon: url('./icons/tools/eraser.svg'); }
 [data-tool-icon="undo"] { --tool-icon: url('./icons/tools/undo.svg'); }
 [data-tool-icon="clear"] { --tool-icon: url('./icons/tools/clear.svg'); }
+[data-tool-icon="calligraphy"] { --tool-icon: url('./icons/tools/calligraphy.svg'); }
+[data-tool-icon="highlighter"] { --tool-icon: url('./icons/tools/highlighter.svg'); }
 @media (orientation: landscape) and (max-height: 30rem) {
   #viewCoursewarePlay .annotation-actions .tool { flex-basis: 3rem; }
   #viewCoursewarePlay button[data-tool-icon]::before { width: 14px; height: 14px; margin-right: 2px; }

@@ -1,8 +1,8 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261123-recordboard';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261124-tailadjust';
 import { bindStylusShortcuts } from './stylusShortcuts.mjs?v=20261123';
-import { RecordingBoard } from './recordingBoard.mjs?v=20261123-recordboard';
+import { RecordingBoard } from './recordingBoard.mjs?v=20261124-tailadjust';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
-import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261122-lessonbar';
+import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261124-penorder';
 let lessonToolbars=[];
 import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261122-display';
 let embeddedVideoControls = null;
@@ -33,14 +33,14 @@ import {
   isStandalone,
   isIos
 } from './util.js?v=20260919f';
-import { SignalingClient, resolveWebSocketUrl } from './signaling.js?v=20261122-scan';
+import { SignalingClient, resolveWebSocketUrl } from './signaling.js?v=20261124-straighten';
 import { createClassroom } from './classroom.js?v=20261122-class';
 import { LivePublisher } from './publisher.js';
 import { MediaPipeline } from './pipeline.js?v=20260920a';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261031-classprogress';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS } from './annotation.js?v=20261122-pointerframes';
+import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261124-tailadjust';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261123-micfullscreen';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261122-display';
@@ -73,6 +73,7 @@ function openBoard(background, notify = true) {
   const reference=globalThis.createBoardSync({board:()=>({currentPage:board.page}),canvas:()=>$('boardReferenceHost'),overlay:()=>$('boardReferenceHost'),
     getRect: layoutRect, getPoint: layoutPoint,
     send:message=>board.control('reference',{reference:message.reference})});
+  board.penType = PEN_TYPES.includes(state.penType) ? state.penType : 'pen';
   boardSession = { board, reference, background: mode };
   state.board.active = true;
   state.board.background = mode;
@@ -118,11 +119,13 @@ function refreshBoardToolbar() {
   const board = boardSession?.board;
   const count = board?.strokes?.length || 0;
   $('boardPanButton').textContent = board?.panMode ? '书写' : '移动';
-  $('boardWidthButton').textContent = {4:'细',6:'中',9:'粗'}[board?.width || 6];
+  const widthIndex = PEN_WIDTH_LEVELS.indexOf(board?.width);
+  $('boardWidthButton').textContent = PEN_WIDTH_LABELS[widthIndex >= 0 ? widthIndex : 1];
   $('boardEraserButton').classList.toggle('is-active', board?.eraser === true);
   $('boardUndoButton').disabled = !board?.ready;
   $('boardClearButton').disabled = !board?.ready || count === 0;
   $('boardInsertButton').disabled = !board?.ready;
+  updatePenTypeButtons($('boardSheet')?.querySelector('.board-tools'), board);
 }
 
 function handleViewerBlackboardState(message) {
@@ -231,8 +234,9 @@ const state = {
   pendingCoursewareClose: false,
   // 图片/视频投屏期间课件"挂起"：state.courseware 仍保留，但不再采信大屏回传的课件状态
   coursewareSuspended: false,
-  // 笔画粗细（三档），与大屏共用一个 localStorage 键
+  // 笔画粗细（三档）与笔型（钢笔 / 艺术钢笔 / 荧光笔）
   penWidth: PEN_WIDTH_LEVELS[1],
+  penType: 'pen',
   // 这份课件是从哪个页面打开的（'CoursewareList' 表示服务器课件列表）；
   // 结束播放时据此回到列表，而不是一律回主菜单
   coursewareOrigin: null,
@@ -2344,9 +2348,67 @@ function cycleAnnotationPenWidth() {
 function restoreAnnotationPenWidth() {
   let stored = NaN;
   try { stored = Number(localStorage.getItem(PEN_WIDTH_STORAGE_KEY)); } catch {}
-  const width = PEN_WIDTH_LEVELS.includes(stored) ? stored : PEN_WIDTH_LEVELS[1];
+  const migrated = stored >= 6 ? PEN_WIDTH_LEVELS[PEN_WIDTH_LEVELS.length - 1] : stored;
+  const width = PEN_WIDTH_LEVELS.includes(migrated) ? migrated : PEN_WIDTH_LEVELS[1];
   setAnnotationPenWidth(width);
   renderAnnotationPenWidth();
+}
+
+const PEN_TYPE_STORAGE_KEY = 'myclass.penType';
+
+function updatePenTypeButtons(root, board) {
+  if (!root) return;
+  const activeType = (board && PEN_TYPES.includes(board.penType)) ? board.penType : (PEN_TYPES.includes(state.penType) ? state.penType : 'pen');
+  const eraser = board?.eraser === true;
+  root.querySelectorAll('[data-pen-type]').forEach((button) => {
+    const active = !eraser && button.dataset.penType === activeType;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+}
+
+function refreshPenTypeControls() {
+  updatePenTypeButtons($('mediaAnnotationBar'), state.mediaBoard);
+  updatePenTypeButtons($('cwAnnotationBar'), state.cwBoard);
+  updatePenTypeButtons($('recordPenBar'), recordSession.board);
+  updatePenTypeButtons($('boardSheet')?.querySelector('.board-tools'), boardSession?.board);
+}
+
+function applyPenTypeToBoards() {
+  const boards = new Set([
+    state.mediaBoard,
+    state.cwBoard,
+    recordSession.pageBoard,
+    recordSession.infiniteBoard,
+    recordSession.board,
+    boardSession?.board
+  ].filter(Boolean));
+  boards.forEach((board) => {
+    board.setPenType?.(state.penType);
+    board.setEraser?.(false);
+    if ('panMode' in board) board.panMode = false;
+    if (board.editImages) board.editImages = false;
+  });
+}
+
+function setAnnotationPenType(type) {
+  state.penType = PEN_TYPES.includes(type) ? type : 'pen';
+  try { localStorage.setItem(PEN_TYPE_STORAGE_KEY, state.penType); } catch {}
+  applyPenTypeToBoards();
+  if (recordSession.board?.setPenMode) recordSession.board.setPenMode(true);
+  refreshPenTypeControls();
+  refreshAnnotationBar(MEDIA_BAR);
+  refreshAnnotationBar(CW_BAR);
+  refreshRecordBar();
+  refreshBoardToolbar();
+}
+
+function restoreAnnotationPenType() {
+  let stored = 'pen';
+  try { stored = localStorage.getItem(PEN_TYPE_STORAGE_KEY) || 'pen'; } catch {}
+  state.penType = PEN_TYPES.includes(stored) ? stored : 'pen';
+  applyPenTypeToBoards();
+  refreshPenTypeControls();
 }
 
 function createAnnotationBoards() {
@@ -2379,6 +2441,7 @@ function createAnnotationBoards() {
   bindAnnotationBar(MEDIA_BAR, state.mediaBoard);
   bindAnnotationBar(CW_BAR, state.cwBoard);
   restoreAnnotationPenWidth();
+  restoreAnnotationPenType();
 }
 
 function boardOfBar(bar) {
@@ -2400,8 +2463,14 @@ function bindAnnotationBar(bar, board) {
   });
   // 笔画粗细：图标按钮循环切换 细 / 中 / 粗
   $(bar.width)?.addEventListener('click', () => cycleAnnotationPenWidth());
-  // 换图 / 换课件后把当前档位同步给新画布
+  // 笔型：普通钢笔 / 艺术钢笔 / 荧光笔
+  $(bar.colors)
+    .closest('.annotation-bar')
+    ?.querySelectorAll('[data-pen-type]')
+    .forEach((button) => button.addEventListener('click', () => setAnnotationPenType(button.dataset.penType)));
+  // 换图 / 换课件后把当前档位与笔型同步给新画布
   board.setPenWidth(state.penWidth);
+  board.setPenType(state.penType);
   $(bar.undo).addEventListener('click', () => {
     if (!board.undo()) toast('没有可撤销的笔迹');
   });
@@ -2415,7 +2484,8 @@ function syncAnnotationCanvas(bar) {
   const board = boardOfBar(bar);
   const canvas = $(bar === MEDIA_BAR ? 'mediaAnnotationCanvas' : 'cwAnnotationCanvas');
   if (!board || !canvas) return;
-  canvas.hidden = !(board.penMode || board.count > 0);
+  // 手势模式也保留透明画布（pointer-events:none），用于显示定位圆点
+  canvas.hidden = !(board.enabled || board.count > 0);
   canvas.classList.toggle('is-pen', board.penMode);
   if (bar === CW_BAR) coursewareLinkControls?.setInteractive(!board.penMode);
 }
@@ -2429,6 +2499,7 @@ function refreshAnnotationBar(bar) {
       dot.classList.toggle('is-active', !board.eraser && dot.dataset.color === board.color);
     });
   $(bar.eraser).classList.toggle('is-active', board.eraser);
+  updatePenTypeButtons($(bar.colors).closest('.annotation-bar'), board);
   const hasStrokes = board.count > 0;
   $(bar.undo).disabled = !hasStrokes;
   $(bar.clear).disabled = !hasStrokes;
@@ -2446,11 +2517,15 @@ function sendAnnotation(payload, page) {
         payload.width,
         payload.isEraser,
         payload.points[0],
-        page
+        page,
+        payload.mode || 'solid'
       );
       break;
     case 'points':
       signaling.sendAnnotationPoints(payload.strokeId, payload.points, page);
+      break;
+    case 'straight':
+      signaling.sendAnnotationStraight(payload.strokeId, payload.points, page, payload.lineMode === true);
       break;
     case 'end':
       signaling.sendAnnotationEnd(payload.strokeId, page);
@@ -2546,6 +2621,24 @@ function toggleMediaPen() {
   const next = !board.penMode;
   setMediaPenMode(next);
   if (next && !stylusOnly()) toast('画笔模式：单指绘制，双指缩放拖动');
+}
+
+/** 宽屏横屏时显示设置条并入图片投屏标题栏；把画笔放到自动旋转按钮左侧，与课件播放页一致 */
+function syncMediaPenPlacement() {
+  const header = document.querySelector('#viewMediaCast > .list-header');
+  const displayBar = document.querySelector('.display-bar');
+  const pen = $('mediaPenButton');
+  if (!header || !displayBar || !pen) return;
+  if (displayBar.parentElement === header) {
+    if (pen.parentElement !== header || pen.nextElementSibling !== displayBar) {
+      header.insertBefore(pen, displayBar);
+    }
+    return;
+  }
+  if (pen.parentElement !== header) return;
+  const actions = $('mediaImageActions');
+  if (!actions) return;
+  actions.insertBefore(pen, $('mediaCameraButton') || null);
 }
 
 // ---- 课件投屏标注 ----
@@ -3892,6 +3985,7 @@ async function startMicroLesson(item) {
   });
   session.infiniteBoard.onChange = refreshRecordBar;
   session.infiniteBoard.setPenWidth(state.penWidth);
+  session.infiniteBoard.setPenType(state.penType);
   session.infiniteBoard.setColor(session.pageBoard.color);
   session.infiniteBoard.setEnabled(false);
 
@@ -3942,6 +4036,7 @@ function ensureRecordBoard() {
     session.board.reset();
     session.board.setEnabled(true);
     session.board.setPenWidth(state.penWidth);
+    session.board.setPenType(state.penType);
     session.board.setPenMode(true);
     syncRecordCanvas();
     refreshRecordBar();
@@ -3956,6 +4051,7 @@ function ensureRecordBoard() {
     onChange: () => refreshRecordBar()
   });
   board.setPenWidth(state.penWidth);
+  board.setPenType(state.penType);
   board.setEnabled(true);
   board.setPenMode(true);
   session.board = board;
@@ -4387,6 +4483,7 @@ function refreshRecordBar() {
       .querySelectorAll('.annotation-color')
       .forEach((dot) => dot.classList.toggle('is-active', !board.eraser && dot.dataset.color === board.color));
     $('recordEraserButton').classList.toggle('is-active', board.eraser);
+    updatePenTypeButtons($('recordPenBar'), board);
     const hasStrokes = board.count > 0;
     $('recordUndoButton').disabled = !hasStrokes;
     $('recordClearButton').disabled = !hasStrokes;
@@ -4402,7 +4499,7 @@ function syncRecordCanvas() {
   const board = recordSession.board;
   const canvas = $('recordAnnotationCanvas');
   if (!board || !canvas) return;
-  canvas.hidden = recordSession.whiteboardActive || !(board.penMode || board.count > 0);
+  canvas.hidden = recordSession.whiteboardActive || !(board.enabled || board.count > 0);
   $('recordInfiniteCanvas').hidden = !recordSession.whiteboardActive;
   canvas.classList.toggle('is-pen', board.penMode);
 }
@@ -5227,6 +5324,9 @@ function bindStaticEvents() {
     setStylusOnly(!stylusOnly());refreshStylus();
     showAppDialog({ title: stylusOnly() ? '专用笔已开启' : '专用笔已关闭', message: stylusOnly()?'图片、课件、微课及黑板白板只能用设备识别的手写笔书写或擦除，手指单指移动、双指缩放。普通电容笔会被识别为手指。\n\n手写笔落下书写时忽略掌托触点。':'已恢复手指和手写笔书写，双指仍可移动、缩放。', confirmText: '知道了', cancelText: null });
   });
+  document.querySelectorAll('#recordPenBar [data-pen-type], .board-tools [data-pen-type], #recordImageTools [data-pen-type]').forEach((button) => {
+    button.addEventListener('click', () => setAnnotationPenType(button.dataset.penType));
+  });
   for(const [id,entering] of [['cwPenButton',()=>!state.cwBoard?.penMode],['mediaPenButton',()=>!state.mediaBoard?.penMode],['recordPenButton',()=>!recordSession.board?.penMode],['boardPanButton',()=>boardSession?.board.panMode]])
     warnOnFingerPen($(id),entering,message=>toast(message,{warn:true,duration:4500}));
   documentPreview = createDocumentPreview($('displayContent'), {
@@ -5317,11 +5417,19 @@ function bindStaticEvents() {
   });
 
   $('connectButton').addEventListener('click', () => connectToRoom($('roomCodeInput').value.trim()));
-  $('roomCodeInput').addEventListener('input', (event) => {
+  const roomCodeInput = $('roomCodeInput'), roomCodeClear = $('roomCodeClear');
+  const syncRoomCodeClear = () => { roomCodeClear.hidden = !roomCodeInput.value; };
+  roomCodeInput.addEventListener('input', (event) => {
     event.target.value = event.target.value.replace(/\D/g, '').slice(0, 4);
+    syncRoomCodeClear();
   });
-  $('roomCodeInput').addEventListener('keydown', (event) => {
+  roomCodeInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') connectToRoom($('roomCodeInput').value.trim());
+  });
+  roomCodeClear.addEventListener('click', () => {
+    roomCodeInput.value = '';
+    syncRoomCodeClear();
+    roomCodeInput.focus();
   });
   $('userManageButton').addEventListener('click', openUserMenu);
   $('userMenuClose').addEventListener('click', () => closeUserMenu());
@@ -5361,7 +5469,7 @@ function bindStaticEvents() {
   });
   $('boardPanButton').addEventListener('click', () => { const b = boardSession?.board; if (b) { b.panMode = !b.panMode; refreshBoardToolbar(); } });
   $('boardResetButton').addEventListener('click', () => boardSession?.board.resetViewport());
-  $('boardWidthButton').addEventListener('click', () => { const b = boardSession?.board; if (b) { b.width = b.width === 4 ? 6 : b.width === 6 ? 9 : 4; refreshBoardToolbar(); } });
+  $('boardWidthButton').addEventListener('click', () => { const b = boardSession?.board; if (b) { const i = PEN_WIDTH_LEVELS.indexOf(b.width); b.width = PEN_WIDTH_LEVELS[(i + 1) % PEN_WIDTH_LEVELS.length]; refreshBoardToolbar(); } });
   $('boardUndoButton').addEventListener('click', () => boardSession?.board.undo());
   $('boardClearButton').addEventListener('click', () => boardSession?.board.clear());
   $('boardColors').addEventListener('click', event => {
@@ -5563,7 +5671,7 @@ function bindStaticEvents() {
     const roll=footer.querySelector('[data-student-roll]'),classes=footer.querySelector('[data-classroom-settings]');
     const boardButtons=[...(isCw?footer:$(prefix+'AnnotationBar')).querySelectorAll('[data-board-mode]')];
     const more=[...footer.querySelectorAll('.embedded-launch,.presenter-launch')];
-    lessonToolbars.push(createNarrowToolbar({view,compact:isCw,
+    lessonToolbars.push(createNarrowToolbar({view,compact:isCw,onUpdate:syncMediaPenPlacement,
       primary:isCw?[$('cwPrevPage'),$('cwNextPage'),$('cwPenButton'),$('cwUndoButton'),$('cwClearButton'),roll,$('cwLeaveButton')]:[],
       bottom:isCw?[footer.querySelector('.embedded-launch')].filter(Boolean):[],
       penPrimary:isCw?[$('cwUndoButton')]:[],penMode:()=>!!(isCw?state.cwBoard:state.mediaBoard)?.penMode,groups:[
@@ -5637,7 +5745,6 @@ function bindStaticEvents() {
   window.addEventListener('pageshow', event => { if (event.persisted) handleResume(); });
   window.addEventListener('online', () => state.signaling?.resume());
 
-  document.addEventListener('gesturestart', (event) => event.preventDefault());
 }
 
 let lastOrientationCategory = null;

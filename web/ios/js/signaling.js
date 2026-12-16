@@ -194,7 +194,7 @@ export class SignalingClient {
   // 坐标口径与大屏端画笔一致（0~1 归一化，基准为内容变换后的 AABB）。
   // undo / clear 只作用于 page 指定的那一页；page = 0 时由大屏端按当前页处理。
 
-  sendAnnotationBegin(strokeId, colorHex, width, isEraser, firstPoint, page = 0) {
+  sendAnnotationBegin(strokeId, colorHex, width, isEraser, firstPoint, page = 0, mode = 'solid') {
     return this.send({
       type: 'courseware.annotation',
       action: 'begin',
@@ -202,7 +202,7 @@ export class SignalingClient {
       color: colorHex,
       width,
       isEraser: isEraser === true,
-      mode: 'solid',
+      mode: ['solid', 'calligraphy', 'dashed', 'dashdot', 'highlighter'].includes(mode) ? mode : 'solid',
       lineMode: false,
       page,
       points: [annotationPoint(firstPoint)]
@@ -216,6 +216,19 @@ export class SignalingClient {
       type: 'courseware.annotation',
       action: 'points',
       strokeId,
+      page,
+      points: list.map(annotationPoint)
+    });
+  }
+
+  sendAnnotationStraight(strokeId, points, page = 0, lineMode = true) {
+    const list = Array.isArray(points) ? points : [];
+    if (list.length === 0) return false;
+    return this.send({
+      type: 'courseware.annotation',
+      action: 'straight',
+      strokeId,
+      lineMode: lineMode === true,
       page,
       points: list.map(annotationPoint)
     });

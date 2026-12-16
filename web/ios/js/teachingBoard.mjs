@@ -2,20 +2,50 @@
 import getStroke from './perfect-freehand.mjs';
 import { canWrite } from './stylusInput.mjs?v=20261118';
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261123-micfullscreen';
+import { notePenEvent, stylusBusy } from './strokeInput.mjs?v=20261124-hoverfix';
 
 export class TeachingBoard {
   constructor({ canvas, emit, onChange, onHover = () => {}, control = () => {} }) {
     Object.assign(this, { canvas, emit, onChange, onHover, strokes: [], color: '#D00000', eraser: false, panMode: false, width: 6, zoom: 1, panX: 0, panY: 0 });
     this.pointers = new Map();
+    this.stylusPointers = new Set();
+    this.touchPen = null;
+    this.penContact = null;
+    this.penType = 'pen';
+    this.straightenTimer = 0;
+    this.straightenAnchor = null;
+    this.hoverAnnounced = false;
+    this.hoverBlockPoint = null;
+    this.straightLastEmitAt = 0;
     this.control=control;this.page=0;this.ready=false;this.remoteLive=[];this.completed=[];this.pendingLocal=new Map();
     this.abort = new AbortController();
     this.ink = document.createElement('canvas');
-    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) {
-      canvas.addEventListener(type, e => this.input(e), { signal: this.abort.signal });
+    const doc = canvas.ownerDocument || document;
+    const win = doc.defaultView || window;
+    // 落笔监听在画布；移动 / 抬笔 / 取消放到 window 冒泡阶段兜底，
+    // 这样指针捕获丢失或手指划出画布也能继续写、正常收笔，
+    // 同时允许画布捕获阶段的笔侧键监听先消费按键事件。
+    canvas.addEventListener('pointerdown', e => this.input(e), { signal: this.abort.signal });
+    for (const type of ['pointermove', 'pointerup', 'pointercancel']) {
+      win.addEventListener(type, e => this.input(e), { passive: false, signal: this.abort.signal });
+    }
+    for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+      canvas.addEventListener(type, e => this.touchInput(e), { passive: false, signal: this.abort.signal });
     }
     canvas.addEventListener('pointerleave', e => {
       if (e.pointerType !== 'touch') this.clearHover();
     }, { signal: this.abort.signal });
+    const interrupt = () => {
+      if (this.active) this.finish();
+      this.pointers.clear();
+      this.stylusPointers.clear();
+      this.touchPen = null;
+      this.penContact = null;
+      this.navigating = false;
+      this.clearHover();
+    };
+    win.addEventListener('blur', interrupt, { signal: this.abort.signal });
+    doc.addEventListener('visibilitychange', () => { if (doc.visibilityState === 'hidden') interrupt(); }, { signal: this.abort.signal });
     this.observer = new ResizeObserver(() => { if(this.viewport)this.applyViewport(this.viewport);this.draw(); });
     this.observer.observe(canvas);
   }
@@ -29,32 +59,241 @@ export class TeachingBoard {
     const point = layoutPoint(e);
     return { x: (point.x-r.left-x)/scale/1600, y: (point.y-r.top-y)/scale/900, t: Math.max(0, e.timeStamp - this.start), p: e.pointerType === 'pen' && Number.isFinite(e.pressure) && e.pressure > 0 ? e.pressure : .5 };
   }
+  clearStraightenHold() {
+    if (this.straightenTimer) clearTimeout(this.straightenTimer);
+    this.straightenTimer = 0;
+    this.straightenAnchor = null;
+  }
+  noteTailHold(clientX, clientY) {
+    const stroke = this.active;
+    if (!stroke || stroke.isEraser || stroke.straightened) return;
+    const anchor = this.straightenAnchor;
+    if (anchor && Math.hypot(clientX - anchor.x, clientY - anchor.y) <= 6) return;
+    this.straightenAnchor = { x: clientX, y: clientY };
+    if (this.straightenTimer) clearTimeout(this.straightenTimer);
+    this.straightenTimer = setTimeout(() => {
+      this.straightenTimer = 0;
+      this.straightenAnchor = null;
+      this.maybeStraightenActive();
+    }, 650);
+  }
+  maybeStraightenActive() {
+    const stroke = this.active;
+    if (!stroke || stroke.isEraser || stroke.straightened) return;
+    const points = stroke.points;
+    if (!points || points.length < 2) return;
+    const g = this.geometry();
+    const first = points[0], last = points[points.length - 1];
+    const dx = (last.x - first.x) * 1600 * g.scale;
+    const dy = (last.y - first.y) * 900 * g.scale;
+    const length = Math.hypot(dx, dy);
+    if (length < 36) return;
+    let maxDeviation = 0;
+    for (let i = 1; i < points.length - 1; i += 1) {
+      const px = (points[i].x - first.x) * 1600 * g.scale;
+      const py = (points[i].y - first.y) * 900 * g.scale;
+      const deviation = Math.abs(dx * py - dy * px) / length;
+      if (deviation > maxDeviation) maxDeviation = deviation;
+    }
+    if (maxDeviation > Math.max(5, length * 0.12)) return;
+    this.clearStraightenHold();
+    stroke.points = [first, last];
+    stroke.lineMode = true;
+    stroke.straightened = true;
+    this.pending = [];
+    this.straightLastEmitAt = performance.now();
+    this.emit({ action: 'straight', strokeId: this.id, lineMode: true, points: [first, last].map(p => ({ x:p.x, y:p.y, t:p.t || 0, p:Number.isFinite(p.p) ? p.p : .5 })) });
+    this.draw();
+  }
+  moveStraightTail(e, forceEmit = false) {
+    const stroke = this.active;
+    if (!stroke?.straightened) return;
+    const point = this.point(e);
+    const start = stroke.points[0];
+    stroke.points = [start, point];
+    const now = performance.now();
+    if (forceEmit || now - this.straightLastEmitAt >= 60) {
+      this.straightLastEmitAt = now;
+      this.emit({ action: 'straight', strokeId: this.id, lineMode: true, points: [start, point].map(p => ({
+        x: p.x, y: p.y, t: p.t || 0, p: Number.isFinite(p.p) ? p.p : .5
+      })) });
+    }
+  }
+  touchStrokeEvent(event, touch) {
+    const force = Number(touch.force);
+    const fallback = Number(this.touchPen?.pointerPressure) > 0 ? this.touchPen.pointerPressure : 0.5;
+    return {
+      pointerType: 'pen',
+      pointerId: touch.identifier,
+      touchId: touch.identifier,
+      clientX: touch.clientX,
+      clientY: touch.clientY,
+      pressure: Number.isFinite(force) && force > 0 ? Math.min(1, force) : fallback,
+      timeStamp: event.timeStamp,
+      cancelable: event.cancelable,
+      preventDefault() { if (event.cancelable) event.preventDefault(); }
+    };
+  }
+  touchInput(e) {
+    if (!this.ready) return;
+    if (e.type === 'touchstart') {
+      const changed = Array.from(e.changedTouches || []);
+      const touch = changed.find(t => t.touchType === 'stylus' && Number.isFinite(t.clientX) && Number.isFinite(t.clientY));
+      if (!touch) return; // 手指继续走 pointer 通道，保留多指平移/缩放
+      if (this.panMode || this.editImages) return;
+      e.preventDefault();
+      notePenEvent(touch);
+      const now = performance.now();
+      if (this.touchPen) {
+        if (this.touchPen.id === touch.identifier) return;
+        this.finish();
+        this.touchPen = null;
+      }
+      // 同一支笔的 pointerdown 先到：接管现有笔画，不重复起笔
+      if (this.active?.pen && this.penContact &&
+          now - this.penContact.lastEventAt <= 180 &&
+          Math.hypot(touch.clientX - this.penContact.lastX, touch.clientY - this.penContact.lastY) <= 80) {
+        const pid = this.penContact.pointerId;
+        const pointerPressure = this.penContact.pressure || null;
+        this.pointers.delete(pid);
+        this.stylusPointers.delete(pid);
+        try { if (this.canvas.hasPointerCapture?.(pid)) this.canvas.releasePointerCapture(pid); } catch {}
+        this.penContact = null;
+        this.navigating = false;
+        this.touchPen = { id: touch.identifier, startedAt: now, lastEventAt: now, lastX: touch.clientX, lastY: touch.clientY, pointerPressure };
+        return;
+      }
+      if (this.active) {
+        if (!this.begun) { this.active = null; this.pending = []; }
+        else this.finish();
+      }
+      for (const id of [...this.pointers.keys()]) {
+        try { if (this.canvas.hasPointerCapture?.(id)) this.canvas.releasePointerCapture(id); } catch {}
+      }
+      this.pointers.clear();
+      this.stylusPointers.clear();
+      this.navigating = false;
+      const payload = this.touchStrokeEvent(e, touch);
+      notePenEvent(payload);
+      this.start = e.timeStamp;
+      this.id = `${Date.now()}-t${touch.identifier}`;
+      this.active = { id:'phone:'+this.id, points: [this.point(payload)], colorHex: this.color, width: this.eraser ? 40 : this.width, isEraser: this.eraser, mode: this.eraser || this.penType === 'pen' ? 'solid' : this.penType, lineMode: false, pen: true };
+      this.pending = [];
+      this.sentAt = e.timeStamp;
+      this.begun = false;
+      this.touchPen = { id: touch.identifier, startedAt: now, lastEventAt: now, lastX: touch.clientX, lastY: touch.clientY, pointerPressure: null };
+      this.setHover(payload);
+      this.draw();
+      return;
+    }
+    if (!this.touchPen) return;
+    const touch = Array.from(e.changedTouches || []).find(t => t.identifier === this.touchPen.id);
+    if (!touch) return;
+    if (e.type === 'touchmove') {
+      e.preventDefault();
+      const payload = this.touchStrokeEvent(e, touch);
+      notePenEvent(payload);
+      this.touchPen.lastEventAt = performance.now();
+      this.touchPen.lastX = touch.clientX;
+      this.touchPen.lastY = touch.clientY;
+      if (!this.active) return;
+      this.setHover(payload);
+      if (this.active.straightened) this.moveStraightTail(payload);
+      else { this.append(payload); this.noteTailHold(touch.clientX, touch.clientY); }
+      this.draw();
+      return;
+    }
+    if (e.type === 'touchend' || e.type === 'touchcancel') {
+      e.preventDefault();
+      const payload = this.touchStrokeEvent(e, touch);
+      notePenEvent(payload);
+      if (e.type === 'touchend' && this.active) {
+        if (this.active.straightened) this.moveStraightTail(payload, true);
+        else this.append(payload);
+      }
+      this.finish();
+      this.touchPen = null;
+      if (e.type === 'touchend') this.hideHoverAfterPen(payload);
+      else this.clearHover();
+    }
+  }
   input(e) {
     if(!this.ready)return;
+    notePenEvent(e);
+    if (e.pointerType === 'pen' && this.touchPen) {
+      if (e.type === 'pointermove') {
+        if (Number.isFinite(e.pressure) && e.pressure > 0) this.touchPen.pointerPressure = e.pressure;
+        return;
+      }
+      if (e.type !== 'pointerdown') return;
+      if (performance.now() - this.touchPen.lastEventAt <= 60 &&
+          Math.hypot(e.clientX - this.touchPen.lastX, e.clientY - this.touchPen.lastY) <= 45) {
+        if (Number.isFinite(e.pressure) && e.pressure > 0) this.touchPen.pointerPressure = e.pressure;
+        return;
+      }
+      this.finish();
+      this.touchPen = null;
+    }
+    if (e.type === 'pointermove' && !this.pointers.has(e.pointerId)) {
+      if (e.pointerType === 'pen' && e.buttons === 0) {
+        if (this.isOverCanvas(e)) this.setHover(e);
+        else this.clearHover();
+      }
+      return;
+    }
     const point = layoutPoint(e);
-    e.preventDefault();
     if (e.type === 'pointerdown') {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
-      if (this.active?.pen && e.pointerType !== 'pen') return;
+      const isPen = e.pointerType === 'pen';
+      if (isPen) {
+        // 手写笔优先：清掉先落下的掌托 / 手指触点，立即进入书写
+        if (this.active) {
+          if (!this.begun) { this.active = null; this.pending = []; }
+          else this.finish();
+        }
+        if (this.pointers.size) {
+          for (const id of [...this.pointers.keys()]) {
+            try { if (this.canvas.hasPointerCapture?.(id)) this.canvas.releasePointerCapture(id); } catch {}
+          }
+          this.pointers.clear();
+          this.stylusPointers.clear();
+          this.navigating = false;
+        }
+      } else {
+        // 手写笔正在写 / 悬停 / 刚抬笔：忽略掌托与手指，不抢占活动指针
+        if (this.stylusPointers.size || this.touchPen || this.active?.pen) return;
+        if (e.pointerType === 'touch' && stylusBusy()) return;
+      }
+      e.preventDefault();
       try { this.canvas.setPointerCapture(e.pointerId); } catch {}
       this.pointers.set(e.pointerId, point);
+      if (isPen) this.stylusPointers.add(e.pointerId);
       if (this.pointers.size > 1) { this.clearHover(); if (!this.begun) this.active = null; this.finish(); this.navigating = true; return; }
       this.navigating = this.panMode || !canWrite(e);
-      if (e.pointerType === 'pen' && !this.navigating) this.setHover(e);
+      if (isPen) this.setHover(e);
       else this.clearHover();
       if (this.navigating) return;
       this.start = e.timeStamp;
       this.id = `${Date.now()}-${e.pointerId}`;
-      this.active = { id:'phone:'+this.id, points: [this.point(e)], colorHex: this.color, width: this.eraser ? 40 : this.width, isEraser: this.eraser, pen: e.pointerType === 'pen' };
+      this.active = { id:'phone:'+this.id, points: [this.point(e)], colorHex: this.color, width: this.eraser ? 40 : this.width, isEraser: this.eraser, mode: this.eraser || this.penType === 'pen' ? 'solid' : this.penType, lineMode: false, pen: isPen };
       this.pending = []; this.sentAt = e.timeStamp;
       this.begun = false;
-    } else if (e.type === 'pointermove') {
+      if (isPen) this.penContact = { pointerId: e.pointerId, lastEventAt: performance.now(), lastX: e.clientX, lastY: e.clientY, pressure: Number.isFinite(e.pressure) && e.pressure > 0 ? e.pressure : null };
+      this.draw();
+      return;
+    }
+    if (e.type === 'pointermove') {
       const previous = this.pointers.get(e.pointerId);
-      if (!previous) {
-        if (e.pointerType === 'pen' && e.buttons === 0 && !this.panMode) this.setHover(e);
-        return;
+      if (!previous) return;
+      if (e.cancelable) e.preventDefault();
+      if (e.pointerType === 'pen' && this.penContact?.pointerId === e.pointerId) {
+        this.penContact.lastEventAt = performance.now();
+        this.penContact.lastX = e.clientX;
+        this.penContact.lastY = e.clientY;
+        if (Number.isFinite(e.pressure) && e.pressure > 0) this.penContact.pressure = e.pressure;
       }
       if (this.navigating) {
+        if (e.pointerType === 'pen') this.setHover(e);
         const other = [...this.pointers.entries()].find(([id]) => id !== e.pointerId)?.[1];
         if (other) {
           const oldDistance = Math.hypot(previous.x-other.x, previous.y-other.y);
@@ -70,21 +309,48 @@ export class TeachingBoard {
         this.notifyViewport();
       } else if (this.active) {
         if (e.pointerType === 'pen') this.setHover(e);
-        for (const sample of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) this.append(sample);
+        if (this.active.straightened) this.moveStraightTail(e);
+        else {
+          this.append(e);
+          this.noteTailHold(e.clientX, e.clientY);
+        }
       }
       this.pointers.set(e.pointerId, point);
     } else {
       if (!this.pointers.has(e.pointerId)) return;
-      if (e.type === 'pointerup' && e.pointerType === 'pen' && !this.navigating) this.setHover(e);
-      else if (e.type === 'pointercancel') this.clearHover();
-      if (e.type === 'pointerup' && this.active) this.append(e);
-      this.finish(); this.pointers.delete(e.pointerId);
+      if (e.cancelable) e.preventDefault();
+      if (e.pointerType === 'pen' && e.type !== 'pointercancel') this.hideHoverAfterPen(e);
+      else if (e.pointerType === 'pen' || e.type === 'pointercancel') this.clearHover();
+      if (e.type === 'pointerup' && this.active) {
+        if (this.active.straightened) this.moveStraightTail(e, true);
+        else this.append(e);
+      }
+      this.finish(); this.pointers.delete(e.pointerId); this.stylusPointers.delete(e.pointerId);
+      if (e.pointerType === 'pen' && this.penContact?.pointerId === e.pointerId) this.penContact = null;
       if(this.navigating)this.notifyViewport();
-      if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
+      try { if (this.canvas.hasPointerCapture?.(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId); } catch {}
     }
     this.draw();
   }
+  isOverCanvas(e) {
+    if (!e || !Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return false;
+    const rect = this.canvas.getBoundingClientRect?.();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+    return e.clientX >= rect.left && e.clientX <= rect.right &&
+      e.clientY >= rect.top && e.clientY <= rect.bottom;
+  }
+  hideHoverAfterPen(e) {
+    this.clearHover();
+    if (e && Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
+      this.hoverBlockPoint = { x: e.clientX, y: e.clientY };
+    } else this.hoverBlockPoint = null;
+  }
   setHover(e) {
+    if (this.hoverBlockPoint) {
+      const moved = Math.hypot(e.clientX - this.hoverBlockPoint.x, e.clientY - this.hoverBlockPoint.y);
+      if (e.buttons === 0 && moved < 12) return;
+      this.hoverBlockPoint = null;
+    }
     const { r, scale, x, y } = this.geometry();
     const point = layoutPoint(e);
     const px = point.x - r.left, py = point.y - r.top;
@@ -102,7 +368,10 @@ export class TeachingBoard {
     if (this.hoverFrame) return;
     this.hoverFrame = requestAnimationFrame(() => {
       this.hoverFrame = 0;
-      if (this.pendingHover) this.onHover(this.pendingHover);
+      if (this.pendingHover) {
+        this.hoverAnnounced = true;
+        this.onHover(this.pendingHover);
+      }
       this.pendingHover = null;
     });
   }
@@ -111,8 +380,11 @@ export class TeachingBoard {
     this.hoverFrame = 0; this.pendingHover = null;
     if (this.hoverHeartbeat) clearInterval(this.hoverHeartbeat);
     this.hoverHeartbeat = 0;
-    if (!this.hoverPoint) return;
-    this.hoverPoint = null; this.onHover(null); this.draw();
+    const hadHover = Boolean(this.hoverPoint) || this.hoverAnnounced;
+    this.hoverPoint = null;
+    this.hoverAnnounced = false;
+    if (!hadHover) return;
+    this.onHover(null); this.draw();
   }
   append(e) {
     const point = this.point(e), last = this.active.points.at(-1);
@@ -128,10 +400,12 @@ export class TeachingBoard {
   }
   flush() { if (this.pending?.length) this.emit({ action: 'points', strokeId: this.id, points: this.pending }); this.pending = []; }
   finish() {
+    this.clearStraightenHold();
     if (!this.active) return;
     this.begin(); this.flush(); this.strokes.push(this.active); this.pendingLocal.set(this.active.id,this.active); this.active = null;
     this.emit({ action: 'end', strokeId: this.id }); this.onChange?.(); this.draw();
   }
+  setPenType(type) { this.finish(); this.penType = ['pen', 'calligraphy', 'highlighter'].includes(type) ? type : 'pen'; this.eraser = false; }
   undo() { if(this.ready) { this.finish();this.emit({action:'undo'}); } }
   clear() { if(this.ready) { this.finish();this.emit({action:'clear'}); } }
   resetViewport() { this.finish(); this.zoom = 1; this.panX = this.panY = 0; this.notifyViewport();this.draw(); }
@@ -168,11 +442,12 @@ export class TeachingBoard {
     }
   }
   suspend() {
+    this.clearStraightenHold();
     this.clearHover();
-    this.ready=false;this.active=null;this.pending=[];this.pendingLocal.clear();this.pointers.clear();this.onChange?.();
+    this.ready=false;this.active=null;this.pending=[];this.pendingLocal.clear();this.pointers.clear();this.stylusPointers.clear();this.touchPen=null;this.penContact=null;this.navigating=false;this.onChange?.();
   }
   setEnabled(enabled) { if (!enabled) this.destroy(); }
-  destroy() { this.clearHover(); this.finish(); this.abort.abort(); this.observer.disconnect(); this.pointers.clear(); }
+  destroy() { this.clearStraightenHold(); this.clearHover(); this.finish(); this.abort.abort(); this.observer.disconnect(); this.pointers.clear(); this.stylusPointers.clear(); this.touchPen=null; this.penContact=null; }
   draw() {
     const { r, scale, x, y } = this.geometry(), dpr = Math.min(devicePixelRatio || 1, 2);
     const w = Math.max(1, Math.round(r.width*dpr)), h = Math.max(1, Math.round(r.height*dpr));
@@ -189,6 +464,19 @@ export class TeachingBoard {
       ink.setLineDash(stroke.mode==='dashed'?[stroke.width*3.4,stroke.width*2.2]:stroke.mode==='dashdot'?[stroke.width*6.5,stroke.width*2.2,stroke.width*1.1,stroke.width*2.2]:[]);
       if(stroke.mode==='dashed'||stroke.mode==='dashdot')ink.lineCap='butt';
       if(stroke.mode==='highlighter')ink.lineWidth*=5;
+      if (!stroke.isEraser && stroke.mode === 'calligraphy') {
+        const pts = stroke.points.map(p => ({ x: p.x * 1600, y: p.y * 900 }));
+        if (globalThis.InkRenderer?.fillCalligraphy) {
+          ink.save(); ink.globalAlpha = 1; ink.fillStyle = stroke.colorHex;
+          globalThis.InkRenderer.fillCalligraphy(ink, pts, stroke.width);
+          ink.restore();
+        } else if (pts.length > 1) {
+          ink.beginPath(); pts.forEach((p, i) => i ? ink.lineTo(p.x, p.y) : ink.moveTo(p.x, p.y)); ink.stroke();
+        } else if (pts.length === 1) {
+          ink.beginPath(); ink.arc(pts[0].x, pts[0].y, Math.max(stroke.width / 2, 1), 0, Math.PI * 2); ink.fill();
+        }
+        continue;
+      }
       if(stroke.isEraser && stroke.squareEraser) {
         const side=stroke.width;let last=null;
         for(const p of stroke.points){const x=p.x*1600,y=p.y*900;const steps=last?Math.min(10000,Math.max(1,Math.ceil(Math.hypot(x-last.x,y-last.y)/Math.max(1,side*.4)))):1;

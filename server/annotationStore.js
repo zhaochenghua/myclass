@@ -42,15 +42,15 @@ class AnnotationStore {
 }
 
 function normalizeAnnotation(message, page) {
-  if (!['begin', 'points', 'end', 'clear', 'undo'].includes(message.action)) throw new Error('无效笔迹动作');
+  if (!['begin', 'points', 'straight', 'end', 'clear', 'undo'].includes(message.action)) throw new Error('无效笔迹动作');
   const result = { type: 'courseware.annotation', action: message.action,
     page: Number(message.page) || page || 1 };
   if (!Number.isInteger(result.page) || result.page < 1 || result.page > 100000) throw new Error('无效笔迹页码');
-  if (['begin', 'points', 'end'].includes(message.action)) {
+  if (['begin', 'points', 'straight', 'end'].includes(message.action)) {
     if (typeof message.strokeId !== 'string' || message.strokeId.length > 160 || !message.strokeId) throw new Error('无效笔迹编号');
     result.strokeId = message.strokeId;
   }
-  if (['begin', 'points'].includes(message.action)) {
+  if (['begin', 'points', 'straight'].includes(message.action)) {
     if (!Array.isArray(message.points) || message.points.length > 10000 ||
         message.points.some(p => !p || !Number.isFinite(p.x) || !Number.isFinite(p.y))) throw new Error('无效笔迹坐标');
     // t 是相对笔画起点的毫秒数、p 是手写笔压力（0~1），都只影响线宽曲线；
@@ -69,8 +69,9 @@ function normalizeAnnotation(message, page) {
     result.width = Math.max(1, Math.min(200, Number(message.width) || 4));
     result.isEraser = message.isEraser === true;
     result.lineMode = message.lineMode === true;
-    result.mode = ['solid', 'dashed', 'dashdot', 'highlighter'].includes(message.mode) ? message.mode : 'solid';
+    result.mode = ['solid', 'calligraphy', 'dashed', 'dashdot', 'highlighter'].includes(message.mode) ? message.mode : 'solid';
   }
+  if (message.action === 'straight') result.lineMode = message.lineMode !== false;
   return result;
 }
 module.exports = { AnnotationStore, normalizeAnnotation };

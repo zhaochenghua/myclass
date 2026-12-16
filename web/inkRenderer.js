@@ -20,27 +20,28 @@
   const MIN_STEP_PX = 1.2;
   /** 位置平滑：新点只取 70%，抑制手抖与红外屏噪声 */
   const POSITION_ALPHA = 0.7;
-  /** 压力平滑：新压力取 45% */
-  const PRESSURE_ALPHA = 0.45;
-  /** 速度参考（px/ms）：达到它后不再变细；人手书写约 0.3~1.2 px/ms */
+  /** 压力平滑：新压力取 55%，保持压感变化又不过度抖动 */
+  const PRESSURE_ALPHA = 0.55;
+  /** 速度参考（px/ms）：达到它后不再明显变细；人手书写约 0.3~1.2 px/ms */
   const SPEED_REF = 1.0;
+  /** 速度项只做轻微修饰（最快处约 0.78 倍），避免压感被速度项和限幅吃掉 */
+  const SPEED_DROP = 0.22;
   /**
-   * 最快处衰减到 1 - SPEED_DROP 倍。原来 0.7（3.3 倍跨度）在手机上会让每一笔
-   * 起笔粗、行笔细，看起来像蝌蚪；收窄到 0.3 后一笔之内最多差 1.4 倍。
+   * 压力曲线：Apple Pencil / 手写笔原始压力往往集中在 0.05~0.4 的低区间，
+   * 用 0.55 次幂放大轻压段；轻压约 0.42 倍、重压约 1.67 倍，粗细变化明显。
    */
-  const SPEED_DROP = 0.3;
-  /** 压力项权重：有压感时只做轻微修饰，避免一笔之内粗细相差过大 */
-  const PRESSURE_MIX = 0.5;
-  /** 体宽因子的上下限（叠起收笔收尖之前） */
-  const BODY_MIN = 0.78;
-  const BODY_MAX = 1.18;
-  /**
-   * 起收笔收尖长度 = 线宽 × 2.2。原来 3.2 配 0.18 的收尖像毛笔，iPad 上两端太尖；
-   * 收短并抬高下限后，起收笔是圆珠笔那种圆头。
-   */
-  const TAPER_RATIO = 2.2;
-  /** 笔尖最细到 0.55 倍（原来 0.18） */
-  const TAPER_MIN = 0.55;
+  const PRESSURE_GAMMA = 0.55;
+  const PRESSURE_BASE = 0.42;
+  const PRESSURE_RANGE = 1.25;
+  /** 体宽因子上下限：下限放低，让粗档轻压/笔尖也能收细 */
+  const BODY_MIN = 0.15;
+  const BODY_MAX = 1.85;
+  /** 轻压/笔尖的绝对最小线宽（CSS px）：粗档不再按比例等比变粗，保留笔锋 */
+  const TIP_FLOOR_PX = 1.1;
+  /** 起笔/收笔只保留很短、很轻的收尖，避免两端变成尖针 */
+  const TAPER_RATIO = 0.9;
+  /** 笔尖最细保持 0.86 倍，配合 perfect-freehand 圆头形成圆润笔端 */
+  const TAPER_MIN = 0.86;
   /** perfect-freehand 的 size 与画笔宽度的比例（保持原有视觉重量） */
   const SIZE_SCALE = 1.25;
   /** 交给 perfect-freehand 的 thinning：配合下面的压力换算，radius 正好等于 w/2 */
@@ -48,8 +49,8 @@
   /** perfect-freehand 内部会把 thinning 夹到 0.95，压力换算必须用同一个下限 */
   const THINNING_FLOOR = 0.05;
   /** 线宽上下限（相对基础线宽） */
-  const MIN_WIDTH_SCALE = 0.2;
-  const MAX_WIDTH_SCALE = 2.6;
+  const MIN_WIDTH_SCALE = 0.15;
+  const MAX_WIDTH_SCALE = 1.85;
 
   function clamp(value, min, max) {
     return value < min ? min : value > max ? max : value;
@@ -60,9 +61,15 @@
     return t * t * (3 - 2 * t);
   }
 
-  /** 压力曲线：轻压 ≈ 0.55 倍、满压 ≈ 1.55 倍（原来 0.25~2.2，跨度过大） */
-  function pressureCurve(pressure) {
-    return 0.55 + 1.0 * Math.pow(clamp(pressure, 0, 1), 1.15);
+  /**
+   * 压力因子：floorFactor 为轻压端下限。
+   * 粗档传更小的 floorFactor（绝对线宽封顶），所以选粗笔时轻压处仍能明显收细。
+   */
+  function pressureCurve(pressure, floorFactor = PRESSURE_BASE) {
+    const floor = clamp(Number(floorFactor) || PRESSURE_BASE, 0.05, PRESSURE_BASE);
+    const ceiling = PRESSURE_BASE + PRESSURE_RANGE;
+    const t = Math.pow(clamp(pressure, 0, 1), PRESSURE_GAMMA);
+    return floor + (ceiling - floor) * t;
   }
 
   /** 居中滑动平均（半径 radius，边界截断），用来抹平速度/宽度的突变 */
@@ -83,7 +90,7 @@
     return out;
   }
 
-  /** 一笔里的压力跨度：>= 0.04 才认为设备真的给了压感 */
+  /** 一笔里的压力跨度：>= 0.015 才认为设备真的给了压感 */
   function pressureRange(points) {
     let min = 1;
     let max = 0;
@@ -163,19 +170,25 @@
       dist[i] = dist[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
     }
     const total = dist[n - 1] || 0;
-    const taper = Math.min(size * TAPER_RATIO, total * 0.45);
+    const taper = Math.min(size * TAPER_RATIO, total * 0.25);
     const tapered = total > taper * 2.2;
 
-    // 3) 体宽因子 = 速度项 × 压力项；限幅保证一笔之内不会一头粗一头细
-    const usePressure = pressureRange(points) >= 0.04;
+    // 3) 体宽因子 = 速度项 × 压力项；压力真实参与线宽，不再被窄限幅截平
+    const usePressure = pressureRange(points) >= 0.015;
+    // 绝对最小线宽封顶：档位越粗，floorFactor 越小，轻压处的相对变化越大
+    const floorFactor = Math.min(PRESSURE_BASE, TIP_FLOOR_PX / Math.max(0.5, size));
     const body = new Float32Array(n);
     for (let i = 0; i < n; i += 1) {
-      let factor = 1 - SPEED_DROP * Math.min(speeds[i] / SPEED_REF, 1);
-      if (usePressure) factor *= 1 + (pressureCurve(points[i].p) - 1) * PRESSURE_MIX;
-      body[i] = clamp(factor, BODY_MIN, BODY_MAX);
+      const speedFactor = 1 - SPEED_DROP * Math.min(speeds[i] / SPEED_REF, 1);
+      if (!usePressure) {
+        body[i] = clamp(speedFactor, 0.75, 1);
+        continue;
+      }
+      const pressureFactor = pressureCurve(points[i].p, floorFactor);
+      body[i] = clamp(speedFactor * pressureFactor, BODY_MIN, BODY_MAX);
     }
-    // 再做一次居中平滑，避免速度突变处出现"台阶"（粗细突变）
-    const smoothed = smoothArray(body, 2);
+    // 缩小平滑半径，保留运笔过程中的压力粗细变化
+    const smoothed = smoothArray(body, 1);
 
     // 4) 起收笔收尖（圆头），叠在平滑后的体宽上
     for (let i = 0; i < n; i += 1) {
@@ -204,6 +217,120 @@
       // perfect-freehand 只认 `pressure` 字段；反解后正好落在 [THINNING_FLOOR, 1]
       pressure: clamp((widths[index] / size - THINNING_FLOOR) / span, 0, 1)
     }));
+  }
+
+  /** 艺术钢笔（横细竖粗）：按平滑后的笔画方向决定线宽，横向约 0.42 倍、纵向约 2.2 倍 */
+  const CALLIGRAPHY_THIN = 0.42;
+  const CALLIGRAPHY_THICK = 2.2;
+
+  function calligraphyProfile(points, width) {
+    const base = Math.max(0.5, Number(width) || 4);
+    const cleaned = [];
+    for (const point of points || []) {
+      const x = Number(point.x), y = Number(point.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const last = cleaned[cleaned.length - 1];
+      if (last && Math.hypot(x - last.x, y - last.y) <= 0.35) {
+        last.x = x; last.y = y;
+        continue;
+      }
+      cleaned.push({ x, y });
+    }
+    if (cleaned.length === 0) return { points: [], tangents: [], widths: new Float32Array(0) };
+    if (cleaned.length === 1) {
+      return { points: cleaned, tangents: [{ x: 1, y: 0 }], widths: Float32Array.of(base * 1.15) };
+    }
+    // 慢速书写时手抖会让相邻采样方向来回跳；先对内部点做一次 1-2-1 平滑，
+    // 再用 ±3 点窗口求切线，最后平滑线宽，斜线不会出现忽粗忽细的锯齿。
+    const smoothPts = cleaned.map((p) => ({ x: p.x, y: p.y }));
+    for (let i = 1; i < smoothPts.length - 1; i += 1) {
+      smoothPts[i].x = (cleaned[i - 1].x + cleaned[i].x * 2 + cleaned[i + 1].x) / 4;
+      smoothPts[i].y = (cleaned[i - 1].y + cleaned[i].y * 2 + cleaned[i + 1].y) / 4;
+    }
+    const n = smoothPts.length;
+    const win = Math.min(3, Math.max(1, n - 1));
+    const rawX = new Float32Array(n);
+    const rawY = new Float32Array(n);
+    for (let i = 0; i < n; i += 1) {
+      const before = smoothPts[Math.max(0, i - win)];
+      const after = smoothPts[Math.min(n - 1, i + win)];
+      let dx = after.x - before.x;
+      let dy = after.y - before.y;
+      let len = Math.hypot(dx, dy);
+      if (len < 1e-6) {
+        const a = smoothPts[Math.max(0, i - 1)];
+        const b = smoothPts[Math.min(n - 1, i + 1)];
+        dx = b.x - a.x; dy = b.y - a.y; len = Math.hypot(dx, dy);
+      }
+      if (len < 1e-6) { dx = 1; dy = 0; len = 1; }
+      rawX[i] = dx / len;
+      rawY[i] = dy / len;
+    }
+    const tx = smoothArray(rawX, Math.min(2, n - 1));
+    const ty = smoothArray(rawY, Math.min(2, n - 1));
+    const tangents = new Array(n);
+    const rawWidths = new Float32Array(n);
+    for (let i = 0; i < n; i += 1) {
+      let x = tx[i], y = ty[i];
+      const len = Math.hypot(x, y);
+      if (len > 1e-6) { x /= len; y /= len; }
+      else { x = rawX[i]; y = rawY[i]; }
+      tangents[i] = { x, y };
+      const vertical = Math.abs(y);
+      rawWidths[i] = Math.max(0.4, base * (CALLIGRAPHY_THIN + (CALLIGRAPHY_THICK - CALLIGRAPHY_THIN) * vertical));
+    }
+    const widths = smoothArray(rawWidths, Math.min(2, n - 1));
+    for (let i = 0; i < n; i += 1) widths[i] = Math.max(0.4, widths[i]);
+    return { points: smoothPts, tangents, widths };
+  }
+
+  function calligraphyWidths(points, width) {
+    return calligraphyProfile(points, width).widths;
+  }
+
+  function fillCalligraphy(ctx, points, width) {
+    if (!ctx || !points || !points.length) return;
+    const profile = calligraphyProfile(points, width);
+    const pts = profile.points;
+    const n = pts.length;
+    if (n === 0) return;
+    if (n === 1) {
+      const r = Math.max((profile.widths[0] || 1) / 2, 0.5);
+      ctx.beginPath();
+      ctx.arc(pts[0].x, pts[0].y, r, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+    // 采样过密时隔段取点，保持 ±1.2px 的轮廓精度，避免一次重绘生成过多子路径
+    const ids = [0];
+    for (let i = 1; i < n; i += 1) {
+      const prev = pts[ids[ids.length - 1]];
+      if (i === n - 1 || Math.hypot(pts[i].x - prev.x, pts[i].y - prev.y) >= 1.2) ids.push(i);
+    }
+    ctx.beginPath();
+    const steps = 6;
+    for (let j = 0; j < ids.length - 1; j += 1) {
+      const p0 = pts[ids[j]], p1 = pts[ids[j + 1]];
+      const r0 = Math.max(profile.widths[ids[j]] / 2, 0.25);
+      const r1 = Math.max(profile.widths[ids[j + 1]] / 2, 0.25);
+      const dx = p1.x - p0.x, dy = p1.y - p0.y;
+      if (dx * dx + dy * dy < 1e-8) continue;
+      const theta = Math.atan2(dy, dx);
+      // 每段是一个同心胶囊：起/止半圆 + 两条平行侧边。
+      // 所有子路径保持同一绕向，一次非零填充得到无缝并集，急转/回折处也不会破洞。
+      for (let k = 0; k <= steps; k += 1) {
+        const angle = theta + Math.PI / 2 + (Math.PI * k) / steps;
+        const x = p0.x + Math.cos(angle) * r0;
+        const y = p0.y + Math.sin(angle) * r0;
+        if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      for (let k = 0; k <= steps; k += 1) {
+        const angle = theta - Math.PI / 2 + (Math.PI * k) / steps;
+        ctx.lineTo(p1.x + Math.cos(angle) * r1, p1.y + Math.sin(angle) * r1);
+      }
+      ctx.closePath();
+    }
+    ctx.fill();
   }
 
   /**
@@ -275,9 +402,12 @@
     widths,
     prepare,
     pressureCurve,
+    calligraphyWidths,
+    fillCalligraphy,
     constants: {
       MIN_STEP_PX, POSITION_ALPHA, PRESSURE_ALPHA, SPEED_REF, SPEED_DROP,
-      TAPER_RATIO, TAPER_MIN, SIZE_SCALE, THINNING
+      PRESSURE_GAMMA, PRESSURE_BASE, PRESSURE_RANGE, BODY_MIN, BODY_MAX, TIP_FLOOR_PX,
+      TAPER_RATIO, TAPER_MIN, SIZE_SCALE, THINNING, CALLIGRAPHY_THIN, CALLIGRAPHY_THICK
     }
   };
 

@@ -1,7 +1,7 @@
 // Move existing controls, preserving their handlers and hidden state. Restore
 // exact DOM positions on rotation so portrait/tablet layouts keep working.
 import { layoutSize } from './orientation.mjs?v=20261123-micfullscreen';
-export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[],penPrimary=[],bottom=[]}) {
+export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[],penPrimary=[],bottom=[],onUpdate}) {
   const rail=document.createElement('aside');rail.className='lesson-rail';rail.hidden=true;view.append(rail);
   const root=document.getElementById('orientationRoot');
   const displayBar=compact?root.querySelector('.display-bar'):null;
@@ -110,6 +110,7 @@ export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[
       rail.hidden=true;view.classList.remove('has-lesson-rail');
     }
     active=narrow;
+    onUpdate?.();
   };
   window.addEventListener('resize',update);
   window.addEventListener('appdisplaychange',update);

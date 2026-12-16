@@ -1,4 +1,4 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261123-recordboard';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261124-tailadjust';
 import { layoutPoint } from './orientation.mjs?v=20261123-micfullscreen';
 
 // The classroom board's world coordinates and gestures, with a local document
@@ -13,9 +13,10 @@ export class RecordingBoard extends TeachingBoard {
   get enabled() { return this.ready; }
   get penMode() { return !this.panMode && !this.editImages; }
   get count() { return this.strokes.length + (this.active ? 1 : 0); }
-  setEnabled(value) { this.ready = value; if (!value) { this.finish(); this.clearHover(); this.pointers.clear(); } }
+  setEnabled(value) { this.ready = value; if (!value) { this.finish(); this.clearHover(); this.pointers.clear(); this.stylusPointers.clear(); this.touchPen = null; this.penContact = null; } }
   setPenMode(value) { this.finish(); this.panMode = !value; this.editImages = false; }
   setColor(color) { this.finish(); this.color = color; this.eraser = false; this.editImages = false; }
+  setPenType(type) { this.finish(); this.penType = ['pen', 'calligraphy', 'highlighter'].includes(type) ? type : 'pen'; this.eraser = false; this.editImages = false; }
   setEraser(value) { this.finish(); this.eraser = value; this.editImages = false; }
   setPenWidth(width) { this.width = width; }
   endActiveStroke() { this.finish(); this.pointers.clear(); }
@@ -23,7 +24,7 @@ export class RecordingBoard extends TeachingBoard {
   replaceStrokes(strokes) { this.strokes = structuredClone(strokes); this.draw(); }
   undo() { this.finish(); if (!this.strokes.length) return false; this.strokes.pop(); this.emit({ action: 'undo' }); this.draw(); this.onChange?.(); return true; }
   clear() { this.finish(); const any = !!this.strokes.length; this.strokes = []; this.emit({ action: 'clear' }); this.draw(); this.onChange?.(); return any; }
-  reset() { this.finish(); this.strokes = []; this.images = []; this.selected = null; this.resetViewport(); }
+  reset() { this.finish(); this.touchPen = null; this.penContact = null; this.strokes = []; this.images = []; this.selected = null; this.resetViewport(); }
   render() { this.draw(); }
   invalidate() { this.draw(); }
   requestFullRedraw() {}

@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>上课投屏平台</title>
     <link rel="stylesheet" href="./style.css?v=20261122-scan">
+    <link rel="stylesheet" href="./certificate.css?v=20261124-http">
+    <script defer src="./certificate-help.js?v=20261124-httpsauth"></script>
   </head>
   <body>
     <main class="stage" aria-live="polite">
@@ -71,14 +73,14 @@
             <p class="download-url" id="downloadUrlText"></p>
           </section>
           <section id="iosDownloadPanel" aria-label="iOS 网页版" hidden>
-          <p class="ios-subtitle">全程扫码即可，无需手动输网址；第 1 步每台手机只需做一次。</p>
+          <p class="ios-subtitle">只投屏图片和课件，直接扫描首页课堂二维码即可，无需安装证书。以下步骤仅供需要摄像头、麦克风或录课的老师使用。</p>
           <div class="ios-phases">
             <section class="ios-phase ios-phase-cert">
-              <div class="ios-phase-title"><span class="ios-phase-num">1</span>安装信任证书<span class="ios-once">仅首次</span></div>
+              <div class="ios-phase-title"><span class="ios-phase-num">1</span>按需安装信任证书<span class="ios-once">仅首次</span></div>
               <div class="ios-phase-body">
                 <img class="ios-qr ios-qr-sm" id="iosCaQr" alt="安装证书二维码">
                 <ol class="ios-steps">
-                  <li>用 iPhone 相机扫<b>第 1 步二维码</b>，点提示条用 Safari 打开。</li>
+                  <li>用 iPhone 相机扫<b>第 1 步二维码</b>，用 Safari 打开。普通投屏可直接用 HTTP；需要摄像头或录课时，再按提示安装证书。</li>
                   <li>在打开的页面点“下载描述文件”→ 允许。</li>
                   <li>去“设置 → 通用 → VPN 与设备管理”安装它。</li>
                   <li>再打开“设置 → 通用 → 关于本机 → 证书信任设置”里 1Panel-CA 的<b>“完全信任”</b>。</li>
@@ -173,6 +175,9 @@
             <div class="toolbar-dropdown-menu annotation-mode-menu" id="annotationModeMenu">
               <button class="toolbar-dropdown-item" type="button" data-mode="solid" title="实线" aria-label="实线">
                 <svg viewBox="0 0 48 12" width="48" height="12" aria-hidden="true"><line x1="4" y1="6" x2="44" y2="6" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+              </button>
+              <button class="toolbar-dropdown-item" type="button" data-mode="calligraphy" title="艺术钢笔（横细竖粗）" aria-label="艺术钢笔（横细竖粗）">
+                <svg viewBox="0 0 48 12" width="48" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M5 8 C14 3 21 9 30 5 S40 3 43 6" stroke-width="3.2"/></svg>
               </button>
               <button class="toolbar-dropdown-item" type="button" data-mode="dashed" title="虚线" aria-label="虚线">
                 <svg viewBox="0 0 48 12" width="48" height="12" aria-hidden="true"><line x1="4" y1="6" x2="44" y2="6" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-dasharray="8 6"/></svg>
@@ -327,6 +332,9 @@
               <button class="toolbar-dropdown-item" type="button" data-mode="solid" title="实线" aria-label="实线">
                 <svg viewBox="0 0 48 12" width="48" height="12" aria-hidden="true"><line x1="4" y1="6" x2="44" y2="6" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
               </button>
+              <button class="toolbar-dropdown-item" type="button" data-mode="calligraphy" title="艺术钢笔（横细竖粗）" aria-label="艺术钢笔（横细竖粗）">
+                <svg viewBox="0 0 48 12" width="48" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M5 8 C14 3 21 9 30 5 S40 3 43 6" stroke-width="3.2"/></svg>
+              </button>
               <button class="toolbar-dropdown-item" type="button" data-mode="dashed" title="虚线" aria-label="虚线">
                 <svg viewBox="0 0 48 12" width="48" height="12" aria-hidden="true"><line x1="4" y1="6" x2="44" y2="6" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-dasharray="8 6"/></svg>
               </button>
@@ -405,8 +413,8 @@
     <script defer src="./studentRoster.js?v=20261022-persistent-draw"></script>
     <script defer src="./touchCalibrationMath.js?v=20261014-calibration"></script>
     <script defer src="./touchCalibration.js?v=20261120-same-button"></script>
-    <script defer src="./inkRenderer.js?v=20261027-ink-anchor"></script>
-    <script defer src="./board-sync.js?v=20261118-board"></script><script defer src="./app.js?v=20261122-pointerframes"></script>
+    <script defer src="./inkRenderer.js?v=20261124-artpen2"></script>
+    <script defer src="./board-sync.js?v=20261118-board"></script><script defer src="./app.js?v=20261124-straighten"></script>
   </body>
 </html>
 

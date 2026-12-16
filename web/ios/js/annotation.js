@@ -13,13 +13,17 @@
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261123-micfullscreen';
 import getStroke from './perfect-freehand.mjs';
 import { canWrite } from './stylusInput.mjs?v=20261118';
+import { bindStrokePointerInput, stylusBusy } from './strokeInput.mjs?v=20261124-hoverfix';
+
+export { stylusBusy };
 
 export const ANNOTATION_COLORS = ['#E87500', '#D00000', '#0057B8', '#00843D', '#FFFFFF'];
 export const DEFAULT_COLOR = '#D00000';
 export const PEN_WIDTH = 4;
 export const ERASER_WIDTH = 40;
 // 笔画粗细三档（CSS px）：细 / 中 / 粗
-export const PEN_WIDTH_LEVELS = [4, 6, 9];
+export const PEN_WIDTH_LEVELS = [2.5, 4, 6];
+export const PEN_TYPES = ['pen', 'calligraphy', 'highlighter'];
 
 const SYNC_INTERVAL_MS = 60;
 const MAX_PENDING_POINTS = 12;
@@ -32,23 +36,26 @@ const SYNC_MIN_DISTANCE = 0.0012;
 const START_STROKE_SLOP_PX = 6;
 const ERASER_COLOR = '#000000';
 
-// ---- 手写笔防误触 ----
-// Apple Pencil 报 pointerType === 'pen'，手指 / 掌托报 'touch'。
-// 笔在写的时候手指落屏一律忽略；抬笔后再屏蔽一段时间，避免掌托边缘刚抬笔就画出杂笔或触发缩放。
-const STYLUS_GUARD_MS = 500;
-let stylusActiveUntil = 0;
-
-/** 笔是否正在书写（含抬笔后的短暂屏蔽期），供手势层判断要不要让开 */
-export function stylusBusy() {
-  return performance.now() < stylusActiveUntil;
-}
-
-function noteStylus(event) {
-  if (event && event.pointerType === 'pen') stylusActiveUntil = performance.now() + STYLUS_GUARD_MS;
-}
+// 划线尾部停顿自动变直线：停笔不动约 0.65 秒，只修正本身已经接近直线的笔画，
+// 避免写字途中停顿把正常弯笔误判。
+const STRAIGHTEN_HOLD_MS = 650;
+const STRAIGHTEN_RADIUS_PX = 6;
+const STRAIGHTEN_MIN_LENGTH_PX = 36;
+const STRAIGHTEN_MAX_DEVIATION_RATIO = 0.12;
+const STRAIGHTEN_MIN_DEVIATION_PX = 5;
+const STRAIGHT_SYNC_INTERVAL_MS = 60;
 
 function round4(value) {
   return Math.round(value * 10000) / 10000;
+}
+
+function serializePoint(point) {
+  return {
+    x: round4(point.x),
+    y: round4(point.y),
+    t: Math.max(0, Math.round(Number(point.t) || 0)),
+    p: round4(Number.isFinite(Number(point.p)) ? Number(point.p) : 0.5)
+  };
 }
 
 function clamp01(value) {
@@ -83,7 +90,7 @@ const FREEHAND_THINNING = 0.6;
 const FREEHAND_SMOOTHING = 0.5;
 const FREEHAND_STREAMLINE = 0.5;
 
-/** 一笔里的压力跨度：>= 0.04 才认为设备给了真实压感，否则交给速度模拟 */
+/** 一笔里的压力跨度：>= 0.015 才认为设备给了真实压感，否则交给速度模拟 */
 function strokePressureRange(points) {
   let min = 1;
   let max = 0;
@@ -100,7 +107,7 @@ function strokePressureRange(points) {
 function drawFreehandStroke(ctx, stroke, rect, width = stroke.width) {
   const points = stroke.points;
   if (points.length < 2) return;
-  const hasPressure = strokePressureRange(points) >= 0.04;
+  const hasPressure = strokePressureRange(points) >= 0.015;
   const renderer = globalThis.InkRenderer;
   const px = points.map((point) => ({
     x: rect.left + point.x * rect.width,
@@ -148,6 +155,7 @@ export class AnnotationBoard {
     this.onChange = options.onChange || (() => {});
 
     this.penMode = false;
+    this.penType = 'pen';
     this.color = DEFAULT_COLOR;
     this.eraser = false;
     this.enabled = false;
@@ -163,8 +171,10 @@ export class AnnotationBoard {
     this.activeInkBounds = null;
     this.inkFull = true;
     this.activePointerId = null;
-    // 待定落点：按下时先只记录位置，确认为绘制（移动超过阈值）才真正起笔。
+    this.pointerInput = null;
+    // 手指 / 鼠标待定落点：先记录落点，确认为绘制（移动超过阈值或直接抬手）才真正起笔，
     // 这样双指缩放/平移时第二指落下可直接丢弃落点，不会留下孤立的小点。
+    // Apple Pencil 不走待定逻辑：pointerdown 立即起笔，保证每一笔都落得下来。
     this.hasPendingStart = false;
     this.pendingStart = null;
     this.pendingClientX = 0;
@@ -173,6 +183,9 @@ export class AnnotationBoard {
     this.lastSyncAt = 0;
     this.lastSyncedPoint = null;
     this.strokeSeq = 0;
+    this.straightenTimer = 0;
+    this.straightenAnchor = null;
+    this.lastStraightEmitAt = 0;
 
     this.ctx = this.canvas.getContext('2d');
     this.base = document.createElement('canvas');
@@ -183,6 +196,8 @@ export class AnnotationBoard {
     this.hoverPoint = null;
     this.hoverFrame = 0;
     this.hoverHeartbeat = 0;
+    this.hoverAnnounced = false;
+    this.hoverBlockPoint = null;
 
     this.#bindPointerEvents();
   }
@@ -200,10 +215,12 @@ export class AnnotationBoard {
       this.#clearHover();
       this.endActiveStroke(false);
     }
+    this.onChange?.();
   }
 
   setPenMode(on) {
     this.penMode = on === true;
+    this.hoverBlockPoint = null;
     if (!this.penMode) this.#clearHover();
     if (!this.penMode) this.endActiveStroke(true);
     this.invalidate();
@@ -213,6 +230,10 @@ export class AnnotationBoard {
     if (!colorHex) return;
     this.color = colorHex;
     this.eraser = false;
+  }
+
+  setPenType(type) {
+    this.penType = PEN_TYPES.includes(type) ? type : 'pen';
   }
 
   setEraser(on) {
@@ -288,10 +309,12 @@ export class AnnotationBoard {
   /** 第二根手指落下 / 退出画笔时结束当前笔画 */
   endActiveStroke(notify = true) {
     const stroke = this.activeStroke;
+    this.#clearStraightenHold();
     // 无论是否真正起笔，都必须释放指针占用并丢弃待定落点：
     // 只丢弃落点而不清 activePointerId，会让 pointerdown 里的
     // "if (this.activePointerId !== null) return" 一直命中，画笔从此再也起不了笔
     // （课件模式下双指缩放/平移后画笔失效就是这么来的）。
+    this.pointerInput?.reset();
     this.activePointerId = null;
     this.hasPendingStart = false;
     this.pendingStart = null;
@@ -352,6 +375,19 @@ export class AnnotationBoard {
         this.invalidate();
         this.onChange();
         break;
+      case 'straight': {
+        const stroke = this.remoteStrokes.get(String(payload.strokeId || ''));
+        if (!stroke) break;
+        const points = Array.isArray(payload.points)
+          ? payload.points.map(normalizeRemotePoint).filter(Boolean)
+          : [];
+        if (points.length < 2) break;
+        stroke.points = points;
+        if (payload.lineMode === true) stroke.lineMode = true;
+        this.invalidate();
+        this.onChange();
+        break;
+      }
       default:
         break;
     }
@@ -532,7 +568,12 @@ export class AnnotationBoard {
   }
 
   #setHover(event) {
-    if (!this.enabled || !this.penMode || event.pointerType !== 'pen') return false;
+    if (!this.enabled || event.pointerType !== 'pen') return false;
+    if (this.hoverBlockPoint) {
+      const moved = Math.hypot(event.clientX - this.hoverBlockPoint.x, event.clientY - this.hoverBlockPoint.y);
+      if (event.buttons === 0 && moved < 12) return false;
+      this.hoverBlockPoint = null;
+    }
     const point = this.#toNormalized(event.clientX, event.clientY);
     if (!point) { this.#clearHover(); return true; }
     const content = this.#contentRect();
@@ -573,9 +614,21 @@ export class AnnotationBoard {
     if (this.hoverFrame) return;
     this.hoverFrame = requestAnimationFrame(() => {
       this.hoverFrame = 0;
-      if (this.pendingHover) this.onHover(this.pendingHover);
+      if (this.pendingHover) {
+        this.hoverAnnounced = true;
+        this.onHover(this.pendingHover);
+      }
       this.pendingHover = null;
     });
+  }
+
+  #hideHoverAfterPen(event) {
+    this.#clearHover();
+    if (event && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+      this.hoverBlockPoint = { x: event.clientX, y: event.clientY };
+    } else {
+      this.hoverBlockPoint = null;
+    }
   }
 
   #clearHover() {
@@ -584,9 +637,13 @@ export class AnnotationBoard {
     this.pendingHover = null;
     if (this.hoverHeartbeat) clearInterval(this.hoverHeartbeat);
     this.hoverHeartbeat = 0;
-    if (!this.hoverPoint) return;
-    this.#markHoverDirty(this.hoverPoint);
-    this.hoverPoint = null;
+    const hadHover = Boolean(this.hoverPoint) || this.hoverAnnounced;
+    if (this.hoverPoint) {
+      this.#markHoverDirty(this.hoverPoint);
+      this.hoverPoint = null;
+    }
+    this.hoverAnnounced = false;
+    if (!hadHover) return;
     this.onHover(null);
     this.invalidate();
   }
@@ -641,6 +698,28 @@ export class AnnotationBoard {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
+    // 艺术钢笔：横细竖粗的可变宽度轮廓；本地与大屏共用同一套方向线宽
+    if (!stroke.isEraser && stroke.mode === 'calligraphy') {
+      const points = stroke.points.map((point) => ({
+        x: rect.left + point.x * rect.width,
+        y: rect.top + point.y * rect.height
+      }));
+      if (globalThis.InkRenderer?.fillCalligraphy) {
+        globalThis.InkRenderer.fillCalligraphy(ctx, points, width);
+      } else if (points.length > 1) {
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        points.forEach((point, index) => (index === 0 ? ctx.moveTo(point.x, point.y) : ctx.lineTo(point.x, point.y)));
+        ctx.stroke();
+      } else if (points.length === 1) {
+        ctx.beginPath();
+        ctx.arc(points[0].x, points[0].y, Math.max(width / 2, 1), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
     // 实线画笔走手写轮廓（perfect-freehand，与大屏 / Android 同一套参数）；板擦、荧光笔、虚线保持等宽
     const solidInk = !stroke.isEraser && (stroke.mode === 'solid' || !stroke.mode) && !stroke.lineMode;
     if (solidInk && stroke.points.length >= 3) {
@@ -679,111 +758,201 @@ export class AnnotationBoard {
   // ---------------------------------------------------------------- 输入
 
   #bindPointerEvents() {
-    const canvas = this.canvas;
-
-    canvas.addEventListener('pointerdown', (event) => {
-      if (!canWrite(event)) return;
-      if (!this.penMode || !this.enabled) return;
-      noteStylus(event);
-      // 笔正在写：手指 / 掌托落屏直接忽略，不参与绘制也不参与手势
-      if (event.pointerType !== 'pen' && stylusBusy()) return;
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-      // 多指时交给手势处理；仅当同一指针确实还在进行中才忽略，
-      // 避免异常丢失 pointerup 时残留的 id 把画笔永久锁死。
-      if (this.activePointerId !== null && (this.activeStroke || this.hasPendingStart)) return;
-      this.activePointerId = null;
-      const point = this.#toNormalized(event.clientX, event.clientY);
-      if (!point) return;
-      if (event.pointerType === 'pen') this.#setHover(event);
-      else this.#clearHover();
-      event.preventDefault();
-      try {
-        canvas.setPointerCapture(event.pointerId);
-      } catch {
-        /* 某些浏览器不支持捕获，忽略 */
-      }
-      this.activePointerId = event.pointerId;
-      this.lastPressure = eventPressure(event);
-      // 先只记录落点，等确认是单指绘制（移动超过阈值）才真正起笔，
-      // 避免双指缩放 / 平移时把落点提交成"只有一个点的笔画"而留下小点。
-      this.pendingStartTime = event.timeStamp;
-      this.pendingClientX = event.clientX;
-      this.pendingClientY = event.clientY;
-      this.pendingStart = point;
-      this.hasPendingStart = true;
+    this.pointerInput = bindStrokePointerInput(this.canvas, {
+      onStart: (event, pointerType) => this.#pointerStart(event, pointerType),
+      onMove: (event) => this.#pointerMove(event),
+      onEnd: (event, info) => this.#pointerEnd(event, info),
+      onHover: (event) => this.#setHover(event),
+      onLeave: (event) => {
+        if (event.pointerType === 'touch') return;
+        this.hoverBlockPoint = null;
+        this.#clearHover();
+      },
+      onPenUp: (event) => this.#hideHoverAfterPen(event)
     });
+  }
 
-    canvas.addEventListener('pointermove', (event) => {
-      if (event.pointerType === 'pen' && event.buttons === 0 && !this.activeStroke && !this.hasPendingStart) {
-        this.#setHover(event);
-        return;
-      }
-      noteStylus(event);
-      if (!this.activeStroke && !this.hasPendingStart) return;
-      if (event.pointerId !== this.activePointerId) return;
-      event.preventDefault();
-      this.#setHover(event);
-      // 尽量取回合并事件，快速划动时笔迹更平滑（不支持时退回单事件）
-      let samples = [];
-      try {
-        if (typeof event.getCoalescedEvents === 'function') samples = event.getCoalescedEvents() || [];
-      } catch {
-        samples = [];
-      }
-      const list = samples.length > 0 ? samples : [event];
-      for (const sample of list) {
-        if (this.hasPendingStart) {
-          const dx = sample.clientX - this.pendingClientX;
-          const dy = sample.clientY - this.pendingClientY;
-          if (dx * dx + dy * dy < START_STROKE_SLOP_PX * START_STROKE_SLOP_PX) continue;
-          // 确认为绘制：以最初落点起笔，再补上当前这个点
-          this.hasPendingStart = false;
-          this.#beginStroke(this.pendingStart);
-          this.pendingStart = null;
-        }
-        this.lastPressure = eventPressure(sample);
-        this.#extendStroke(sample.clientX, sample.clientY, sample.timeStamp);
-        // 录制时按这一小段的位置增量合成画面，不必整屏重画
-        this.markInkDirty(sample.clientX, sample.clientY);
-      }
-    });
-
-    const finish = (event) => {
-      noteStylus(event);
-      if (this.activePointerId === null || event.pointerId !== this.activePointerId) return;
-      event.preventDefault();
-      this.#setHover(event);
-      if (this.hasPendingStart) {
-        // 单指点击且未移动：补画一个点，保留"单击画点"的能力
-        this.hasPendingStart = false;
-        this.#beginStroke(this.pendingStart);
-        this.pendingStart = null;
-      }
-      this.endActiveStroke(true);
-      // 释放捕获放在最后：releasePointerCapture 可能同步触发 lostpointercapture，
-      // 若此时落点还没消费完，会被误判成"未起笔"而丢弃，导致单击画不出点。
-      try {
-        canvas.releasePointerCapture(event.pointerId);
-      } catch {
-        /* ignore */
-      }
-    };
-    canvas.addEventListener('pointerup', finish);
-    canvas.addEventListener('pointerleave', event => {
-      if (event.pointerType !== 'touch') this.#clearHover();
-    });
-    canvas.addEventListener('pointercancel', (event) => {
-      // 手势被取消：丢弃待定落点，不补画点
-      if (this.activePointerId === null || event.pointerId !== this.activePointerId) return;
-      this.#clearHover();
+  #pointerStart(event, pointerType) {
+    if (!canWrite(event)) return false;
+    if (!this.penMode || !this.enabled) return false;
+    const point = this.#toNormalized(event.clientX, event.clientY);
+    if (!point) return false;
+    const isPen = pointerType === 'pen';
+    this.activePointerId = event.pointerId;
+    this.lastPressure = eventPressure(event);
+    this.pendingStartTime = event.timeStamp;
+    this.pendingClientX = event.clientX;
+    this.pendingClientY = event.clientY;
+    if (isPen) {
+      // 手写笔立即起笔：不吃 6px 起笔阈值，也不依赖后续 pointermove 才能留下笔迹
       this.hasPendingStart = false;
       this.pendingStart = null;
+      this.pendingPoints = [];
+      this.hoverBlockPoint = null;
+      this.#setHover(event);
+      this.#beginStroke(point);
+      return true;
+    }
+    this.#clearHover();
+    this.pendingStart = point;
+    this.hasPendingStart = true;
+    return true;
+  }
+
+  #pointerMove(event) {
+    if (event.pointerType === 'pen') this.#setHover(event);
+    if (this.activeStroke?.straightened) {
+      this.lastPressure = eventPressure(event);
+      this.#moveStraightTail(event.clientX, event.clientY, event.timeStamp, false);
+      return;
+    }
+    if (this.hasPendingStart) {
+      const dx = event.clientX - this.pendingClientX;
+      const dy = event.clientY - this.pendingClientY;
+      if (dx * dx + dy * dy < START_STROKE_SLOP_PX * START_STROKE_SLOP_PX) return;
+      // 确认为绘制：以最初落点起笔，再补上当前这个点
+      this.hasPendingStart = false;
+      this.#beginStroke(this.pendingStart);
+      this.pendingStart = null;
+    }
+    if (!this.activeStroke) return;
+    this.lastPressure = eventPressure(event);
+    this.#extendStroke(event.clientX, event.clientY, event.timeStamp);
+    // 录制时按这一小段的位置增量合成画面，不必整屏重画
+    this.markInkDirty(event.clientX, event.clientY);
+    this.#noteTailHold(event.clientX, event.clientY);
+  }
+
+  #pointerEnd(event, { cancelled, pointerType }) {
+    const isPen = pointerType === 'pen';
+    // 抬笔即收起位置光点（含大屏同步）；Safari 在抬笔后可能补发同位置的 hover 移动，
+    // 先屏蔽原点附近 12px 内的 hover，避免红点立刻重新出现；笔真正移动/悬停后再显示
+    if (isPen) this.#hideHoverAfterPen(event);
+    if (this.hasPendingStart) {
+      this.hasPendingStart = false;
+      const start = this.pendingStart;
+      this.pendingStart = null;
+      if (!cancelled) {
+        // 单指点击且未移动：补画一个点，保留"单击画点"的能力
+        this.#beginStroke(start);
+      }
+      this.endActiveStroke(!cancelled);
+      return;
+    }
+    if (this.activeStroke) {
+      if (!cancelled) {
+        this.lastPressure = eventPressure(event);
+        if (this.activeStroke.straightened) {
+          this.#moveStraightTail(event.clientX, event.clientY, event.timeStamp, true);
+        } else {
+          this.#extendStroke(event.clientX, event.clientY, event.timeStamp);
+          this.markInkDirty(event.clientX, event.clientY);
+        }
+      }
       this.endActiveStroke(true);
+      return;
+    }
+    this.activePointerId = null;
+  }
+
+  #clearStraightenHold() {
+    if (this.straightenTimer) clearTimeout(this.straightenTimer);
+    this.straightenTimer = 0;
+    this.straightenAnchor = null;
+    this.lastStraightEmitAt = 0;
+  }
+
+  #noteTailHold(clientX, clientY) {
+    const stroke = this.activeStroke;
+    if (!stroke || stroke.isEraser || stroke.straightened) return;
+    const anchor = this.straightenAnchor;
+    if (anchor && Math.hypot(clientX - anchor.x, clientY - anchor.y) <= STRAIGHTEN_RADIUS_PX) return;
+    this.straightenAnchor = { x: clientX, y: clientY };
+    if (this.straightenTimer) clearTimeout(this.straightenTimer);
+    this.straightenTimer = setTimeout(() => {
+      this.straightenTimer = 0;
+      this.straightenAnchor = null;
+      this.#maybeStraightenStroke();
+    }, STRAIGHTEN_HOLD_MS);
+  }
+
+  #maybeStraightenStroke() {
+    const stroke = this.activeStroke;
+    if (!stroke || stroke.isEraser || stroke.straightened) return;
+    const points = stroke.points;
+    if (!points || points.length < 2) return;
+    const rect = this.#contentRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const first = points[0];
+    const last = points[points.length - 1];
+    const dx = (last.x - first.x) * rect.width;
+    const dy = (last.y - first.y) * rect.height;
+    const length = Math.hypot(dx, dy);
+    if (length < STRAIGHTEN_MIN_LENGTH_PX) return;
+    let maxDeviation = 0;
+    for (let i = 1; i < points.length - 1; i += 1) {
+      const px = (points[i].x - first.x) * rect.width;
+      const py = (points[i].y - first.y) * rect.height;
+      const deviation = Math.abs(dx * py - dy * px) / length;
+      if (deviation > maxDeviation) maxDeviation = deviation;
+    }
+    if (maxDeviation > Math.max(STRAIGHTEN_MIN_DEVIATION_PX, length * STRAIGHTEN_MAX_DEVIATION_RATIO)) return;
+    this.#clearStraightenHold();
+    stroke.points = [first, last];
+    stroke.lineMode = true;
+    stroke.straightened = true;
+    this.pendingPoints = [];
+    this.lastSyncedPoint = last;
+    this.activeInkBounds = null;
+    this.requestFullRedraw();
+    this.inkFull = true;
+    this.invalidate();
+    this.lastStraightEmitAt = performance.now();
+    this.emit({
+      action: 'straight',
+      strokeId: stroke.id,
+      lineMode: true,
+      points: [serializePoint(first), serializePoint(last)]
     });
-    canvas.addEventListener('lostpointercapture', () => {
-      // 仅在真正起笔后结束；未起笔时保留待定落点，交给 pointerup 补画点
-      if (this.activeStroke) this.endActiveStroke(true);
-    });
+    this.onChange();
+  }
+
+  #toNormalizedClamped(clientX, clientY) {
+    const surface = this.getSurface();
+    if (!surface) return null;
+    const rect = layoutRect(surface);
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const point = layoutPoint({ x: clientX, y: clientY });
+    return {
+      x: clamp01((point.x - rect.left) / rect.width),
+      y: clamp01((point.y - rect.top) / rect.height)
+    };
+  }
+
+  #moveStraightTail(clientX, clientY, timeStamp, forceEmit = false) {
+    const stroke = this.activeStroke;
+    if (!stroke?.straightened) return;
+    const point = this.#toNormalizedClamped(clientX, clientY);
+    if (!point) return;
+    const start = stroke.points[0];
+    point.t = Math.max(0, Math.round((Number.isFinite(timeStamp) ? timeStamp : performance.now()) - (this.strokeStartedAt || performance.now())));
+    point.p = this.lastPressure;
+    stroke.points = [start, point];
+    this.lastSyncedPoint = point;
+    this.activeInkBounds = null;
+    this.inkFull = true;
+    this.inkDirty = null;
+    const now = performance.now();
+    if (forceEmit || now - this.lastStraightEmitAt >= STRAIGHT_SYNC_INTERVAL_MS) {
+      this.lastStraightEmitAt = now;
+      this.emit({
+        action: 'straight',
+        strokeId: stroke.id,
+        lineMode: true,
+        points: [serializePoint(start), serializePoint(point)]
+      });
+    }
+    this.invalidate();
   }
 
   #toNormalized(clientX, clientY) {
@@ -826,12 +995,15 @@ export class AnnotationBoard {
     point.t = 0;
     point.p = this.lastPressure;
     const anchor = this.#inkAnchor();
+    const mode = this.eraser || this.penType === 'pen' ? 'solid' : this.penType;
     const stroke = {
       id,
       colorHex: this.eraser ? ERASER_COLOR : this.color,
       width: this.eraser ? ERASER_WIDTH : Math.max(1, Math.min(200, this.penWidth / anchor)),
       inkZoom: anchor,
       isEraser: this.eraser,
+      mode,
+      lineMode: false,
       points: [point]
     };
     this.activeStroke = stroke;
@@ -847,7 +1019,8 @@ export class AnnotationBoard {
       colorHex: stroke.colorHex,
       width: stroke.width,
       isEraser: stroke.isEraser,
-      mode: 'solid',
+      mode,
+      lineMode: false,
       points: [{ x: round4(point.x), y: round4(point.y), t: 0, p: round4(point.p) }]
     });
     this.invalidate();

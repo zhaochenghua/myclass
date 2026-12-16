@@ -7,6 +7,8 @@
       content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
     <title>上课投屏平台</title>
+    <link rel="stylesheet" href="../certificate.css?v=20261124-http" />
+    <script defer src="../certificate-help.js?v=20261124-httpsauth"></script>
 
     <!-- PWA / 添加到主屏幕 -->
     <meta name="theme-color" content="#071012" />
@@ -16,11 +18,13 @@
     <meta name="apple-mobile-web-app-title" content="MyClass" />
     <meta name="format-detection" content="telephone=no" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="./icons/icon-180.png" />
+    <link rel="apple-touch-icon" sizes="120x120" href="./icons/icon-120.png" />
+    <link rel="apple-touch-icon" sizes="152x152" href="./icons/icon-152.png" />
+    <link rel="apple-touch-icon" sizes="167x167" href="./icons/icon-167.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261123-recordboard" />
+    <link rel="stylesheet" href="./style.css?v=20261124-pentypefix" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -120,16 +124,19 @@
             <p class="footnote footnote-dim" id="connectVersion"></p>
           </div>
           <div class="panel-main">
-            <input
-              id="roomCodeInput"
-              class="code-input"
-              type="text"
-              inputmode="numeric"
-              pattern="[0-9]*"
-              maxlength="4"
-              autocomplete="off"
-              placeholder="----"
-            />
+            <div class="code-input-wrap">
+              <input
+                id="roomCodeInput"
+                class="code-input"
+                type="text"
+                inputmode="numeric"
+                pattern="[0-9]*"
+                maxlength="4"
+                autocomplete="off"
+                placeholder="----"
+              />
+              <button class="code-input-clear" id="roomCodeClear" type="button" aria-label="清空连接码" hidden>×</button>
+            </div>
             <button class="btn btn-primary" id="connectButton" type="button">连接</button>
             <div class="split-row">
               <button class="btn btn-ghost" id="manageCoursewareButton" type="button">
@@ -253,6 +260,9 @@
               <button class="annotation-color" data-color="#FFFFFF" type="button" aria-label="白色"></button>
             </div>
             <div class="annotation-actions">
+              <button class="tool pen-type-btn is-active" data-pen-type="pen" data-tool-icon="pen" type="button" aria-label="钢笔" aria-pressed="true" title="钢笔">钢笔</button>
+              <button class="tool pen-type-btn" data-pen-type="calligraphy" data-tool-icon="calligraphy" type="button" aria-label="艺术钢笔（横细竖粗）" aria-pressed="false" title="艺术钢笔（横细竖粗）">艺术笔</button>
+              <button class="tool pen-type-btn" data-pen-type="highlighter" data-tool-icon="highlighter" type="button" aria-label="荧光笔" aria-pressed="false" title="荧光笔">荧光笔</button>
               <button class="tool width-tool" id="mediaWidthButton" type="button" aria-label="笔画粗细">
                 <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round">
                   <line x1="3" y1="5.5" x2="21" y2="5.5" stroke-width="1.6" opacity=".35"/>
@@ -356,6 +366,9 @@
               <button class="annotation-color" data-color="#FFFFFF" type="button" aria-label="白色"></button>
             </div>
             <div class="annotation-actions">
+              <button class="tool pen-type-btn is-active" data-pen-type="pen" data-tool-icon="pen" type="button" aria-label="钢笔" aria-pressed="true" title="钢笔">钢笔</button>
+              <button class="tool pen-type-btn" data-pen-type="calligraphy" data-tool-icon="calligraphy" type="button" aria-label="艺术钢笔（横细竖粗）" aria-pressed="false" title="艺术钢笔（横细竖粗）">艺术笔</button>
+              <button class="tool pen-type-btn" data-pen-type="highlighter" data-tool-icon="highlighter" type="button" aria-label="荧光笔" aria-pressed="false" title="荧光笔">荧光笔</button>
               <button class="tool width-tool" id="cwWidthButton" type="button" aria-label="笔画粗细">
                 <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round">
                   <line x1="3" y1="5.5" x2="21" y2="5.5" stroke-width="1.6" opacity=".35"/>
@@ -401,6 +414,9 @@
             <button class="annotation-color" data-color="#222222" type="button" aria-label="深灰色"></button>
           </div>
           <div class="annotation-actions">
+            <button class="tool pen-type-btn is-active" data-pen-type="pen" data-tool-icon="pen" type="button" aria-label="钢笔" aria-pressed="true" title="钢笔">钢笔</button>
+            <button class="tool pen-type-btn" data-pen-type="calligraphy" data-tool-icon="calligraphy" type="button" aria-label="艺术钢笔（横细竖粗）" aria-pressed="false" title="艺术钢笔（横细竖粗）">艺术笔</button>
+            <button class="tool pen-type-btn" data-pen-type="highlighter" data-tool-icon="highlighter" type="button" aria-label="荧光笔" aria-pressed="false" title="荧光笔">荧光笔</button>
             <button class="tool" id="boardPanButton" type="button">移动</button>
             <button class="tool" id="boardResetButton" type="button">复位</button>
             <button class="tool" id="boardWidthButton" type="button">中</button>
@@ -464,6 +480,9 @@
               <button class="annotation-color" data-color="#FFFFFF" type="button" aria-label="白色"></button>
             </div>
             <div class="annotation-actions">
+              <button class="tool pen-type-btn is-active" data-pen-type="pen" data-tool-icon="pen" type="button" aria-label="钢笔" aria-pressed="true" title="钢笔">钢笔</button>
+              <button class="tool pen-type-btn" data-pen-type="calligraphy" data-tool-icon="calligraphy" type="button" aria-label="艺术钢笔（横细竖粗）" aria-pressed="false" title="艺术钢笔（横细竖粗）">艺术笔</button>
+              <button class="tool pen-type-btn" data-pen-type="highlighter" data-tool-icon="highlighter" type="button" aria-label="荧光笔" aria-pressed="false" title="荧光笔">荧光笔</button>
               <button class="tool" id="recordPenButton" type="button" aria-pressed="true">画笔</button>
               <button class="tool width-tool" id="recordWidthButton" type="button" aria-label="笔画粗细">
                 <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round">
@@ -626,9 +645,9 @@
     <div class="toast" id="toast" hidden></div>
     </div>
     </div>
-    <script src="../inkRenderer.js?v=20261115-board-ink1"></script>
+    <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261122-display"></script>
-    <script type="module" src="./js/app.js?v=20261123-micfullscreen"></script>
+    <script type="module" src="./js/app.js?v=20261124-tailadjust"></script>
   </body>
 </html>
 

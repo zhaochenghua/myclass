@@ -406,7 +406,7 @@ async function handleForward(socket, message, roomManager, options) {
   // Infinite board coordinates retain positions beyond the initial page.
   if (message.type === 'board.annotation') {
     const action = message.action;
-    if (!['begin', 'points', 'end', 'undo', 'clear'].includes(action)) return;
+    if (!['begin', 'points', 'straight', 'end', 'undo', 'clear'].includes(action)) return;
     const payload = { type: 'board.annotation', action, strokeId: String(message.strokeId || '').slice(0, 64) };
     if (Number.isInteger(message.page) && message.page >= 0) payload.page = message.page;
     if (action === 'undo' || action === 'clear') {
@@ -416,13 +416,13 @@ async function handleForward(socket, message, roomManager, options) {
       const cleaned = points
         .map(p => ({ x: Number(p?.x), y: Number(p?.y), t: Number(p?.t) || 0, p: Number(p?.p) || 0.5 }))
         .filter(p => Number.isFinite(p.x) && Number.isFinite(p.y) && Math.abs(p.x) <= 1e6 && Math.abs(p.y) <= 1e6);
-      if (action === 'begin' && cleaned.length === 0) return;
+      if ((action === 'begin' || action === 'straight') && cleaned.length === 0) return;
       payload.points = cleaned;
       payload.color = /^#[0-9a-fA-F]{6}$/.test(String(message.color)) ? message.color : '#D00000';
       payload.width = Math.min(0.2, Math.max(0.0005, Number(message.width) || 0.006));
       if (Number.isFinite(message.aspect) && message.aspect >= 0.25 && message.aspect <= 4) payload.aspect = message.aspect;
       payload.isEraser = message.isEraser === true;
-      payload.mode = ['solid', 'dashed', 'dashdot', 'highlighter'].includes(message.mode) ? message.mode : 'solid';
+      payload.mode = ['solid', 'calligraphy', 'dashed', 'dashdot', 'highlighter'].includes(message.mode) ? message.mode : 'solid';
       payload.lineMode = message.lineMode === true;
       message = payload;
     }

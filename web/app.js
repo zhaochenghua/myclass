@@ -75,7 +75,7 @@ const state = {
     activeStrokes: new Map(),  // Local ink and independently synchronized remote strokes.
     currentColor: '#D00000',
     tool: 'pen',
-    mode: 'solid',  // solid | dashed | dashdot | highlighter
+    mode: 'solid',  // solid | calligraphy | dashed | dashdot | highlighter
     lineMode: false,  // true=直线 false=曲线（与线型正交）
     eraserWidth: 40,  // 板擦直径(px)
     // 笔画粗细三档（CSS px）。笔锋的粗细变化在这个量级才看得出来，4 太细
@@ -90,7 +90,7 @@ const state = {
     tool: 'pen',               // 'pen' | 'eraser' | 'hand' | 'select'
     eraserWidth: 40,           // 板擦半径(px)
     currentColor: '#D00000',   // 黑板专用颜色（默认深红色）
-    mode: 'solid',             // solid | dashed | dashdot | highlighter
+    mode: 'solid',             // solid | calligraphy | dashed | dashdot | highlighter
     lineMode: false,           // true=直线 false=曲线（与线型正交）
     // 圈选系统
     selection: {
@@ -2841,6 +2841,17 @@ function handleTeacherAnnotation(message) {
     return;
   }
 
+  if (action === 'straight') {
+    const stroke = state.annotations.activeStrokes.get(key);
+    if (!stroke) return;
+    const points = normalizeAnnotationPoints(message.points);
+    if (points.length < 2) return;
+    stroke.points = points;
+    if (message.lineMode === true) stroke.lineMode = true;
+    scheduleAnnotationRedraw();
+    return;
+  }
+
   if (action === 'end') {
     const stroke = state.annotations.activeStrokes.get(key);
     state.annotations.activeStrokes.delete(key);
@@ -5059,8 +5070,8 @@ function resetAnnotations() {
 
 function updateModeMenuIconColor(menu, color) {
   if (!menu) return;
-  menu.querySelectorAll('svg line').forEach((line) => {
-    line.setAttribute('stroke', color);
+  menu.querySelectorAll('svg line, svg path').forEach((shape) => {
+    shape.setAttribute('stroke', color);
   });
 }
 
@@ -5731,6 +5742,33 @@ function drawAnnotationStroke(context, stroke, canvasRect, videoRect, crop) {
     context.globalAlpha = 0.45;
   }
 
+  if (stroke.mode === 'calligraphy') {
+    // 艺术钢笔：横细竖粗，按方向计算可变宽度轮廓
+    const points = [];
+    const drawPoints = () => {
+      if (points.length && globalThis.InkRenderer?.fillCalligraphy) {
+        globalThis.InkRenderer.fillCalligraphy(context, points.slice(), width);
+      } else if (points.length > 1) {
+        context.beginPath();
+        points.forEach((point, index) => (index === 0 ? context.moveTo(point.x, point.y) : context.lineTo(point.x, point.y)));
+        context.stroke();
+      } else if (points.length === 1) {
+        context.beginPath();
+        context.arc(points[0].x, points[0].y, Math.max(width / 2, 0.5), 0, Math.PI * 2);
+        context.fill();
+      }
+      points.length = 0;
+    };
+    for (const point of stroke.points) {
+      const canvasPoint = sourcePointToCanvasPoint(point, canvasRect, videoRect, crop);
+      if (!canvasPoint.visible) { drawPoints(); continue; }
+      points.push({ x: canvasPoint.x, y: canvasPoint.y });
+    }
+    drawPoints();
+    context.restore();
+    return;
+  }
+
   // 实线画笔走手写轮廓：线宽随压感 / 书写速度变化，起收笔收尖。
   // 板擦 / 荧光笔 / 虚线 / 直线工具保持等宽——它们不是"手写"，变宽反而怪。
   // 注意：这里不再区分有没有压感。红外屏 / 手指 / 电容笔的压力恒为 0.5，
@@ -6247,6 +6285,18 @@ function handleBoardAnnotation(message) {
     return;
   }
 
+  if (action === 'straight') {
+    const stroke = state.blackboard.activeStrokes.get(key);
+    if (!stroke) return;
+    const frame = stroke.phoneFrame;
+    const points = normalizeBoardPoints(message.points).map(p => frame ? { ...p, x: frame.x+p.x*frame.width, y: frame.y+p.y*frame.height } : boardPointFromNormalized(p));
+    if (points.length < 2) return;
+    stroke.points = points;
+    if (message.lineMode === true) stroke.lineMode = true;
+    renderBlackboard();
+    return;
+  }
+
   if (action === 'end') {
     const stroke = state.blackboard.activeStrokes.get(key);
     state.blackboard.activeStrokes.delete(key);
@@ -6577,6 +6627,19 @@ function drawBlackboardStroke(ctx, stroke) {
   } else if (stroke.mode === 'highlighter') {
     ctx.lineWidth = stroke.width * 5;
     ctx.globalAlpha = 0.45;
+  }
+
+  if (stroke.mode === 'calligraphy') {
+    if (globalThis.InkRenderer?.fillCalligraphy) {
+      globalThis.InkRenderer.fillCalligraphy(ctx, stroke.points, stroke.width);
+    } else if (stroke.points.length > 1) {
+      ctx.beginPath();
+      ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
+      for (let i = 1; i < stroke.points.length; i++) ctx.lineTo(stroke.points[i].x, stroke.points[i].y);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
   }
 
   // 黑板坐标是世界像素，和课件标注走同一套手写管线（去重 / 平滑 / 速度笔锋 / 起收笔收尖）。

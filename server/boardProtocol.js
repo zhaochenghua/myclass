@@ -49,7 +49,7 @@ function cleanBoardMessage(message) {
     color: /^#[0-9a-f]{6}$/i.test(message.color) ? message.color : '#D00000',
     width: finite(message.width,.00001,1) ? message.width : .006,
     isEraser: message.isEraser === true, squareEraser:message.squareEraser === true,
-    mode: ['solid','dashed','dashdot','highlighter'].includes(message.mode) ? message.mode : 'solid',
+    mode: ['solid','calligraphy','dashed','dashdot','highlighter'].includes(message.mode) ? message.mode : 'solid',
     lineMode: message.lineMode === true,
     points: points.map(p => ({ x:p.x, y:p.y, t: finite(p.t,0,1e9) ? p.t : 0, p:finite(p.p,0,1) ? p.p : .5 })) };
 }

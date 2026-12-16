@@ -63,6 +63,15 @@ class PresentationState {
         }
         break;
       }
+      case 'straight': {
+        const stroke = this.active.get(id);
+        if (stroke && points.length) {
+          this.points += points.length - stroke.points.length;
+          stroke.points = points.slice();
+          if (message.lineMode === true) stroke.lineMode = true;
+        }
+        break;
+      }
       case 'end': {
         const stroke = this.active.get(id);
         if (stroke) { this.strokes.push(stroke); this.active.delete(id); }
