@@ -154,7 +154,7 @@
       if (location.protocol !== 'https:' && !['localhost','127.0.0.1','[::1]'].includes(location.hostname)) {
         status('课题研究和 API 密钥需要安全连接。教室当前的 HTTP 投屏入口可继续使用。');
         const link = document.createElement('a');
-        link.href = 'https://sz.imst.xyz/myclass/admin.html';
+        link.href = 'https://myclass.imst.xyz/myclass/admin.html';
         link.textContent = '打开 HTTPS 管理后台（需重新登录）';
         link.target = '_blank'; link.rel = 'noopener noreferrer'; link.className = 'btn-secondary';
         root.append(link);

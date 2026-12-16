@@ -73,7 +73,7 @@ test('QR uses public HTTPS with room identity; guest cannot cross rooms, share f
   const qr = await f.request(qrRoute);
   assert.equal(qr.status, 200);
   assert.equal(qr.headers.get('cache-control'), 'no-store');
-  const expected = await QRCode.toString(`https://sz.imst.xyz/myclass/ios/?code=${room.code}&entry=${room.entryKey}`,
+  const expected = await QRCode.toString(`https://myclass.imst.xyz/myclass/ios/?code=${room.code}&entry=${room.entryKey}`,
     { type: 'svg', margin: 3, width: 360 });
   assert.equal(await qr.text(), expected);
   assert.equal((await f.request('/auth/guest', null, 'POST', { code: room.code, entry: 'bad' })).status, 410);

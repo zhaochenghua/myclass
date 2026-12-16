@@ -25,14 +25,12 @@ const { MAX_NOTE_CHARS } = require('./pptxNotes');
 const { isFamilyInstalled } = require('./fontNames');
 const { createFontRegeneration } = require('./fontRegeneration');
 
-const SERVER_IP = process.env.SERVER_IP || '10.30.13.1';
 const HOST = process.env.HOST || '0.0.0.0';
 const PORT = Number(process.env.PORT || 3000);
 const PATH_PREFIX = normalizePrefix(process.env.PATH_PREFIX || '/myclass');
 const PUBLIC_BASE_URL = removeTrailingSlash(
-  // Android 的网络安全配置允许校园网固定 IP 的 HTTP；下载地址也必须与此一致，
-  // 否则更新器会因为 ai.nbsdszx.cn 的明文 HTTP 被 Android 拒绝。
-  process.env.PUBLIC_BASE_URL || `http://${SERVER_IP}${PATH_PREFIX}`
+  // 校外统一入口：所有二维码、下载链接都走公网域名的 HTTPS 证书。
+  process.env.PUBLIC_BASE_URL || `https://myclass.imst.xyz${PATH_PREFIX}`
 );
 // 版本号必须以 server/data/versions.json 为准（由 Android 构建脚本自动写入）。
 // 不要为 appVersion 在此硬编码默认值，否则容易被误认为改这里就能生效。
@@ -104,13 +102,8 @@ function getPackageUrl(req, platform) {
 }
 
 // iPhone 网页版必须走 https：iOS Safari 只允许在安全上下文中访问摄像头。
-// 若 PUBLIC_BASE_URL 已是 https 则直接复用（例如域名证书），否则回退到 IP 自签证书地址。
-const IOS_BASE_URL = removeTrailingSlash(
-  process.env.IOS_BASE_URL ||
-    (PUBLIC_BASE_URL.startsWith('https://')
-      ? PUBLIC_BASE_URL
-      : `https://${SERVER_IP}${PATH_PREFIX}`)
-);
+// 统一走公网域名的可信证书，不再提供校内 IP 自签证书回退。
+const IOS_BASE_URL = removeTrailingSlash(process.env.IOS_BASE_URL || PUBLIC_BASE_URL);
 // HTTPS 监听端口，0 表示关闭；证书不存在时同样不会启动。
 const HTTPS_PORT = Number(process.env.HTTPS_PORT || 0);
 const TLS_KEY_PATH = process.env.TLS_KEY || path.join(__dirname, 'data', 'tls', 'server.key');
@@ -123,7 +116,7 @@ function getIosUrl(req) {
 }
 // A classroom displayed on the campus IP must still provide a publicly trusted
 // HTTPS entry for WeChat. Keep this origin stable so saved phone tokens work.
-const CLASSROOM_BASE_URL = removeTrailingSlash(process.env.CLASSROOM_BASE_URL || 'https://sz.imst.xyz' + PATH_PREFIX);
+const CLASSROOM_BASE_URL = removeTrailingSlash(process.env.CLASSROOM_BASE_URL || 'https://myclass.imst.xyz' + PATH_PREFIX);
 function getClassroomUrl(room) {
   const url = new URL(`${CLASSROOM_BASE_URL}/ios/`);
   url.searchParams.set('code', room.code);
@@ -134,7 +127,7 @@ const ROOM_TTL_MS = Number(process.env.ROOM_TTL_MS || 2 * 60 * 60 * 1000);
 // 大屏断开后保留房间（连接码）的宽限期，默认 5 分钟，设为 0 可恢复“断开即失效”
 const VIEWER_GRACE_MS = Number(process.env.VIEWER_GRACE_MS || 5 * 60 * 1000);
 const ALLOWED_HOSTS = new Set(
-  (process.env.ALLOWED_HOSTS || `${SERVER_IP},localhost,127.0.0.1,ai.nbsdszx.cn,sz.imst.xyz`)
+  (process.env.ALLOWED_HOSTS || 'localhost,127.0.0.1,myclass.imst.xyz,sz.imst.xyz,ai.imst.xyz,ai.nbsdszx.cn,nbzch.synology.me')
     .split(',')
     .map((item) => item.trim().toLowerCase())
     .filter(Boolean)
@@ -292,13 +285,6 @@ app.get('/', (req, res) => {
   res.redirect(`${PATH_PREFIX}/`);
 });
 
-// Classroom viewers use the campus IP; leave iOS HTTPS, API and downloads unchanged.
-app.get([PATH_PREFIX, `${PATH_PREFIX}/`, `${PATH_PREFIX}/index.html`], (req, res, next) => {
-  if (!['ai.nbsdszx.cn', 'ai.imst.xyz'].includes(req.hostname)) return next();
-  const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
-  res.redirect(302, `http://${SERVER_IP}${PATH_PREFIX}/${query}`);
-});
-
 app.get(`${PATH_PREFIX}/health`, (req, res) => {
   res.json({ ok: true, service: 'myclass', pathPrefix: PATH_PREFIX });
 });
@@ -327,20 +313,7 @@ app.get(`${PATH_PREFIX}/api/config`, (req, res) => {
       fps: 24
     },
     rtc: {
-      iceServers: [
-        {
-          // coturn 同端口同时提供 STUN，让跨网段但 NAT 支持端口映射时能 srflx 直连，减少走中继
-          urls: ['stun:10.30.13.1:3478']
-        },
-        {
-          urls: [
-            'turn:10.30.13.1:3478?transport=udp',
-            'turn:10.30.13.1:3478?transport=tcp'
-          ],
-          username: 'myclass',
-          credential: 'myclass2026turn'
-        }
-      ]
+      iceServers: iceServers()
     }
   });
 });
@@ -1170,10 +1143,29 @@ function removeTrailingSlash(value) {
   return value.endsWith('/') ? value.slice(0, -1) : value;
 }
 
-// Select campus links for private-IP access and public links for domain access.
+// WebRTC 打洞服务器。原校内 coturn（10.30.13.1:3478）已随校内 IP 一起下线；
+// 若部署了新的 TURN 服务器，通过 TURN_URL 配置（可逗号分隔多个，
+// 例如 'turn:host:3478?transport=udp,turn:host:3478?transport=tcp'），
+// 未配置时仅提供公共 STUN，跨 NAT 直连失败时投屏将无法建立中继。
+function iceServers() {
+  const stunUrls = (process.env.STUN_URLS || 'stun:stun.miwifi.com:5432,stun:stun.l.google.com:19302')
+    .split(',').map(item => item.trim()).filter(Boolean);
+  const servers = stunUrls.length ? [{ urls: stunUrls }] : [];
+  const turnUrls = (process.env.TURN_URL || '').split(',').map(item => item.trim()).filter(Boolean);
+  if (turnUrls.length) {
+    servers.push({
+      urls: turnUrls,
+      username: process.env.TURN_USERNAME || 'myclass',
+      credential: process.env.TURN_PASSWORD || 'myclass2026turn'
+    });
+  }
+  return servers;
+}
+
+// Select private-IP access (falls back to the public domain links) from domain access.
 function isInternalViewerHost(hostname) {
   const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host === '::1' || host === SERVER_IP) return true;
+  if (host === 'localhost' || host === '::1') return true;
   const parts = host.split('.').map(Number);
   if (parts.length !== 4 || parts.some(part => !Number.isInteger(part) || part < 0 || part > 255)) return false;
   return parts[0] === 10 || parts[0] === 127 ||

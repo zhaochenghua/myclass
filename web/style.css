@@ -489,6 +489,15 @@ h1 {
   flex-shrink: 0;
 }
 
+.icp-note a {
+  color: rgba(244, 251, 255, 0.45);
+  text-decoration: none;
+}
+
+.icp-note a:hover {
+  color: rgba(244, 251, 255, 0.7);
+}
+
 .video-view {
   position: fixed;
   inset: 0;

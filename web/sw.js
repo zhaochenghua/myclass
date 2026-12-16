@@ -14,16 +14,12 @@
 
 // 每次发版请同时提升 CACHE_NAME 与下方资源上的 ?v= 版本号（与 ios/index.html 保持一致），
 // 否则旧设备会继续命中旧缓存；页面内的"清除缓存并更新"是用户的兜底手段。
-const CACHE_NAME = 'myclass-ios-v122-20261124-tailadjust';
+const CACHE_NAME = 'myclass-ios-v122-20261124-public';
 // 注意：带 ?v= 的条目必须与源码里的引用完全一致（ios/index.html 的 link/script、
 // ios/js/*.js 里的 import）。漏一个带版本号的模块，设备首次离线打开时该 import 会失败，
 // 整个应用起不来、页面只剩初始的“连接投屏服务”屏（且不会有任何网络请求）。
 // 路径相对本脚本（<前缀>/sw.js），所以 iOS 网页版一律带 ios/ 前缀。
 const SHELL_FILES = [
-  './certificate-help.js?v=20261124-httpsauth',
-  './certificate.css?v=20261124-http',
-  './certificate.html',
-  './certificate-qr.svg',
   './inkRenderer.js?v=20261124-artpen2',
   './inkRenderer.js?v=20261124-pentypefix',
   './inkRenderer.js?v=20261124-pentypes',
@@ -203,7 +199,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   // 只接管 iOS 网页版（含不带结尾斜杠的入口）；其余请求交回网络
-  const sharedAsset = ['board-sync.js', 'inkRenderer.js', 'certificate-help.js', 'certificate.css', 'certificate.html', 'certificate-qr.svg'].some(name => url.pathname === BASE_DIR + name);
+  const sharedAsset = ['board-sync.js', 'inkRenderer.js'].some(name => url.pathname === BASE_DIR + name);
   if (url.pathname !== APP_PATH && !url.pathname.startsWith(APP_DIR) && !sharedAsset) return;
 
   // 不带结尾斜杠的入口（老主屏幕图标存的就是 <前缀>/ios）：文档相对路径会解析到上一级目录

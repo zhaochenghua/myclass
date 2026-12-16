@@ -20,19 +20,19 @@ function get(base, path, host, headers = {}) {
   });
 }
 
-for (const host of ['10.30.13.1', 'sz.imst.xyz', 'sz.imst.xyz:443']) {
+for (const host of ['192.168.1.50', 'sz.imst.xyz', 'sz.imst.xyz:443', 'myclass.imst.xyz']) {
   test(`${host} receives matching download links and QR codes`, async t => {
     const server = await startTestServer({ env: {
-      SERVER_IP: '10.30.13.1', PUBLIC_BASE_URL: 'http://10.30.13.1/myclass',
-      IOS_BASE_URL: 'https://10.30.13.1/myclass',
-      ALLOWED_HOSTS: '127.0.0.1,localhost,10.30.13.1,sz.imst.xyz'
+      PUBLIC_BASE_URL: 'http://192.168.1.50/myclass',
+      IOS_BASE_URL: 'https://192.168.1.50/myclass',
+      ALLOWED_HOSTS: '127.0.0.1,localhost,192.168.1.50,sz.imst.xyz,myclass.imst.xyz'
     } });
     t.after(server.close);
     const headers = { 'X-Forwarded-Host': 'attacker.invalid', 'X-Forwarded-Proto': 'http' };
     const config = await get(server.base, '/api/config', host, headers);
-    const internal = host === '10.30.13.1';
-    const base = internal ? 'http://10.30.13.1/myclass' : 'https://sz.imst.xyz/myclass';
-    const iosBase = internal ? 'https://10.30.13.1/myclass' : base;
+    const internal = host === '192.168.1.50';
+    const base = internal ? 'http://192.168.1.50/myclass' : `https://${host.split(':')[0]}/myclass`;
+    const iosBase = internal ? 'https://192.168.1.50/myclass' : base;
     assert.equal(config.status, 200);
     assert.equal(config.headers['cache-control'], 'no-store');
     assert.equal(config.body.showDownloadLinks, true);

@@ -31,7 +31,7 @@ test('public domain permits HTTP and WebSocket while unknown hosts and origins s
     const success = probe === request ? 200 : 101;
     assert.equal(await probe(server.base, 'sz.imst.xyz', 'https://sz.imst.xyz'), success);
     assert.equal(await probe(server.base, 'sz.imst.xyz:443', 'https://sz.imst.xyz'), success);
-    assert.equal(await probe(server.base, '10.30.13.1'), success);
+    assert.equal(await probe(server.base, 'myclass.imst.xyz', 'https://myclass.imst.xyz'), success);
     assert.equal(await probe(server.base, 'untrusted.example', 'https://sz.imst.xyz'), 403);
     assert.equal(await probe(server.base, 'sz.imst.xyz', 'https://untrusted.example'), 403);
   }
