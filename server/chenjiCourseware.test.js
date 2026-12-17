@@ -11,7 +11,8 @@ const {
   normalizePayload,
   sanitizeHtml,
   allowedImageUrl,
-  collectImageUrls
+  collectImageUrls,
+  buildCoursewareHtml
 } = require('./chenjiCourseware');
 
 test('sanitizeHtml keeps safe question markup and strips scripts and event handlers', () => {
@@ -39,6 +40,27 @@ test('only allow-listed public image hosts are fetched or preserved', () => {
   const urls = collectImageUrls('<p><img src="https://x.volces.com/a.jpg"><img src="https://evil.example/b.jpg"></p>');
   assert.deepEqual([...urls], ['https://x.volces.com/a.jpg']);
   assert.doesNotMatch(sanitizeHtml('<img src="https://evil.example/b.jpg">', new Map()), /img/);
+});
+
+test('analysis images are kept in the generated courseware even without text', () => {
+  const analysisUrl = 'https://amp-prod.tos-cn-beijing.volces.com/make/file/481/1/a.png';
+  const payload = normalizePayload({
+    examName: '高三周练12.5',
+    subjectName: '通用技术',
+    className: '高三通选1',
+    questions: [{
+      no: '16',
+      section: '一、选择题',
+      stemHtml: '<p>题干文字</p>',
+      answer: 'B',
+      analysisHtml: `<p><img src="${analysisUrl}" style="width: 1417px; height: 305px;"/></p>`,
+      stats: [{ label: 'A', rate: '0', count: 0, correct: false }, { label: 'B', rate: '100', count: 15, correct: true }]
+    }]
+  });
+  const html = buildCoursewareHtml(payload, new Map([[analysisUrl, 'data:image/png;base64,AA==']]));
+  assert.match(html, /q-body has-analysis/);
+  assert.match(html, /class="analysis fit-box"/);
+  assert.match(html, /data:image\/png;base64,AA==/);
 });
 
 test('normalizePayload validates question data and bounds', () => {

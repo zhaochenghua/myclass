@@ -249,6 +249,10 @@ function stripToPlainText(html) {
     .trim();
 }
 
+function hasRichContent(html) {
+  return Boolean(stripToPlainText(html)) || /<(?:img|table|svg|hr)\b/i.test(String(html || ''));
+}
+
 function rateNumber(rate) {
   const value = Number.parseFloat(String(rate ?? '').replace('%', ''));
   if (!Number.isFinite(value)) return null;
@@ -283,13 +287,14 @@ function buildCoursewareHtml(data, imageMap) {
       html: sanitizeHtml(option.html, imageMap)
     }));
     let answerHtml = sanitizeHtml(question.answer, imageMap);
-    if (!stripToPlainText(answerHtml) && question.options.length) {
+    if (!hasRichContent(answerHtml) && question.options.length) {
       const correct = question.stats.find(stat => stat.correct);
       if (correct) answerHtml = escapeHtml(correct.label);
     }
-    if (!stripToPlainText(answerHtml)) answerHtml = '<span class="answer-missing">晨计未提供参考答案</span>';
+    if (!hasRichContent(answerHtml)) answerHtml = '<span class="answer-missing">晨计未提供参考答案</span>';
     const analysisHtml = sanitizeHtml(question.analysisHtml, imageMap);
-    const hasOptionContent = options.some(option => stripToPlainText(option.html));
+    const hasAnalysis = hasRichContent(analysisHtml);
+    const hasOptionContent = options.some(option => hasRichContent(option.html));
     const optionList = hasOptionContent
       ? `<div class="options">${options.map(option => `<div class="option"><b>${escapeHtml(option.title)}.</b> ${option.html}</div>`).join('')}</div>`
       : '';
@@ -300,23 +305,25 @@ function buildCoursewareHtml(data, imageMap) {
     const metaHtml = metaChips.length
       ? metaChips.map(text => `<span class="meta-chip">${text}</span>`).join('')
       : '<span class="meta-chip">逐题讲解</span>';
-    const analysis = stripToPlainText(analysisHtml)
-      ? `<div class="analysis"><h3>解析</h3><div class="rich">${analysisHtml}</div></div>`
+    const analysis = hasAnalysis
+      ? `<div class="analysis fit-box"><div class="panel-title">解析</div><div class="fit-viewport"><div class="fit-inner analysis-inner rich">${analysisHtml}</div></div></div>`
       : '';
     return `<section class="page question">
       <header class="q-head">
         <div class="q-title"><span class="q-badge">第 ${escapeHtml(question.no)} 题</span>${question.section ? `<span class="q-section">${escapeHtml(question.section)}</span>` : ''}</div>
         <div class="q-meta">${metaHtml}</div>
       </header>
-      <div class="q-body">
-        <div class="stem"><div class="stem-inner"><div class="rich stem-rich">${stem || '<p class="empty">（题干为空）</p>'}</div>${optionList}</div></div>
+      <div class="q-body${hasAnalysis ? ' has-analysis' : ''}">
+        <div class="work">
+          <div class="stem fit-box"><div class="fit-viewport"><div class="fit-inner stem-inner"><div class="rich stem-rich">${stem || '<p class="empty">（题干为空）</p>'}</div>${optionList}</div></div></div>
+          ${analysis}
+        </div>
         <aside class="side">
           <div class="answer-box"><div class="label">参考答案</div><div class="answer">${answerHtml}</div></div>
           <div class="stats-box">
             <div class="panel-title">班级作答统计</div>
             ${statsHtml(question.stats)}
           </div>
-          ${analysis}
         </aside>
       </div>
       <footer class="q-foot"><span>${escapeHtml(title)}</span><span class="foot-page">${index + 1} / ${data.questions.length}</span></footer>
@@ -358,12 +365,18 @@ function buildCoursewareHtml(data, imageMap) {
   .q-meta { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   .meta-chip { padding: 5px 12px; border-radius: 999px; border: 1px solid #d9e7f7; background: #f1f6fc; color: #27496f; font-size: 17px; font-weight: 700; white-space: nowrap; }
 
-  .q-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.68fr) minmax(0, 1fr); gap: 22px; padding-top: 16px; }
-  .stem { min-width: 0; min-height: 0; overflow: hidden; padding: 12px 14px; border-radius: 16px; border: 1px solid #dfeaf7; background: #f9fcff; text-align: center; }
-  .stem-inner { display: inline-block; vertical-align: top; text-align: left; font-size: 25px; line-height: 1.55; color: #12243d; }
+  .q-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 20px; padding-top: 14px; }
+  .work { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+  .fit-box { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: 16px; border: 1px solid #dfeaf7; background: #f9fcff; padding: 11px 13px; }
+  .stem.fit-box { flex: 1 1 auto; }
+  .q-body.has-analysis .stem.fit-box { flex: 1 1 0; }
+  .analysis.fit-box { flex: 1 1 0; background: #fff; border-color: #cfe2fb; }
+  .fit-viewport { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; align-items: flex-start; justify-content: center; }
+  .fit-inner { display: inline-block; max-width: 100%; vertical-align: top; text-align: left; }
+  .stem-inner { font-size: 25px; line-height: 1.55; color: #12243d; }
   .stem-inner p { margin: 0 0 10px; }
-  .stem-inner img { height: auto !important; max-width: none; display: inline-block; vertical-align: middle; }
-  .stem-inner table { border-collapse: collapse; }
+  .stem-inner img { width: auto; max-width: 100%; height: auto !important; display: inline-block; vertical-align: middle; }
+  .stem-inner table { border-collapse: collapse; max-width: 100%; }
   .stem-inner td, .stem-inner th { border: 1px solid #aebdd0; padding: 6px 10px; }
   .options { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
   .option { padding: 8px 12px; border-radius: 10px; border: 1px solid #e3edf8; background: #fff; font-size: 23px; line-height: 1.5; }
@@ -376,9 +389,9 @@ function buildCoursewareHtml(data, imageMap) {
   .answer-box .answer .rich p { margin: 0; }
   .answer-box .answer .rich img { width: auto; max-width: 100%; max-height: 160px; height: auto; }
   .answer-missing { color: #60748c; font-size: 21px; font-weight: 700; }
-  .stats-box, .analysis { padding: 14px 16px; border-radius: 16px; border: 1.5px solid #dce8f6; background: #fff; }
-  .panel-title, .analysis h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 11px; color: #17365e; font-size: 20px; font-weight: 900; }
-  .panel-title::before, .analysis h3::before { content: ""; width: 5px; height: 20px; border-radius: 3px; background: #2563eb; display: inline-block; }
+  .stats-box { padding: 14px 16px; border-radius: 16px; border: 1.5px solid #dce8f6; background: #fff; }
+  .panel-title { display: flex; align-items: center; gap: 8px; margin: 0 0 9px; color: #17365e; font-size: 19px; font-weight: 900; flex: 0 0 auto; }
+  .panel-title::before { content: ""; width: 5px; height: 19px; border-radius: 3px; background: #2563eb; display: inline-block; }
   .stats { display: flex; flex-direction: column; gap: 9px; }
   .stat-row { display: grid; grid-template-columns: 78px minmax(0, 1fr) 86px 68px; align-items: center; gap: 8px; font-size: 19px; line-height: 1.2; }
   .stat-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #243a58; font-weight: 800; }
@@ -389,12 +402,13 @@ function buildCoursewareHtml(data, imageMap) {
   .stat-rate { text-align: right; color: #1f3654; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .stat-count { text-align: right; color: #667b94; font-size: 17px; white-space: nowrap; }
   .stats .empty { margin: 0; color: #667b94; font-size: 18px; }
-  .analysis { flex: 1 1 auto; min-height: 0; overflow: hidden; }
-  .analysis .rich { font-size: 18px; line-height: 1.55; }
-  .analysis .rich p { margin: 0 0 8px; }
-  .analysis .rich img { width: auto; max-width: 100%; max-height: 170px; height: auto; }
+  .analysis-inner { font-size: 19px; line-height: 1.55; color: #1a2c44; }
+  .analysis-inner p { margin: 0 0 8px; }
+  .analysis-inner img { width: auto; max-width: 100%; height: auto !important; display: block; margin: 4px auto; }
+  .analysis-inner table { border-collapse: collapse; max-width: 100%; }
+  .analysis-inner td, .analysis-inner th { border: 1px solid #aebdd0; padding: 6px 10px; }
 
-  .q-foot { flex: 0 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 18px; margin-top: 11px; padding-top: 9px; border-top: 1px solid #e1e9f3; color: #73869d; font-size: 15px; }
+  .q-foot { flex: 0 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 18px; margin-top: 10px; padding-top: 8px; border-top: 1px solid #e1e9f3; color: #73869d; font-size: 15px; }
   .foot-page { padding: 3px 12px; border-radius: 999px; background: #eff6ff; color: #315781; font-weight: 800; }
   .empty { color: #8395aa; }
 </style>
@@ -406,7 +420,7 @@ function buildCoursewareHtml(data, imageMap) {
     <div class="cover-main">
       <h1>${escapeHtml(data.examName)}</h1>
       <div class="cover-tags">${tags}</div>
-      <p class="cover-desc">共 ${data.questions.length} 道试题 · 每页一题 · 含参考答案与学生选项作答率</p>
+      <p class="cover-desc">共 ${data.questions.length} 道试题 · 每页一题 · 含参考答案、解析（如有）与学生选项作答率</p>
     </div>
     <div class="cover-note">每道试题包含完整题目内容、参考答案与解析（如有），以及本班学生在各选项上的正确率与人数；主观题显示班级得分分布。</div>
   </div>
@@ -415,27 +429,26 @@ function buildCoursewareHtml(data, imageMap) {
 ${questions}
 <script>
 (function () {
-  function fitStems() {
-    document.querySelectorAll('.page.question').forEach(function (page) {
-      var stem = page.querySelector('.stem');
-      var inner = page.querySelector('.stem-inner');
-      if (!stem || !inner) return;
+  function fitBoxes() {
+    document.querySelectorAll('.page.question .fit-box').forEach(function (box) {
+      var viewport = box.querySelector('.fit-viewport');
+      var inner = box.querySelector('.fit-inner');
+      if (!viewport || !inner) return;
       inner.style.zoom = '1';
-      var style = window.getComputedStyle(stem);
-      var availW = stem.clientWidth - parseFloat(style.paddingLeft || 0) - parseFloat(style.paddingRight || 0);
-      var availH = stem.clientHeight - parseFloat(style.paddingTop || 0) - parseFloat(style.paddingBottom || 0);
+      var availW = viewport.clientWidth;
+      var availH = viewport.clientHeight;
       var rect = inner.getBoundingClientRect();
       if (!availW || !availH || !rect.width || !rect.height) return;
       var scale = Math.min(availW / rect.width, availH / rect.height, 2.35);
-      scale = Math.max(0.22, scale);
+      scale = Math.max(0.2, scale);
       inner.style.zoom = String(Math.round(scale * 1000) / 1000);
     });
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fitStems);
-  else fitStems();
-  window.addEventListener('load', fitStems);
-  document.fonts && document.fonts.ready && document.fonts.ready.then(fitStems);
-  setTimeout(fitStems, 300);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fitBoxes);
+  else fitBoxes();
+  window.addEventListener('load', fitBoxes);
+  document.fonts && document.fonts.ready && document.fonts.ready.then(fitBoxes);
+  setTimeout(fitBoxes, 300);
 })();
 </script>
 </body>
