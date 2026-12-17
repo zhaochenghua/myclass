@@ -9,6 +9,7 @@ let embeddedVideoControls = null;
 import { createPresenter } from './presenter.mjs?v=20261122-display';
 let presenterControls = null;
 import { setupClipboardLink } from './clipboardLink.mjs?v=20261014-clipboard';
+import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './chenji.mjs?v=20261218-chenji';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261123-micfullscreen';
 import { createDocumentPreview } from './documentPreview.mjs?v=20261122-dialog';
@@ -3469,6 +3470,236 @@ async function ensureManageClasses() {
   return manageClasses;
 }
 
+// ---------------------------------------------------------------- 从晨计生成课件
+// 手机/平板直接向晨计平台取考试、班级、试题与作答分布，后端只负责渲染 PDF 课件。
+const chenji = {
+  open: false,
+  generating: false,
+  controller: null,
+  requestId: 0,
+  session: null,
+  exams: [],
+  exam: null,
+  subjects: [],
+  subject: null,
+  classes: [],
+  classItem: null,
+  version: '',
+  previousFocus: null
+};
+
+function setChenjiStatus(text, { error = false } = {}) {
+  const status = $('chenjiStatus');
+  if (!status) return;
+  status.textContent = text || '';
+  status.classList.toggle('is-error', Boolean(error));
+}
+
+function setChenjiOptions(select, options, placeholder) {
+  const fragment = document.createDocumentFragment();
+  if (placeholder !== undefined) fragment.appendChild(new Option(placeholder, ''));
+  for (const item of options) fragment.appendChild(new Option(item.label, item.value));
+  select.replaceChildren(fragment);
+}
+
+function beginChenjiRequest() {
+  chenji.controller?.abort();
+  chenji.controller = new AbortController();
+  chenji.requestId += 1;
+  return { signal: chenji.controller.signal, id: chenji.requestId };
+}
+
+function resetChenjiSelections() {
+  chenji.session = null;
+  chenji.exams = [];
+  chenji.exam = null;
+  chenji.subjects = [];
+  chenji.subject = null;
+  chenji.classes = [];
+  chenji.classItem = null;
+  chenji.version = '';
+  chenji.generating = false;
+  $('chenjiExam').disabled = true;
+  $('chenjiExam').replaceChildren(new Option('加载中…', ''));
+  $('chenjiSubjectField').hidden = true;
+  $('chenjiSubject').disabled = true;
+  $('chenjiSubject').replaceChildren();
+  $('chenjiClass').disabled = true;
+  $('chenjiClass').replaceChildren(new Option('请先选择考试', ''));
+  $('chenjiGenerate').disabled = true;
+  $('chenjiGenerate').textContent = '一键生成课件';
+  $('chenjiHint').textContent = '课件包含每道试题、参考答案，以及该班级学生在各选项上的正确率统计。';
+}
+
+function closeChenjiDialog() {
+  if (!chenji.open) return;
+  chenji.open = false;
+  chenji.requestId += 1;
+  chenji.controller?.abort();
+  chenji.controller = null;
+  chenji.generating = false;
+  $('chenjiDialog').hidden = true;
+  chenji.previousFocus?.focus?.();
+}
+
+function openChenjiDialog() {
+  if (!state.token) {
+    toast('请先登录后再生成课件', { warn: true });
+    return;
+  }
+  if (!state.coursewareClient) return;
+  chenji.open = true;
+  chenji.previousFocus = document.activeElement;
+  resetChenjiSelections();
+  setChenjiStatus('正在登录晨计并获取考试列表…');
+  $('chenjiDialog').hidden = false;
+  $('chenjiClose').focus();
+  void startChenjiExamLoad();
+}
+
+async function startChenjiExamLoad() {
+  const token = state.token;
+  const apiBase = state.apiBase;
+  const { signal, id } = beginChenjiRequest();
+  try {
+    const data = await loadChenjiExams({ apiBase, token, signal });
+    if (id !== chenji.requestId || !chenji.open) return;
+    chenji.session = data.session;
+    chenji.exams = data.exams;
+    setChenjiOptions($('chenjiExam'), chenji.exams.map(exam => ({ value: exam.id, label: exam.name })), '请选择考试');
+    $('chenjiExam').disabled = chenji.exams.length === 0;
+    if (!chenji.exams.length) {
+      setChenjiStatus('暂无可用考试：晨计未找到已发布学情的任教学科考试', { error: true });
+      return;
+    }
+    setChenjiStatus(`已获取 ${chenji.exams.length} 场考试，请选择考试`);
+  } catch (error) {
+    if (id !== chenji.requestId || !chenji.open || error?.name === 'AbortError') return;
+    setChenjiStatus(`加载考试失败：${error.message || '未知错误'}`, { error: true });
+  }
+}
+
+async function handleChenjiExamChange() {
+  if (!chenji.open || chenji.generating) return;
+  const exam = chenji.exams.find(item => item.id === $('chenjiExam').value) || null;
+  chenji.exam = exam;
+  chenji.subjects = [];
+  chenji.subject = null;
+  chenji.classes = [];
+  chenji.classItem = null;
+  chenji.version = '';
+  $('chenjiSubjectField').hidden = true;
+  $('chenjiSubject').disabled = true;
+  $('chenjiSubject').replaceChildren();
+  $('chenjiClass').disabled = true;
+  $('chenjiClass').replaceChildren(new Option(exam ? '加载中…' : '请先选择考试', ''));
+  $('chenjiGenerate').disabled = true;
+  if (!exam) {
+    setChenjiStatus('请选择考试');
+    return;
+  }
+  const { signal, id } = beginChenjiRequest();
+  setChenjiStatus(`正在获取「${exam.name}」的班级信息…`);
+  try {
+    const info = await loadChenjiClasses({ session: chenji.session, exam, signal });
+    if (id !== chenji.requestId || !chenji.open) return;
+    chenji.version = info.version;
+    chenji.subjects = info.subjects;
+    chenji.subject = info.subjects[0] || null;
+    setChenjiOptions($('chenjiSubject'), info.subjects.map(subject => ({ value: subject.id, label: subject.name })));
+    if (chenji.subject) $('chenjiSubject').value = chenji.subject.id;
+    const multipleSubjects = info.subjects.length > 1;
+    $('chenjiSubjectField').hidden = !multipleSubjects;
+    $('chenjiSubject').disabled = !multipleSubjects;
+    populateChenjiClasses();
+    setChenjiStatus(`已选择「${exam.name}」${chenji.subject?.name ? ` · ${chenji.subject.name}` : ''}，请选择班级`);
+  } catch (error) {
+    if (id !== chenji.requestId || !chenji.open || error?.name === 'AbortError') return;
+    $('chenjiClass').replaceChildren(new Option('班级加载失败', ''));
+    setChenjiStatus(`加载班级失败：${error.message || '未知错误'}`, { error: true });
+  }
+}
+
+function populateChenjiClasses() {
+  const select = $('chenjiClass');
+  chenji.classes = Array.isArray(chenji.subject?.classes) ? chenji.subject.classes : [];
+  chenji.classItem = null;
+  if (!chenji.classes.length) {
+    select.disabled = true;
+    select.replaceChildren(new Option('该科目暂无已上传成绩的班级', ''));
+  } else {
+    setChenjiOptions(select, chenji.classes.map(item => ({
+      value: item.id,
+      label: `${item.name}（已上传 ${item.uploaded}${item.total ? `/${item.total}` : ''} 人）`
+    })), '请选择班级');
+    select.disabled = false;
+    select.value = '';
+  }
+  $('chenjiGenerate').disabled = true;
+}
+
+function handleChenjiSubjectChange() {
+  if (!chenji.open || chenji.generating) return;
+  chenji.subject = chenji.subjects.find(item => item.id === $('chenjiSubject').value) || null;
+  populateChenjiClasses();
+  if (chenji.exam) {
+    setChenjiStatus(`已选择「${chenji.exam.name}」${chenji.subject?.name ? ` · ${chenji.subject.name}` : ''}，请选择班级`);
+  }
+}
+
+function handleChenjiClassChange() {
+  if (!chenji.open || chenji.generating) return;
+  chenji.classItem = chenji.classes.find(item => item.id === $('chenjiClass').value) || null;
+  const ready = Boolean(chenji.classItem && chenji.exam && chenji.subject);
+  $('chenjiGenerate').disabled = !ready;
+  if (ready) {
+    setChenjiStatus(`将从晨计获取「${chenji.exam.name}」 · ${chenji.subject.name} · ${chenji.classItem.name} 的试题与班级作答统计，并生成逐题讲解课件`);
+  } else if (chenji.exam && chenji.subject) {
+    setChenjiStatus(`已选择「${chenji.exam.name}」${chenji.subject.name ? ` · ${chenji.subject.name}` : ''}，请选择班级`);
+  }
+}
+
+async function generateChenjiCoursewareFromDialog() {
+  if (!chenji.open || chenji.generating) return;
+  const { session, exam, subject, classItem } = chenji;
+  if (!session || !exam || !subject || !classItem) {
+    toast('请先选择考试和班级', { warn: true });
+    return;
+  }
+  const token = state.token;
+  const apiBase = state.apiBase;
+  const { signal, id } = beginChenjiRequest();
+  chenji.generating = true;
+  $('chenjiExam').disabled = true;
+  $('chenjiSubject').disabled = true;
+  $('chenjiClass').disabled = true;
+  $('chenjiGenerate').disabled = true;
+  $('chenjiGenerate').textContent = '正在生成…';
+  $('chenjiHint').textContent = '正在获取试题、答案和班级作答统计，并在后端生成 PDF 课件，请稍候…';
+  setChenjiStatus(`正在获取「${exam.name}」 · ${subject.name} · ${classItem.name} 的试题与班级作答统计…`);
+  try {
+    const result = await buildChenjiCourseware({
+      apiBase, token, session, exam, examInfo: { version: chenji.version }, subject, classInfo: classItem, signal
+    });
+    if (id !== chenji.requestId || !chenji.open) return;
+    chenji.generating = false;
+    closeChenjiDialog();
+    toast(`已生成《${result.title}》`);
+    await loadServerCourseware({ forManage: true, classId: manageClassId });
+  } catch (error) {
+    if (id !== chenji.requestId || !chenji.open || error?.name === 'AbortError') return;
+    chenji.generating = false;
+    setChenjiStatus(`生成失败：${error.message || '未知错误'}`, { error: true });
+    $('chenjiExam').disabled = false;
+    $('chenjiSubject').disabled = chenji.subjects.length <= 1;
+    $('chenjiClass').disabled = !chenji.classes.length;
+    $('chenjiGenerate').textContent = '一键生成课件';
+    $('chenjiGenerate').disabled = !(chenji.classItem && chenji.exam && chenji.subject);
+    $('chenjiHint').textContent = '课件包含每道试题、参考答案，以及该班级学生在各选项上的正确率统计。';
+    toast(error.message || '生成课件失败', { warn: true });
+  }
+}
+
 async function loadServerCourseware({ forManage = false, classId = null } = {}) {
   coursewareManageMode = forManage;
   if (!state.coursewareClient) return;
@@ -3477,6 +3708,8 @@ async function loadServerCourseware({ forManage = false, classId = null } = {}) 
   showView('CoursewareList');
   const manageFilter = $('cwManageClassFilter');
   if (manageFilter) manageFilter.hidden = !forManage;
+  const chenjiButton = $('cwChenjiButton');
+  if (chenjiButton) chenjiButton.hidden = !forManage;
   if (forManage) {
     try {
       await ensureManageClasses();
@@ -5622,6 +5855,22 @@ function bindStaticEvents() {
   });
   $('cwListUpload').addEventListener('click', () => pickCoursewareFile());
   $('cwListFileInput').addEventListener('change', (event) => uploadCourseware(event.target.files?.[0]));
+  $('cwChenjiButton').addEventListener('click', openChenjiDialog);
+  $('chenjiClose').addEventListener('click', closeChenjiDialog);
+  $('chenjiCancel').addEventListener('click', closeChenjiDialog);
+  $('chenjiDialog').addEventListener('click', (event) => {
+    if (event.target === $('chenjiDialog')) closeChenjiDialog();
+  });
+  $('chenjiExam').addEventListener('change', handleChenjiExamChange);
+  $('chenjiSubject').addEventListener('change', handleChenjiSubjectChange);
+  $('chenjiClass').addEventListener('change', handleChenjiClassChange);
+  $('chenjiGenerate').addEventListener('click', generateChenjiCoursewareFromDialog);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && chenji.open) {
+      event.preventDefault();
+      closeChenjiDialog();
+    }
+  });
 
   // 临时切出（课件继续在大屏播放）↔ 菜单里的「继续播放课件」回来；要真正结束用「结束播放」
   $('cwLeaveButton').addEventListener('click', () => leaveCoursewareToMenu());

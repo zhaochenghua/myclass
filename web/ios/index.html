@@ -24,7 +24,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261124-pentypefix" />
+    <link rel="stylesheet" href="./style.css?v=20261218-chenji" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -332,6 +332,7 @@
         </div>
         <div class="list-body" id="cwListBody"></div>
         <footer class="list-footer">
+          <button class="btn btn-primary" id="cwChenjiButton" type="button" hidden>从晨计生成课件</button>
           <button class="btn btn-ghost" data-clipboard-link type="button">剪贴板链接</button>
           <button class="btn btn-primary" id="cwListUpload" type="button">本地上传</button>
         </footer>
@@ -572,6 +573,36 @@
       </section>
     </div>
 
+    <!-- 从晨计生成课件：手机/平板先取晨计考试、班级、试题与作答统计，后端渲染 PDF 课件 -->
+    <div class="classroom-modal" id="chenjiDialog" hidden>
+      <section class="classroom-card chenji-card" role="dialog" aria-modal="true" aria-labelledby="chenjiTitle">
+        <header class="user-menu-header">
+          <h2 id="chenjiTitle">从晨计生成课件</h2>
+          <button class="user-menu-close" id="chenjiClose" type="button" aria-label="关闭">×</button>
+        </header>
+        <div class="chenji-body">
+          <p class="chenji-status" id="chenjiStatus" role="status" aria-live="polite">正在登录晨计并获取考试列表…</p>
+          <label class="chenji-field" for="chenjiExam">
+            <span>考试</span>
+            <select id="chenjiExam" disabled><option value="">加载中…</option></select>
+          </label>
+          <label class="chenji-field" id="chenjiSubjectField" for="chenjiSubject" hidden>
+            <span>科目</span>
+            <select id="chenjiSubject" disabled></select>
+          </label>
+          <label class="chenji-field" for="chenjiClass">
+            <span>班级</span>
+            <select id="chenjiClass" disabled><option value="">请先选择考试</option></select>
+          </label>
+          <p class="chenji-hint" id="chenjiHint">课件包含每道试题、参考答案，以及该班级学生在各选项上的正确率统计。</p>
+        </div>
+        <footer class="chenji-actions">
+          <button class="btn btn-ghost" id="chenjiCancel" type="button">关闭</button>
+          <button class="btn btn-primary" id="chenjiGenerate" type="button" disabled>一键生成课件</button>
+        </footer>
+      </section>
+    </div>
+
     <div class="classroom-modal" id="clipboardDialog" hidden>
         <section class="classroom-card clipboard-card" role="dialog" aria-modal="true" aria-labelledby="clipboardTitle">
         <h2 id="clipboardTitle">保存剪贴板链接</h2>
@@ -647,7 +678,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261122-display"></script>
-    <script type="module" src="./js/app.js?v=20261124-tailadjust"></script>
+    <script type="module" src="./js/app.js?v=20261218-chenji"></script>
   </body>
 </html>
 

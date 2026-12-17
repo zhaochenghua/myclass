@@ -11,6 +11,8 @@ const QRCode = require('qrcode');
 const setupWebSocket = require('./websocket');
 const { RoomManager } = require('./roomManager');
 const { createCoursewareStore } = require('./coursewareStore');
+const { createChenjiSession } = require('./chenjiSession');
+const { createChenjiCoursewareGenerator } = require('./chenjiCourseware');
 const { createCoursewareAdjustments } = require('./coursewareAdjustments');
 const { expandAnimations, PROFILE: ANIMATION_PROFILE, STATIC_PROFILE } = require('./expandAnimations');
 const { createClassStore } = require('./classStore');
@@ -238,6 +240,11 @@ const guestAccounts = createGuestAccounts({ readUsers, writeUsers,
   }
 });
 guestAccounts.ready.catch(error => console.error('Temporary account recovery failed:', error.message));
+const chenjiSession = createChenjiSession({ dataDir });
+const chenjiCourseware = createChenjiCoursewareGenerator({
+  publishCourseware,
+  tempRoot: path.join(tempRoot, 'chenji')
+});
 
 // The admin font page shows which fonts courseware still lacks and re-converts
 // affected Office files once an installed font can be applied.
@@ -254,6 +261,7 @@ server.headersTimeout = Math.min(120000, COURSEWARE_REQUEST_TIMEOUT_MS);
 
 app.disable('x-powered-by');
 app.use(`${PATH_PREFIX}/api/courseware/:id/adjustments`, requireAuth, express.json({ limit: '16mb' }));
+app.use(`${PATH_PREFIX}/api/chenji/courseware`, express.json({ limit: '2mb' }));
 const parseDefaultJson = express.json({ limit: '256kb' });
 app.use((req, res, next) => req.path.startsWith(`${PATH_PREFIX}/api/research/`) ? next() : parseDefaultJson(req, res, next));
 
@@ -879,6 +887,22 @@ app.post(`${PATH_PREFIX}/api/courseware`, requireAuth, upload.single('file'), as
     }
     release?.();
   }
+});
+
+// -- 晨计生成课件（前端从晨计取数，后端渲染课件） --
+app.post(`${PATH_PREFIX}/api/chenji/session`, requireAuth, async (req, res, next) => {
+  try {
+    if (req.user.temporary) return res.status(403).json({ error: '晨计生成课件仅供正式账号使用' });
+    res.set('Cache-Control', 'no-store').json(await chenjiSession.createSession());
+  } catch (error) { next(error); }
+});
+app.post(`${PATH_PREFIX}/api/chenji/courseware`, requireAuth, async (req, res, next) => {
+  try {
+    if (req.user.temporary) return res.status(403).json({ error: '晨计生成课件仅供正式账号使用' });
+    const result = await chenjiCourseware.generate(req.user.id, req.body);
+    recordUsage(req.user, 'uploads', { bytes: result.item.size, uniqueId: result.item.id });
+    res.set('Cache-Control', 'no-store').json(result);
+  } catch (error) { next(error); }
 });
 
 // 链接课件上传（不包含文件，仅标题+URL）
