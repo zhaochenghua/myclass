@@ -109,7 +109,11 @@ function normalizePayload(body) {
     const unanswered = (Array.isArray(raw.unanswered) ? raw.unanswered : [])
       .map(name => optionalText(name, `第 ${index + 1} 题未作答学生`, 40))
       .filter(Boolean);
-    return { no, section, stemHtml, options, answer, analysisHtml, score, classRate, campusRate, stats, gradeStats, unanswered };
+    if (Array.isArray(raw.zeroScoreStudents) && raw.zeroScoreStudents.length > 50) throw fail(400, `第 ${index + 1} 题0分学生名单过长`);
+    const zeroScoreStudents = (Array.isArray(raw.zeroScoreStudents) ? raw.zeroScoreStudents : [])
+      .map(name => optionalText(name, `第 ${index + 1} 题0分学生`, 40))
+      .filter(Boolean);
+    return { no, section, stemHtml, options, answer, analysisHtml, score, classRate, campusRate, stats, gradeStats, unanswered, zeroScoreStudents };
   });
   const summaryRaw = body.summary && typeof body.summary === 'object' && !Array.isArray(body.summary) ? body.summary : {};
   const summary = {
@@ -432,6 +436,7 @@ function buildCoursewareHtml(data, imageMap) {
       <div class="source-block" data-block-class="stats-block"><div class="stats-box"><div class="panel-title">班级作答统计</div>${statsHtml(question.stats)}</div></div>
       ${Array.isArray(question.gradeStats) && question.gradeStats.length ? `<div class="source-block" data-block-class="stats-block grade-stats-block"><div class="stats-box grade-stats-box"><div class="panel-title">年级作答统计</div>${statsHtml(question.gradeStats)}</div></div>` : ''}
       ${Array.isArray(question.unanswered) && question.unanswered.length ? `<div class="source-block" data-block-class="unanswered-block"><div class="unanswered-box"><span class="unanswered-title">未作答学生</span><span class="unanswered-names">${question.unanswered.map(name => escapeHtml(name)).join('、')}</span></div></div>` : ''}
+      ${Array.isArray(question.zeroScoreStudents) && question.zeroScoreStudents.length ? `<div class="source-block" data-block-class="unanswered-block zero-score-block"><div class="unanswered-box zero-score-box"><span class="unanswered-title">0分学生</span><span class="unanswered-names">${question.zeroScoreStudents.map(name => escapeHtml(name)).join('、')}</span></div></div>` : ''}
       ${analysis}
     </template>`;
   }).join('\n');
@@ -555,6 +560,9 @@ function buildCoursewareHtml(data, imageMap) {
   .right-side .unanswered-box { padding: 8px 11px; border-radius: 12px; border: 1px solid #f0c5c0; background: #fff5f4; color: #8d2c24; font-size: 15px; line-height: 1.55; }
   .right-side .unanswered-title { margin-right: 6px; color: #b42318; font-weight: 900; white-space: nowrap; }
   .right-side .unanswered-names { color: #7b2c25; font-weight: 700; overflow-wrap: anywhere; }
+  .right-side .zero-score-box { border-color: #f2d49b; background: #fffbeb; color: #8a5a0a; }
+  .right-side .zero-score-box .unanswered-title { color: #b45309; }
+  .right-side .zero-score-box .unanswered-names { color: #7c5211; }
   .block { flex: 0 0 auto; min-width: 0; }
   .rich-block { font-size: 26px; line-height: 1.55; color: #12243d; }
   .rich-block p { margin: 0 0 10px; }

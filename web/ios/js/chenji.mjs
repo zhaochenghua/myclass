@@ -240,8 +240,7 @@ function collectQuestionNodes(tree) {
   return nodes;
 }
 
-function unansweredStudentNames(list) {
-  const entry = (Array.isArray(list) ? list : []).find(item => String(item?.name ?? '').trim() === '未作答');
+function studentNamesForEntry(entry) {
   if (!entry) return [];
   const names = [];
   for (const answer of Array.isArray(entry.student_answers) ? entry.student_answers : []) {
@@ -250,6 +249,19 @@ function unansweredStudentNames(list) {
     if (names.length >= 100) break;
   }
   return names;
+}
+
+function unansweredStudentNames(list) {
+  const entry = (Array.isArray(list) ? list : []).find(item => String(item?.name ?? '').trim() === '未作答');
+  return studentNamesForEntry(entry);
+}
+
+function zeroScoreStudentNames(list) {
+  const entry = (Array.isArray(list) ? list : []).find(item => String(item?.name ?? '').trim() === '0分');
+  if (!entry) return [];
+  const count = Array.isArray(entry.student_answers) ? entry.student_answers.length : 0;
+  if (count < 1 || count > 3) return [];
+  return studentNamesForEntry(entry);
 }
 
 function normalizeDistributes(list) {
@@ -403,6 +415,7 @@ export async function buildChenjiCourseware({ apiBase, token, session, exam, exa
       gradeMaps.map(classMap => classMap?.[item.questionId])
     );
     item.payload.unanswered = unansweredStudentNames(map[item.questionId]?.distributes);
+    item.payload.zeroScoreStudents = zeroScoreStudentNames(map[item.questionId]?.distributes);
   }
   const clean = value => value === undefined || value === null ? '' : String(value).trim();
   const pickRow = (report, subjectId) => {
