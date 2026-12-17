@@ -59,6 +59,26 @@ function optionalCount(value, label) {
   return Math.floor(number);
 }
 
+function normalizeStatList(value, prefix) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 30).map(stat => {
+    if (!stat || typeof stat !== 'object') throw fail(400, `${prefix}作答统计格式无效`);
+    const label = textField(stat.label, `${prefix}统计项`, 60);
+    const rateRaw = stat.rate === undefined || stat.rate === null ? '' : String(stat.rate).trim();
+    if (rateRaw.length > 30) throw fail(400, `${prefix}统计比例过长`);
+    const count = Number(stat.count);
+    if (stat.count !== undefined && stat.count !== null && (!Number.isFinite(count) || count < 0 || count > 100000)) {
+      throw fail(400, `${prefix}统计人数无效`);
+    }
+    return {
+      label,
+      rate: rateRaw.replace(/%$/, ''),
+      count: stat.count === undefined || stat.count === null ? null : Math.floor(count),
+      correct: stat.correct === true
+    };
+  });
+}
+
 function normalizePayload(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw fail(400, '课件数据格式无效');
   const examName = textField(body.examName, '考试名称', 200);
@@ -83,23 +103,13 @@ function normalizePayload(body) {
     const score = raw.score === undefined || raw.score === null ? '' : textField(String(raw.score), `第 ${index + 1} 题分值`, 30, { required: false });
     const classRate = raw.classRate === undefined || raw.classRate === null ? '' : textField(String(raw.classRate), `第 ${index + 1} 题班级得分率`, 30, { required: false });
     const campusRate = raw.campusRate === undefined || raw.campusRate === null ? '' : textField(String(raw.campusRate), `第 ${index + 1} 题年级得分率`, 30, { required: false });
-    const stats = Array.isArray(raw.stats) ? raw.stats.slice(0, 30).map(stat => {
-      if (!stat || typeof stat !== 'object') throw fail(400, `第 ${index + 1} 题作答统计格式无效`);
-      const label = textField(stat.label, `第 ${index + 1} 题统计项`, 60);
-      const rateRaw = stat.rate === undefined || stat.rate === null ? '' : String(stat.rate).trim();
-      if (rateRaw.length > 30) throw fail(400, `第 ${index + 1} 题统计比例过长`);
-      const count = Number(stat.count);
-      if (stat.count !== undefined && stat.count !== null && (!Number.isFinite(count) || count < 0 || count > 100000)) {
-        throw fail(400, `第 ${index + 1} 题统计人数无效`);
-      }
-      return {
-        label,
-        rate: rateRaw.replace(/%$/, ''),
-        count: stat.count === undefined || stat.count === null ? null : Math.floor(count),
-        correct: stat.correct === true
-      };
-    }) : [];
-    return { no, section, stemHtml, options, answer, analysisHtml, score, classRate, campusRate, stats };
+    const stats = normalizeStatList(raw.stats, `第 ${index + 1} 题`);
+    const gradeStats = normalizeStatList(raw.gradeStats, `第 ${index + 1} 题年级`);
+    if (Array.isArray(raw.unanswered) && raw.unanswered.length > 200) throw fail(400, `第 ${index + 1} 题未作答名单过长`);
+    const unanswered = (Array.isArray(raw.unanswered) ? raw.unanswered : [])
+      .map(name => optionalText(name, `第 ${index + 1} 题未作答学生`, 40))
+      .filter(Boolean);
+    return { no, section, stemHtml, options, answer, analysisHtml, score, classRate, campusRate, stats, gradeStats, unanswered };
   });
   const summaryRaw = body.summary && typeof body.summary === 'object' && !Array.isArray(body.summary) ? body.summary : {};
   const summary = {
@@ -409,6 +419,8 @@ function buildCoursewareHtml(data, imageMap) {
       ${optionBlocks}
       <div class="source-block" data-block-class="answer-block"><div class="answer-box"><div class="label">参考答案</div><div class="answer">${answerHtml}</div></div></div>
       <div class="source-block" data-block-class="stats-block"><div class="stats-box"><div class="panel-title">班级作答统计</div>${statsHtml(question.stats)}</div></div>
+      ${Array.isArray(question.gradeStats) && question.gradeStats.length ? `<div class="source-block" data-block-class="stats-block grade-stats-block"><div class="stats-box grade-stats-box"><div class="panel-title">年级作答统计</div>${statsHtml(question.gradeStats)}</div></div>` : ''}
+      ${Array.isArray(question.unanswered) && question.unanswered.length ? `<div class="source-block" data-block-class="unanswered-block"><div class="unanswered-box"><span class="unanswered-title">未作答学生</span><span class="unanswered-names">${question.unanswered.map(name => escapeHtml(name)).join('、')}</span></div></div>` : ''}
       ${analysis}
     </template>`;
   }).join('\n');
@@ -512,19 +524,24 @@ function buildCoursewareHtml(data, imageMap) {
   .page-body.score-body { gap: 4px; }
   .page-body.q-layout { flex-direction: row; align-items: stretch; gap: 18px; }
   .left-column { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
-  .right-side { flex: 0 0 380px; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
-  .right-side .answer-box { padding: 12px 14px; border-radius: 14px; }
-  .right-side .answer-box .label { margin-bottom: 3px; font-size: 16px; }
-  .right-side .answer-box .answer { font-size: 30px; }
-  .right-side .answer-box .answer img { max-height: 170px; }
-  .right-side .stats-box { padding: 12px 14px; border-radius: 14px; }
-  .right-side .panel-title { margin-bottom: 8px; font-size: 18px; }
-  .right-side .stats { display: flex; flex-direction: column; gap: 7px; }
-  .right-side .stat-row { grid-template-columns: 80px minmax(0, 1fr) 74px 54px; gap: 6px; font-size: 17px; }
-  .right-side .stat-bar { height: 15px; }
-  .right-side .stat-rate { font-size: 17px; }
-  .right-side .stat-count { font-size: 15px; }
-  .right-side .stats .empty { font-size: 17px; }
+  .right-side { flex: 0 0 380px; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+  .right-side .answer-box { padding: 10px 12px; border-radius: 13px; }
+  .right-side .answer-box .label { margin-bottom: 2px; font-size: 15px; }
+  .right-side .answer-box .answer { font-size: 28px; }
+  .right-side .answer-box .answer img { max-height: 96px; }
+  .right-side .stats-box { padding: 9px 11px; border-radius: 13px; }
+  .right-side .panel-title { margin-bottom: 6px; font-size: 17px; }
+  .right-side .panel-title::before { width: 4px; height: 17px; }
+  .right-side .grade-stats-box .panel-title::before { background: #0ea5e9; }
+  .right-side .stats { display: flex; flex-direction: column; gap: 5px; }
+  .right-side .stat-row { grid-template-columns: 74px minmax(0, 1fr) 66px 48px; gap: 5px; font-size: 16px; }
+  .right-side .stat-bar { height: 14px; }
+  .right-side .stat-rate { font-size: 16px; }
+  .right-side .stat-count { font-size: 14px; }
+  .right-side .stats .empty { font-size: 15px; }
+  .right-side .unanswered-box { padding: 8px 11px; border-radius: 12px; border: 1px solid #f0c5c0; background: #fff5f4; color: #8d2c24; font-size: 15px; line-height: 1.55; }
+  .right-side .unanswered-title { margin-right: 6px; color: #b42318; font-weight: 900; white-space: nowrap; }
+  .right-side .unanswered-names { color: #7b2c25; font-weight: 700; overflow-wrap: anywhere; }
   .block { flex: 0 0 auto; min-width: 0; }
   .rich-block { font-size: 26px; line-height: 1.55; color: #12243d; }
   .rich-block p { margin: 0 0 10px; }
@@ -915,8 +932,7 @@ ${scoreTemplate}
     var stemBlocks = [];
     var analysisBlocks = [];
     var analysisLabel = null;
-    var answerBlock = null;
-    var statsBlock = null;
+    var sideBlocks = [];
     Array.prototype.forEach.call(content.children, function (node) {
       if (node.classList.contains('source-head') || node.classList.contains('source-foot')) return;
       if (node.classList.contains('source-rich')) {
@@ -946,15 +962,14 @@ ${scoreTemplate}
         Array.prototype.forEach.call(node.childNodes, function (child) {
           block.appendChild(child.cloneNode(true));
         });
-        if (node.dataset.blockClass === 'answer-block') answerBlock = block;
-        else if (node.dataset.blockClass === 'stats-block') statsBlock = block;
+        sideBlocks.push(block);
       }
     });
 
     var meta = {
       head: headSource,
       footText: footSource ? footSource.textContent : '',
-      sideBlocks: [answerBlock, statsBlock].filter(Boolean)
+      sideBlocks: sideBlocks
     };
     var questionPageStarted = false;
     var left = null;

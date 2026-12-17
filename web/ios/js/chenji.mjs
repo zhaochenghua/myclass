@@ -240,6 +240,18 @@ function collectQuestionNodes(tree) {
   return nodes;
 }
 
+function unansweredStudentNames(list) {
+  const entry = (Array.isArray(list) ? list : []).find(item => String(item?.name ?? '').trim() === '未作答');
+  if (!entry) return [];
+  const names = [];
+  for (const answer of Array.isArray(entry.student_answers) ? entry.student_answers : []) {
+    const name = String(answer?.student?.student_name || answer?.student?.name || answer?.student_name || '').trim();
+    if (name && !names.includes(name)) names.push(name);
+    if (names.length >= 100) break;
+  }
+  return names;
+}
+
 function normalizeDistributes(list) {
   return (Array.isArray(list) ? list : []).map(item => {
     const seq = Number(item?.seq);
@@ -254,6 +266,49 @@ function normalizeDistributes(list) {
     };
   }).filter(item => item.label && (item.seq >= 0 || item.count > 0 || Number.parseFloat(item.rate) > 0 || item.correct))
     .map(({ label, rate, count, correct }) => ({ label, rate, count, correct }));
+}
+
+async function mapWithLimit(items, limit, worker) {
+  const list = Array.isArray(items) ? items : [];
+  const results = new Array(list.length);
+  let next = 0;
+  async function run() {
+    while (next < list.length) {
+      const index = next++;
+      results[index] = await worker(list[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, list.length) }, run));
+  return results;
+}
+
+function aggregateGradeDistributes(items) {
+  const byLabel = new Map();
+  for (const item of items) {
+    for (const raw of Array.isArray(item?.distributes) ? item.distributes : []) {
+      const label = String(raw?.name ?? '').trim();
+      if (!label) continue;
+      const count = Array.isArray(raw?.student_answers) ? raw.student_answers.length : 0;
+      const seq = Number(raw?.seq);
+      const keep = count > 0 || raw?.right_or_full === true || (Number.isFinite(seq) && seq >= 0);
+      if (!keep) continue;
+      if (!byLabel.has(label)) {
+        byLabel.set(label, { label, count: 0, correct: false, seq: Number.isFinite(seq) ? seq : 0 });
+      }
+      const entry = byLabel.get(label);
+      entry.count += count;
+      if (raw?.right_or_full === true) entry.correct = true;
+    }
+  }
+  const total = [...byLabel.values()].reduce((sum, item) => sum + item.count, 0);
+  return [...byLabel.values()]
+    .sort((a, b) => a.seq - b.seq || a.label.localeCompare(b.label))
+    .map(item => ({
+      label: item.label,
+      rate: total > 0 ? String(Number(((item.count / total) * 100).toFixed(2))) : '0',
+      count: item.count,
+      correct: item.correct
+    }));
 }
 
 export async function buildChenjiCourseware({ apiBase, token, session, exam, examInfo, subject, classInfo, signal }) {
@@ -319,18 +374,36 @@ export async function buildChenjiCourseware({ apiBase, token, session, exam, exa
     };
   });
   const questionIds = questions.map(item => item.questionId).filter(Boolean);
-  const distribute = await chenjiPost(session, '/api/edu/halo/get_question_student_answer_distribute', {
+  const distributeBase = {
     question_ids: questionIds,
     report_id: exam.id,
     exam_subject: Number(subject.id) || subject.id,
     version: examInfo.version || '',
     config_group_id: exam.configGroupId,
-    choice_label_code: '0',
+    choice_label_code: '0'
+  };
+  const distribute = await chenjiPost(session, '/api/edu/halo/get_question_student_answer_distribute', {
+    ...distributeBase,
     class_ids: [classInfo.id]
   }, { signal, timeoutMs: 45000 });
   const map = distribute?.question_distribute_map || {};
+  // 年级作答统计：汇总本学科全部已上传成绩班级的各选项人数，再计算年级比例。
+  const otherClasses = (Array.isArray(subject.classes) ? subject.classes : [])
+    .filter(item => item?.id && String(item.id) !== String(classInfo.id));
+  const otherMaps = await mapWithLimit(otherClasses, 4, async item => {
+    const data = await chenjiPost(session, '/api/edu/halo/get_question_student_answer_distribute', {
+      ...distributeBase,
+      class_ids: [item.id]
+    }, { signal, timeoutMs: 45000 });
+    return data?.question_distribute_map || {};
+  });
+  const gradeMaps = [map, ...otherMaps];
   for (const item of questions) {
     item.payload.stats = normalizeDistributes(map[item.questionId]?.distributes);
+    item.payload.gradeStats = aggregateGradeDistributes(
+      gradeMaps.map(classMap => classMap?.[item.questionId])
+    );
+    item.payload.unanswered = unansweredStudentNames(map[item.questionId]?.distributes);
   }
   const clean = value => value === undefined || value === null ? '' : String(value).trim();
   const pickRow = (report, subjectId) => {
