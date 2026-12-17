@@ -25,7 +25,7 @@ test('sanitizeHtml keeps safe question markup and strips scripts and event handl
   );
   assert.match(html, /题干/);
   assert.match(html, /data:image\/png;base64,AA==/);
-  assert.match(html, /style="width:120\.5px;height:auto"/);
+  assert.match(html, /style="width:289px;aspect-ratio:120\.5 \/ 40;height:auto"/);
   assert.match(html, /colspan="2"/);
   assert.doesNotMatch(html, /script|onclick|onerror|javascript:/i);
 });
@@ -58,8 +58,7 @@ test('analysis images are kept in the generated courseware even without text', (
     }]
   });
   const html = buildCoursewareHtml(payload, new Map([[analysisUrl, 'data:image/png;base64,AA==']]));
-  assert.match(html, /q-body has-analysis/);
-  assert.match(html, /class="analysis fit-box"/);
+  assert.match(html, /class="source-rich" data-kind="analysis"/);
   assert.match(html, /data:image\/png;base64,AA==/);
 });
 
@@ -218,4 +217,30 @@ test('each teacher must enter and keep their own Chenji credentials', async t =>
 
   await assert.rejects(session.createSession('bob', { account: '13800000000', password: 'wrong' }), /账号或密码错误/);
   await assert.rejects(session.createSession('bob'), error => error.status === 428 && error.needsCredentials === true);
+});
+
+test('long question content is paginated into multiple slides instead of being squeezed', { timeout: 60000 }, async t => {
+  const server = await startTestServer();
+  t.after(() => server.close());
+  const auth = { Authorization: 'Bearer alice-test-token', 'Content-Type': 'application/json' };
+  const response = await fetch(`${server.base}/api/chenji/courseware`, {
+    method: 'POST',
+    headers: auth,
+    body: JSON.stringify({
+      examName: '长题测试',
+      subjectName: '通用技术',
+      className: '测试班',
+      questions: [{
+        no: '1',
+        stemHtml: `<p>${'这是一段需要分页显示的长题干文字。'.repeat(180)}</p>`,
+        answer: 'B',
+        stats: [{ label: 'A', rate: '10', count: 1, correct: false }, { label: 'B', rate: '90', count: 9, correct: true }]
+      }]
+    })
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  const pdfResponse = await fetch(new URL(result.item.url, server.base));
+  const pdf = await PDFDocument.load(Buffer.from(await pdfResponse.arrayBuffer()));
+  assert.ok(pdf.getPageCount() >= 4, `expected multiple question pages, got ${pdf.getPageCount()}`);
 });
