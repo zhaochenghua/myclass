@@ -62,6 +62,36 @@ test('analysis images are kept in the generated courseware even without text', (
   assert.match(html, /data:image\/png;base64,AA==/);
 });
 
+test('cover renders class summary and student scores remain intact', () => {
+  const payload = normalizePayload({
+    examName: '高三周练12.5',
+    subjectName: '通用技术',
+    className: '高三通选1',
+    summary: {
+      avgClass: '32.47', avgGrade: '32.47', maxClass: '39', maxGrade: '39',
+      excellentClass: '0', excellentGrade: '0', passClass: '60', passGrade: '60',
+      rank: '1', fullScore: '50', should: 18, indeed: 15
+    },
+    students: [
+      { name: '郑楚阳', code: '270736', score: '39', classRank: '1', campusRank: '1', absent: false },
+      { name: '方智阳', code: '270214', score: '', classRank: '', campusRank: '', absent: true }
+    ],
+    questions: [{ no: '16', stemHtml: '<p>题干</p>', answer: 'B', stats: [] }]
+  });
+  assert.equal(payload.summary.avgClass, '32.47');
+  assert.equal(payload.students.length, 2);
+  assert.equal(payload.students[1].absent, true);
+  const html = buildCoursewareHtml(payload, new Map());
+  assert.match(html, /class="cover-stats"/);
+  assert.match(html, /年级排名（平均分）/);
+  assert.match(html, /32\.47/);
+  assert.match(html, /template class="score-template"/);
+  assert.match(html, /郑楚阳/);
+  assert.match(html, /270736/);
+  assert.match(html, /缺考/);
+  assert.match(html, /id="score-pages"/);
+});
+
 test('normalizePayload validates question data and bounds', () => {
   const payload = normalizePayload({
     examName: ' 期中考试 ',
@@ -243,4 +273,41 @@ test('long question content is paginated into multiple slides instead of being s
   const pdfResponse = await fetch(new URL(result.item.url, server.base));
   const pdf = await PDFDocument.load(Buffer.from(await pdfResponse.arrayBuffer()));
   assert.ok(pdf.getPageCount() >= 4, `expected multiple question pages, got ${pdf.getPageCount()}`);
+});
+
+
+test('student score list paginates after the cover and before question analysis', { timeout: 60000 }, async t => {
+  const server = await startTestServer();
+  t.after(() => server.close());
+  const auth = { Authorization: 'Bearer alice-test-token', 'Content-Type': 'application/json' };
+  const students = Array.from({ length: 30 }, (_, index) => ({
+    name: `学生${index + 1}`,
+    code: String(270100 + index),
+    score: String(40 - index),
+    classRank: String(index + 1),
+    campusRank: String(index + 1),
+    absent: false
+  }));
+  const response = await fetch(`${server.base}/api/chenji/courseware`, {
+    method: 'POST',
+    headers: auth,
+    body: JSON.stringify({
+      examName: '成绩分页测试',
+      subjectName: '通用技术',
+      className: '测试班',
+      summary: {
+        avgClass: '35', avgGrade: '34', maxClass: '40', maxGrade: '42',
+        excellentClass: '10', excellentGrade: '12', passClass: '80', passGrade: '85',
+        rank: '2', fullScore: '50', should: 30, indeed: 30
+      },
+      students,
+      questions: [{ no: '1', stemHtml: '<p>题干</p>', answer: 'B', stats: [] }]
+    })
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  const pdfResponse = await fetch(new URL(result.item.url, server.base));
+  const pdf = await PDFDocument.load(Buffer.from(await pdfResponse.arrayBuffer()));
+  // 1页首页 + 至少3页学生成绩 + 1页试题
+  assert.ok(pdf.getPageCount() >= 5, `expected cover + score pages + question, got ${pdf.getPageCount()}`);
 });
