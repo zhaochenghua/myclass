@@ -175,12 +175,14 @@ function safeNumber(value, max) {
   return Math.min(max, Math.round(number * 100) / 100);
 }
 
-function imageWidthFromTag(tag, attrText) {
+function imageSizeFromTag(tag, attrText) {
   const style = attrText.match(/\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
   const styleText = style ? (style[1] ?? style[2] ?? '') : '';
-  const fromStyle = /(?:^|;)\s*width\s*:\s*(\d+(?:\.\d+)?)\s*(px)?/i.exec(styleText);
-  if (fromStyle) return safeNumber(fromStyle[1], 2000);
-  return safeNumber(attrValue(tag, 'width'), 2000);
+  const widthMatch = /(?:^|;)\s*width\s*:\s*(\d+(?:\.\d+)?)\s*(px)?/i.exec(styleText);
+  const heightMatch = /(?:^|;)\s*height\s*:\s*(\d+(?:\.\d+)?)\s*(px)?/i.exec(styleText);
+  const width = widthMatch ? safeNumber(widthMatch[1], 2000) : safeNumber(attrValue(tag, 'width'), 2000);
+  const height = heightMatch ? safeNumber(heightMatch[1], 2000) : safeNumber(attrValue(tag, 'height'), 2000);
+  return { width, height };
 }
 
 function sanitizeHtml(input, imageMap = new Map()) {
@@ -212,8 +214,10 @@ function sanitizeHtml(input, imageMap = new Map()) {
       }
       if (!safeSrc) continue;
       const alt = attrValue(token, 'alt').slice(0, 200);
-      const width = imageWidthFromTag(token, token.replace(/^<img\b/i, ''));
-      const style = width ? ` style="width:${width}px;height:auto"` : '';
+      const size = imageSizeFromTag(token, token.replace(/^<img\b/i, ''));
+      const displayWidth = size.width ? Math.min(4000, Math.round(size.width * 2.4)) : 0;
+      const aspect = size.width && size.height ? `aspect-ratio:${size.width} / ${size.height};` : '';
+      const style = displayWidth ? ` style="width:${displayWidth}px;${aspect}height:auto"` : ` style="${aspect}height:auto"`;
       output += `<img src="${escapeHtml(safeSrc)}"${alt ? ` alt="${escapeHtml(alt)}"` : ''}${style}>`;
       continue;
     }
@@ -280,7 +284,7 @@ function buildCoursewareHtml(data, imageMap) {
     ? `${data.examName} · ${data.subjectName} · ${data.className}`
     : `${data.examName} · ${data.className}`;
   const generatedAt = new Date().toLocaleString('zh-CN', { hour12: false });
-  const questions = data.questions.map((question, index) => {
+  const templates = data.questions.map((question, index) => {
     const stem = sanitizeHtml(question.stemHtml, imageMap);
     const options = question.options.map(option => ({
       title: option.title,
@@ -295,8 +299,9 @@ function buildCoursewareHtml(data, imageMap) {
     const analysisHtml = sanitizeHtml(question.analysisHtml, imageMap);
     const hasAnalysis = hasRichContent(analysisHtml);
     const hasOptionContent = options.some(option => hasRichContent(option.html));
-    const optionList = hasOptionContent
-      ? `<div class="options">${options.map(option => `<div class="option"><b>${escapeHtml(option.title)}.</b> ${option.html}</div>`).join('')}</div>`
+    const optionBlocks = hasOptionContent
+      ? options.filter(option => hasRichContent(option.html))
+        .map(option => `<div class="source-option"><b>${escapeHtml(option.title)}.</b> ${option.html}</div>`).join('')
       : '';
     const metaChips = [];
     if (question.score && Number(question.score) > 0) metaChips.push(`${escapeHtml(question.score)} 分`);
@@ -306,28 +311,20 @@ function buildCoursewareHtml(data, imageMap) {
       ? metaChips.map(text => `<span class="meta-chip">${text}</span>`).join('')
       : '<span class="meta-chip">逐题讲解</span>';
     const analysis = hasAnalysis
-      ? `<div class="analysis fit-box"><div class="panel-title">解析</div><div class="fit-viewport"><div class="fit-inner analysis-inner rich">${analysisHtml}</div></div></div>`
+      ? `<div class="source-label">解析</div><div class="source-rich" data-kind="analysis"><div class="rich">${analysisHtml}</div></div>`
       : '';
-    return `<section class="page question">
-      <header class="q-head">
+    return `<template class="question-template">
+      <header class="q-head source-head">
         <div class="q-title"><span class="q-badge">第 ${escapeHtml(question.no)} 题</span>${question.section ? `<span class="q-section">${escapeHtml(question.section)}</span>` : ''}</div>
         <div class="q-meta">${metaHtml}</div>
       </header>
-      <div class="q-body${hasAnalysis ? ' has-analysis' : ''}">
-        <div class="work">
-          <div class="stem fit-box"><div class="fit-viewport"><div class="fit-inner stem-inner"><div class="rich stem-rich">${stem || '<p class="empty">（题干为空）</p>'}</div>${optionList}</div></div></div>
-          ${analysis}
-        </div>
-        <aside class="side">
-          <div class="answer-box"><div class="label">参考答案</div><div class="answer">${answerHtml}</div></div>
-          <div class="stats-box">
-            <div class="panel-title">班级作答统计</div>
-            ${statsHtml(question.stats)}
-          </div>
-        </aside>
-      </div>
-      <footer class="q-foot"><span>${escapeHtml(title)}</span><span class="foot-page">${index + 1} / ${data.questions.length}</span></footer>
-    </section>`;
+      <span class="source-foot">${escapeHtml(title)}</span>
+      <div class="source-rich" data-kind="stem"><div class="rich">${stem || '<p class="empty">（题干为空）</p>'}</div></div>
+      ${optionBlocks}
+      <div class="source-block" data-block-class="answer-block"><div class="answer-box"><div class="label">参考答案</div><div class="answer">${answerHtml}</div></div></div>
+      <div class="source-block" data-block-class="stats-block"><div class="stats-box"><div class="panel-title">班级作答统计</div>${statsHtml(question.stats)}</div></div>
+      ${analysis}
+    </template>`;
   }).join('\n');
 
   const tags = [data.subjectName, data.className].filter(Boolean)
@@ -354,8 +351,6 @@ function buildCoursewareHtml(data, imageMap) {
   .cover-tags { display: flex; flex-wrap: wrap; gap: 12px; }
   .cover-tag { padding: 7px 20px; border-radius: 999px; border: 1px solid #b8ecd9; background: #e7fbf4; color: #0f5b49; font-size: 24px; font-weight: 800; }
   .cover-tag.is-subject { border-color: #c6dcff; background: #eaf2ff; color: #1e45a5; }
-  .cover-desc { margin: 30px 0 0; font-size: 22px; font-weight: 600; line-height: 1.7; color: #345778; }
-  .cover-note { margin-top: 20px; max-width: 10.8in; padding: 15px 20px; border-radius: 12px; border: 1px solid #d9e8fa; border-left: 6px solid #2563eb; background: #ffffffcc; font-size: 19px; line-height: 1.7; color: #315273; }
   .cover-footer { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding-top: 16px; border-top: 1px solid #d8e6f5; font-size: 18px; color: #5d7590; }
 
   .q-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 11px; border-bottom: 2px solid #e1ecf8; }
@@ -365,49 +360,41 @@ function buildCoursewareHtml(data, imageMap) {
   .q-meta { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   .meta-chip { padding: 5px 12px; border-radius: 999px; border: 1px solid #d9e7f7; background: #f1f6fc; color: #27496f; font-size: 17px; font-weight: 700; white-space: nowrap; }
 
-  .q-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 20px; padding-top: 14px; }
-  .work { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
-  .fit-box { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: 16px; border: 1px solid #dfeaf7; background: #f9fcff; padding: 11px 13px; }
-  .stem.fit-box { flex: 1 1 auto; }
-  .q-body.has-analysis .stem.fit-box { flex: 1 1 0; }
-  .analysis.fit-box { flex: 1 1 0; background: #fff; border-color: #cfe2fb; }
-  .fit-viewport { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; align-items: flex-start; justify-content: center; }
-  .fit-inner { display: inline-block; max-width: 100%; vertical-align: top; text-align: left; }
-  .stem-inner { font-size: 25px; line-height: 1.55; color: #12243d; }
-  .stem-inner p { margin: 0 0 10px; }
-  .stem-inner img { width: auto; max-width: 100%; height: auto !important; display: inline-block; vertical-align: middle; }
-  .stem-inner table { border-collapse: collapse; max-width: 100%; }
-  .stem-inner td, .stem-inner th { border: 1px solid #aebdd0; padding: 6px 10px; }
-  .options { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
-  .option { padding: 8px 12px; border-radius: 10px; border: 1px solid #e3edf8; background: #fff; font-size: 23px; line-height: 1.5; }
-  .option b { margin-right: 4px; color: #1d4ed8; }
-
-  .side { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 13px; overflow: hidden; }
-  .answer-box { flex: 0 0 auto; padding: 14px 18px; border-radius: 16px; border: 1.5px solid #a8dfbd; background: linear-gradient(135deg, #e8faf0, #f4fff8); }
-  .answer-box .label { margin-bottom: 5px; color: #137a45; font-size: 17px; font-weight: 800; letter-spacing: 0.08em; }
-  .answer-box .answer { color: #0c5a31; font-size: 34px; font-weight: 900; line-height: 1.3; overflow-wrap: anywhere; }
-  .answer-box .answer .rich p { margin: 0; }
-  .answer-box .answer .rich img { width: auto; max-width: 100%; max-height: 160px; height: auto; }
-  .answer-missing { color: #60748c; font-size: 21px; font-weight: 700; }
-  .stats-box { padding: 14px 16px; border-radius: 16px; border: 1.5px solid #dce8f6; background: #fff; }
-  .panel-title { display: flex; align-items: center; gap: 8px; margin: 0 0 9px; color: #17365e; font-size: 19px; font-weight: 900; flex: 0 0 auto; }
-  .panel-title::before { content: ""; width: 5px; height: 19px; border-radius: 3px; background: #2563eb; display: inline-block; }
-  .stats { display: flex; flex-direction: column; gap: 9px; }
-  .stat-row { display: grid; grid-template-columns: 78px minmax(0, 1fr) 86px 68px; align-items: center; gap: 8px; font-size: 19px; line-height: 1.2; }
+  .page-body { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 12px; padding-top: 14px; }
+  .block { flex: 0 0 auto; min-width: 0; }
+  .rich-block { font-size: 26px; line-height: 1.55; color: #12243d; }
+  .rich-block p { margin: 0 0 10px; }
+  .rich-block p:last-child { margin-bottom: 0; }
+  .rich-block img { max-width: 100%; height: auto !important; display: inline-block; vertical-align: middle; }
+  .rich-block table { border-collapse: collapse; max-width: 100%; }
+  .rich-block td, .rich-block th { border: 1px solid #aebdd0; padding: 6px 10px; }
+  .analysis-rich { font-size: 22px; line-height: 1.55; color: #1a2c44; }
+  .img-block { display: flex; justify-content: center; }
+  .img-block img { display: block; max-width: 100%; height: auto !important; }
+  .img-slice { width: 100%; }
+  .img-slice img { display: block; max-width: none; }
+  .option { padding: 8px 14px; border-radius: 12px; border: 1px solid #e3edf8; background: #fff; font-size: 24px; line-height: 1.5; }
+  .option b { margin-right: 6px; color: #1d4ed8; }
+  .answer-box { padding: 14px 20px; border-radius: 16px; border: 1.5px solid #a8dfbd; background: linear-gradient(135deg, #e8faf0, #f4fff8); }
+  .answer-box .label { margin-bottom: 5px; color: #137a45; font-size: 18px; font-weight: 800; letter-spacing: 0.08em; }
+  .answer-box .answer { color: #0c5a31; font-size: 38px; font-weight: 900; line-height: 1.3; overflow-wrap: anywhere; }
+  .answer-box .answer p { margin: 0; }
+  .answer-box .answer img { display: block; max-width: 100%; max-height: 340px; width: auto !important; height: auto !important; margin: 4px auto; }
+  .answer-missing { color: #60748c; font-size: 22px; font-weight: 700; }
+  .stats-box { padding: 15px 20px; border-radius: 16px; border: 1.5px solid #dce8f6; background: #fff; }
+  .panel-title { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; color: #17365e; font-size: 21px; font-weight: 900; }
+  .panel-title::before, .analysis-label::before { content: ""; width: 5px; height: 21px; border-radius: 3px; background: #2563eb; display: inline-block; }
+  .analysis-label { display: flex; align-items: center; gap: 8px; padding: 2px 0 0; color: #17365e; font-size: 21px; font-weight: 900; }
+  .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 34px; }
+  .stat-row { display: grid; grid-template-columns: 86px minmax(0, 1fr) 94px 78px; align-items: center; gap: 10px; font-size: 21px; line-height: 1.2; }
   .stat-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #243a58; font-weight: 800; }
-  .stat-bar { height: 17px; border-radius: 9px; overflow: hidden; background: #e7edf6; }
-  .stat-bar i { display: block; height: 100%; border-radius: 9px; background: linear-gradient(90deg, #7b92b2, #5a7498); }
+  .stat-bar { height: 19px; border-radius: 10px; overflow: hidden; background: #e7edf6; }
+  .stat-bar i { display: block; height: 100%; border-radius: 10px; background: linear-gradient(90deg, #7b92b2, #5a7498); }
   .stat-row.is-correct .stat-label { color: #137a45; }
   .stat-row.is-correct .stat-bar i { background: linear-gradient(90deg, #1fa963, #35d488); }
   .stat-rate { text-align: right; color: #1f3654; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .stat-count { text-align: right; color: #667b94; font-size: 17px; white-space: nowrap; }
-  .stats .empty { margin: 0; color: #667b94; font-size: 18px; }
-  .analysis-inner { font-size: 19px; line-height: 1.55; color: #1a2c44; }
-  .analysis-inner p { margin: 0 0 8px; }
-  .analysis-inner img { width: auto; max-width: 100%; height: auto !important; display: block; margin: 4px auto; }
-  .analysis-inner table { border-collapse: collapse; max-width: 100%; }
-  .analysis-inner td, .analysis-inner th { border: 1px solid #aebdd0; padding: 6px 10px; }
-
+  .stat-count { text-align: right; color: #667b94; font-size: 19px; white-space: nowrap; }
+  .stats .empty { margin: 0; color: #667b94; font-size: 20px; }
   .q-foot { flex: 0 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 18px; margin-top: 10px; padding-top: 8px; border-top: 1px solid #e1e9f3; color: #73869d; font-size: 15px; }
   .foot-page { padding: 3px 12px; border-radius: 999px; background: #eff6ff; color: #315781; font-weight: 800; }
   .empty { color: #8395aa; }
@@ -420,35 +407,341 @@ function buildCoursewareHtml(data, imageMap) {
     <div class="cover-main">
       <h1>${escapeHtml(data.examName)}</h1>
       <div class="cover-tags">${tags}</div>
-      <p class="cover-desc">共 ${data.questions.length} 道试题 · 每页一题 · 含参考答案、解析（如有）与学生选项作答率</p>
     </div>
-    <div class="cover-note">每道试题包含完整题目内容、参考答案与解析（如有），以及本班学生在各选项上的正确率与人数；主观题显示班级得分分布。</div>
   </div>
-  <div class="cover-footer"><span>生成时间：${escapeHtml(generatedAt)}</span><span>MyClass 课件管理</span></div>
+  <div class="cover-footer"><span>共 ${data.questions.length} 道试题</span><span>生成时间：${escapeHtml(generatedAt)}</span></div>
 </section>
-${questions}
+<div id="question-pages"></div>
+${templates}
 <script>
 (function () {
-  function fitBoxes() {
-    document.querySelectorAll('.page.question .fit-box').forEach(function (box) {
-      var viewport = box.querySelector('.fit-viewport');
-      var inner = box.querySelector('.fit-inner');
-      if (!viewport || !inner) return;
-      inner.style.zoom = '1';
-      var availW = viewport.clientWidth;
-      var availH = viewport.clientHeight;
-      var rect = inner.getBoundingClientRect();
-      if (!availW || !availH || !rect.width || !rect.height) return;
-      var scale = Math.min(availW / rect.width, availH / rect.height, 2.35);
-      scale = Math.max(0.2, scale);
-      inner.style.zoom = String(Math.round(scale * 1000) / 1000);
+  var output = document.getElementById('question-pages');
+  var templates = Array.prototype.slice.call(document.querySelectorAll('template.question-template'));
+
+  function makePage(template, continued) {
+    var page = document.createElement('section');
+    page.className = 'page question';
+    var head = template.head.cloneNode(true);
+    head.classList.remove('source-head');
+    if (continued) {
+      var badge = head.querySelector('.q-badge');
+      if (badge) badge.textContent = badge.textContent.replace(/（续）$/, '') + '（续）';
+    }
+    var body = document.createElement('div');
+    body.className = 'page-body';
+    var foot = document.createElement('footer');
+    foot.className = 'q-foot';
+    var left = document.createElement('span');
+    left.textContent = template.footText;
+    var right = document.createElement('span');
+    right.className = 'foot-page';
+    right.textContent = '00 / 00';
+    foot.appendChild(left);
+    foot.appendChild(right);
+    page.appendChild(head);
+    page.appendChild(body);
+    page.appendChild(foot);
+    output.appendChild(page);
+    return body;
+  }
+
+  function makeImgBlock(img) {
+    var block = document.createElement('div');
+    block.className = 'block img-block';
+    var clone = img.cloneNode(true);
+    block.appendChild(clone);
+    return block;
+  }
+
+  function flattenRich(source, kind) {
+    var rich = source.querySelector('.rich') || source;
+    var blocks = [];
+    Array.prototype.forEach.call(rich.childNodes, function (node) {
+      if (node.nodeType === 3) {
+        if (node.textContent.trim()) {
+          var textBlock = document.createElement('div');
+          textBlock.className = 'block rich-block ' + kind + '-rich';
+          textBlock.textContent = node.textContent;
+          blocks.push(textBlock);
+        }
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (node.tagName === 'IMG') {
+        blocks.push(makeImgBlock(node));
+        return;
+      }
+      var meaningful = Array.prototype.filter.call(node.childNodes, function (child) {
+        return child.nodeType === 1 || (child.nodeType === 3 && child.textContent.trim());
+      });
+      if (meaningful.length === 1 && meaningful[0].nodeType === 1 && meaningful[0].tagName === 'IMG') {
+        blocks.push(makeImgBlock(meaningful[0]));
+        return;
+      }
+      var elements = Array.prototype.slice.call(node.children || []);
+      if (elements.length > 1 && elements.every(function (el) { return el.tagName === 'IMG'; }) && !node.textContent.trim()) {
+        elements.forEach(function (img) { blocks.push(makeImgBlock(img)); });
+        return;
+      }
+      var block = document.createElement('div');
+      block.className = 'block rich-block ' + kind + '-rich';
+      block.appendChild(node.cloneNode(true));
+      blocks.push(block);
+    });
+    return blocks;
+  }
+
+  function contentHeight(body) {
+    var style = window.getComputedStyle(body);
+    return body.clientHeight - parseFloat(style.paddingTop || 0) - parseFloat(style.paddingBottom || 0) - 6;
+  }
+
+  function splitTextBlock(block, pageBody) {
+    var text = String(block.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!text) return [block];
+    var maxH = contentHeight(pageBody);
+    var chunks = [];
+    var pos = 0;
+    while (pos < text.length) {
+      var lo = 1;
+      var hi = Math.min(text.length - pos, 4000);
+      var best = 1;
+      while (lo <= hi) {
+        var mid = (lo + hi) >> 1;
+        var probe = block.cloneNode(false);
+        probe.style.zoom = '';
+        probe.textContent = text.slice(pos, pos + mid);
+        pageBody.appendChild(probe);
+        var probeH = probe.getBoundingClientRect().height;
+        pageBody.removeChild(probe);
+        if (probeH <= maxH) { best = mid; lo = mid + 1; }
+        else { hi = mid - 1; }
+      }
+      var cut = best;
+      var segment = text.slice(pos, pos + best);
+      var lastBreak = -1;
+      ['。', '；', '！', '？', ';', '.', ' '].forEach(function (mark) {
+        lastBreak = Math.max(lastBreak, segment.lastIndexOf(mark));
+      });
+      if (lastBreak >= Math.floor(best * 0.55)) cut = lastBreak + 1;
+      var chunk = block.cloneNode(false);
+      chunk.style.zoom = '';
+      chunk.textContent = text.slice(pos, pos + cut);
+      chunks.push(chunk);
+      pos += cut;
+      while (pos < text.length && text.charAt(pos) === ' ') pos++;
+    }
+    return chunks.length ? chunks : [block];
+  }
+
+  function makeSlice(img, rect, sliceHeight, offset) {
+    var wrap = document.createElement('div');
+    wrap.className = 'block img-slice';
+    wrap.style.height = sliceHeight + 'px';
+    wrap.style.position = 'relative';
+    wrap.style.overflow = 'hidden';
+    wrap.style.width = '100%';
+    var clone = img.cloneNode(false);
+    clone.style.width = rect.width + 'px';
+    clone.style.height = rect.height + 'px';
+    clone.style.maxWidth = 'none';
+    clone.style.position = 'absolute';
+    clone.style.left = '50%';
+    clone.style.top = (-offset) + 'px';
+    clone.style.transform = 'translateX(-50%)';
+    wrap.appendChild(clone);
+    return wrap;
+  }
+
+  function renderQuestion(tpl) {
+    var content = tpl.content;
+    var headSource = content.querySelector('.source-head');
+    var footSource = content.querySelector('.source-foot');
+    var meta = { head: headSource, footText: footSource ? footSource.textContent : '' };
+    var blocks = [];
+    Array.prototype.forEach.call(content.children, function (node) {
+      if (node.classList.contains('source-head') || node.classList.contains('source-foot')) return;
+      if (node.classList.contains('source-rich')) {
+        blocks = blocks.concat(flattenRich(node, node.dataset.kind || 'stem'));
+        return;
+      }
+      if (node.classList.contains('source-option')) {
+        var option = document.createElement('div');
+        option.className = 'block option';
+        option.innerHTML = node.innerHTML;
+        blocks.push(option);
+        return;
+      }
+      if (node.classList.contains('source-label')) {
+        var label = document.createElement('div');
+        label.className = 'block analysis-label';
+        label.textContent = node.textContent;
+        blocks.push(label);
+        return;
+      }
+      if (node.classList.contains('source-block')) {
+        var block = document.createElement('div');
+        block.className = 'block ' + (node.dataset.blockClass || '');
+        Array.prototype.forEach.call(node.childNodes, function (child) {
+          block.appendChild(child.cloneNode(true));
+        });
+        blocks.push(block);
+      }
+    });
+
+    var current = null;
+    var pageStarted = false;
+    function freshPage() {
+      current = makePage(meta, pageStarted);
+      pageStarted = true;
+    }
+    freshPage();
+
+    var queue = blocks.slice();
+    while (queue.length) {
+      var block = queue.shift();
+      if (!current) freshPage();
+      current.appendChild(block);
+      var overflow = current.scrollHeight > current.clientHeight + 1;
+      if (!overflow) continue;
+
+      var blockH = block.getBoundingClientRect().height;
+      var img = block.classList.contains('img-block') ? block.querySelector('img') : null;
+      var imageRect = img ? img.getBoundingClientRect() : null;
+      current.removeChild(block);
+
+      // 如果当前页已有内容，优先把整块移到下一页，保持内容完整。
+      if (current.childNodes.length) {
+        freshPage();
+        queue.unshift(block);
+        continue;
+      }
+
+      var maxContentH = contentHeight(current);
+      // 当前页为空且图片略高：轻微缩到本页，避免把题目挤成几乎空白的一页。
+      if (img && imageRect && imageRect.height <= maxContentH * 1.28) {
+        var fitScale = Math.max(0.5, (maxContentH / imageRect.height) * 0.988);
+        var fittedWidth = imageRect.width * fitScale;
+        img.style.width = fittedWidth + 'px';
+        img.style.height = 'auto';
+        current.appendChild(block);
+        if (current.scrollHeight > current.clientHeight + 1) {
+          var renderedH = block.getBoundingClientRect().height;
+          img.style.width = (fittedWidth * Math.max(0.5, (maxContentH - 1) / Math.max(1, renderedH))) + 'px';
+        }
+        continue;
+      }
+
+      if (img && imageRect && imageRect.height > 0) {
+        // 真正放不下的长图：按整页可用高度均匀切到多页，题目保持原始大小、不缩小。
+        var sliceCount = Math.ceil(imageRect.height / maxContentH);
+        var sliceHeight = imageRect.height / sliceCount;
+        var offset = 0;
+        for (var si = 0; si < sliceCount; si++) {
+          if (si > 0) freshPage();
+          current.appendChild(makeSlice(img, imageRect, sliceHeight, offset));
+          offset += sliceHeight;
+        }
+        current = null;
+        continue;
+      }
+
+      // 长文字题不缩小，按可用高度拆成多页；表格等复杂块才做兜底缩放。
+      if (!block.querySelector('img,table,svg') && String(block.textContent || '').trim()) {
+        var chunks = splitTextBlock(block, current);
+        if (chunks.length > 1) {
+          for (var ci = chunks.length - 1; ci >= 0; ci--) queue.unshift(chunks[ci]);
+          continue;
+        }
+      }
+      if (blockH > maxContentH + 1) {
+        var fallbackScale = Math.max(0.35, maxContentH / blockH);
+        var scaledWrap = document.createElement('div');
+        scaledWrap.className = 'block scaled-block';
+        scaledWrap.style.height = (blockH * fallbackScale) + 'px';
+        scaledWrap.style.width = '100%';
+        scaledWrap.style.overflow = 'hidden';
+        block.style.transformOrigin = 'top left';
+        block.style.transform = 'scale(' + fallbackScale + ')';
+        block.style.width = (100 / fallbackScale) + '%';
+        scaledWrap.appendChild(block);
+        current.appendChild(scaledWrap);
+        continue;
+      }
+      current.appendChild(block);
+    }
+  }
+
+  function makeFollowingPage(prev) {
+    var page = document.createElement('section');
+    page.className = 'page question';
+    var head = prev.querySelector('.q-head').cloneNode(true);
+    var badge = head.querySelector('.q-badge');
+    if (badge && !/（续）$/.test(badge.textContent)) badge.textContent += '（续）';
+    var body = document.createElement('div');
+    body.className = 'page-body';
+    var foot = prev.querySelector('.q-foot').cloneNode(true);
+    var marker = foot.querySelector('.foot-page');
+    if (marker) marker.textContent = '00 / 00';
+    page.appendChild(head);
+    page.appendChild(body);
+    page.appendChild(foot);
+    prev.parentNode.insertBefore(page, prev.nextSibling);
+    return { page: page, body: body };
+  }
+
+  function balancePages() {
+    var pages = Array.prototype.slice.call(output.querySelectorAll('.page.question'));
+    pages.forEach(function (startPage) {
+      var current = startPage;
+      while (current) {
+        var body = current.querySelector('.page-body');
+        if (body.scrollHeight <= body.clientHeight + 1 || body.children.length <= 1) break;
+        var last = body.lastElementChild;
+        body.removeChild(last);
+        var target = current.__chenjiOverflowTarget;
+        if (!target || !target.page.parentNode) {
+          target = makeFollowingPage(current);
+          current.__chenjiOverflowTarget = target;
+        }
+        target.body.appendChild(last);
+        current = target.page;
+      }
     });
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fitBoxes);
-  else fitBoxes();
-  window.addEventListener('load', fitBoxes);
-  document.fonts && document.fonts.ready && document.fonts.ready.then(fitBoxes);
-  setTimeout(fitBoxes, 300);
+
+  function preloadImages() {
+    var seen = {};
+    var sources = [];
+    templates.forEach(function (tpl) {
+      Array.prototype.slice.call(tpl.content.querySelectorAll('img')).forEach(function (img) {
+        var src = img.getAttribute('src');
+        if (src && !seen[src]) { seen[src] = true; sources.push(src); }
+      });
+    });
+    return Promise.all(sources.map(function (src) {
+      return new Promise(function (resolve) {
+        var image = new Image();
+        image.onload = function () { resolve(); };
+        image.onerror = function () { resolve(); };
+        image.src = src;
+      });
+    }));
+  }
+
+  function startLayout() {
+    templates.forEach(renderQuestion);
+    balancePages();
+    var allPages = Array.prototype.slice.call(document.querySelectorAll('.page'));
+    allPages.forEach(function (page, index) {
+      var marker = page.querySelector('.foot-page');
+      if (marker) marker.textContent = (index + 1) + ' / ' + allPages.length;
+    });
+  }
+
+  var ready = [preloadImages()];
+  if (document.fonts && document.fonts.ready) ready.push(document.fonts.ready);
+  Promise.all(ready).then(startLayout, startLayout);
 })();
 </script>
 </body>
