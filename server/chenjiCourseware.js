@@ -329,12 +329,20 @@ function displayMetric(value, suffix = '') {
   return text;
 }
 
+function displayPercent(value) {
+  const text = String(value ?? '').trim();
+  if (!text || text === '-') return '—';
+  const number = Number.parseFloat(text.replace('%', ''));
+  if (!Number.isFinite(number)) return text.endsWith('%') ? text : `${text}%`;
+  return `${number.toFixed(2)}%`;
+}
+
 function coverStatsHtml(summary = {}) {
   const pairCard = (title, classValue, gradeValue, suffix = '') => `<div class="cover-stat-card">
     <div class="cover-stat-title">${escapeHtml(title)}</div>
     <div class="cover-stat-pair">
-      <div class="cover-metric"><span>班级</span><b>${escapeHtml(displayMetric(classValue, suffix))}</b></div>
-      <div class="cover-metric is-grade"><span>年级</span><b>${escapeHtml(displayMetric(gradeValue, suffix))}</b></div>
+      <div class="cover-metric"><span>班级</span><b>${escapeHtml(suffix === '%' ? displayPercent(classValue) : displayMetric(classValue, suffix))}</b></div>
+      <div class="cover-metric is-grade"><span>年级</span><b>${escapeHtml(suffix === '%' ? displayPercent(gradeValue) : displayMetric(gradeValue, suffix))}</b></div>
     </div>
   </div>`;
   const rankText = displayMetric(summary.rank);

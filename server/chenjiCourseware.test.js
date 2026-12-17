@@ -85,6 +85,10 @@ test('cover renders class summary and student scores remain intact', () => {
   assert.match(html, /class="cover-stats"/);
   assert.match(html, /年级排名（平均分）/);
   assert.match(html, /32\.47/);
+  assert.match(html, /66\.67%/);
+  assert.match(html, /33\.33%/);
+  assert.match(html, /96\.30%/);
+  assert.match(html, /88\.89%/);
   assert.match(html, /template class="score-template"/);
   assert.match(html, /郑楚阳/);
   assert.match(html, /270736/);
