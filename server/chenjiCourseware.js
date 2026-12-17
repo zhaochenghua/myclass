@@ -495,6 +495,21 @@ function buildCoursewareHtml(data, imageMap) {
 
   .page-body { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 12px; padding-top: 14px; }
   .page-body.score-body { gap: 4px; }
+  .page-body.q-layout { flex-direction: row; align-items: stretch; gap: 18px; }
+  .left-column { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+  .right-side { flex: 0 0 380px; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+  .right-side .answer-box { padding: 12px 14px; border-radius: 14px; }
+  .right-side .answer-box .label { margin-bottom: 3px; font-size: 16px; }
+  .right-side .answer-box .answer { font-size: 30px; }
+  .right-side .answer-box .answer img { max-height: 170px; }
+  .right-side .stats-box { padding: 12px 14px; border-radius: 14px; }
+  .right-side .panel-title { margin-bottom: 8px; font-size: 18px; }
+  .right-side .stats { display: flex; flex-direction: column; gap: 7px; }
+  .right-side .stat-row { grid-template-columns: 80px minmax(0, 1fr) 74px 54px; gap: 6px; font-size: 17px; }
+  .right-side .stat-bar { height: 15px; }
+  .right-side .stat-rate { font-size: 17px; }
+  .right-side .stat-count { font-size: 15px; }
+  .right-side .stats .empty { font-size: 17px; }
   .block { flex: 0 0 auto; min-width: 0; }
   .rich-block { font-size: 26px; line-height: 1.55; color: #12243d; }
   .rich-block p { margin: 0 0 10px; }
@@ -751,109 +766,116 @@ ${scoreTemplate}
     return wrap;
   }
 
-  function renderQuestion(tpl) {
-    var content = tpl.content;
-    var headSource = content.querySelector('.source-head');
-    var footSource = content.querySelector('.source-foot');
-    var meta = { head: headSource, footText: footSource ? footSource.textContent : '' };
-    var blocks = [];
-    Array.prototype.forEach.call(content.children, function (node) {
-      if (node.classList.contains('source-head') || node.classList.contains('source-foot')) return;
-      if (node.classList.contains('source-rich')) {
-        blocks = blocks.concat(flattenRich(node, node.dataset.kind || 'stem'));
-        return;
-      }
-      if (node.classList.contains('source-option')) {
-        var option = document.createElement('div');
-        option.className = 'block option';
-        option.innerHTML = node.innerHTML;
-        blocks.push(option);
-        return;
-      }
-      if (node.classList.contains('source-label')) {
-        var label = document.createElement('div');
-        label.className = 'block analysis-label';
-        label.textContent = node.textContent;
-        blocks.push(label);
-        return;
-      }
-      if (node.classList.contains('source-block')) {
-        var block = document.createElement('div');
-        block.className = 'block ' + (node.dataset.blockClass || '');
-        Array.prototype.forEach.call(node.childNodes, function (child) {
-          block.appendChild(child.cloneNode(true));
-        });
-        blocks.push(block);
-      }
-    });
-
-    var current = null;
-    var pageStarted = false;
-    function freshPage() {
-      current = makePage(meta, pageStarted);
-      pageStarted = true;
+  function cloneQuestionHead(meta, continued, mode) {
+    var head = meta.head.cloneNode(true);
+    head.classList.remove('source-head');
+    var badge = head.querySelector('.q-badge');
+    if (badge) {
+      var base = badge.textContent.replace(/（续）$/g, '');
+      if (mode === 'analysis' && !/解析$/.test(base)) base += ' 解析';
+      if (continued) base += '（续）';
+      badge.textContent = base;
     }
-    freshPage();
+    return head;
+  }
 
+  function createFoot(footText) {
+    var foot = document.createElement('footer');
+    foot.className = 'q-foot';
+    var left = document.createElement('span');
+    left.textContent = footText;
+    var right = document.createElement('span');
+    right.className = 'foot-page';
+    right.textContent = '00 / 00';
+    foot.appendChild(left);
+    foot.appendChild(right);
+    return foot;
+  }
+
+  function createQuestionPage(meta, continued) {
+    var page = document.createElement('section');
+    page.className = 'page question';
+    var body = document.createElement('div');
+    body.className = 'page-body q-layout';
+    var left = document.createElement('div');
+    left.className = 'left-column';
+    var right = document.createElement('div');
+    right.className = 'right-side';
+    meta.sideBlocks.forEach(function (block) {
+      right.appendChild(block.cloneNode(true));
+    });
+    body.appendChild(left);
+    body.appendChild(right);
+    page.appendChild(cloneQuestionHead(meta, continued, ''));
+    page.appendChild(body);
+    page.appendChild(createFoot(meta.footText));
+    output.appendChild(page);
+    return { page: page, left: left, right: right };
+  }
+
+  function createAnalysisPage(meta, continued) {
+    var page = document.createElement('section');
+    page.className = 'page question analysis-page';
+    var body = document.createElement('div');
+    body.className = 'page-body analysis-body';
+    page.appendChild(cloneQuestionHead(meta, continued, 'analysis'));
+    page.appendChild(body);
+    page.appendChild(createFoot(meta.footText));
+    output.appendChild(page);
+    return { page: page, body: body };
+  }
+
+  function scaleImageBlock(img, imageRect, maxHeight) {
+    if (!img || !imageRect || !imageRect.height || maxHeight <= 0) return;
+    var scale = Math.min(1, (maxHeight / imageRect.height) * 0.992);
+    if (scale < 0.999) {
+      img.style.width = Math.max(32, Math.floor(imageRect.width * scale)) + 'px';
+      img.style.height = 'auto';
+    }
+  }
+
+  function flowBlocks(blocks, initialContainer, openFresh) {
+    var container = initialContainer;
     var queue = blocks.slice();
     while (queue.length) {
       var block = queue.shift();
-      if (!current) freshPage();
-      current.appendChild(block);
-      var overflow = current.scrollHeight > current.clientHeight + 1;
-      if (!overflow) continue;
-
+      if (!container) container = openFresh();
+      container.appendChild(block);
+      if (container.scrollHeight <= container.clientHeight + 1) continue;
       var blockH = block.getBoundingClientRect().height;
       var img = block.classList.contains('img-block') ? block.querySelector('img') : null;
       var imageRect = img ? img.getBoundingClientRect() : null;
-      current.removeChild(block);
-
-      // 如果当前页已有内容，优先把整块移到下一页，保持内容完整。
-      if (current.childNodes.length) {
-        freshPage();
+      container.removeChild(block);
+      if (container.children.length > 0) {
+        container = openFresh();
         queue.unshift(block);
         continue;
       }
-
-      var maxContentH = contentHeight(current);
-      // 当前页为空且图片略高：轻微缩到本页，避免把题目挤成几乎空白的一页。
-      if (img && imageRect && imageRect.height <= maxContentH * 1.28) {
-        var fitScale = Math.max(0.5, (maxContentH / imageRect.height) * 0.988);
-        var fittedWidth = imageRect.width * fitScale;
-        img.style.width = fittedWidth + 'px';
-        img.style.height = 'auto';
-        current.appendChild(block);
-        if (current.scrollHeight > current.clientHeight + 1) {
-          var renderedH = block.getBoundingClientRect().height;
-          img.style.width = (fittedWidth * Math.max(0.5, (maxContentH - 1) / Math.max(1, renderedH))) + 'px';
-        }
-        continue;
-      }
-
+      var maxContentH = contentHeight(container);
       if (img && imageRect && imageRect.height > 0) {
-        // 真正放不下的长图：按整页可用高度均匀切到多页，题目保持原始大小、不缩小。
-        var sliceCount = Math.ceil(imageRect.height / maxContentH);
-        var sliceHeight = imageRect.height / sliceCount;
-        var offset = 0;
-        for (var si = 0; si < sliceCount; si++) {
-          if (si > 0) freshPage();
-          current.appendChild(makeSlice(img, imageRect, sliceHeight, offset));
-          offset += sliceHeight;
+        // 单张图片整张保留，绝不裁成几页；仅在高度超过整页时按比例整体缩放。
+        scaleImageBlock(img, imageRect, maxContentH);
+        container.appendChild(block);
+        if (container.scrollHeight > container.clientHeight + 1) {
+          var renderedH = block.getBoundingClientRect().height;
+          var usedH = container.scrollHeight - renderedH;
+          var availH = container.clientHeight - usedH - 1;
+          if (availH > 20 && renderedH > availH) {
+            var currentWidth = parseFloat(img.style.width) || imageRect.width;
+            img.style.width = Math.max(32, Math.floor(currentWidth * availH / renderedH)) + 'px';
+          }
         }
-        current = null;
         continue;
       }
-
-      // 长文字题不缩小，按可用高度拆成多页；表格等复杂块才做兜底缩放。
       if (!block.querySelector('img,table,svg') && String(block.textContent || '').trim()) {
-        var chunks = splitTextBlock(block, current);
+        var chunks = splitTextBlock(block, container);
         if (chunks.length > 1) {
           for (var ci = chunks.length - 1; ci >= 0; ci--) queue.unshift(chunks[ci]);
           continue;
         }
       }
       if (blockH > maxContentH + 1) {
-        var fallbackScale = Math.max(0.35, maxContentH / blockH);
+        var fallbackScale = Math.max(0.3, maxContentH / blockH);
         var scaledWrap = document.createElement('div');
         scaledWrap.className = 'block scaled-block';
         scaledWrap.style.height = (blockH * fallbackScale) + 'px';
@@ -863,10 +885,94 @@ ${scoreTemplate}
         block.style.transform = 'scale(' + fallbackScale + ')';
         block.style.width = (100 / fallbackScale) + '%';
         scaledWrap.appendChild(block);
-        current.appendChild(scaledWrap);
+        container.appendChild(scaledWrap);
         continue;
       }
-      current.appendChild(block);
+      container.appendChild(block);
+    }
+    return container;
+  }
+
+  function renderQuestion(tpl) {
+    var content = tpl.content;
+    var headSource = content.querySelector('.source-head');
+    var footSource = content.querySelector('.source-foot');
+    var stemBlocks = [];
+    var analysisBlocks = [];
+    var analysisLabel = null;
+    var answerBlock = null;
+    var statsBlock = null;
+    Array.prototype.forEach.call(content.children, function (node) {
+      if (node.classList.contains('source-head') || node.classList.contains('source-foot')) return;
+      if (node.classList.contains('source-rich')) {
+        var kind = node.dataset.kind || 'stem';
+        var blocks = flattenRich(node, kind);
+        if (kind === 'analysis') analysisBlocks = analysisBlocks.concat(blocks);
+        else stemBlocks = stemBlocks.concat(blocks);
+        return;
+      }
+      if (node.classList.contains('source-option')) {
+        var option = document.createElement('div');
+        option.className = 'block option';
+        option.innerHTML = node.innerHTML;
+        stemBlocks.push(option);
+        return;
+      }
+      if (node.classList.contains('source-label')) {
+        var label = document.createElement('div');
+        label.className = 'block analysis-label';
+        label.textContent = node.textContent;
+        analysisLabel = label;
+        return;
+      }
+      if (node.classList.contains('source-block')) {
+        var block = document.createElement('div');
+        block.className = 'block ' + (node.dataset.blockClass || '');
+        Array.prototype.forEach.call(node.childNodes, function (child) {
+          block.appendChild(child.cloneNode(true));
+        });
+        if (node.dataset.blockClass === 'answer-block') answerBlock = block;
+        else if (node.dataset.blockClass === 'stats-block') statsBlock = block;
+      }
+    });
+
+    var meta = {
+      head: headSource,
+      footText: footSource ? footSource.textContent : '',
+      sideBlocks: [answerBlock, statsBlock].filter(Boolean)
+    };
+    var questionPageStarted = false;
+    var left = null;
+    function freshQuestion() {
+      left = createQuestionPage(meta, questionPageStarted).left;
+      questionPageStarted = true;
+      return left;
+    }
+    freshQuestion();
+    if (stemBlocks.length) left = flowBlocks(stemBlocks, left, freshQuestion);
+
+    if (analysisBlocks.length || analysisLabel) {
+      var group = [];
+      if (analysisLabel) group.push(analysisLabel);
+      group = group.concat(analysisBlocks);
+      var added = [];
+      if (!left) left = freshQuestion();
+      group.forEach(function (block) {
+        left.appendChild(block);
+        added.push(block);
+      });
+      if (left.scrollHeight <= left.clientHeight + 1) return;
+      added.forEach(function (block) { left.removeChild(block); });
+
+      var analysisStarted = false;
+      var analysisBody = null;
+      function freshAnalysis() {
+        analysisBody = createAnalysisPage(meta, analysisStarted).body;
+        analysisStarted = true;
+        return analysisBody;
+      }
+      freshAnalysis();
+      flowBlocks(analysisBlocks, analysisBody, freshAnalysis);
     }
   }
 
@@ -930,7 +1036,6 @@ ${scoreTemplate}
   function startLayout() {
     renderScorePages();
     templates.forEach(renderQuestion);
-    balancePages();
     var allPages = Array.prototype.slice.call(document.querySelectorAll('.page'));
     allPages.forEach(function (page, index) {
       var marker = page.querySelector('.foot-page');
