@@ -301,14 +301,13 @@ function aggregateGradeDistributes(items) {
     }
   }
   const total = [...byLabel.values()].reduce((sum, item) => sum + item.count, 0);
-  return [...byLabel.values()]
-    .sort((a, b) => a.seq - b.seq || a.label.localeCompare(b.label))
-    .map(item => ({
-      label: item.label,
-      rate: total > 0 ? String(Number(((item.count / total) * 100).toFixed(2))) : '0',
-      count: item.count,
-      correct: item.correct
-    }));
+  // 保持与班级作答统计一致的晨计原始顺序（解答题“满分”在最后，而不是按 seq 排序到最前）。
+  return [...byLabel.values()].map(item => ({
+    label: item.label,
+    rate: total > 0 ? String(Number(((item.count / total) * 100).toFixed(2))) : '0',
+    count: item.count,
+    correct: item.correct
+  }));
 }
 
 export async function buildChenjiCourseware({ apiBase, token, session, exam, examInfo, subject, classInfo, signal }) {
