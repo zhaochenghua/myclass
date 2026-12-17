@@ -2098,6 +2098,73 @@ button.file-thumbnail { cursor: pointer; }
   .lesson-class-footer .btn { min-height: 44px; font-size: .9rem; }
 }
 
+/* ---------- 从晨计生成课件 ---------- */
+.chenji-card {
+  width: min(30rem, 100%);
+  max-height: 100%;
+  overflow: auto;
+}
+
+.chenji-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.chenji-status {
+  margin: 0;
+  min-height: 1.4em;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.chenji-status.is-error {
+  color: var(--alert);
+}
+
+.chenji-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.chenji-field[hidden] {
+  display: none !important;
+}
+
+.chenji-field select {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+.chenji-hint {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.chenji-actions {
+  display: flex;
+  gap: 0.6rem;
+  margin-top: 0.9rem;
+}
+
+.chenji-actions .btn {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+#cwChenjiButton,
+#chenjiGenerate {
+  white-space: nowrap;
+}
+
 /* ---------- 用户管理菜单 ---------- */
 .user-menu-card { width: min(24rem, 100%); }
 .user-menu-header { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.85rem; }

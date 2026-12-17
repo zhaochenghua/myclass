@@ -1,0 +1,343 @@
+// 晨计数据抓取（在手机/平板浏览器端执行）。
+// 登录由后端用服务器保存的晨计账号换取短期 X-TOKEN；考试、班级、试题与
+// 作答分布由前端直接请求 teacher.chenji100.com（该站允许跨域），最后把
+// 精简后的数据交给后端渲染 PDF 课件。
+
+export const CHENJI_ORIGIN = 'https://teacher.chenji100.com';
+const CHENJI_APP_ID = '5';
+
+function abortError() {
+  const error = new Error('已取消');
+  error.name = 'AbortError';
+  return error;
+}
+
+function linkedSignal(parent, timeoutMs) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const forward = () => controller.abort();
+  if (parent) {
+    if (parent.aborted) controller.abort();
+    else parent.addEventListener('abort', forward, { once: true });
+  }
+  return {
+    signal: controller.signal,
+    timedOut: () => timedOut,
+    cleanup() {
+      clearTimeout(timer);
+      parent?.removeEventListener('abort', forward);
+    }
+  };
+}
+
+async function requestJson(url, options, { parent, timeoutMs = 30000, timeoutMessage, networkMessage } = {}) {
+  const guard = linkedSignal(parent, timeoutMs);
+  try {
+    const response = await fetch(url, { ...options, signal: guard.signal, cache: 'no-store' });
+    let payload = null;
+    try { payload = await response.json(); } catch { payload = null; }
+    if (!response.ok) {
+      const error = new Error(payload?.error || payload?.message || `请求失败：HTTP ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+    return payload;
+  } catch (error) {
+    if (parent?.aborted) throw abortError();
+    if (guard.timedOut()) throw new Error(timeoutMessage || '请求超时，请稍后重试');
+    if (error?.status) throw error;
+    if (error?.name === 'AbortError') throw abortError();
+    if (networkMessage) {
+      if (error instanceof TypeError || /fetch|network|load failed/i.test(error?.message || '')) {
+        throw new Error(networkMessage);
+      }
+      throw error;
+    }
+    throw error;
+  } finally {
+    guard.cleanup();
+  }
+}
+
+async function chenjiPost(session, pathname, body, { signal, timeoutMs = 30000 } = {}) {
+  const url = new URL(CHENJI_ORIGIN + pathname);
+  url.searchParams.set('tenant_id', session.tenantId);
+  const payload = await requestJson(url.href, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-APP-ID': CHENJI_APP_ID,
+      'X-TOKEN': session.token
+    },
+    body: JSON.stringify(body)
+  }, {
+    parent: signal,
+    timeoutMs,
+    timeoutMessage: '连接晨计平台超时，请检查手机/平板的网络后重试',
+    networkMessage: '无法连接晨计平台，请确认设备能访问 teacher.chenji100.com'
+  });
+  const code = Number(payload?.code);
+  if (code !== 200 && code !== 0) {
+    if (code === 401) throw new Error('晨计登录已过期，请关闭后重新打开重试');
+    throw new Error(payload?.message || `晨计接口返回异常（${payload?.code ?? '未知'}）`);
+  }
+  return payload?.data ?? payload;
+}
+
+export async function requestChenjiSession({ apiBase, token, signal }) {
+  const payload = await requestJson(`${apiBase}/chenji/session`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: '{}'
+  }, {
+    parent: signal,
+    timeoutMs: 25000,
+    timeoutMessage: '获取晨计登录状态超时，请稍后重试'
+  });
+  if (!payload?.token || !payload?.tenantId || !payload?.schoolId) throw new Error('晨计登录状态无效，请稍后重试');
+  return payload;
+}
+
+function normalizeSubject(subject) {
+  return {
+    id: String(subject.id),
+    name: String(subject.name || '').trim(),
+    fullScore: String(subject.full_score || '').trim(),
+    published: subject.is_published !== false
+  };
+}
+
+export async function loadChenjiExams({ apiBase, token, signal }) {
+  const session = await requestChenjiSession({ apiBase, token, signal });
+  const filter = await chenjiPost(session, '/api/edu/halo/get_user_reports_filter', {
+    school_id: session.schoolId,
+    campus_id: session.campusId
+  }, { signal, timeoutMs: 20000 }).catch(error => {
+    if (error?.name === 'AbortError') throw error;
+    // 过滤器只用于确定当前学年，失败时退回按今年查询。
+    return null;
+  });
+  const schoolYear = Number(filter?.school_years?.[0]?.value) || new Date().getFullYear();
+  const reports = [];
+  for (let page = 1; page <= 5; page++) {
+    const data = await chenjiPost(session, '/api/edu/halo/search_reports', {
+      school_year: schoolYear,
+      grade_id: '0',
+      report_types: [1],
+      page_no: page,
+      limit: 100
+    }, { signal, timeoutMs: 30000 });
+    const list = Array.isArray(data?.reports) ? data.reports : [];
+    reports.push(...list);
+    const total = Number(data?.total) || 0;
+    if (list.length < 100 || (total > 0 && reports.length >= total)) break;
+  }
+  const taught = (Array.isArray(session.subjectNames) ? session.subjectNames : [])
+    .map(name => String(name).trim()).filter(Boolean);
+  const taughtSet = new Set(taught);
+  const exams = [];
+  for (const report of reports) {
+    if (!report || report.id == null) continue;
+    const subjects = (Array.isArray(report.subjects) ? report.subjects : [])
+      .filter(subject => subject && subject.id != null && subject.is_published !== false)
+      .map(normalizeSubject)
+      .filter(subject => subject.name && (!taughtSet.size || taughtSet.has(subject.name)));
+    if (!subjects.length) continue;
+    const groups = Array.isArray(report.config_groups) ? report.config_groups : [];
+    const group = groups.find(item => item?.is_default) || groups[0];
+    exams.push({
+      id: String(report.id),
+      name: String(report.name || '').trim() || `考试 ${report.id}`,
+      gradeName: String(report.grade_name || report.base_grade_name || '').trim(),
+      examTypeName: String(report.exam_type_name || '').trim(),
+      updatedAt: Number(report.updated_at) || 0,
+      configGroupId: String(group?.id || report.id),
+      subjects
+    });
+  }
+  return { session, schoolYear, exams };
+}
+
+function normalizeClass(item) {
+  return {
+    id: String(item.class_id || item.id || ''),
+    name: String(item.class_name || item.name || '').trim(),
+    uploaded: Number(item.upload_student_count) || 0,
+    total: Number(item.should_student_count) || 0
+  };
+}
+
+function classesFromMeta(meta, exam) {
+  const byId = new Map();
+  for (const label of Array.isArray(meta?.subject_labels) ? meta.subject_labels : []) {
+    for (const subject of Array.isArray(label?.subjects) ? label.subjects : []) {
+      const id = String(subject?.subject_id ?? '');
+      if (id && !byId.has(id)) byId.set(id, subject);
+    }
+  }
+  const allSubject = byId.get('0');
+  const subjects = exam.subjects.map(examSubject => {
+    const metaSubject = byId.get(String(examSubject.id))
+      || [...byId.values()].find(item => String(item?.subject_id) !== '0' && String(item?.subject_name || '').trim() === examSubject.name);
+    const own = Array.isArray(metaSubject?.class_list) ? metaSubject.class_list : [];
+    const all = Array.isArray(allSubject?.class_list) && allSubject.class_list.length ? allSubject.class_list : [];
+    const source = all.length ? all : own;
+    const uploaded = source.filter(item => Number(item.upload_student_count) > 0);
+    const visible = source.filter(item => item.is_visible);
+    const picked = uploaded.length ? uploaded : (visible.length ? visible : source);
+    const seen = new Set();
+    const classes = picked.map(normalizeClass)
+      .filter(item => item.id && item.name && !seen.has(item.id) && seen.add(item.id));
+    return { id: examSubject.id, name: examSubject.name, fullScore: examSubject.fullScore, classes };
+  }).filter(subject => subject.classes.length);
+  return subjects;
+}
+
+export async function loadChenjiClasses({ session, exam, signal }) {
+  const data = await chenjiPost(session, '/api/edu/halo/get_report_meta', {
+    report_id: exam.id,
+    config_group_id: exam.configGroupId,
+    school_id: session.schoolId,
+    campus_id: session.campusId,
+    report_level: 1
+  }, { signal, timeoutMs: 30000 });
+  const meta = data?.meta;
+  if (!meta) throw new Error('未读取到该考试的班级信息');
+  const subjects = classesFromMeta(meta, exam);
+  if (!subjects.length) throw new Error('该考试暂无已上传成绩的班级');
+  return { version: String(meta.version || ''), subjects };
+}
+
+function collectQuestionNodes(tree) {
+  const nodes = [];
+  const seen = new Set();
+  function walk(items, inheritedSection = '') {
+    for (const node of Array.isArray(items) ? items : []) {
+      if (node?.paper_question) {
+        const key = String(node.question_id || node.paper_question.id || '');
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          nodes.push({ node, section: inheritedSection });
+        }
+        continue;
+      }
+      const section = String(node?.question_title || inheritedSection || '').trim();
+      if (Array.isArray(node?.children)) walk(node.children, section);
+    }
+  }
+  walk(tree);
+  return nodes;
+}
+
+function normalizeDistributes(list) {
+  return (Array.isArray(list) ? list : []).map(item => {
+    const seq = Number(item?.seq);
+    const count = Array.isArray(item?.student_answers) ? item.student_answers.length : 0;
+    const rate = String(item?.rate ?? '').trim().replace(/%$/, '');
+    return {
+      label: String(item?.name ?? '').trim(),
+      rate,
+      count,
+      correct: item?.right_or_full === true,
+      seq: Number.isFinite(seq) ? seq : 0
+    };
+  }).filter(item => item.label && (item.seq >= 0 || item.count > 0 || Number.parseFloat(item.rate) > 0 || item.correct))
+    .map(({ label, rate, count, correct }) => ({ label, rate, count, correct }));
+}
+
+export async function buildChenjiCourseware({ apiBase, token, session, exam, examInfo, subject, classInfo, signal }) {
+  const sheetBody = {
+    sheet_types: [22],
+    report_id: exam.id,
+    choice_label_code: '0',
+    exam_subject: Number(subject.id) || subject.id,
+    config_group_id: exam.configGroupId,
+    version: examInfo.version || '',
+    with_assign_score: false,
+    with_weight_score: false,
+    with_convert_score: false,
+    with_visit_student: true,
+    with_art_student: true,
+    with_sport_student: true,
+    campus_ids: [session.campusId],
+    class_ids: [classInfo.id],
+    class_dim: 1,
+    school_id: session.schoolId,
+    report_level: 1
+  };
+  const sheet = await chenjiPost(session, '/api/edu/halo/get_report_sheet', sheetBody, { signal, timeoutMs: 45000 });
+  const tree = sheet?.question_answer_detail?.questions;
+  const collected = collectQuestionNodes(tree);
+  if (!collected.length) throw new Error('该班级暂无逐题分析数据，请换一个班级或等待晨计发布学情');
+  const questions = collected.map(({ node, section }, index) => {
+    const paperQuestion = node.paper_question || {};
+    const question = paperQuestion.question || {};
+    const options = [];
+    for (const group of Array.isArray(question.option_groups) ? question.option_groups : []) {
+      for (const option of Array.isArray(group?.options) ? group.options : []) {
+        options.push({
+          title: String(option?.title ?? '').trim() || String(options.length + 1),
+          html: String(option?.content ?? '')
+        });
+      }
+    }
+    const answer = (Array.isArray(question.answers) ? question.answers : [])
+      .map(item => String(item?.content ?? '').trim())
+      .filter(Boolean)
+      .join(' / ');
+    const analysisHtml = (Array.isArray(question.analyses) ? question.analyses : [])
+      .map(item => String(item?.content ?? '').trim())
+      .filter(Boolean)
+      .join('<br>');
+    return {
+      questionId: String(node.question_id || paperQuestion.id || question.id || ''),
+      payload: {
+        no: String(node.question_title || paperQuestion.name || index + 1).trim(),
+        section,
+        stemHtml: String(question.stem?.content ?? ''),
+        options,
+        answer,
+        analysisHtml,
+        score: String(node.full_score ?? paperQuestion.score ?? '').trim(),
+        classRate: String(node.class_score_rate ?? '').trim(),
+        campusRate: String(node.campus_score_rate ?? '').trim(),
+        stats: []
+      }
+    };
+  });
+  const questionIds = questions.map(item => item.questionId).filter(Boolean);
+  const distribute = await chenjiPost(session, '/api/edu/halo/get_question_student_answer_distribute', {
+    question_ids: questionIds,
+    report_id: exam.id,
+    exam_subject: Number(subject.id) || subject.id,
+    version: examInfo.version || '',
+    config_group_id: exam.configGroupId,
+    choice_label_code: '0',
+    class_ids: [classInfo.id]
+  }, { signal, timeoutMs: 45000 });
+  const map = distribute?.question_distribute_map || {};
+  for (const item of questions) {
+    item.payload.stats = normalizeDistributes(map[item.questionId]?.distributes);
+  }
+  const payload = {
+    examName: exam.name,
+    subjectName: subject.name,
+    className: classInfo.name,
+    questions: questions.map(item => item.payload)
+  };
+  const result = await requestJson(`${apiBase}/chenji/courseware`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  }, {
+    parent: signal,
+    timeoutMs: 120000,
+    timeoutMessage: '后端生成课件超时，请稍后重试'
+  });
+  if (!result?.item?.id) throw new Error('后端未返回生成的课件');
+  return { item: result.item, title: result.title || result.item.title || payload.examName, count: questions.length };
+}
