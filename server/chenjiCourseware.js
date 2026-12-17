@@ -43,6 +43,22 @@ function htmlField(value, label, maxLength) {
   return text;
 }
 
+function optionalText(value, label, maxLength) {
+  if (value === undefined || value === null) return '';
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw fail(400, `${label}格式无效`);
+    value = String(value);
+  }
+  return textField(value, label, maxLength, { required: false });
+}
+
+function optionalCount(value, label) {
+  if (value === undefined || value === null || value === '') return 0;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0 || number > 100000) throw fail(400, `${label}无效`);
+  return Math.floor(number);
+}
+
 function normalizePayload(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw fail(400, '课件数据格式无效');
   const examName = textField(body.examName, '考试名称', 200);
@@ -85,7 +101,34 @@ function normalizePayload(body) {
     }) : [];
     return { no, section, stemHtml, options, answer, analysisHtml, score, classRate, campusRate, stats };
   });
-  return { examName, subjectName, className, questions };
+  const summaryRaw = body.summary && typeof body.summary === 'object' && !Array.isArray(body.summary) ? body.summary : {};
+  const summary = {
+    avgClass: optionalText(summaryRaw.avgClass, '班级平均分', 30),
+    avgGrade: optionalText(summaryRaw.avgGrade, '年级平均分', 30),
+    maxClass: optionalText(summaryRaw.maxClass, '班级最高分', 30),
+    maxGrade: optionalText(summaryRaw.maxGrade, '年级最高分', 30),
+    excellentClass: optionalText(summaryRaw.excellentClass, '班级优秀率', 30),
+    excellentGrade: optionalText(summaryRaw.excellentGrade, '年级优秀率', 30),
+    passClass: optionalText(summaryRaw.passClass, '班级及格率', 30),
+    passGrade: optionalText(summaryRaw.passGrade, '年级及格率', 30),
+    rank: optionalText(summaryRaw.rank, '年级排名', 20),
+    fullScore: optionalText(summaryRaw.fullScore, '满分', 30),
+    should: optionalCount(summaryRaw.should, '应考人数'),
+    indeed: optionalCount(summaryRaw.indeed, '实考人数')
+  };
+  if (Array.isArray(body.students) && body.students.length > 2000) throw fail(400, '学生成绩列表过长');
+  const students = (Array.isArray(body.students) ? body.students : []).map((raw, index) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw fail(400, `第 ${index + 1} 名学生成绩格式无效`);
+    return {
+      name: textField(raw.name, `第 ${index + 1} 名学生姓名`, 40),
+      code: optionalText(raw.code, `第 ${index + 1} 名学生学号`, 40),
+      score: optionalText(raw.score, `第 ${index + 1} 名学生成绩`, 20),
+      classRank: optionalText(raw.classRank, `第 ${index + 1} 名学生班级排名`, 12),
+      campusRank: optionalText(raw.campusRank, `第 ${index + 1} 名学生年级排名`, 12),
+      absent: raw.absent === true
+    };
+  });
+  return { examName, subjectName, className, questions, summary, students };
 }
 
 function allowedImageUrl(raw) {
@@ -279,6 +322,35 @@ function statsHtml(stats) {
   }).join('')}</div>`;
 }
 
+function displayMetric(value, suffix = '') {
+  const text = String(value ?? '').trim();
+  if (!text || text === '-') return '—';
+  if (suffix && !text.endsWith('%')) return `${text}${suffix}`;
+  return text;
+}
+
+function coverStatsHtml(summary = {}) {
+  const pairCard = (title, classValue, gradeValue, suffix = '') => `<div class="cover-stat-card">
+    <div class="cover-stat-title">${escapeHtml(title)}</div>
+    <div class="cover-stat-pair">
+      <div class="cover-metric"><span>班级</span><b>${escapeHtml(displayMetric(classValue, suffix))}</b></div>
+      <div class="cover-metric-divider">/</div>
+      <div class="cover-metric is-grade"><span>年级</span><b>${escapeHtml(displayMetric(gradeValue, suffix))}</b></div>
+    </div>
+  </div>`;
+  const rankText = displayMetric(summary.rank);
+  return `<div class="cover-stats">
+    ${pairCard('平均分', summary.avgClass, summary.avgGrade)}
+    ${pairCard('最高分', summary.maxClass, summary.maxGrade)}
+    ${pairCard('优秀率', summary.excellentClass, summary.excellentGrade, '%')}
+    ${pairCard('及格率', summary.passClass, summary.passGrade, '%')}
+    <div class="cover-stat-card is-rank">
+      <div class="cover-stat-title">年级排名（平均分）</div>
+      <div class="cover-rank-value"><b>${escapeHtml(rankText)}</b>${rankText !== '—' ? '<span>名</span>' : ''}</div>
+    </div>
+  </div>`;
+}
+
 function buildCoursewareHtml(data, imageMap) {
   const title = data.subjectName
     ? `${data.examName} · ${data.subjectName} · ${data.className}`
@@ -327,6 +399,39 @@ function buildCoursewareHtml(data, imageMap) {
     </template>`;
   }).join('\n');
 
+  const summary = data.summary || {};
+  const students = Array.isArray(data.students) ? data.students : [];
+  const scoredCount = students.filter(student => !student.absent && student.score !== '').length;
+  const absentCount = students.filter(student => student.absent || student.score === '').length;
+  const shouldCount = Number(summary.should) || students.length;
+  const indeedCount = Number(summary.indeed) || scoredCount;
+  const scoreMetaChips = [];
+  if (shouldCount > 0) scoreMetaChips.push(`应考 ${shouldCount} 人`);
+  if (indeedCount > 0) scoreMetaChips.push(`实考 ${indeedCount} 人`);
+  if (absentCount > 0) scoreMetaChips.push(`缺考 ${absentCount} 人`);
+  if (summary.fullScore) scoreMetaChips.push(`满分 ${summary.fullScore} 分`);
+  const scoreRows = students.map((student, index) => {
+    const absent = student.absent || student.score === '';
+    return `<div class="score-row${absent ? ' is-absent' : ''}">
+      <span class="score-no">${index + 1}</span>
+      <span class="score-name">${escapeHtml(student.name)}</span>
+      <span class="score-code">${escapeHtml(student.code || '—')}</span>
+      <span class="score-value">${absent ? '缺考' : escapeHtml(student.score)}</span>
+      <span class="score-rank">${absent || !student.classRank ? '—' : escapeHtml(student.classRank)}</span>
+      <span class="score-rank">${absent || !student.campusRank ? '—' : escapeHtml(student.campusRank)}</span>
+    </div>`;
+  }).join('\n');
+  const scoreSection = [data.subjectName, data.className].filter(Boolean).join(' · ');
+  const scoreTemplate = students.length ? `<template class="score-template">
+      <header class="q-head source-head">
+        <div class="q-title"><span class="q-badge">学生成绩</span>${scoreSection ? `<span class="q-section">${escapeHtml(scoreSection)}</span>` : ''}</div>
+        <div class="q-meta">${scoreMetaChips.map(text => `<span class="meta-chip">${escapeHtml(text)}</span>`).join('')}</div>
+      </header>
+      <span class="source-foot">${escapeHtml(title)}</span>
+      <div class="score-head-row"><span>序号</span><span>姓名</span><span>学号</span><span>成绩</span><span>班级排名</span><span>年级排名</span></div>
+      ${scoreRows}
+    </template>` : '';
+
   const tags = [data.subjectName, data.className].filter(Boolean)
     .map((item, index) => `<span class="cover-tag${index === 0 && data.subjectName ? ' is-subject' : ''}">${escapeHtml(item)}</span>`).join('');
 
@@ -341,17 +446,45 @@ function buildCoursewareHtml(data, imageMap) {
   html, body { margin: 0; padding: 0; background: #fff; color: #16243a; font-family: "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .page { position: relative; width: 13.333in; height: 7.5in; padding: 0.3in 0.4in 0.2in; overflow: hidden; background: #fff; display: flex; flex-direction: column; }
   .page + .page { break-before: page; page-break-before: always; }
-  .question { background: linear-gradient(180deg, #f8fbff 0%, #ffffff 30%, #ffffff 100%); }
-  .question::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 6px; background: linear-gradient(90deg, #2563eb, #12b981); }
+  .question, .score { background: linear-gradient(180deg, #f8fbff 0%, #ffffff 30%, #ffffff 100%); }
+  .question::before, .score::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 6px; background: linear-gradient(90deg, #2563eb, #12b981); }
+  .score::before { background: linear-gradient(90deg, #0ea5e9, #10b981); }
 
-  .cover { justify-content: space-between; padding: 0.62in 0.72in 0.42in; background: linear-gradient(135deg, #eff6ff 0%, #ffffff 50%, #ecfbf5 100%); }
+  .cover { justify-content: space-between; padding: 0.52in 0.64in 0.36in; background: linear-gradient(135deg, #eff6ff 0%, #ffffff 50%, #ecfbf5 100%); }
   .cover::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 10px; background: linear-gradient(90deg, #1d4ed8, #0ea5e9, #10b981); }
-  .cover-top { font-size: 21px; font-weight: 800; letter-spacing: 0.16em; color: #2563eb; }
-  .cover-main h1 { margin: 22px 0 18px; max-width: 11in; font-size: 50px; line-height: 1.24; color: #0d2850; letter-spacing: 0.01em; }
-  .cover-tags { display: flex; flex-wrap: wrap; gap: 12px; }
-  .cover-tag { padding: 7px 20px; border-radius: 999px; border: 1px solid #b8ecd9; background: #e7fbf4; color: #0f5b49; font-size: 24px; font-weight: 800; }
+  .cover-top { font-size: 20px; font-weight: 800; letter-spacing: 0.16em; color: #2563eb; }
+  .cover-main h1 { margin: 16px 0 14px; max-width: 11in; font-size: 48px; line-height: 1.2; color: #0d2850; letter-spacing: 0.01em; }
+  .cover-tags { display: flex; flex-wrap: wrap; gap: 10px; }
+  .cover-tag { padding: 6px 18px; border-radius: 999px; border: 1px solid #b8ecd9; background: #e7fbf4; color: #0f5b49; font-size: 21px; font-weight: 800; }
   .cover-tag.is-subject { border-color: #c6dcff; background: #eaf2ff; color: #1e45a5; }
-  .cover-footer { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding-top: 16px; border-top: 1px solid #d8e6f5; font-size: 18px; color: #5d7590; }
+  .cover-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 13px; margin: 18px 0; }
+  .cover-stat-card { min-width: 0; min-height: 152px; display: flex; flex-direction: column; justify-content: space-between; padding: 16px 16px 15px; border-radius: 16px; border: 1px solid #d6e5f7; background: #ffffffd9; box-shadow: 0 3px 0 #dce9f61a; }
+  .cover-stat-title { color: #3c5f86; font-size: 18px; font-weight: 800; line-height: 1.35; }
+  .cover-stat-pair { display: flex; align-items: flex-end; justify-content: space-between; gap: 5px; }
+  .cover-metric { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .cover-metric span { color: #7389a2; font-size: 13px; font-weight: 700; }
+  .cover-metric b { color: #12325b; font-size: 30px; font-weight: 900; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cover-metric.is-grade b { color: #1e5ca7; }
+  .cover-metric-divider { padding-bottom: 3px; color: #b4c7dc; font-size: 21px; font-weight: 700; }
+  .cover-stat-card.is-rank .cover-stat-title { font-size: 16px; white-space: nowrap; }
+  .cover-rank-value { display: flex; align-items: baseline; gap: 4px; color: #0e7a52; }
+  .cover-rank-value b { font-size: 50px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
+  .cover-rank-value span { color: #5d7c91; font-size: 18px; font-weight: 700; }
+  .cover-footer { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding-top: 12px; border-top: 1px solid #d8e6f5; font-size: 17px; color: #5d7590; }
+
+  .score .q-badge { background: linear-gradient(180deg, #34d399, #059669); }
+  .score-head-row, .score-row { display: grid; grid-template-columns: 56px minmax(0, 1.5fr) minmax(0, 1fr) 86px 104px 104px; align-items: center; gap: 10px; }
+  .score-head-row { flex: 0 0 auto; padding: 3px 14px 1px; color: #667d96; font-size: 16px; font-weight: 800; letter-spacing: 0.04em; }
+  .score-head-row > span:nth-child(1), .score-head-row > span:nth-child(n+4) { text-align: center; }
+  .score-row { flex: 0 0 auto; padding: 4px 14px; border-radius: 10px; border: 1px solid #dfeaf7; background: #fff; color: #1f3654; font-size: 19px; line-height: 1.25; }
+  .score-row.is-absent { background: #f5f8fc; border-color: #e7eef6; color: #8a9bb0; }
+  .score-no { text-align: center; color: #7b8fa6; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .score-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #12325b; font-weight: 800; }
+  .score-row.is-absent .score-name { color: #7c8fa5; }
+  .score-code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #4c6582; font-variant-numeric: tabular-nums; }
+  .score-value { text-align: center; color: #0c6b48; font-size: 21px; font-weight: 900; font-variant-numeric: tabular-nums; }
+  .score-row.is-absent .score-value { color: #8a9bb0; font-size: 18px; }
+  .score-rank { text-align: center; color: #315577; font-weight: 700; font-variant-numeric: tabular-nums; }
 
   .q-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 11px; border-bottom: 2px solid #e1ecf8; }
   .q-title { min-width: 0; display: flex; align-items: center; gap: 12px; }
@@ -361,6 +494,7 @@ function buildCoursewareHtml(data, imageMap) {
   .meta-chip { padding: 5px 12px; border-radius: 999px; border: 1px solid #d9e7f7; background: #f1f6fc; color: #27496f; font-size: 17px; font-weight: 700; white-space: nowrap; }
 
   .page-body { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 12px; padding-top: 14px; }
+  .page-body.score-body { gap: 4px; }
   .block { flex: 0 0 auto; min-width: 0; }
   .rich-block { font-size: 26px; line-height: 1.55; color: #12243d; }
   .rich-block p { margin: 0 0 10px; }
@@ -409,14 +543,78 @@ function buildCoursewareHtml(data, imageMap) {
       <div class="cover-tags">${tags}</div>
     </div>
   </div>
-  <div class="cover-footer"><span>共 ${data.questions.length} 道试题</span><span>生成时间：${escapeHtml(generatedAt)}</span></div>
+  ${coverStatsHtml(summary)}
+  <div class="cover-footer"><span>共 ${data.questions.length} 道试题${summary.fullScore ? ` · 满分 ${escapeHtml(summary.fullScore)} 分` : ''}</span><span>生成时间：${escapeHtml(generatedAt)}</span></div>
 </section>
+<div id="score-pages"></div>
 <div id="question-pages"></div>
 ${templates}
+${scoreTemplate}
 <script>
 (function () {
   var output = document.getElementById('question-pages');
+  var scoreOutput = document.getElementById('score-pages');
+  var scoreTemplate = document.querySelector('template.score-template');
   var templates = Array.prototype.slice.call(document.querySelectorAll('template.question-template'));
+
+  function makeScorePage(meta, continued) {
+    var page = document.createElement('section');
+    page.className = 'page score';
+    var head = meta.head.cloneNode(true);
+    head.classList.remove('source-head');
+    if (continued) {
+      var badge = head.querySelector('.q-badge');
+      if (badge) badge.textContent = badge.textContent.replace(/（续）$/, '') + '（续）';
+    }
+    var body = document.createElement('div');
+    body.className = 'page-body score-body';
+    var foot = document.createElement('footer');
+    foot.className = 'q-foot';
+    var left = document.createElement('span');
+    left.textContent = meta.footText;
+    var right = document.createElement('span');
+    right.className = 'foot-page';
+    right.textContent = '00 / 00';
+    foot.appendChild(left);
+    foot.appendChild(right);
+    page.appendChild(head);
+    page.appendChild(body);
+    page.appendChild(foot);
+    scoreOutput.appendChild(page);
+    body.appendChild(meta.tableHead.cloneNode(true));
+    return body;
+  }
+
+  function renderScorePages() {
+    if (!scoreTemplate || !scoreOutput) return;
+    var content = scoreTemplate.content;
+    var headSource = content.querySelector('.source-head');
+    var footSource = content.querySelector('.source-foot');
+    var tableHead = content.querySelector('.score-head-row');
+    var rows = Array.prototype.slice.call(content.querySelectorAll('.score-row')).map(function (row) {
+      return row.cloneNode(true);
+    });
+    var meta = { head: headSource, footText: footSource ? footSource.textContent : '', tableHead: tableHead };
+    var current = null;
+    var pageStarted = false;
+    function fresh() {
+      current = makeScorePage(meta, pageStarted);
+      pageStarted = true;
+    }
+    fresh();
+    rows.forEach(function (row) {
+      current.appendChild(row);
+      if (current.scrollHeight > current.clientHeight + 1) {
+        current.removeChild(row);
+        if (current.children.length > 1) {
+          fresh();
+          current.appendChild(row);
+        } else {
+          current.appendChild(row);
+        }
+      }
+    });
+  }
 
   function makePage(template, continued) {
     var page = document.createElement('section');
@@ -730,6 +928,7 @@ ${templates}
   }
 
   function startLayout() {
+    renderScorePages();
     templates.forEach(renderQuestion);
     balancePages();
     var allPages = Array.prototype.slice.call(document.querySelectorAll('.page'));

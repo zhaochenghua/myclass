@@ -257,8 +257,7 @@ function normalizeDistributes(list) {
 }
 
 export async function buildChenjiCourseware({ apiBase, token, session, exam, examInfo, subject, classInfo, signal }) {
-  const sheetBody = {
-    sheet_types: [22],
+  const reportBody = {
     report_id: exam.id,
     choice_label_code: '0',
     exam_subject: Number(subject.id) || subject.id,
@@ -276,7 +275,10 @@ export async function buildChenjiCourseware({ apiBase, token, session, exam, exa
     school_id: session.schoolId,
     report_level: 1
   };
-  const sheet = await chenjiPost(session, '/api/edu/halo/get_report_sheet', sheetBody, { signal, timeoutMs: 45000 });
+  const [sheet, statsSheet] = await Promise.all([
+    chenjiPost(session, '/api/edu/halo/get_report_sheet', { ...reportBody, sheet_types: [22] }, { signal, timeoutMs: 45000 }),
+    chenjiPost(session, '/api/edu/halo/get_report_sheet', { ...reportBody, sheet_types: [1, 7, 15] }, { signal, timeoutMs: 45000 })
+  ]);
   const tree = sheet?.question_answer_detail?.questions;
   const collected = collectQuestionNodes(tree);
   if (!collected.length) throw new Error('该班级暂无逐题分析数据，请换一个班级或等待晨计发布学情');
@@ -330,10 +332,64 @@ export async function buildChenjiCourseware({ apiBase, token, session, exam, exa
   for (const item of questions) {
     item.payload.stats = normalizeDistributes(map[item.questionId]?.distributes);
   }
+  const clean = value => value === undefined || value === null ? '' : String(value).trim();
+  const pickRow = (report, subjectId) => {
+    const rows = Array.isArray(report?.subject_data_list) ? report.subject_data_list : [];
+    return rows.find(row => Number(row.subject_id) === Number(subjectId)) || rows[0] || null;
+  };
+  const ratioRate = (row, name) => clean((row?.ratio_list || []).find(item => item.name === name)?.rate);
+  const compare = statsSheet?.subject_score_compare || {};
+  const classReport = (compare.org_reports || []).find(item => String(item.org_id) === String(classInfo.id)) || (compare.org_reports || [])[0] || null;
+  const classRow = pickRow(classReport, subject.id);
+  const gradeRow = pickRow(compare.campus_report, subject.id);
+  const rankCompare = statsSheet?.rank_compare || {};
+  const rankReport = (rankCompare.org_reports || []).find(item => String(item.org_id) === String(classInfo.id)) || (rankCompare.org_reports || [])[0] || null;
+  const summary = {
+    avgClass: clean(classRow?.avg_score),
+    avgGrade: clean(gradeRow?.avg_score),
+    maxClass: clean(classRow?.max_score),
+    maxGrade: clean(gradeRow?.max_score),
+    excellentClass: ratioRate(classRow, '优秀'),
+    excellentGrade: ratioRate(gradeRow, '优秀'),
+    passClass: ratioRate(classRow, '及格'),
+    passGrade: ratioRate(gradeRow, '及格'),
+    rank: clean(rankReport?.org_rank),
+    fullScore: clean(classRow?.full_score || gradeRow?.full_score || subject.fullScore),
+    should: Number(classRow?.should_student_count) || 0,
+    indeed: Number(classRow?.indeed_student_count) || 0
+  };
+  const rawStudents = Array.isArray(statsSheet?.student_score?.student_reports) ? statsSheet.student_score.student_reports : [];
+  const students = rawStudents.map(item => {
+    const rows = Array.isArray(item?.subject_data_list) ? item.subject_data_list : [];
+    const data = rows.find(row => Number(row.subject_id) === Number(subject.id)) || rows[0] || {};
+    const absent = Number(data.status) === 2 || data.score === '' || data.score === null || data.score === undefined;
+    return {
+      name: clean(item?.student_name),
+      code: clean(item?.student_code),
+      score: absent ? '' : clean(data.score),
+      classRank: absent ? '' : clean(data.class_rank),
+      campusRank: absent ? '' : clean(data.campus_rank),
+      absent
+    };
+  }).filter(item => item.name);
+  students.sort((a, b) => {
+    if (a.absent !== b.absent) return a.absent ? 1 : -1;
+    if (!a.absent) {
+      const ar = Number(a.classRank) || 99999;
+      const br = Number(b.classRank) || 99999;
+      if (ar !== br) return ar - br;
+      const as = Number(a.score) || 0;
+      const bs = Number(b.score) || 0;
+      if (as !== bs) return bs - as;
+    }
+    return a.code.localeCompare(b.code, 'zh-CN', { numeric: true }) || a.name.localeCompare(b.name, 'zh-CN');
+  });
   const payload = {
     examName: exam.name,
     subjectName: subject.name,
     className: classInfo.name,
+    summary,
+    students,
     questions: questions.map(item => item.payload)
   };
   const result = await requestJson(`${apiBase}/chenji/courseware`, {
