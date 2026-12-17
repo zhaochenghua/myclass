@@ -96,6 +96,28 @@ test('cover renders class summary and student scores remain intact', () => {
   assert.match(html, /id="score-pages"/);
 });
 
+test('cover highlights the winning class or grade metric value', () => {
+  const payload = normalizePayload({
+    examName: '高亮测试',
+    subjectName: '通用技术',
+    className: '高三通选1',
+    summary: {
+      avgClass: '39.04', avgGrade: '42.55',
+      maxClass: '49', maxGrade: '46',
+      excellentClass: '22.22', excellentGrade: '22.22',
+      passClass: '80', passGrade: '90',
+      rank: '2', fullScore: '50'
+    },
+    questions: [{ no: '1', stemHtml: '<p>题</p>', answer: 'A', stats: [] }]
+  });
+  const html = buildCoursewareHtml(payload, new Map());
+  assert.match(html, /class="cover-metric is-winner"><span>班级<\/span><b>49<\/b>/);
+  assert.match(html, /class="cover-metric is-grade is-winner"><span>年级<\/span><b>42\.55<\/b>/);
+  assert.match(html, /class="cover-metric is-grade is-winner"><span>年级<\/span><b>90\.00%<\/b>/);
+  assert.match(html, /class="cover-metric"><span>班级<\/span><b>22\.22%<\/b>/);
+  assert.match(html, /class="cover-metric is-grade"><span>年级<\/span><b>22\.22%<\/b>/);
+});
+
 test('class score rate chip is green above grade rate and red below it', () => {
   const payload = normalizePayload({
     examName: '得分率着色测试',

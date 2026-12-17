@@ -347,14 +347,25 @@ function displayPercent(value) {
   return `${number.toFixed(2)}%`;
 }
 
+function metricNumber(value) {
+  const number = Number.parseFloat(String(value ?? '').replace('%', ''));
+  return Number.isFinite(number) ? number : null;
+}
+
 function coverStatsHtml(summary = {}) {
-  const pairCard = (title, classValue, gradeValue, suffix = '') => `<div class="cover-stat-card">
+  const pairCard = (title, classValue, gradeValue, suffix = '') => {
+    const classNumber = metricNumber(classValue);
+    const gradeNumber = metricNumber(gradeValue);
+    const classWins = classNumber !== null && gradeNumber !== null && classNumber > gradeNumber;
+    const gradeWins = classNumber !== null && gradeNumber !== null && gradeNumber > classNumber;
+    return `<div class="cover-stat-card">
     <div class="cover-stat-title">${escapeHtml(title)}</div>
     <div class="cover-stat-pair">
-      <div class="cover-metric"><span>班级</span><b>${escapeHtml(suffix === '%' ? displayPercent(classValue) : displayMetric(classValue, suffix))}</b></div>
-      <div class="cover-metric is-grade"><span>年级</span><b>${escapeHtml(suffix === '%' ? displayPercent(gradeValue) : displayMetric(gradeValue, suffix))}</b></div>
+      <div class="cover-metric${classWins ? ' is-winner' : ''}"><span>班级</span><b>${escapeHtml(suffix === '%' ? displayPercent(classValue) : displayMetric(classValue, suffix))}</b></div>
+      <div class="cover-metric is-grade${gradeWins ? ' is-winner' : ''}"><span>年级</span><b>${escapeHtml(suffix === '%' ? displayPercent(gradeValue) : displayMetric(gradeValue, suffix))}</b></div>
     </div>
   </div>`;
+  };
   const rankText = displayMetric(summary.rank);
   return `<div class="cover-stats">
     ${pairCard('平均分', summary.avgClass, summary.avgGrade)}
@@ -491,6 +502,8 @@ function buildCoursewareHtml(data, imageMap) {
   .cover-metric span { flex: 0 0 auto; color: #7389a2; font-size: 13px; font-weight: 700; }
   .cover-metric b { min-width: 0; color: #12325b; font-size: 25px; font-weight: 900; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
   .cover-metric.is-grade b { color: #1e5ca7; }
+  .cover-metric.is-winner span { color: #0b7a4d; font-weight: 800; }
+  .cover-metric.is-winner b { padding: 1px 7px; border-radius: 7px; background: linear-gradient(180deg, #19b872, #0b8d58); color: #fff; box-shadow: 0 2px 0 #0b8d5820; }
   .cover-stat-card.is-rank .cover-stat-title { font-size: 16px; white-space: nowrap; }
   .cover-rank-value { display: flex; align-items: baseline; gap: 4px; color: #0e7a52; }
   .cover-rank-value b { font-size: 50px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
