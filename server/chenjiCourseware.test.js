@@ -102,7 +102,7 @@ test('class score rate chip is green above grade rate and red below it', () => {
     subjectName: '通用技术',
     className: '高三通选1',
     questions: [
-      { no: '1', stemHtml: '<p>题一</p>', answer: 'A', classRate: '80.5', campusRate: '70.2', stats: [] },
+      { no: '1', stemHtml: '<p>题一</p>', answer: 'A', classRate: '80.5', campusRate: '70.2', stats: [{ label: 'A', rate: '80', count: 8, correct: true }], gradeStats: [{ label: 'A', rate: '70', count: 70, correct: true }], unanswered: ['李同学', '王同学'] },
       { no: '2', stemHtml: '<p>题二</p>', answer: 'B', classRate: '50.1', campusRate: '60.4', stats: [] },
       { no: '3', stemHtml: '<p>题三</p>', answer: 'C', classRate: '60', campusRate: '60', stats: [] }
     ]
@@ -112,6 +112,12 @@ test('class score rate chip is green above grade rate and red below it', () => {
   assert.match(html, /class="meta-chip is-down">班级得分率 50\.1%/);
   assert.match(html, /class="meta-chip">班级得分率 60%/);
   assert.match(html, /class="meta-chip">年级得分率 70\.2%/);
+  assert.match(html, /grade-stats-box/);
+  assert.match(html, /年级作答统计/);
+  assert.match(html, /<span class="stat-label">A<\/span>[\s\S]*?<span class="stat-count">70 人<\/span>/);
+  assert.match(html, /unanswered-box/);
+  assert.match(html, /未作答学生/);
+  assert.match(html, /李同学、王同学/);
 });
 
 test('normalizePayload validates question data and bounds', () => {
