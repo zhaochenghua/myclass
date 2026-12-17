@@ -69,7 +69,7 @@ test('cover renders class summary and student scores remain intact', () => {
     className: '高三通选1',
     summary: {
       avgClass: '32.47', avgGrade: '32.47', maxClass: '39', maxGrade: '39',
-      excellentClass: '0', excellentGrade: '0', passClass: '60', passGrade: '60',
+      excellentClass: '66.67', excellentGrade: '33.33', passClass: '96.30', passGrade: '88.89',
       rank: '1', fullScore: '50', should: 18, indeed: 15
     },
     students: [
@@ -90,6 +90,24 @@ test('cover renders class summary and student scores remain intact', () => {
   assert.match(html, /270736/);
   assert.match(html, /缺考/);
   assert.match(html, /id="score-pages"/);
+});
+
+test('class score rate chip is green above grade rate and red below it', () => {
+  const payload = normalizePayload({
+    examName: '得分率着色测试',
+    subjectName: '通用技术',
+    className: '高三通选1',
+    questions: [
+      { no: '1', stemHtml: '<p>题一</p>', answer: 'A', classRate: '80.5', campusRate: '70.2', stats: [] },
+      { no: '2', stemHtml: '<p>题二</p>', answer: 'B', classRate: '50.1', campusRate: '60.4', stats: [] },
+      { no: '3', stemHtml: '<p>题三</p>', answer: 'C', classRate: '60', campusRate: '60', stats: [] }
+    ]
+  });
+  const html = buildCoursewareHtml(payload, new Map());
+  assert.match(html, /class="meta-chip is-up">班级得分率 80\.5%/);
+  assert.match(html, /class="meta-chip is-down">班级得分率 50\.1%/);
+  assert.match(html, /class="meta-chip">班级得分率 60%/);
+  assert.match(html, /class="meta-chip">年级得分率 70\.2%/);
 });
 
 test('normalizePayload validates question data and bounds', () => {
