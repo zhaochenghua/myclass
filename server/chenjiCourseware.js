@@ -334,7 +334,6 @@ function coverStatsHtml(summary = {}) {
     <div class="cover-stat-title">${escapeHtml(title)}</div>
     <div class="cover-stat-pair">
       <div class="cover-metric"><span>班级</span><b>${escapeHtml(displayMetric(classValue, suffix))}</b></div>
-      <div class="cover-metric-divider">/</div>
       <div class="cover-metric is-grade"><span>年级</span><b>${escapeHtml(displayMetric(gradeValue, suffix))}</b></div>
     </div>
   </div>`;
@@ -376,11 +375,18 @@ function buildCoursewareHtml(data, imageMap) {
         .map(option => `<div class="source-option"><b>${escapeHtml(option.title)}.</b> ${option.html}</div>`).join('')
       : '';
     const metaChips = [];
-    if (question.score && Number(question.score) > 0) metaChips.push(`${escapeHtml(question.score)} 分`);
-    if (rateNumber(question.classRate) !== null) metaChips.push(`班级得分率 ${escapeHtml(question.classRate)}%`);
-    if (rateNumber(question.campusRate) !== null) metaChips.push(`年级得分率 ${escapeHtml(question.campusRate)}%`);
+    if (question.score && Number(question.score) > 0) metaChips.push(`<span class="meta-chip">${escapeHtml(question.score)} 分</span>`);
+    const classRateValue = rateNumber(question.classRate);
+    const campusRateValue = rateNumber(question.campusRate);
+    if (classRateValue !== null) {
+      const tone = campusRateValue !== null && classRateValue !== campusRateValue
+        ? (classRateValue > campusRateValue ? ' is-up' : ' is-down')
+        : '';
+      metaChips.push(`<span class="meta-chip${tone}">班级得分率 ${escapeHtml(question.classRate)}%</span>`);
+    }
+    if (campusRateValue !== null) metaChips.push(`<span class="meta-chip">年级得分率 ${escapeHtml(question.campusRate)}%</span>`);
     const metaHtml = metaChips.length
-      ? metaChips.map(text => `<span class="meta-chip">${text}</span>`).join('')
+      ? metaChips.join('')
       : '<span class="meta-chip">逐题讲解</span>';
     const analysis = hasAnalysis
       ? `<div class="source-label">解析</div><div class="source-rich" data-kind="analysis"><div class="rich">${analysisHtml}</div></div>`
@@ -458,14 +464,13 @@ function buildCoursewareHtml(data, imageMap) {
   .cover-tag { padding: 6px 18px; border-radius: 999px; border: 1px solid #b8ecd9; background: #e7fbf4; color: #0f5b49; font-size: 21px; font-weight: 800; }
   .cover-tag.is-subject { border-color: #c6dcff; background: #eaf2ff; color: #1e45a5; }
   .cover-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 13px; margin: 18px 0; }
-  .cover-stat-card { min-width: 0; min-height: 152px; display: flex; flex-direction: column; justify-content: space-between; padding: 16px 16px 15px; border-radius: 16px; border: 1px solid #d6e5f7; background: #ffffffd9; box-shadow: 0 3px 0 #dce9f61a; }
+  .cover-stat-card { min-width: 0; min-height: 152px; display: flex; flex-direction: column; justify-content: space-between; padding: 15px 16px 14px; border-radius: 16px; border: 1px solid #d6e5f7; background: #ffffffd9; box-shadow: 0 3px 0 #dce9f61a; }
   .cover-stat-title { color: #3c5f86; font-size: 18px; font-weight: 800; line-height: 1.35; }
-  .cover-stat-pair { display: flex; align-items: flex-end; justify-content: space-between; gap: 5px; }
-  .cover-metric { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .cover-metric span { color: #7389a2; font-size: 13px; font-weight: 700; }
-  .cover-metric b { color: #12325b; font-size: 30px; font-weight: 900; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cover-stat-pair { display: flex; flex-direction: column; align-items: stretch; gap: 5px; }
+  .cover-metric { min-width: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .cover-metric span { flex: 0 0 auto; color: #7389a2; font-size: 13px; font-weight: 700; }
+  .cover-metric b { min-width: 0; color: #12325b; font-size: 25px; font-weight: 900; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
   .cover-metric.is-grade b { color: #1e5ca7; }
-  .cover-metric-divider { padding-bottom: 3px; color: #b4c7dc; font-size: 21px; font-weight: 700; }
   .cover-stat-card.is-rank .cover-stat-title { font-size: 16px; white-space: nowrap; }
   .cover-rank-value { display: flex; align-items: baseline; gap: 4px; color: #0e7a52; }
   .cover-rank-value b { font-size: 50px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -492,6 +497,8 @@ function buildCoursewareHtml(data, imageMap) {
   .q-section { min-width: 0; max-width: 330px; padding: 4px 12px; border-radius: 999px; background: #eef5ff; color: #48698f; font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .q-meta { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   .meta-chip { padding: 5px 12px; border-radius: 999px; border: 1px solid #d9e7f7; background: #f1f6fc; color: #27496f; font-size: 17px; font-weight: 700; white-space: nowrap; }
+  .meta-chip.is-up { border-color: #9fe0bd; background: #e8fbf1; color: #0e7a48; font-weight: 900; }
+  .meta-chip.is-down { border-color: #f3b2ab; background: #fff0ee; color: #b42318; font-weight: 900; }
 
   .page-body { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 12px; padding-top: 14px; }
   .page-body.score-body { gap: 4px; }
