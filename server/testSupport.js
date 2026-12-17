@@ -17,7 +17,7 @@ async function startTestServer({ port = 0, withWeb = false, env = {}, seed } = {
   for (const name of ['researchData.js', 'researchStore.js', 'researchAi.js', 'researchHttp.js']) {
     await fs.copyFile(path.join(__dirname, name), path.join(serverRoot, name));
   }
-  for (const name of ['server.js', 'classStore.js', 'coursewareStore.js', 'expandAnimations.js', 'userStore.js', 'websocket.js', 'boardProtocol.js', 'roomManager.js', 'presentationState.js', 'annotationStore.js', 'pptxVideos.js', 'pptxNotes.js', 'usageStore.js', 'fontStore.js', 'fontHttp.js', 'fontArchive.js', 'fontNames.js', 'documentFonts.js', 'missingFonts.js', 'fontRegeneration.js', 'chenjiSession.js', 'chenjiCourseware.js']) {
+  for (const name of ['server.js', 'classStore.js', 'coursewareStore.js', 'expandAnimations.js', 'userStore.js', 'websocket.js', 'boardProtocol.js', 'roomManager.js', 'presentationState.js', 'annotationStore.js', 'pptxVideos.js', 'pptxNotes.js', 'usageStore.js', 'fontStore.js', 'fontHttp.js', 'fontArchive.js', 'fontNames.js', 'documentFonts.js', 'missingFonts.js', 'fontRegeneration.js', 'chenjiSession.js', 'chenjiCredentials.js', 'chenjiCourseware.js']) {
     await fs.copyFile(path.join(__dirname, name), path.join(serverRoot, name));
   }
   await fs.cp(path.join(__dirname, 'vendor'), path.join(serverRoot, 'vendor'), { recursive: true });

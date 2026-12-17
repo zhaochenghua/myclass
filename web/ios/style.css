@@ -2136,10 +2136,57 @@ button.file-thumbnail { cursor: pointer; }
   display: none !important;
 }
 
-.chenji-field select {
+.chenji-field select,
+.chenji-field input {
   width: 100%;
   min-width: 0;
   margin: 0;
+  font-size: 0.88rem;
+}
+
+.chenji-credentials {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.75rem;
+  border: 1px solid rgba(101, 240, 200, 0.34);
+  border-radius: 10px;
+  background: rgba(101, 240, 200, 0.06);
+}
+
+.chenji-credentials[hidden] {
+  display: none !important;
+}
+
+.chenji-credentials-note {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.chenji-login-btn {
+  min-height: 2.5rem;
+  padding: 0.45rem 0.8rem;
+  font-size: 0.88rem;
+}
+
+.chenji-change-link {
+  align-self: flex-start;
+  min-height: 34px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.78rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.chenji-change-link[hidden] {
+  display: none !important;
 }
 
 .chenji-hint {

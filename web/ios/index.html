@@ -22,7 +22,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261218-chenji" />
+    <link rel="stylesheet" href="./style.css?v=20261218-chenji2" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -580,6 +580,18 @@
         </header>
         <div class="chenji-body">
           <p class="chenji-status" id="chenjiStatus" role="status" aria-live="polite">正在登录晨计并获取考试列表…</p>
+          <div class="chenji-credentials" id="chenjiCredentials" hidden>
+            <p class="chenji-credentials-note">首次使用请输入你的晨计教师账号和密码。凭据仅加密保存在你的 MyClass 账号下，不会使用其他老师的晨计账号。</p>
+            <label class="chenji-field" for="chenjiAccount">
+              <span>晨计账号</span>
+              <input id="chenjiAccount" type="text" inputmode="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="100" placeholder="晨计手机号或账号" />
+            </label>
+            <label class="chenji-field" for="chenjiPassword">
+              <span>晨计密码</span>
+              <input id="chenjiPassword" type="password" autocomplete="current-password" maxlength="200" placeholder="请输入晨计登录密码" />
+            </label>
+            <button class="btn btn-primary chenji-login-btn" id="chenjiLogin" type="button">登录晨计</button>
+          </div>
           <label class="chenji-field" for="chenjiExam">
             <span>考试</span>
             <select id="chenjiExam" disabled><option value="">加载中…</option></select>
@@ -592,6 +604,7 @@
             <span>班级</span>
             <select id="chenjiClass" disabled><option value="">请先选择考试</option></select>
           </label>
+          <button class="chenji-change-link" id="chenjiChangeAccount" type="button" hidden>更换晨计账号</button>
           <p class="chenji-hint" id="chenjiHint">课件包含每道试题、参考答案，以及该班级学生在各选项上的正确率统计。</p>
         </div>
         <footer class="chenji-actions">
@@ -676,7 +689,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261122-display"></script>
-    <script type="module" src="./js/app.js?v=20261218-chenji"></script>
+    <script type="module" src="./js/app.js?v=20261218-chenji2"></script>
   </body>
 </html>
 

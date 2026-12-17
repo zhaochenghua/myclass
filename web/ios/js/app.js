@@ -9,7 +9,7 @@ let embeddedVideoControls = null;
 import { createPresenter } from './presenter.mjs?v=20261122-display';
 let presenterControls = null;
 import { setupClipboardLink } from './clipboardLink.mjs?v=20261014-clipboard';
-import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './chenji.mjs?v=20261218-chenji';
+import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './chenji.mjs?v=20261218-chenji2';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261123-micfullscreen';
 import { createDocumentPreview } from './documentPreview.mjs?v=20261122-dialog';
@@ -3485,7 +3485,10 @@ const chenji = {
   classes: [],
   classItem: null,
   version: '',
-  previousFocus: null
+  previousFocus: null,
+  account: '',
+  needsCredentials: false,
+  loginBusy: false
 };
 
 function setChenjiStatus(text, { error = false } = {}) {
@@ -3519,6 +3522,17 @@ function resetChenjiSelections() {
   chenji.classItem = null;
   chenji.version = '';
   chenji.generating = false;
+  chenji.account = '';
+  chenji.needsCredentials = false;
+  chenji.loginBusy = false;
+  $('chenjiCredentials').hidden = true;
+  $('chenjiChangeAccount').hidden = true;
+  $('chenjiAccount').value = '';
+  $('chenjiAccount').disabled = false;
+  $('chenjiPassword').value = '';
+  $('chenjiPassword').disabled = false;
+  $('chenjiLogin').disabled = false;
+  $('chenjiLogin').textContent = '登录晨计';
   $('chenjiExam').disabled = true;
   $('chenjiExam').replaceChildren(new Option('加载中…', ''));
   $('chenjiSubjectField').hidden = true;
@@ -3531,6 +3545,64 @@ function resetChenjiSelections() {
   $('chenjiHint').textContent = '课件包含每道试题、参考答案，以及该班级学生在各选项上的正确率统计。';
 }
 
+function showChenjiCredentials({ account = '', message = '' } = {}) {
+  chenji.needsCredentials = true;
+  chenji.loginBusy = false;
+  $('chenjiCredentials').hidden = false;
+  $('chenjiChangeAccount').hidden = true;
+  $('chenjiExam').disabled = true;
+  $('chenjiExam').replaceChildren(new Option('请先登录晨计', ''));
+  $('chenjiSubjectField').hidden = true;
+  $('chenjiSubject').disabled = true;
+  $('chenjiSubject').replaceChildren();
+  $('chenjiClass').disabled = true;
+  $('chenjiClass').replaceChildren(new Option('请先登录晨计并选择考试', ''));
+  $('chenjiGenerate').disabled = true;
+  $('chenjiAccount').disabled = false;
+  $('chenjiPassword').disabled = false;
+  $('chenjiLogin').disabled = false;
+  $('chenjiLogin').textContent = '登录晨计';
+  if (account) $('chenjiAccount').value = account;
+  $('chenjiPassword').value = '';
+  const shownMessage = message || '首次使用请输入你的晨计账号和密码';
+  setChenjiStatus(shownMessage, { error: /失败|错误|无效|失效/.test(shownMessage) });
+  const focusTarget = $('chenjiAccount').value.trim() ? $('chenjiPassword') : $('chenjiAccount');
+  setTimeout(() => { if (chenji.open && !$('chenjiCredentials').hidden) focusTarget.focus(); }, 0);
+}
+
+function hideChenjiCredentials() {
+  chenji.needsCredentials = false;
+  $('chenjiCredentials').hidden = true;
+  $('chenjiPassword').value = '';
+}
+
+function handleChenjiChangeAccount() {
+  if (chenji.loginBusy || chenji.generating) return;
+  chenji.controller?.abort();
+  chenji.requestId += 1;
+  chenji.session = null;
+  chenji.exams = [];
+  chenji.exam = null;
+  chenji.subjects = [];
+  chenji.subject = null;
+  chenji.classes = [];
+  chenji.classItem = null;
+  chenji.version = '';
+  showChenjiCredentials({ account: chenji.account, message: '请输入要更换的晨计账号和密码' });
+}
+
+function handleChenjiLogin() {
+  if (chenji.loginBusy || chenji.generating || !chenji.open) return;
+  const account = $('chenjiAccount').value.trim();
+  const password = $('chenjiPassword').value;
+  if (!account || !password) {
+    setChenjiStatus('请输入完整的晨计账号和密码', { error: true });
+    (account ? $('chenjiPassword') : $('chenjiAccount')).focus();
+    return;
+  }
+  void startChenjiExamLoad({ account, password });
+}
+
 function closeChenjiDialog() {
   if (!chenji.open) return;
   chenji.open = false;
@@ -3538,6 +3610,7 @@ function closeChenjiDialog() {
   chenji.controller?.abort();
   chenji.controller = null;
   chenji.generating = false;
+  $('chenjiPassword').value = '';
   $('chenjiDialog').hidden = true;
   chenji.previousFocus?.focus?.();
 }
@@ -3551,21 +3624,35 @@ function openChenjiDialog() {
   chenji.open = true;
   chenji.previousFocus = document.activeElement;
   resetChenjiSelections();
-  setChenjiStatus('正在登录晨计并获取考试列表…');
+  setChenjiStatus('正在确认晨计登录状态…');
   $('chenjiDialog').hidden = false;
   $('chenjiClose').focus();
   void startChenjiExamLoad();
 }
 
-async function startChenjiExamLoad() {
+async function startChenjiExamLoad({ account, password } = {}) {
+  const submitted = account !== undefined || password !== undefined;
   const token = state.token;
   const apiBase = state.apiBase;
   const { signal, id } = beginChenjiRequest();
+  if (submitted) {
+    chenji.loginBusy = true;
+    $('chenjiAccount').disabled = true;
+    $('chenjiPassword').disabled = true;
+    $('chenjiLogin').disabled = true;
+    $('chenjiLogin').textContent = '正在登录…';
+    setChenjiStatus('正在登录晨计并获取考试列表…');
+  } else {
+    setChenjiStatus('正在确认晨计登录状态并获取考试列表…');
+  }
   try {
-    const data = await loadChenjiExams({ apiBase, token, signal });
+    const data = await loadChenjiExams({ apiBase, token, signal, account, password });
     if (id !== chenji.requestId || !chenji.open) return;
     chenji.session = data.session;
     chenji.exams = data.exams;
+    chenji.account = String(data.session.account || account || chenji.account || '');
+    hideChenjiCredentials();
+    $('chenjiChangeAccount').hidden = false;
     setChenjiOptions($('chenjiExam'), chenji.exams.map(exam => ({ value: exam.id, label: exam.name })), '请选择考试');
     $('chenjiExam').disabled = chenji.exams.length === 0;
     if (!chenji.exams.length) {
@@ -3575,7 +3662,31 @@ async function startChenjiExamLoad() {
     setChenjiStatus(`已获取 ${chenji.exams.length} 场考试，请选择考试`);
   } catch (error) {
     if (id !== chenji.requestId || !chenji.open || error?.name === 'AbortError') return;
-    setChenjiStatus(`加载考试失败：${error.message || '未知错误'}`, { error: true });
+    if (error?.needsCredentials) {
+      showChenjiCredentials({
+        account: error.account || chenji.account || $('chenjiAccount').value.trim(),
+        message: error.message || '首次使用请输入你的晨计账号和密码'
+      });
+      return;
+    }
+    if (submitted) {
+      showChenjiCredentials({
+        account: $('chenjiAccount').value.trim() || account || '',
+        message: `登录失败：${error.message || '请检查晨计账号和密码'}`
+      });
+    } else {
+      setChenjiStatus(`加载考试失败：${error.message || '未知错误'}`, { error: true });
+    }
+  } finally {
+    if (id === chenji.requestId) {
+      chenji.loginBusy = false;
+      $('chenjiLogin').textContent = '登录晨计';
+      if (chenji.needsCredentials) {
+        $('chenjiAccount').disabled = false;
+        $('chenjiPassword').disabled = false;
+        $('chenjiLogin').disabled = false;
+      }
+    }
   }
 }
 
@@ -5861,6 +5972,16 @@ function bindStaticEvents() {
   $('chenjiDialog').addEventListener('click', (event) => {
     if (event.target === $('chenjiDialog')) closeChenjiDialog();
   });
+  $('chenjiLogin').addEventListener('click', handleChenjiLogin);
+  $('chenjiChangeAccount').addEventListener('click', handleChenjiChangeAccount);
+  for (const id of ['chenjiAccount', 'chenjiPassword']) {
+    $(id).addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        handleChenjiLogin();
+      }
+    });
+  }
   $('chenjiExam').addEventListener('change', handleChenjiExamChange);
   $('chenjiSubject').addEventListener('change', handleChenjiSubjectChange);
   $('chenjiClass').addEventListener('change', handleChenjiClassChange);

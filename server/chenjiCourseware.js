@@ -213,7 +213,7 @@ function sanitizeHtml(input, imageMap = new Map()) {
       if (!safeSrc) continue;
       const alt = attrValue(token, 'alt').slice(0, 200);
       const width = imageWidthFromTag(token, token.replace(/^<img\b/i, ''));
-      const style = width ? ` style="width:${width}px;max-width:100%;height:auto"` : '';
+      const style = width ? ` style="width:${width}px;height:auto"` : '';
       output += `<img src="${escapeHtml(safeSrc)}"${alt ? ` alt="${escapeHtml(alt)}"` : ''}${style}>`;
       continue;
     }
@@ -293,22 +293,25 @@ function buildCoursewareHtml(data, imageMap) {
     const optionList = hasOptionContent
       ? `<div class="options">${options.map(option => `<div class="option"><b>${escapeHtml(option.title)}.</b> ${option.html}</div>`).join('')}</div>`
       : '';
-    const metaParts = [];
-    if (question.score && Number(question.score) > 0) metaParts.push(`${escapeHtml(question.score)} 分`);
-    if (rateNumber(question.classRate) !== null) metaParts.push(`班级得分率 ${escapeHtml(question.classRate)}%`);
-    if (rateNumber(question.campusRate) !== null) metaParts.push(`年级得分率 ${escapeHtml(question.campusRate)}%`);
+    const metaChips = [];
+    if (question.score && Number(question.score) > 0) metaChips.push(`${escapeHtml(question.score)} 分`);
+    if (rateNumber(question.classRate) !== null) metaChips.push(`班级得分率 ${escapeHtml(question.classRate)}%`);
+    if (rateNumber(question.campusRate) !== null) metaChips.push(`年级得分率 ${escapeHtml(question.campusRate)}%`);
+    const metaHtml = metaChips.length
+      ? metaChips.map(text => `<span class="meta-chip">${text}</span>`).join('')
+      : '<span class="meta-chip">逐题讲解</span>';
     const analysis = stripToPlainText(analysisHtml)
       ? `<div class="analysis"><h3>解析</h3><div class="rich">${analysisHtml}</div></div>`
       : '';
     return `<section class="page question">
       <header class="q-head">
-        <div class="q-title">第 ${escapeHtml(question.no)} 题${question.section ? ` <span class="section">${escapeHtml(question.section)}</span>` : ''}</div>
-        <div class="q-meta">${metaParts.join(' · ') || '逐题讲解'}</div>
+        <div class="q-title"><span class="q-badge">第 ${escapeHtml(question.no)} 题</span>${question.section ? `<span class="q-section">${escapeHtml(question.section)}</span>` : ''}</div>
+        <div class="q-meta">${metaHtml}</div>
       </header>
       <div class="q-body">
-        <div class="stem"><div class="rich">${stem || '<p class="empty">（题干为空）</p>'}</div>${optionList}</div>
+        <div class="stem"><div class="stem-inner"><div class="rich stem-rich">${stem || '<p class="empty">（题干为空）</p>'}</div>${optionList}</div></div>
         <aside class="side">
-          <div class="answer-box"><div class="label">答案</div><div class="answer">${answerHtml}</div></div>
+          <div class="answer-box"><div class="label">参考答案</div><div class="answer">${answerHtml}</div></div>
           <div class="stats-box">
             <div class="panel-title">班级作答统计</div>
             ${statsHtml(question.stats)}
@@ -316,9 +319,12 @@ function buildCoursewareHtml(data, imageMap) {
           ${analysis}
         </aside>
       </div>
-      <footer class="q-foot"><span>${escapeHtml(title)}</span><span>${index + 1} / ${data.questions.length}</span></footer>
+      <footer class="q-foot"><span>${escapeHtml(title)}</span><span class="foot-page">${index + 1} / ${data.questions.length}</span></footer>
     </section>`;
   }).join('\n');
+
+  const tags = [data.subjectName, data.className].filter(Boolean)
+    .map((item, index) => `<span class="cover-tag${index === 0 && data.subjectName ? ' is-subject' : ''}">${escapeHtml(item)}</span>`).join('');
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -328,62 +334,110 @@ function buildCoursewareHtml(data, imageMap) {
 <style>
   @page { size: 13.333in 7.5in; margin: 0; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; background: #fff; color: #172033; font-family: "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
-  .page { width: 13.333in; height: 7.5in; padding: 0.38in 0.48in 0.28in; overflow: hidden; background: #fff; display: flex; flex-direction: column; }
+  html, body { margin: 0; padding: 0; background: #fff; color: #16243a; font-family: "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .page { position: relative; width: 13.333in; height: 7.5in; padding: 0.3in 0.4in 0.2in; overflow: hidden; background: #fff; display: flex; flex-direction: column; }
   .page + .page { break-before: page; page-break-before: always; }
-  .cover { justify-content: center; align-items: flex-start; padding: 0.7in 0.85in; background: linear-gradient(135deg, #f4f8ff 0%, #ffffff 54%, #eefbf7 100%); }
-  .cover-kicker { font-size: 22px; font-weight: 700; color: #2d5fa8; letter-spacing: 0.14em; }
-  .cover h1 { margin: 18px 0 10px; font-size: 46px; line-height: 1.25; color: #11284c; }
-  .cover-sub { font-size: 25px; color: #274269; font-weight: 600; }
-  .cover-meta { margin-top: 36px; font-size: 20px; line-height: 1.85; color: #53657c; }
-  .cover-note { margin-top: 32px; padding: 16px 20px; border-left: 6px solid #2d7ff9; background: #f0f6ff; border-radius: 8px; font-size: 20px; color: #284362; }
-  .q-head { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; padding-bottom: 12px; border-bottom: 2px solid #dbe6f5; flex: 0 0 auto; }
-  .q-title { font-size: 30px; font-weight: 800; color: #11284c; }
-  .q-title .section { font-size: 18px; font-weight: 600; color: #667a93; margin-left: 10px; }
-  .q-meta { font-size: 18px; color: #526780; white-space: nowrap; }
-  .q-body { flex: 1 1 auto; min-height: 0; display: flex; gap: 26px; padding-top: 18px; }
-  .stem { flex: 1 1 57%; min-width: 0; min-height: 0; overflow: hidden; font-size: 21px; line-height: 1.55; }
-  .rich p { margin: 0 0 10px; }
-  .rich img { max-width: 100%; height: auto !important; display: inline-block; margin: 4px 0; }
-  .rich table { border-collapse: collapse; max-width: 100%; }
-  .rich td, .rich th { border: 1px solid #aebdd0; padding: 6px 10px; }
-  .options { margin-top: 10px; font-size: 19px; line-height: 1.5; }
-  .option { margin: 6px 0; }
-  .option b { color: #1b5fbf; }
-  .side { flex: 1 1 43%; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 14px; overflow: hidden; }
-  .answer-box { padding: 14px 18px; border-radius: 12px; background: #edf8f1; border: 1px solid #bfe5cc; }
-  .answer-box .label { font-size: 16px; font-weight: 700; color: #217a45; margin-bottom: 4px; }
-  .answer-box .answer { font-size: 26px; font-weight: 800; line-height: 1.35; color: #145c32; overflow-wrap: anywhere; }
-  .answer-box .answer .rich img { max-height: 150px; width: auto !important; }
-  .answer-missing { font-size: 19px; font-weight: 600; color: #718096; }
-  .stats-box, .analysis { padding: 14px 16px; border-radius: 12px; background: #f7f9fc; border: 1px solid #dce6f2; }
-  .panel-title, .analysis h3 { margin: 0 0 10px; font-size: 18px; font-weight: 800; color: #203a5c; }
-  .stats { display: flex; flex-direction: column; gap: 8px; }
-  .stat-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) 84px 62px; align-items: center; gap: 8px; font-size: 17px; }
-  .stat-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: #2d4058; }
-  .stat-bar { height: 14px; border-radius: 7px; background: #e4ebf4; overflow: hidden; }
-  .stat-bar i { display: block; height: 100%; border-radius: 7px; background: #6c86a8; }
-  .stat-row.is-correct .stat-label { color: #1b7f46; }
-  .stat-row.is-correct .stat-bar i { background: #2fbf71; }
-  .stat-rate, .stat-count { text-align: right; font-variant-numeric: tabular-nums; color: #31465f; }
-  .stat-count { color: #6a7c92; }
-  .stats .empty { margin: 0; font-size: 17px; color: #6a7c92; }
+  .question { background: linear-gradient(180deg, #f8fbff 0%, #ffffff 30%, #ffffff 100%); }
+  .question::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 6px; background: linear-gradient(90deg, #2563eb, #12b981); }
+
+  .cover { justify-content: space-between; padding: 0.62in 0.72in 0.42in; background: linear-gradient(135deg, #eff6ff 0%, #ffffff 50%, #ecfbf5 100%); }
+  .cover::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 10px; background: linear-gradient(90deg, #1d4ed8, #0ea5e9, #10b981); }
+  .cover-top { font-size: 21px; font-weight: 800; letter-spacing: 0.16em; color: #2563eb; }
+  .cover-main h1 { margin: 22px 0 18px; max-width: 11in; font-size: 50px; line-height: 1.24; color: #0d2850; letter-spacing: 0.01em; }
+  .cover-tags { display: flex; flex-wrap: wrap; gap: 12px; }
+  .cover-tag { padding: 7px 20px; border-radius: 999px; border: 1px solid #b8ecd9; background: #e7fbf4; color: #0f5b49; font-size: 24px; font-weight: 800; }
+  .cover-tag.is-subject { border-color: #c6dcff; background: #eaf2ff; color: #1e45a5; }
+  .cover-desc { margin: 30px 0 0; font-size: 22px; font-weight: 600; line-height: 1.7; color: #345778; }
+  .cover-note { margin-top: 20px; max-width: 10.8in; padding: 15px 20px; border-radius: 12px; border: 1px solid #d9e8fa; border-left: 6px solid #2563eb; background: #ffffffcc; font-size: 19px; line-height: 1.7; color: #315273; }
+  .cover-footer { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding-top: 16px; border-top: 1px solid #d8e6f5; font-size: 18px; color: #5d7590; }
+
+  .q-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 11px; border-bottom: 2px solid #e1ecf8; }
+  .q-title { min-width: 0; display: flex; align-items: center; gap: 12px; }
+  .q-badge { flex: 0 0 auto; padding: 5px 16px; border-radius: 999px; background: linear-gradient(180deg, #3b82f6, #1d4ed8); color: #fff; font-size: 24px; font-weight: 900; white-space: nowrap; }
+  .q-section { min-width: 0; max-width: 330px; padding: 4px 12px; border-radius: 999px; background: #eef5ff; color: #48698f; font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .q-meta { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .meta-chip { padding: 5px 12px; border-radius: 999px; border: 1px solid #d9e7f7; background: #f1f6fc; color: #27496f; font-size: 17px; font-weight: 700; white-space: nowrap; }
+
+  .q-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.68fr) minmax(0, 1fr); gap: 22px; padding-top: 16px; }
+  .stem { min-width: 0; min-height: 0; overflow: hidden; padding: 12px 14px; border-radius: 16px; border: 1px solid #dfeaf7; background: #f9fcff; text-align: center; }
+  .stem-inner { display: inline-block; vertical-align: top; text-align: left; font-size: 25px; line-height: 1.55; color: #12243d; }
+  .stem-inner p { margin: 0 0 10px; }
+  .stem-inner img { height: auto !important; max-width: none; display: inline-block; vertical-align: middle; }
+  .stem-inner table { border-collapse: collapse; }
+  .stem-inner td, .stem-inner th { border: 1px solid #aebdd0; padding: 6px 10px; }
+  .options { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .option { padding: 8px 12px; border-radius: 10px; border: 1px solid #e3edf8; background: #fff; font-size: 23px; line-height: 1.5; }
+  .option b { margin-right: 4px; color: #1d4ed8; }
+
+  .side { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 13px; overflow: hidden; }
+  .answer-box { flex: 0 0 auto; padding: 14px 18px; border-radius: 16px; border: 1.5px solid #a8dfbd; background: linear-gradient(135deg, #e8faf0, #f4fff8); }
+  .answer-box .label { margin-bottom: 5px; color: #137a45; font-size: 17px; font-weight: 800; letter-spacing: 0.08em; }
+  .answer-box .answer { color: #0c5a31; font-size: 34px; font-weight: 900; line-height: 1.3; overflow-wrap: anywhere; }
+  .answer-box .answer .rich p { margin: 0; }
+  .answer-box .answer .rich img { width: auto; max-width: 100%; max-height: 160px; height: auto; }
+  .answer-missing { color: #60748c; font-size: 21px; font-weight: 700; }
+  .stats-box, .analysis { padding: 14px 16px; border-radius: 16px; border: 1.5px solid #dce8f6; background: #fff; }
+  .panel-title, .analysis h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 11px; color: #17365e; font-size: 20px; font-weight: 900; }
+  .panel-title::before, .analysis h3::before { content: ""; width: 5px; height: 20px; border-radius: 3px; background: #2563eb; display: inline-block; }
+  .stats { display: flex; flex-direction: column; gap: 9px; }
+  .stat-row { display: grid; grid-template-columns: 78px minmax(0, 1fr) 86px 68px; align-items: center; gap: 8px; font-size: 19px; line-height: 1.2; }
+  .stat-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #243a58; font-weight: 800; }
+  .stat-bar { height: 17px; border-radius: 9px; overflow: hidden; background: #e7edf6; }
+  .stat-bar i { display: block; height: 100%; border-radius: 9px; background: linear-gradient(90deg, #7b92b2, #5a7498); }
+  .stat-row.is-correct .stat-label { color: #137a45; }
+  .stat-row.is-correct .stat-bar i { background: linear-gradient(90deg, #1fa963, #35d488); }
+  .stat-rate { text-align: right; color: #1f3654; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .stat-count { text-align: right; color: #667b94; font-size: 17px; white-space: nowrap; }
+  .stats .empty { margin: 0; color: #667b94; font-size: 18px; }
   .analysis { flex: 1 1 auto; min-height: 0; overflow: hidden; }
-  .analysis .rich { font-size: 17px; line-height: 1.5; }
-  .analysis .rich img { max-height: 180px; width: auto !important; }
-  .q-foot { flex: 0 0 auto; display: flex; justify-content: space-between; gap: 18px; padding-top: 10px; border-top: 1px solid #e2e9f2; font-size: 14px; color: #8090a3; }
-  .empty { color: #8090a3; }
+  .analysis .rich { font-size: 18px; line-height: 1.55; }
+  .analysis .rich p { margin: 0 0 8px; }
+  .analysis .rich img { width: auto; max-width: 100%; max-height: 170px; height: auto; }
+
+  .q-foot { flex: 0 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 18px; margin-top: 11px; padding-top: 9px; border-top: 1px solid #e1e9f3; color: #73869d; font-size: 15px; }
+  .foot-page { padding: 3px 12px; border-radius: 999px; background: #eff6ff; color: #315781; font-weight: 800; }
+  .empty { color: #8395aa; }
 </style>
 </head>
 <body>
 <section class="page cover">
-  <div class="cover-kicker">晨计 · 逐题讲解课件</div>
-  <h1>${escapeHtml(data.examName)}</h1>
-  <div class="cover-sub">${escapeHtml([data.subjectName, data.className].filter(Boolean).join(' · '))}</div>
-  <div class="cover-meta">共 ${data.questions.length} 道试题<br>生成时间：${escapeHtml(generatedAt)}</div>
-  <div class="cover-note">每页一道试题，包含题目内容、参考答案，以及本班学生在各选项上的作答比例与人数。</div>
+  <div>
+    <div class="cover-top">晨计 · 逐题讲解课件</div>
+    <div class="cover-main">
+      <h1>${escapeHtml(data.examName)}</h1>
+      <div class="cover-tags">${tags}</div>
+      <p class="cover-desc">共 ${data.questions.length} 道试题 · 每页一题 · 含参考答案与学生选项作答率</p>
+    </div>
+    <div class="cover-note">每道试题包含完整题目内容、参考答案与解析（如有），以及本班学生在各选项上的正确率与人数；主观题显示班级得分分布。</div>
+  </div>
+  <div class="cover-footer"><span>生成时间：${escapeHtml(generatedAt)}</span><span>MyClass 课件管理</span></div>
 </section>
 ${questions}
+<script>
+(function () {
+  function fitStems() {
+    document.querySelectorAll('.page.question').forEach(function (page) {
+      var stem = page.querySelector('.stem');
+      var inner = page.querySelector('.stem-inner');
+      if (!stem || !inner) return;
+      inner.style.zoom = '1';
+      var style = window.getComputedStyle(stem);
+      var availW = stem.clientWidth - parseFloat(style.paddingLeft || 0) - parseFloat(style.paddingRight || 0);
+      var availH = stem.clientHeight - parseFloat(style.paddingTop || 0) - parseFloat(style.paddingBottom || 0);
+      var rect = inner.getBoundingClientRect();
+      if (!availW || !availH || !rect.width || !rect.height) return;
+      var scale = Math.min(availW / rect.width, availH / rect.height, 2.35);
+      scale = Math.max(0.22, scale);
+      inner.style.zoom = String(Math.round(scale * 1000) / 1000);
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fitStems);
+  else fitStems();
+  window.addEventListener('load', fitStems);
+  document.fonts && document.fonts.ready && document.fonts.ready.then(fitStems);
+  setTimeout(fitStems, 300);
+})();
+</script>
 </body>
 </html>`;
 }
