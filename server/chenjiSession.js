@@ -1,10 +1,8 @@
-const fs = require('node:fs/promises');
-const path = require('node:path');
 const crypto = require('node:crypto');
 
-// 晨计教师端接口由手机/平板前端直接请求（CORS 允许），这里只负责用服务器上
-// 保存的账号登录换取短期 X-TOKEN，避免把第三方密码硬编码进前端源码或仓库。
-// 凭据来源：环境变量 CHENJI_ACCOUNT / CHENJI_PASSWORD，或 server/data/chenji.json。
+// 晨计教师端接口由手机/平板前端直接请求（CORS 允许），这里只负责用当前
+// MyClass 教师自己保存的晨计账号登录换取短期 X-TOKEN。
+// 每个教师首次使用需输入自己的晨计账号密码，凭据加密保存在自己的账号下。
 const CHENJI_ORIGIN = (process.env.CHENJI_ORIGIN || 'https://teacher.chenji100.com').replace(/\/+$/, '');
 const CHENJI_APP_ID = String(process.env.CHENJI_APP_ID || '5');
 const REQUEST_TIMEOUT_MS = Math.max(1000, Number(process.env.CHENJI_REQUEST_TIMEOUT_MS || 15000));
@@ -16,27 +14,10 @@ function publicError(status, message) {
   return error;
 }
 
-async function readCredentials(dataDir) {
-  const account = (process.env.CHENJI_ACCOUNT || '').trim();
-  const password = process.env.CHENJI_PASSWORD || '';
-  if (account && password) return { account, password };
-  const file = process.env.CHENJI_CONFIG_PATH || path.join(dataDir, 'chenji.json');
-  let raw;
-  try {
-    raw = JSON.parse(await fs.readFile(file, 'utf8'));
-  } catch (error) {
-    if (error.code === 'ENOENT') return null;
-    if (error instanceof SyntaxError) throw publicError(503, '晨计账号配置格式无效，请检查 server/data/chenji.json');
-    throw error;
+function createChenjiSession({ credentials, fetchImpl = globalThis.fetch, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+  if (!credentials || typeof credentials.read !== 'function' || typeof credentials.save !== 'function') {
+    throw new Error('createChenjiSession requires per-user credentials store');
   }
-  const configuredAccount = String(raw?.account ?? raw?.username ?? raw?.account_or_mobile ?? '').trim();
-  const configuredPassword = String(raw?.password ?? '');
-  if (!configuredAccount || !configuredPassword) return null;
-  return { account: configuredAccount, password: configuredPassword };
-}
-
-function createChenjiSession({ dataDir, fetchImpl = globalThis.fetch, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
-  if (!dataDir) throw new Error('createChenjiSession requires dataDir');
 
   async function request(pathname, { method = 'POST', body, token, timeout = timeoutMs } = {}) {
     const controller = new AbortController();
@@ -103,17 +84,49 @@ function createChenjiSession({ dataDir, fetchImpl = globalThis.fetch, timeoutMs 
     }
     if (!token) {
       const message = login?.message || login?.data?.auth_msg || '账号或密码错误';
-      throw publicError(502, `晨计登录失败：${message}`);
+      const error = publicError(400, `晨计登录失败：${message}`);
+      error.authFailed = true;
+      throw error;
     }
     return token;
   }
 
-  async function createSession() {
-    const credentials = await readCredentials(dataDir);
-    if (!credentials) {
-      throw publicError(503, '服务器尚未配置晨计账号，请设置 CHENJI_ACCOUNT / CHENJI_PASSWORD 或 server/data/chenji.json');
+  function credentialsRequired(message, account = '') {
+    const error = publicError(428, message);
+    error.code = 'CHENJI_CREDENTIALS_REQUIRED';
+    error.needsCredentials = true;
+    if (account) error.account = account;
+    return error;
+  }
+
+  async function createSession(userId, input = {}) {
+    if (typeof userId !== 'string' || !userId) throw publicError(401, '请先登录');
+    const hasAccount = input?.account !== undefined && input?.account !== null && String(input.account).trim() !== '';
+    const hasPassword = input?.password !== undefined && input?.password !== null && String(input.password) !== '';
+    const submitted = hasAccount || hasPassword || input?.account !== undefined || input?.password !== undefined;
+    let creds;
+    let shouldSave = false;
+    if (submitted) {
+      const account = typeof input.account === 'string' ? input.account.trim() : '';
+      const password = typeof input.password === 'string' ? input.password : '';
+      if (!account || !password) throw publicError(400, '请输入完整的晨计账号和密码');
+      if (account.length > 100 || password.length > 200) throw publicError(400, '晨计账号或密码过长');
+      creds = { account, password };
+      shouldSave = true;
+    } else {
+      creds = await credentials.read(userId);
+      if (!creds) throw credentialsRequired('首次使用请输入你的晨计账号和密码');
     }
-    const token = await login(credentials.account, credentials.password);
+    let token;
+    try {
+      token = await login(creds.account, creds.password);
+    } catch (error) {
+      if (!shouldSave && error?.authFailed) {
+        throw credentialsRequired('晨计登录已失效，请重新输入你的晨计账号和密码', creds.account);
+      }
+      throw error;
+    }
+    if (shouldSave) await credentials.save(userId, creds);
     const auth = await request('/api/organization/auth', { method: 'GET', token });
     if (auth?.code !== 200 || !auth?.data) throw publicError(502, auth?.message || '晨计登录状态读取失败');
     const tenantId = String(auth.data.select_tenant_id || '');
@@ -134,6 +147,7 @@ function createChenjiSession({ dataDir, fetchImpl = globalThis.fetch, timeoutMs 
       schoolId,
       campusId,
       userName: String(data.institution_user_info?.name || auth.data.account_info?.name || ''),
+      account: creds.account,
       subjectNames
     };
   }

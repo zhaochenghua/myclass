@@ -43,6 +43,9 @@ async function requestJson(url, options, { parent, timeoutMs = 30000, timeoutMes
     if (!response.ok) {
       const error = new Error(payload?.error || payload?.message || `请求失败：HTTP ${response.status}`);
       error.status = response.status;
+      error.code = payload?.code || '';
+      error.needsCredentials = payload?.needsCredentials === true;
+      error.account = payload?.account || '';
       throw error;
     }
     return payload;
@@ -88,11 +91,14 @@ async function chenjiPost(session, pathname, body, { signal, timeoutMs = 30000 }
   return payload?.data ?? payload;
 }
 
-export async function requestChenjiSession({ apiBase, token, signal }) {
+export async function requestChenjiSession({ apiBase, token, signal, account, password }) {
+  const body = account !== undefined || password !== undefined
+    ? { account: String(account ?? ''), password: String(password ?? '') }
+    : {};
   const payload = await requestJson(`${apiBase}/chenji/session`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: '{}'
+    body: JSON.stringify(body)
   }, {
     parent: signal,
     timeoutMs: 25000,
@@ -111,8 +117,8 @@ function normalizeSubject(subject) {
   };
 }
 
-export async function loadChenjiExams({ apiBase, token, signal }) {
-  const session = await requestChenjiSession({ apiBase, token, signal });
+export async function loadChenjiExams({ apiBase, token, signal, account, password }) {
+  const session = await requestChenjiSession({ apiBase, token, signal, account, password });
   const filter = await chenjiPost(session, '/api/edu/halo/get_user_reports_filter', {
     school_id: session.schoolId,
     campus_id: session.campusId
@@ -167,7 +173,9 @@ function normalizeClass(item) {
     id: String(item.class_id || item.id || ''),
     name: String(item.class_name || item.name || '').trim(),
     uploaded: Number(item.upload_student_count) || 0,
-    total: Number(item.should_student_count) || 0
+    total: Number(item.should_student_count) || 0,
+    // 行政班按班级维度（class_dim=1）取逐题，教学班（如“通选1/通学…”）按学科教学班维度（class_dim=2）取逐题。
+    classDim: item.is_admin ? 1 : 2
   };
 }
 
@@ -179,16 +187,15 @@ function classesFromMeta(meta, exam) {
       if (id && !byId.has(id)) byId.set(id, subject);
     }
   }
-  const allSubject = byId.get('0');
   const subjects = exam.subjects.map(examSubject => {
     const metaSubject = byId.get(String(examSubject.id))
       || [...byId.values()].find(item => String(item?.subject_id) !== '0' && String(item?.subject_name || '').trim() === examSubject.name);
+    // 必须使用本学科自己的班级名单和本学科人数；不能回退到“全部学科”的行政班名单，
+    // 否则会漏掉“通选1/通学…”等教学班，并把全科人数误当成本场考试本学科人数。
     const own = Array.isArray(metaSubject?.class_list) ? metaSubject.class_list : [];
-    const all = Array.isArray(allSubject?.class_list) && allSubject.class_list.length ? allSubject.class_list : [];
-    const source = all.length ? all : own;
-    const uploaded = source.filter(item => Number(item.upload_student_count) > 0);
-    const visible = source.filter(item => item.is_visible);
-    const picked = uploaded.length ? uploaded : (visible.length ? visible : source);
+    const uploaded = own.filter(item => Number(item.upload_student_count) > 0);
+    const visible = own.filter(item => item.is_visible);
+    const picked = uploaded.length ? uploaded : (visible.length ? visible : own);
     const seen = new Set();
     const classes = picked.map(normalizeClass)
       .filter(item => item.id && item.name && !seen.has(item.id) && seen.add(item.id));
@@ -265,7 +272,7 @@ export async function buildChenjiCourseware({ apiBase, token, session, exam, exa
     with_sport_student: true,
     campus_ids: [session.campusId],
     class_ids: [classInfo.id],
-    class_dim: 1,
+    class_dim: classInfo.classDim === 2 ? 2 : 1,
     school_id: session.schoolId,
     report_level: 1
   };

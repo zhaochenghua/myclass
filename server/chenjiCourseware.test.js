@@ -6,6 +6,7 @@ const path = require('node:path');
 const { PDFDocument } = require('pdf-lib');
 const { startTestServer } = require('./testSupport');
 const { createChenjiSession } = require('./chenjiSession');
+const { createChenjiCredentialStore } = require('./chenjiCredentials');
 const {
   normalizePayload,
   sanitizeHtml,
@@ -23,7 +24,7 @@ test('sanitizeHtml keeps safe question markup and strips scripts and event handl
   );
   assert.match(html, /题干/);
   assert.match(html, /data:image\/png;base64,AA==/);
-  assert.match(html, /style="width:120\.5px;max-width:100%;height:auto"/);
+  assert.match(html, /style="width:120\.5px;height:auto"/);
   assert.match(html, /colspan="2"/);
   assert.doesNotMatch(html, /script|onclick|onerror|javascript:/i);
 });
@@ -74,6 +75,15 @@ test('POST /api/chenji/courseware generates a PDF courseware and publishes it', 
   assert.equal(invalid.status, 400);
   assert.match((await invalid.json()).error, /没有可生成/);
 
+  // 首次使用晨计必须由当前教师输入自己的账号密码，不能回退到共享账号。
+  const needsCredentials = await fetch(`${server.base}/api/chenji/session`, {
+    method: 'POST', headers: auth, body: '{}'
+  });
+  assert.equal(needsCredentials.status, 428);
+  const needsPayload = await needsCredentials.json();
+  assert.equal(needsPayload.needsCredentials, true);
+  assert.match(needsPayload.error, /首次使用请输入/);
+
   const generated = await fetch(`${server.base}/api/chenji/courseware`, {
     method: 'POST',
     headers: auth,
@@ -116,10 +126,10 @@ test('POST /api/chenji/courseware generates a PDF courseware and publishes it', 
   assert.ok(listed.items.some(item => item.id === result.item.id));
 });
 
-test('createChenjiSession logs in with file credentials and returns taught subjects', async t => {
+test('each teacher must enter and keep their own Chenji credentials', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'myclass-chenji-session-test-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
-  await fs.writeFile(path.join(directory, 'chenji.json'), JSON.stringify({ account: '13800000000', password: 'secret-pass' }));
+  const store = createChenjiCredentialStore({ root: path.join(directory, 'accounts'), secret: 'test-master-secret' });
   const calls = [];
   const fakeFetch = async (url, options) => {
     const body = options.body ? JSON.parse(options.body) : null;
@@ -127,6 +137,9 @@ test('createChenjiSession logs in with file credentials and returns taught subje
     const pathname = new URL(url).pathname;
     const json = data => ({ ok: true, status: 200, async json() { return data; } });
     if (pathname === '/api/organization/auth/account_password_login') {
+      if (body?.account_or_mobile !== '13800000000' || body?.password !== 'secret-pass') {
+        return json({ code: 400, message: '账号或密码错误' });
+      }
       return json({ code: 200, data: { token: 'chenji-token' } });
     }
     if (pathname === '/api/organization/auth') {
@@ -146,21 +159,41 @@ test('createChenjiSession logs in with file credentials and returns taught subje
     }
     throw new Error(`unexpected ${url}`);
   };
-  const session = await createChenjiSession({ dataDir: directory, fetchImpl: fakeFetch }).createSession();
-  assert.deepEqual(session, {
+  const session = createChenjiSession({ credentials: store, fetchImpl: fakeFetch });
+
+  await assert.rejects(session.createSession('alice'), error => error.status === 428 && error.needsCredentials === true);
+  const first = await session.createSession('alice', { account: '13800000000', password: 'secret-pass' });
+  assert.deepEqual(first, {
     token: 'chenji-token',
     tenantId: 'tenant-1',
     schoolId: 'school-1',
     campusId: 'campus-1',
     userName: '赵老师',
+    account: '13800000000',
     subjectNames: ['通用技术', '信息技术']
   });
-  assert.equal(calls[0].body.account_or_mobile, '13800000000');
-  assert.equal(calls[0].body.password, 'secret-pass');
-  assert.equal(calls[0].headers['X-APP-ID'], '5');
-  assert.equal(calls[1].headers['X-TOKEN'], 'chenji-token');
+  const loginCalls = () => calls.filter(call => call.url.includes('/account_password_login'));
+  assert.equal(loginCalls().length, 1);
+  assert.equal(loginCalls()[0].body.account_or_mobile, '13800000000');
+  assert.equal(loginCalls()[0].body.password, 'secret-pass');
+  assert.equal(loginCalls()[0].headers['X-APP-ID'], '5');
 
-  const missing = await fs.mkdtemp(path.join(os.tmpdir(), 'myclass-chenji-empty-'));
-  t.after(() => fs.rm(missing, { recursive: true, force: true }));
-  await assert.rejects(createChenjiSession({ dataDir: missing, fetchImpl: fakeFetch }).createSession(), /尚未配置晨计账号/);
+  // 后续使用当前教师自己保存的加密凭据，不需要再次输入。
+  const second = await session.createSession('alice');
+  assert.equal(second.token, 'chenji-token');
+  assert.equal(second.account, '13800000000');
+  assert.equal(loginCalls().length, 2);
+  assert.equal(loginCalls()[1].body.password, 'secret-pass');
+
+  // 其他教师账号不能复用 alice 的晨计凭据。
+  await assert.rejects(session.createSession('bob'), error => error.status === 428 && error.needsCredentials === true);
+
+  // 落盘文件不得包含明文账号或密码。
+  const files = await fs.readdir(path.join(directory, 'accounts'));
+  assert.equal(files.length, 1);
+  const raw = await fs.readFile(path.join(directory, 'accounts', files[0]), 'utf8');
+  assert.doesNotMatch(raw, /13800000000|secret-pass/);
+
+  await assert.rejects(session.createSession('bob', { account: '13800000000', password: 'wrong' }), /账号或密码错误/);
+  await assert.rejects(session.createSession('bob'), error => error.status === 428 && error.needsCredentials === true);
 });

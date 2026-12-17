@@ -12,6 +12,7 @@ const setupWebSocket = require('./websocket');
 const { RoomManager } = require('./roomManager');
 const { createCoursewareStore } = require('./coursewareStore');
 const { createChenjiSession } = require('./chenjiSession');
+const { createChenjiCredentialStore } = require('./chenjiCredentials');
 const { createChenjiCoursewareGenerator } = require('./chenjiCourseware');
 const { createCoursewareAdjustments } = require('./coursewareAdjustments');
 const { expandAnimations, PROFILE: ANIMATION_PROFILE, STATIC_PROFILE } = require('./expandAnimations');
@@ -240,7 +241,11 @@ const guestAccounts = createGuestAccounts({ readUsers, writeUsers,
   }
 });
 guestAccounts.ready.catch(error => console.error('Temporary account recovery failed:', error.message));
-const chenjiSession = createChenjiSession({ dataDir });
+const chenjiCredentials = createChenjiCredentialStore({
+  root: path.join(dataDir, 'chenji-accounts'),
+  secret: process.env.CHENJI_CREDENTIAL_KEY || AUTH_SECRET
+});
+const chenjiSession = createChenjiSession({ credentials: chenjiCredentials });
 const chenjiCourseware = createChenjiCoursewareGenerator({
   publishCourseware,
   tempRoot: path.join(tempRoot, 'chenji')
@@ -893,8 +898,24 @@ app.post(`${PATH_PREFIX}/api/courseware`, requireAuth, upload.single('file'), as
 app.post(`${PATH_PREFIX}/api/chenji/session`, requireAuth, async (req, res, next) => {
   try {
     if (req.user.temporary) return res.status(403).json({ error: '晨计生成课件仅供正式账号使用' });
-    res.set('Cache-Control', 'no-store').json(await chenjiSession.createSession());
-  } catch (error) { next(error); }
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = await chenjiSession.createSession(req.user.id, {
+      account: body.account,
+      password: body.password
+    });
+    res.set('Cache-Control', 'no-store').json(result);
+  } catch (error) {
+    if (error.needsCredentials) {
+      res.status(error.status || 428).json({
+        error: error.publicMessage || error.message,
+        code: error.code,
+        needsCredentials: true,
+        ...(error.account ? { account: error.account } : {})
+      });
+      return;
+    }
+    next(error);
+  }
 });
 app.post(`${PATH_PREFIX}/api/chenji/courseware`, requireAuth, async (req, res, next) => {
   try {
