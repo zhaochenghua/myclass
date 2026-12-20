@@ -32,8 +32,9 @@ export const storage = {
 let toastTimer = null;
 export function toast(message, options = {}) {
   const node = $('toast');
-  if (!node) return;
-  node.textContent = message;
+  const text = String(message ?? '').trim();
+  if (!node || !text) return;
+  node.textContent = text;
   node.classList.toggle('is-warn', options.warn === true);
   node.hidden = false;
   clearTimeout(toastTimer);
