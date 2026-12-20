@@ -3948,3 +3948,77 @@ input::placeholder {
     margin: 0 auto;
   }
 }
+
+/* 竖屏上课连接页：顶部仅留插画与标题，输入框和按钮紧跟其下，
+   说明文字/网址/版本号全部移至卡片底部；键盘弹起时输入框始终在可视区上方不被遮挡。 */
+@media (orientation: portrait) {
+  .connect-panel .hero-art {
+    order: 1;
+    max-width: 13.5rem;
+    margin-bottom: 0;
+  }
+
+  .connect-panel .home-eyebrow {
+    display: none;
+  }
+
+  .connect-panel .title {
+    order: 2;
+    margin-bottom: 0.25rem;
+  }
+
+  .connect-panel .code-input-wrap {
+    order: 3;
+  }
+
+  .connect-panel #connectButton {
+    order: 4;
+  }
+
+  .connect-panel #connectScanButton {
+    order: 5;
+  }
+
+  .connect-panel #connectHint {
+    order: 6;
+    margin: 0.5rem 0 0;
+    padding-top: 0.75rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 0.9rem;
+  }
+
+  .connect-panel #connectServerHint {
+    order: 7;
+    margin-top: 0.1rem;
+    font-size: 0.84rem;
+  }
+
+  .connect-panel #connectVersion {
+    order: 8;
+    margin-top: 0;
+    font-size: 0.8rem;
+  }
+}
+
+/* 竖屏窄屏手机弹出软键盘（可视高度被压缩）：自动收起装饰图与底部次要文字，保证输入框与连接按钮完整露出 */
+@media (orientation: portrait) and (max-height: 36rem) {
+  .connect-panel .hero-art,
+  .connect-panel #connectServerHint,
+  .connect-panel #connectVersion {
+    display: none;
+  }
+
+  #viewConnect.home-pane-center {
+    justify-content: flex-start;
+  }
+
+  .connect-panel {
+    padding: 1.1rem 1.15rem;
+    gap: 0.65rem;
+  }
+
+  .connect-panel .title {
+    font-size: 1.45rem;
+    margin-bottom: 0;
+  }
+}
