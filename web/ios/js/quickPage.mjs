@@ -1,6 +1,6 @@
 import { renderPdfPage } from './pdfview.js?v=20261107-legacyworker';
 import { slideEntries, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
-import { layoutPoint, layoutRect } from './orientation.mjs?v=20261217-home';
+import { layoutPoint, layoutRect } from './orientation.mjs?v=20261220-orient1';
 
 export function createQuickPagePicker({ root, getCourseware, getPdf, isConnected, onSelect, onUnavailable }) {
   let closeCurrent = null;

@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -70,6 +71,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var retryButton: Button
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var immersiveFullscreen = false
 
     private val main = Handler(Looper.getMainLooper())
     private var baseUrl: String? = null
@@ -131,7 +133,7 @@ class MainActivity : ComponentActivity() {
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
             val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
-            if (customView != null) {
+            if (customView != null || immersiveFullscreen) {
                 view.setPadding(0, 0, 0, 0)
             } else {
                 view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
@@ -438,7 +440,22 @@ class MainActivity : ComponentActivity() {
         customView = null
         customViewCallback?.onCustomViewHidden()
         customViewCallback = null
-        applyImmersive(false)
+        applyImmersive(immersiveFullscreen)
+        ViewCompat.requestApplyInsets(root)
+    }
+
+    fun setPreferredOrientation(mode: String) {
+        requestedOrientation = when (mode) {
+            "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_USER
+        }
+    }
+
+    fun setNativeFullscreen(enabled: Boolean) {
+        immersiveFullscreen = enabled
+        applyImmersive(enabled || customView != null)
+        ViewCompat.requestApplyInsets(root)
     }
 
     private fun applyImmersive(on: Boolean) {
