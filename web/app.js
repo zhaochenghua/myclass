@@ -1995,7 +1995,7 @@ function openCourseware(message) {
   resetAnnotations();
 
   // 视频文件：直接播放
-  const isVideo = /\.(mp4|mov|avi|webm|mkv|3gp)(\?|$)/i.test(url);
+  const isVideo = /\.(mp4|mov|m4v|avi|webm|mkv|3gp)(\?|$)/i.test(url);
   // 图片文件：原图渲染
   const isImage = /\.(jpe?g|png|gif|webp|bmp)(\?|$)/i.test(url);
   // ZIP 文件：不尝试渲染，仅提供下载
@@ -6046,7 +6046,7 @@ async function loadTeacherCourseware() {
     } else {
       elements.coursewareGrid.innerHTML = items.map((c, i) => {
         const fileName = c.fileName || c.url || '';
-        const isVideo = /\.(mp4|mov|avi|webm|mkv|3gp)(\?|$)/i.test(fileName);
+        const isVideo = /\.(mp4|mov|m4v|avi|webm|mkv|3gp)(\?|$)/i.test(fileName);
         const isLink = !!c.linkUrl;
         const isHtml = c.kind === 'html' || /\.html?(\?|$)/i.test(fileName);
         const isCourseware = /\.(ppt|pptx)(\?|$)/i.test(fileName);

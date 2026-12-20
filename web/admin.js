@@ -232,10 +232,19 @@ $('#homeButton').addEventListener('click', async () => {
   token = '';
   currentUser = null;
   localStorage.removeItem('admin_token');
-  // 从 iPhone 网页版进入后台时，回到 iOS 端（iOS 的登录态仍在 myclass.ios.token）
-  const fromIos = new URLSearchParams(window.location.search).get('from') === 'ios';
+  // 从 iPhone 网页版进入后台时，回到 iOS 端（iOS 的登录态仍在 myclass.ios.token）。
+  // 只把明确的返回主界面意图带回 iOS；普通刷新仍默认停在“上课”。
+  const fromParams = new URLSearchParams(window.location.search);
+  const fromIos = fromParams.get('from') === 'ios';
   window.MyClassResearch?.reset();
-  window.location.href = fromIos ? './ios/' : './index.html';
+  if (fromIos) {
+    const home = fromParams.get('home');
+    const target = new URL('./ios/', window.location.href);
+    if (home === 'prepare' || home === 'class' || home === 'settings') target.searchParams.set('home', home);
+    window.location.href = target.href;
+  } else {
+    window.location.href = './index.html';
+  }
 });
 
 // --- 登录/注册面板切换 ---

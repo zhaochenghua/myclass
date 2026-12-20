@@ -1,6 +1,7 @@
 // Compare every incremental pen-down frame with a full composition of the same ink.
 const { chromium, webkit } = require('playwright');
 const { startTestServer } = require('../server/testSupport');
+const { openRecordList } = require('./iosHomeTestHelpers.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises'), path = require('node:path');
 
@@ -29,7 +30,7 @@ const fs = require('node:fs/promises'), path = require('node:path');
       await phone.route('**/ios/js/app.js?*', r => r.fulfill({ contentType: 'application/javascript',
         body: source + '\nwindow.inkProbe={recordSession,drawRecordFrame,recordFrameSize,layoutRect};' }));
       await phone.goto(server.base + '/ios/');
-      await phone.locator('#userManageButton').click(); await phone.locator('#userMenuRecord').click();
+      await openRecordList(phone);
       await phone.locator('#recordListBody .cw-item-main').filter({ hasText: '白板' }).first().click();
       await phone.waitForFunction(() => window.inkProbe?.recordSession.board?.enabled);
       const result = await phone.evaluate(async () => {

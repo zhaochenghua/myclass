@@ -6,7 +6,7 @@ const { extractPptxVideos } = require('./pptxVideos');
 const { extractPptxNotes, MAX_NOTE_CHARS, MAX_SLIDES } = require('./pptxNotes');
 
 const OFFICE = new Set(['.ppt', '.pptx', '.doc', '.docx']);
-const VIDEO = new Set(['.mp4', '.mov', '.avi', '.webm', '.mkv', '.3gp']);
+const VIDEO = new Set(['.mp4', '.mov', '.m4v', '.avi', '.webm', '.mkv', '.3gp']);
 const IMAGE = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']);
 const HTML = new Set(['.html', '.htm']);
 const EXTENSIONS = ['.pdf', '.zip', '.html', '.htm', ...OFFICE, ...VIDEO, ...IMAGE];
@@ -150,7 +150,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
   }
 
   function objectDirectory(key) {
-    if (!/^[a-f0-9]{64}\.(pdf|zip|html?|pptx?|docx?|mp4|mov|avi|webm|mkv|3gp|jpe?g|png|gif|webp|bmp)(\.[a-z0-9-]{1,64})?$/.test(key)) {
+    if (!/^[a-f0-9]{64}\.(pdf|zip|html?|pptx?|docx?|mp4|mov|m4v|avi|webm|mkv|3gp|jpe?g|png|gif|webp|bmp)(\.[a-z0-9-]{1,64})?$/.test(key)) {
       throw new Error('Invalid courseware storage key');
     }
     return path.join(objectsRoot, key.slice(0, 2), key);

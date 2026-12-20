@@ -59,7 +59,7 @@ async function touchDrag(page,id,{pinch=false}={}) {
     const viewer=await screenContext.newPage();await viewer.setViewportSize({width:1280,height:800});await viewer.goto(server.base+'/');
     await viewer.waitForFunction(()=>!!state.roomCode).catch(async e=>{console.error(await viewer.evaluate(()=>({text:document.body.innerText.slice(0,1000),socket:state.socket?.readyState,room:state.roomCode})));throw e;});const code=await viewer.evaluate(()=>state.roomCode);
     const phone=await context.newPage();phone.on('dialog',d=>d.accept());await phone.goto(server.base+'/ios/');
-    await phone.waitForFunction(()=>window.probe?.state.screen==='Connect');
+    await phone.waitForFunction(()=>window.probe?.state.screen==='Home');
     await phone.locator('#roomCodeInput').fill(code);await phone.locator('#connectButton').click();
     await phone.waitForFunction(()=>probe.state.screen==='Menu');
     for(const size of [{width:568,height:320},{width:667,height:375},{width:844,height:390},{width:390,height:844},{width:1024,height:768}]) {

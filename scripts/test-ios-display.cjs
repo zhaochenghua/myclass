@@ -36,7 +36,7 @@ const { startTestServer } = require('../server/testSupport');
     const code = await viewer.evaluate(() => state.roomCode);
     const phone = await context.newPage();
     await phone.goto(server.base + '/ios/');
-    await phone.waitForFunction(() => window.displayProbe?.state.screen === 'Connect');
+    await phone.waitForFunction(() => window.displayProbe?.state.screen === 'Home');
     await phone.locator('#roomCodeInput').fill(code);
     await phone.locator('#connectButton').click();
     await phone.locator('#viewMenu').waitFor({ state: 'visible' });
@@ -92,7 +92,7 @@ const { startTestServer } = require('../server/testSupport');
     await phone.locator('#cwPenButton').click();
     // Dispatch a stroke at the same document position in both UI orientations.
     const stroke = () => phone.evaluate(async () => {
-      const { layoutRect } = await import('./js/orientation.mjs?v=20261123-micfullscreen');
+      const { layoutRect } = await import('./js/orientation.mjs?v=20261217-home');
       const surface = document.getElementById('cwPageImage'), canvas = document.getElementById('cwAnnotationCanvas');
       const r = layoutRect(surface), root = document.getElementById('orientationRoot');
       const physical = (x, y) => root.dataset.rotated === 'true'
@@ -113,7 +113,7 @@ const { startTestServer } = require('../server/testSupport');
     await phone.evaluate(() => displayProbe.openBoard('dark'));
     await phone.waitForFunction(() => displayProbe.boardSession?.board.ready);
     const ink = await phone.evaluate(async () => {
-      const { layoutRect } = await import('./js/orientation.mjs?v=20261123-micfullscreen');
+      const { layoutRect } = await import('./js/orientation.mjs?v=20261217-home');
       const canvas = document.getElementById('boardCanvas'), root = document.getElementById('orientationRoot').getBoundingClientRect();
       const r = layoutRect(canvas), board = displayProbe.boardSession.board;
       const g = board.geometry(), x = r.left + g.x + 1600 * g.scale * .35, y = r.top + g.y + 900 * g.scale * .4;

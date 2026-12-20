@@ -33,6 +33,8 @@ server/data/*
 !server/data/versions.json
 # 服务端 Office 转换临时目录（运行时生成，转换结束后自动清理）
 server/tmp/
+# 部署时放置的静态 ffmpeg（体积大，不纳入 git）
+server/bin/
 web/vendor/
 
 windows/node_modules/

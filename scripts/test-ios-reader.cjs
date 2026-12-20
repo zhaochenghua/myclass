@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { startTestServer } = require('../server/testSupport');
+const { openCoursewareManager } = require('./iosHomeTestHelpers.cjs');
 
 function pdfFixture() {
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', ''];
@@ -63,9 +64,9 @@ function pdfFixture() {
       });
       const code = await viewer.evaluate(() => state.roomCode);
       const phone = await context.newPage(); await phone.goto(server.base + '/ios/');
-      await phone.waitForFunction(() => window.probe?.state.screen === 'Connect');
+      await phone.waitForFunction(() => window.probe?.state.screen === 'Home');
       assert.equal(await phone.evaluate(() => getComputedStyle(document.getElementById('orientationRoot')).transform), 'none', 'orientation follows system');
-      await phone.locator('#manageCoursewareButton').click();
+      await openCoursewareManager(phone);
       const thumb = phone.locator('#cwListBody button.file-thumbnail'); await thumb.waitFor();
       const size = await thumb.boundingBox(); assert.ok(Math.abs(size.width/size.height - 4/3) < 0.01);
       await thumb.click();

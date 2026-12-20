@@ -8,6 +8,7 @@ const os = require('node:os');
 const zlib = require('node:zlib');
 const { execFileSync } = require('node:child_process');
 const { startTestServer } = require('../server/testSupport');
+const { openRecordList } = require('./iosHomeTestHelpers.cjs');
 
 const FFPROBE = process.env.FFPROBE_PATH || 'C:\\ffmpeg\\bin\\ffprobe.exe';
 const FFMPEG = process.env.FFMPEG_PATH || 'C:\\ffmpeg\\bin\\ffmpeg.exe';
@@ -240,14 +241,12 @@ async function main() {
       await dialog.accept();
     });
     await phone.goto(`${server.base}/ios/`);
-    // 关键：录制微课不依赖课堂连接，停在连接页（已登录）就能进
-    await phone.waitForFunction(() => !document.getElementById('viewConnect').hidden);
+    // 关键：录制微课不依赖课堂连接，登录后的主界面就能从「备课」进入
+    await phone.waitForFunction(() => !document.getElementById('viewHome').hidden
+      && document.getElementById('homeTabClass').getAttribute('aria-selected') === 'true');
 
-    // 1) 入口在主页「用户管理 → 录制微课」（不需要连接课堂），列表里白板必须排第一
-    await phone.locator('#userManageButton').click();
-    await phone.waitForFunction(() => !document.getElementById('userMenuDialog').hidden);
-    await phone.locator('#userMenuRecord').click();
-    await phone.waitForFunction(() => !document.getElementById('viewRecordList').hidden);
+    // 1) 入口在备课页「录制微课」（不需要连接课堂），列表里白板必须排第一
+    await openRecordList(phone);
     await phone.waitForFunction(() => document.querySelectorAll('#recordListBody .cw-item').length >= 4);
     const titles = await phone.locator('#recordListBody .cw-item-name').allInnerTexts();
     assert.equal(titles[0], '白板', `白板必须排第一，实际：${titles.join(' / ')}`);

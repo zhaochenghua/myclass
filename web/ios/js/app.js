@@ -1,8 +1,8 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261124-tailadjust';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261217-home';
 import { bindStylusShortcuts } from './stylusShortcuts.mjs?v=20261123';
-import { RecordingBoard } from './recordingBoard.mjs?v=20261124-tailadjust';
+import { RecordingBoard } from './recordingBoard.mjs?v=20261217-home';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
-import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261124-penorder';
+import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261217-home';
 let lessonToolbars=[];
 import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261122-display';
 let embeddedVideoControls = null;
@@ -10,14 +10,15 @@ import { createPresenter } from './presenter.mjs?v=20261122-display';
 let presenterControls = null;
 import { setupClipboardLink } from './clipboardLink.mjs?v=20261014-clipboard';
 import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './chenji.mjs?v=20261218-chenji6';
+import { createHomeNavigation } from './homeNav.mjs?v=20261217-home';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
-import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261123-micfullscreen';
-import { createDocumentPreview } from './documentPreview.mjs?v=20261122-dialog';
+import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261217-home';
+import { createDocumentPreview } from './documentPreview.mjs?v=20261217-home';
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog';
-import { createQuickPagePicker } from './quickPage.mjs?v=20261122-quickdrag';
+import { createQuickPagePicker } from './quickPage.mjs?v=20261217-home';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：
-//   auth -> connect -> menu -> (live | coursewareSource -> coursewareList -> coursewarePlay)
+//   auth -> home(备课 / 上课 / 设置) -> 课堂菜单 -> (live | courseware | record)
 
 import {
   $,
@@ -39,12 +40,12 @@ import { createClassroom } from './classroom.js?v=20261122-class';
 import { LivePublisher } from './publisher.js';
 import { MediaPipeline } from './pipeline.js?v=20260920a';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
-import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261031-classprogress';
+import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261217-cancelfix';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261124-tailadjust';
+import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261217-home';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261123-micfullscreen';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
-import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261122-display';
+import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261217-home';
 import { createCoursewareLinks } from './coursewareLinks.mjs?v=20261022-reader';
 
 let mediaListPreviews = null;
@@ -55,6 +56,10 @@ let documentPreview = null;
 let quickPagePicker = null;
 /** 大屏回传的黑板/白板状态：按钮文字与高亮以它为准，避免两端显示不一致 */
 let boardSession = null;
+/** 登录后的主界面：底部胶囊切换与三个横向面板 */
+let homeNav = null;
+/** 顶部方向/全屏控制器；主界面设置页与课堂显示条共用同一份状态 */
+let displayControls = null;
 /** 本节课黑板上的笔迹：收起手机板书时保留，再打开还是这些内容（大屏那边也一直保留） */
 
 /** 手机端板书：整屏覆盖层 + 固定坐标画布，笔迹实时发给大屏黑板 */
@@ -167,6 +172,10 @@ function showView(name) {
   dismissAppDialog();
   documentPreview?.close();
   quickPagePicker?.close();
+  if (name !== 'Home') {
+    const active = document.activeElement;
+    if (active && $('viewHome')?.contains(active)) active.blur?.();
+  }
   if (name !== 'MediaQueue') { mediaListPreviews?.destroy(); mediaListPreviews = null; }
   if (name !== 'CoursewareList') { coursewareListPreviews?.destroy(); coursewareListPreviews = null; }
   if (name !== 'RecordList') { recordListPreviews?.destroy(); recordListPreviews = null; }
@@ -175,6 +184,9 @@ function showView(name) {
   // 进入任何页面都刷新一次黑板按钮（连接状态、大屏回传的状态可能刚变）
   syncBoardButtons();
   showBaseView(name);
+  // 只有登录后的主界面隐藏顶部显示条：方向、全屏已收进设置页；
+  // 课堂、录制、扫描直达等流程仍保留原来的顶部显示条。
+  $('orientationRoot').dataset.homeActive = String(name === 'Home');
 }
 
 /** 离开录制页时统一收尾：丢弃未保存的录制并停掉计时 */
@@ -205,6 +217,7 @@ const state = {
   roomCode: null,
   joined: false,
   screen: 'Auth',
+  homeTab: 'class',
   liveMode: 'camera', // camera | image
   liveActive: false,
   torchOn: false,
@@ -244,6 +257,14 @@ const state = {
   uploadAbort: null,
   lastHiddenAt: 0
 };
+const HOME_TABS = ['prepare', 'class', 'settings'];
+/** 只有后台管理返回这类明确导航会带 ?home=，且只消费一次；普通登录/刷新仍默认上课 */
+let pendingHomeTab = (() => {
+  try {
+    const value = new URL(window.location.href).searchParams.get('home');
+    return HOME_TABS.includes(value) ? value : null;
+  } catch { return null; }
+})();
 let scannedEntry = (() => {
   const params = new URL(window.location.href).searchParams;
   const code = params.get('code'), entry = params.get('entry');
@@ -357,7 +378,7 @@ async function bootstrap() {
   $('networkRetry').addEventListener('click', connectCampus);
   $('networkClearCache').addEventListener('click', clearCacheAndReopen);
   window.addEventListener('online', () => { if (state.screen === 'Network') connectCampus(); });
-  window.addEventListener('offline', () => { if (['Auth', 'Connect'].includes(state.screen)) showNetwork(); });
+  window.addEventListener('offline', () => { if (['Auth', 'Home'].includes(state.screen)) showNetwork(); });
   await connectCampus();
 }
 
@@ -641,43 +662,79 @@ async function useGuestAccount() {
   finally { setAuthBusy(false); }
 }
 
-function openUserMenu() {
-  $('userMenuDialog').hidden = false;
-  $('userManageButton').setAttribute('aria-expanded', 'true');
-  $('userMenuAdmin').focus();
+function clearHomeIntentParam() {
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('home')) return;
+    url.searchParams.delete('home');
+    window.history.replaceState(null, '', url.href);
+  } catch { /* 个别 WebView 不允许 replaceState：留在地址里也只消费一次 */ }
 }
 
-function closeUserMenu({ restoreFocus = true } = {}) {
-  const dialog = $('userMenuDialog');
-  if (dialog.hidden) return;
-  dialog.hidden = true;
-  $('userManageButton').setAttribute('aria-expanded', 'false');
-  if (restoreFocus) $('userManageButton').focus();
+/** 读取一次性返回标签并清除地址参数；普通进入一律回上课 */
+function takeHomeTab() {
+  const tab = pendingHomeTab && HOME_TABS.includes(pendingHomeTab) ? pendingHomeTab : 'class';
+  pendingHomeTab = null;
+  clearHomeIntentParam();
+  return tab;
 }
 
-function openAdminConsole() {
+function discardHomeIntent() {
+  pendingHomeTab = null;
+  clearHomeIntentParam();
+}
+
+function showHome(tab = 'class') {
+  const target = HOME_TABS.includes(tab) ? tab : 'class';
+  hideOverlay();
+  state.homeTab = target;
+  state.screen = 'Home';
+  showView('Home');
+  homeNav?.select(target, { animate: false });
+  syncSettingsUI();
+}
+
+function openAdminConsole(returnTab = 'class') {
   // 后台管理页与 iOS 端使用不同的 localStorage 键；把当前登录态带过去，
-  // 老师不需要在后台再登录一次。返回时后台会回到本页（见 admin.js）。
+  // 老师不需要在后台再登录一次。返回时后台把 home 参数带回（见 admin.js）。
   try {
     if (state.token) localStorage.setItem('admin_token', state.token);
     else localStorage.removeItem('admin_token');
   } catch { /* 隐私模式下忽略 */ }
-  closeUserMenu({ restoreFocus: false });
-  window.location.href = '../admin.html?from=ios';
+  const params = new URLSearchParams({ from: 'ios' });
+  if (HOME_TABS.includes(returnTab) && returnTab !== 'class') params.set('home', returnTab);
+  window.location.href = `../admin.html?${params.toString()}`;
 }
 
 function switchUserAccount() {
-  closeUserMenu({ restoreFocus: false });
+  pendingHomeTab = null;
+  clearHomeIntentParam();
   disconnectAndBack();
   clearAuth();
   showAuth();
 }
 
+async function confirmSwitchUserAccount() {
+  if (!state.username) { switchUserAccount(); return; }
+  const confirmed = await showAppDialog({
+    title: '切换用户',
+    message: `将退出当前账号「${state.username}」并返回登录页。未保存的内容会丢失。`,
+    confirmText: '切换用户',
+    cancelText: '取消'
+  });
+  if (confirmed === true) switchUserAccount();
+}
+
 function showConnect() {
-  state.screen = 'Connect';
-  showView('Connect');
+  const tab = takeHomeTab();
+  showHome(tab);
   $('connectHint').textContent = '请输入教室大屏上的 4 位连接码';
-  setTimeout(() => { if ($('clipboardDialog').hidden) $('roomCodeInput')?.focus(); }, 120);
+  if (tab !== 'class') return;
+  setTimeout(() => {
+    if (state.screen === 'Home' && state.homeTab === 'class' && $('clipboardDialog').hidden) {
+      $('roomCodeInput')?.focus();
+    }
+  }, 120);
 }
 
 function showMenu() {
@@ -869,6 +926,8 @@ function connectToRoom(code) {
     toast('请输入 4 位数字连接码', { warn: true });
     return;
   }
+  // 一旦开始连接课堂，后台管理带回来的“回到备课”意图就作废；下课后回上课。
+  discardHomeIntent();
   state.roomCode = code;
   $('connectHint').textContent = '正在连接...';
   ensureSignaling().join(code, state.token, scannedEntry?.code === code ? scannedEntry.entry : undefined);
@@ -1328,7 +1387,7 @@ function showFocusRing(x, y) {
 // 与 Android 端一致：本机文件先上传到服务器，再由大屏端直接加载播放（不经 WebRTC 编码），
 // 一次可多选，投屏过程中用“上一个/下一个/列表”切换，无需重新选择文件。
 
-const VIDEO_PATTERN = /\.(mp4|mov|avi|webm|mkv|3gp)(\?|$)/i;
+const VIDEO_PATTERN = /\.(mp4|mov|m4v|avi|webm|mkv|3gp)(\?|$)/i;
 const IMAGE_PATTERN = /\.(jpe?g|png|gif|webp|bmp)(\?|$)/i;
 
 function mediaKindOf(nameOrUrl) {
@@ -1354,7 +1413,7 @@ function mediaTypeTone(label, kind) {
   const value = `${label || ''} ${kind || ''}`.toLowerCase();
   if (value.includes('pdf')) return 'is-pdf';
   if (/(jpg|jpeg|png|gif|webp|bmp|heic|heif|图片|image)/.test(value)) return 'is-image';
-  if (/(mp4|mov|avi|webm|mkv|3gp|视频|video)/.test(value)) return 'is-video';
+  if (/(mp4|mov|m4v|avi|webm|mkv|3gp|视频|video)/.test(value)) return 'is-video';
   return '';
 }
 
@@ -1867,6 +1926,14 @@ function switchToReadyMediaItem(index) {
   preloadRestOfMediaQueue();
 }
 
+/** 上传请求体发完后服务器开始转码/处理，此时不能再取消，隐藏“取消”避免误解。 */
+function setOverlayCancelVisible(visible) {
+  const cancel = $('overlayCancel');
+  if (!cancel) return;
+  cancel.hidden = !visible;
+  if (!visible) cancel.onclick = null;
+}
+
 async function uploadAndCastMediaItem(index) {
   const item = state.media.queue[index];
   if (!item) return;
@@ -1890,7 +1957,10 @@ async function uploadAndCastMediaItem(index) {
     const task = ensureMediaUploaded(item, state.coursewareClient,
       (ratio) => {
         setOverlayProgress(ratio);
-        setOverlayText(`正在上传：${item.name}\n${Math.round(ratio * 100)}%`);
+        if (ratio >= 1) setOverlayCancelVisible(false);
+        setOverlayText(ratio >= 1
+          ? `已上传：${item.name}\n${item.kind === 'video' ? '服务器正在转码压缩视频（最高 1080p）…' : '服务器正在处理…'}`
+          : `正在上传：${item.name}\n${Math.round(ratio * 100)}%`);
       }
     );
     state.uploadAbort = item.controller;
@@ -2339,6 +2409,7 @@ function setAnnotationPenWidth(width) {
   state.cwBoard?.setPenWidth(state.penWidth);
   try { localStorage.setItem(PEN_WIDTH_STORAGE_KEY, String(state.penWidth)); } catch {}
   renderAnnotationPenWidth();
+  syncPenSettingsUI();
 }
 
 function cycleAnnotationPenWidth() {
@@ -2402,6 +2473,7 @@ function setAnnotationPenType(type) {
   refreshAnnotationBar(CW_BAR);
   refreshRecordBar();
   refreshBoardToolbar();
+  syncPenSettingsUI();
 }
 
 function restoreAnnotationPenType() {
@@ -2410,6 +2482,78 @@ function restoreAnnotationPenType() {
   state.penType = PEN_TYPES.includes(stored) ? stored : 'pen';
   applyPenTypeToBoards();
   refreshPenTypeControls();
+  syncPenSettingsUI();
+}
+
+function syncStylusOnlyUI() {
+  const enabled = stylusOnly();
+  const menuButton = $('stylusOnlyButton');
+  if (menuButton) {
+    menuButton.textContent = enabled ? '专用笔：开' : '专用笔：关';
+    menuButton.setAttribute('aria-pressed', String(enabled));
+  }
+  $('settingsStylusOnly')?.setAttribute('aria-checked', String(enabled));
+  const hint = $('settingsStylusHint');
+  if (hint) {
+    hint.textContent = enabled
+      ? '已开启：只能用设备识别的手写笔书写，手指负责移动和缩放。'
+      : '开启后只能用设备识别的手写笔书写，手指负责移动和缩放。';
+  }
+}
+
+/** 设置页与书写工具栏共用 state / localStorage，任一处修改都通过这里刷新选中态 */
+function syncPenSettingsUI() {
+  const type = PEN_TYPES.includes(state.penType) ? state.penType : 'pen';
+  document.querySelectorAll('[data-settings-pen-type]').forEach((button) => {
+    button.setAttribute('aria-pressed', String(button.dataset.settingsPenType === type));
+  });
+  const widthIndex = Math.max(0, PEN_WIDTH_LEVELS.indexOf(state.penWidth));
+  document.querySelectorAll('[data-settings-pen-width]').forEach((button) => {
+    button.setAttribute('aria-pressed', String(Number(button.dataset.settingsPenWidth) === widthIndex));
+  });
+  syncStylusOnlyUI();
+}
+
+function syncSettingsUI() {
+  const username = $('settingsUsername');
+  if (username) username.textContent = state.username || '未登录';
+  const accountHint = $('settingsAccountHint');
+  if (accountHint) {
+    accountHint.textContent = state.temporary
+      ? '当前是临时账号，下课后会清除这节课的全部资料。'
+      : '课件、班级与录制记录归属于当前账号。';
+  }
+  if (displayControls) {
+    const active = displayControls.isFullscreen();
+    // 备课、上课主界面的全屏入口：未全屏显示，全屏后隐藏；退出全屏后恢复。
+    document.querySelectorAll('[data-home-fullscreen]').forEach((button) => { button.hidden = active; });
+    const mode = displayControls.getMode();
+    document.querySelectorAll('[data-settings-orientation]').forEach((button) => {
+      button.setAttribute('aria-pressed', String(button.dataset.settingsOrientation === mode));
+    });
+    const fullscreen = $('settingsFullscreen');
+    if (fullscreen) {
+      fullscreen.textContent = active ? '退出全屏' : '全屏显示';
+      fullscreen.setAttribute('aria-pressed', String(active));
+    }
+  }
+  syncPenSettingsUI();
+}
+
+function toggleStylusOnlyMode() {
+  state.mediaBoard?.endActiveStroke(true);
+  state.cwBoard?.endActiveStroke(true);
+  recordSession.board?.endActiveStroke(true);
+  setStylusOnly(!stylusOnly());
+  syncPenSettingsUI();
+  showAppDialog({
+    title: stylusOnly() ? '专用笔已开启' : '专用笔已关闭',
+    message: stylusOnly()
+      ? '图片、课件、微课及黑板白板只能用设备识别的手写笔书写或擦除，手指单指移动、双指缩放。普通电容笔会被识别为手指。\n\n手写笔落下书写时忽略掌托触点。'
+      : '已恢复手指和手写笔书写，双指仍可移动、缩放。',
+    confirmText: '知道了',
+    cancelText: null
+  });
 }
 
 function createAnnotationBoards() {
@@ -3250,6 +3394,7 @@ function bindCoursewareGestures() {
   // 滑动：横向位移 ≥ CW_SWIPE_MIN_DISTANCE_PX 且大于纵向 1.5 倍，左滑下一页、右滑上一页。
   // 两者互斥：点动要求"几乎没动"，滑动要求"横向拖了很远"，同一次触摸只会命中一种。
   // 画笔模式单指要留给写字，两种手势都得用双指（非画笔模式一根手指就够，多一根也认）。
+  // 启用专用笔后手指不会写字，因此画笔模式下仍允许单指点动左右半边翻页（单指拖动不翻页）。
   let paging = null; // 本次触摸的翻页手势状态
   // centerOf 只处理两指，单指要单独取点（否则单指拖动会抛异常）
   const gesturePoint = (pts) => (pts.length >= 2 ? centerOf(pts) : { x: pts[0].x, y: pts[0].y });
@@ -3292,13 +3437,15 @@ function bindCoursewareGestures() {
     const gesture = paging;
     paging = null;
     if (!gesture) return;
-    // 画笔模式下单指是写字（会落下一个点），翻页得用双指
-    if (state.cwBoard?.penMode === true && gesture.fingers < 2) return;
+    const isTap = !gesture.moved && Date.now() - gesture.startedAt <= CW_TAP_MAX_DURATION_MS;
+    // 画笔模式下单指是写字（会落下一个点），翻页得用双指；
+    // 专用笔开启后手指不能写字：单指点按画面左/右半边翻页，拖动仍交给平移 / 缩放。
+    if (state.cwBoard?.penMode === true && gesture.fingers < 2 && !(stylusOnly() && isTap)) return;
     // 这一轮被判定成捏合缩放：只缩放，不翻页
     if (gesture.pinched) return;
 
     // 一、点动翻页：抬手立即翻（要等双击判定窗口的话，每次翻页都会慢半拍）
-    if (!gesture.moved && Date.now() - gesture.startedAt <= CW_TAP_MAX_DURATION_MS) {
+    if (isTap) {
       const rect = layoutRect(stage);
       const previous = gesture.start.x < rect.left + rect.width / 2;
       navigateCourseware(previous ? -1 : 1);
@@ -3796,7 +3943,7 @@ async function generateChenjiCoursewareFromDialog() {
     chenji.generating = false;
     closeChenjiDialog();
     toast(`已生成《${result.title}》`);
-    await loadServerCourseware({ forManage: true, classId: manageClassId });
+    await loadServerCourseware({ forManage: coursewareManageMode, classId: coursewareManageMode ? manageClassId : null });
   } catch (error) {
     if (id !== chenji.requestId || !chenji.open || error?.name === 'AbortError') return;
     chenji.generating = false;
@@ -3820,7 +3967,7 @@ async function loadServerCourseware({ forManage = false, classId = null } = {}) 
   const manageFilter = $('cwManageClassFilter');
   if (manageFilter) manageFilter.hidden = !forManage;
   const chenjiButton = $('cwChenjiButton');
-  if (chenjiButton) chenjiButton.hidden = !forManage;
+  if (chenjiButton) chenjiButton.hidden = false;
   if (forManage) {
     try {
       await ensureManageClasses();
@@ -3837,10 +3984,10 @@ async function loadServerCourseware({ forManage = false, classId = null } = {}) 
 
   try {
     const items = await state.coursewareClient.list(requestedClassId);
-    if (requestId !== coursewareListRequest) return;
+    if (requestId !== coursewareListRequest || state.screen !== 'CoursewareList') return;
     renderCoursewareList(items, forManage, requestedClassName);
   } catch (error) {
-    if (requestId !== coursewareListRequest) return;
+    if (requestId !== coursewareListRequest || state.screen !== 'CoursewareList') return;
     $('cwListBody').innerHTML = `<p class="list-empty">${error.message || '加载失败'}</p>`;
   }
 }
@@ -3946,7 +4093,8 @@ async function confirmDeleteCourseware(item) {
   try {
     await state.coursewareClient.remove(item.id);
     toast('课件已删除');
-    await loadServerCourseware();
+    // 备课里的课件管理删完仍留在管理列表；课堂内的播放列表保持原行为。
+    await loadServerCourseware({ forManage: coursewareManageMode });
   } catch (error) {
     toast(error.message || '删除失败', { warn: true });
   }
@@ -4008,18 +4156,26 @@ async function uploadCourseware(file) {
       file,
       (ratio) => {
         setOverlayProgress(ratio);
-        setOverlayText(
-          `正在上传：${file.name}\n${Math.round(ratio * 100)}%（${formatBytes(file.size)}）`
-        );
+        if (ratio >= 1) setOverlayCancelVisible(false);
+        const type = mediaKind(file.name, file.type);
+        setOverlayText(ratio >= 1
+          ? `已上传：${file.name}\n${type === 'video' ? '服务器正在转码压缩视频（最高 1080p）…' : '服务器正在处理…'}`
+          : `正在上传：${file.name}\n${Math.round(ratio * 100)}%（${formatBytes(file.size)}）`);
       },
       controller.signal
     );
-    setOverlayText('上传完成，服务器正在处理...');
+    setOverlayCancelVisible(false);
+    setOverlayText('上传完成');
     setOverlayProgress(1);
     await new Promise((resolve) => setTimeout(resolve, 300));
     hideOverlay();
     toast('课件已上传');
 
+    // 从备课的课件管理上传：留在管理列表并刷新，不把未上课的老师带去播放页。
+    if (coursewareManageMode && state.screen === 'CoursewareList') {
+      await loadServerCourseware({ forManage: true });
+      return;
+    }
     if (state.joined) {
       openCourseware({ id: result.id, url: result.url, title: result.title || file.name });
     } else {
@@ -4160,6 +4316,8 @@ const RECORD_IMAGE_PATTERN = /\.(jpe?g|png|gif|webp|bmp)(\?|$)/i;
 
 /** 最近一次拉到的课件列表：图片模式要按列表顺序把整组图片串成"页" */
 let recordListItems = [];
+/** 录制微课从哪进入：备课（没有课堂）或功能菜单（已连接课堂） */
+let recordReturnTab = 'menu';
 
 const recordSession = {
   active: false,
@@ -5353,10 +5511,6 @@ function bindRecordTools() {
   $('recordLibraryDialog').addEventListener('click', (event) => {
     if (event.target === $('recordLibraryDialog')) closeRecordLibrary();
   });
-  $('userMenuRecord').addEventListener('click', () => {
-    closeUserMenu({ restoreFocus: false });
-    openMicroLessonList();
-  });
 }
 
 /** 录制微课列表里上传课件：传完刷新列表并直接开录（图片会带上整组图片一起翻页） */
@@ -5374,11 +5528,15 @@ async function uploadRecordCourseware(file) {
       file,
       (ratio) => {
         setOverlayProgress(ratio);
-        setOverlayText(`正在上传：${file.name}\n${Math.round(ratio * 100)}%（${formatBytes(file.size)}）`);
+        if (ratio >= 1) setOverlayCancelVisible(false);
+        setOverlayText(ratio >= 1
+          ? `已上传：${file.name}\n服务器正在处理…`
+          : `正在上传：${file.name}\n${Math.round(ratio * 100)}%（${formatBytes(file.size)}）`);
       },
       controller.signal
     );
-    setOverlayText('上传完成，服务器正在处理...');
+    setOverlayCancelVisible(false);
+    setOverlayText('上传完成');
     setOverlayProgress(1);
     await new Promise((resolve) => setTimeout(resolve, 300));
     hideOverlay();
@@ -5660,14 +5818,13 @@ function pinDocumentSoon() {
 }
 
 function bindStaticEvents() {
-  const stylusButton=$('stylusOnlyButton');
-  const refreshStylus=()=>{stylusButton.textContent=stylusOnly()?'专用笔：开':'专用笔：关';stylusButton.setAttribute('aria-pressed',String(stylusOnly()));};
-  refreshStylus();
-  stylusButton.addEventListener('click',()=>{
-    state.mediaBoard?.endActiveStroke(true);state.cwBoard?.endActiveStroke(true);recordSession.board?.endActiveStroke(true);
-    setStylusOnly(!stylusOnly());refreshStylus();
-    showAppDialog({ title: stylusOnly() ? '专用笔已开启' : '专用笔已关闭', message: stylusOnly()?'图片、课件、微课及黑板白板只能用设备识别的手写笔书写或擦除，手指单指移动、双指缩放。普通电容笔会被识别为手指。\n\n手写笔落下书写时忽略掌托触点。':'已恢复手指和手写笔书写，双指仍可移动、缩放。', confirmText: '知道了', cancelText: null });
+  homeNav = createHomeNavigation($('viewHome'), {
+    onChange: (tab) => { if (state.screen === 'Home') state.homeTab = tab; }
   });
+  $('stylusOnlyButton').addEventListener('click', toggleStylusOnlyMode);
+  document.addEventListener('stylus-mode-change', syncPenSettingsUI);
+  window.addEventListener('appdisplaychange', syncSettingsUI);
+  syncSettingsUI();
   document.querySelectorAll('#recordPenBar [data-pen-type], .board-tools [data-pen-type], #recordImageTools [data-pen-type]').forEach((button) => {
     button.addEventListener('click', () => setAnnotationPenType(button.dataset.penType));
   });
@@ -5775,24 +5932,40 @@ function bindStaticEvents() {
     syncRoomCodeClear();
     roomCodeInput.focus();
   });
-  $('userManageButton').addEventListener('click', openUserMenu);
-  $('userMenuClose').addEventListener('click', () => closeUserMenu());
-  $('userMenuDialog').addEventListener('click', (event) => {
-    if (event.target === $('userMenuDialog')) closeUserMenu();
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !$('userMenuDialog').hidden) {
-      event.preventDefault();
-      closeUserMenu();
-    }
-  });
-  $('userMenuAdmin').addEventListener('click', openAdminConsole);
-  $('userMenuSwitch').addEventListener('click', switchUserAccount);
-  $('manageCoursewareButton').addEventListener('click', () => {
+  // 备课入口：复用现有课件管理、微课录制和后台管理。
+  $('prepareCourseware').addEventListener('click', () => {
     // 重新进入课件管理时刷新班级列表，后台刚改过班级也能看到。
     manageClassesLoaded = false;
     loadServerCourseware({ forManage: true });
   });
+  $('prepareRecord').addEventListener('click', () => {
+    recordReturnTab = 'prepare';
+    openMicroLessonList();
+  });
+  $('prepareAdmin').addEventListener('click', () => openAdminConsole('prepare'));
+
+  // 设置页：账号、方向/全屏和笔设置。方向与全屏走同一个 displayControls，
+  // 笔型、粗细继续调用书写工具栏用的 setter，保证两边一致并持久化。
+  $('settingsSwitchUser').addEventListener('click', () => { void confirmSwitchUserAccount(); });
+  document.querySelectorAll('[data-settings-orientation]').forEach((button) => {
+    button.addEventListener('click', () => { displayControls?.setMode(button.dataset.settingsOrientation); });
+  });
+  $('settingsFullscreen').addEventListener('click', () => { void displayControls?.toggleFullscreen(); });
+  // 备课、上课页右上角的全屏按钮与设置页共用同一份全屏状态。
+  document.querySelectorAll('[data-home-fullscreen]').forEach((button) => {
+    button.addEventListener('click', () => { void displayControls?.toggleFullscreen(); });
+  });
+  document.querySelectorAll('[data-settings-pen-type]').forEach((button) => {
+    button.addEventListener('click', () => setAnnotationPenType(button.dataset.settingsPenType));
+  });
+  document.querySelectorAll('[data-settings-pen-width]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const width = PEN_WIDTH_LEVELS[Number(button.dataset.settingsPenWidth)];
+      if (width !== undefined) setAnnotationPenWidth(width);
+    });
+  });
+  $('settingsStylusOnly').addEventListener('click', toggleStylusOnlyMode);
+
   $('cwManageClass').addEventListener('change', () => {
     manageClassId = $('cwManageClass').value;
     loadServerCourseware({ forManage: true, classId: manageClassId });
@@ -5830,7 +6003,11 @@ function bindStaticEvents() {
   $('menuCamera').addEventListener('click', () => openCameraLive());
   $('menuMedia').addEventListener('click', () => showMediaSource());
   $('menuCourseware').addEventListener('click', () => showCoursewareSource());
-  $('recordListBack').addEventListener('click', () => showMenu());
+  $('recordListBack').addEventListener('click', () => {
+    // 备课进入的录制流程回备课；课堂内进入的仍回功能菜单。
+    if (recordReturnTab === 'prepare') showHome('prepare');
+    else showMenu();
+  });
   $('recordListRefresh').addEventListener('click', () => openMicroLessonList());
   $('recordToggle').addEventListener('click', () => {
     const recorder = recordSession.recorder;
@@ -5959,7 +6136,11 @@ function bindStaticEvents() {
   $('cwSourceBack').addEventListener('click', () => showMenu());
   $('cwFileInput').addEventListener('change', (event) => uploadCourseware(event.target.files?.[0]));
 
-  $('cwListBack').addEventListener('click', () => showMenu());
+  $('cwListBack').addEventListener('click', () => {
+    // 备课里的课件管理返回备课；课堂里打开的列表仍回功能菜单。
+    if (coursewareManageMode) showHome('prepare');
+    else showMenu();
+  });
   $('cwListRefresh').addEventListener('click', () => {
     if (coursewareManageMode) manageClassesLoaded = false;
     loadServerCourseware({ forManage: coursewareManageMode });
@@ -6368,7 +6549,7 @@ async function applyUpdate({ clearCache = false } = {}) {
 
 // ---------------------------------------------------------------- 启动
 
-setupDisplayControls({ toast });
+displayControls = setupDisplayControls({ toast });
 bootstrap();
 // 记录初始方向类别，供旋转时判断是否需要重建摄像头流
 lastOrientationCategory = orientationCategory();

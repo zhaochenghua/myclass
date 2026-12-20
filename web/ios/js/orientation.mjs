@@ -75,6 +75,17 @@ export function setupDisplayControls({ toast }) {
     window.dispatchEvent(new Event('appdisplaychange'));
   }
   function closeMenu() { menu.hidden = true; orientation.setAttribute('aria-expanded', 'false'); }
+  function setMode(next) {
+    if (!['auto', 'landscape', 'portrait'].includes(next)) return;
+    mode = next;
+    try { localStorage.setItem('myclass.ios.displayOrientation', mode); } catch {}
+    closeMenu();
+    update();
+    try {
+      if (mode === 'auto') screen.orientation?.unlock?.();
+      else screen.orientation?.lock?.(mode)?.catch(() => {});
+    } catch { /* Virtual rotation also works without the native lock API. */ }
+  }
   orientation.addEventListener('click', () => {
     menu.hidden = !menu.hidden;
     orientation.setAttribute('aria-expanded', String(!menu.hidden));
@@ -82,13 +93,7 @@ export function setupDisplayControls({ toast }) {
   menu.addEventListener('click', event => {
     const button = event.target.closest('[data-display-mode]');
     if (!button) return;
-    mode = button.dataset.displayMode;
-    try { localStorage.setItem('myclass.ios.displayOrientation', mode); } catch {}
-    closeMenu(); update();
-    try {
-      if (mode === 'auto') screen.orientation?.unlock?.();
-      else screen.orientation?.lock?.(mode)?.catch(() => {});
-    } catch { /* Virtual rotation also works without the native lock API. */ }
+    setMode(button.dataset.displayMode);
   });
   document.addEventListener('pointerdown', event => {
     if (!event.target.closest('.display-bar')) closeMenu();
@@ -102,7 +107,7 @@ export function setupDisplayControls({ toast }) {
     fullscreen.setAttribute('aria-pressed', String(!!nativeFullscreen() || immersive));
     update();
   }
-  fullscreen.addEventListener('click', async () => {
+  async function toggleFullscreen() {
     if (fullscreenBusy) return;
     fullscreenBusy = true;
     closeMenu();
@@ -124,7 +129,8 @@ export function setupDisplayControls({ toast }) {
       fullscreenBusy = false;
       syncFullscreen();
     }
-  });
+  }
+  fullscreen.addEventListener('click', () => { void toggleFullscreen(); });
   document.addEventListener('fullscreenchange', syncFullscreen);
   document.addEventListener('webkitfullscreenchange', syncFullscreen);
   window.addEventListener('focus', syncFullscreen);
@@ -143,4 +149,11 @@ export function setupDisplayControls({ toast }) {
   new ResizeObserver(update).observe(document.body);
   if (/MicroMessenger/i.test(navigator.userAgent)) hint.textContent = '微信可手动切换横竖屏；系统全屏由浏览器决定';
   syncFullscreen();
+  return {
+    getMode: () => mode,
+    setMode,
+    toggleFullscreen,
+    isFullscreen: () => !!(nativeFullscreen() || immersive),
+    sync: syncFullscreen
+  };
 }
