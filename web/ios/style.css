@@ -3985,9 +3985,16 @@ input::placeholder {
   font-weight: 650;
   padding: 0.72rem 1.25rem;
   border-radius: 14px;
+  color: var(--text);
   background: rgba(14, 21, 26, 0.96);
-  border: 1px solid rgba(94, 234, 212, 0.32);
+  border: 1px solid rgba(94, 234, 212, 0.36);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+}
+
+.toast.is-warn {
+  color: #ffe4e6;
+  background: rgba(68, 16, 26, 0.96);
+  border-color: rgba(251, 113, 133, 0.55);
 }
 
 /* ---- 横屏平板布局精调 ---- */
