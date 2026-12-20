@@ -117,10 +117,16 @@ export function setupNativeShell(ctx) {
     const anchor = document.getElementById('menuCourseware');
     if (!anchor?.parentElement) return;
     const button = document.createElement('button');
-    button.className = 'btn btn-primary';
+    button.className = 'btn menu-tile';
     button.id = 'menuScreenShare';
     button.type = 'button';
-    button.textContent = '屏幕共享';
+    button.innerHTML =
+      '<span class="menu-tile-icon tone-sky" aria-hidden="true">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+      '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 13V7m0 0-3 3m3-3 3 3M8 21h8"/></svg>' +
+      '</span>' +
+      '<span class="menu-tile-text"><strong>屏幕共享</strong><small>将平板或手机画面实时投到大屏</small></span>' +
+      '<span class="menu-tile-arrow" aria-hidden="true">›</span>';
     button.addEventListener('click', startScreen);
     anchor.parentElement.insertBefore(button, anchor);
   }

@@ -1,14 +1,20 @@
 :root {
   color-scheme: dark;
-  --bg: #071012;
-  --panel: rgba(12, 28, 32, 0.86);
-  --panel-solid: #0d1a1e;
-  --line: rgba(142, 245, 214, 0.34);
-  --text: #f4fbff;
-  --muted: #a8b8bd;
-  --accent: #65f0c8;
-  --warm: #ffd166;
-  --alert: #ff6b6b;
+  --bg: #000000;
+  --panel: rgba(13, 18, 22, 0.92);
+  --panel-solid: #0d1216;
+  --surface-2: #06090c;
+  --line: rgba(255, 255, 255, 0.14);
+  --line-soft: rgba(255, 255, 255, 0.09);
+  --line-accent: rgba(94, 234, 212, 0.36);
+  /* 护眼柔白：OLED 屏高对比度且避免纯白眩光/散光重影，更适合老花眼长时间阅读 */
+  --text: #eef5f8;
+  --muted: #b2c1cc;
+  --accent: #5eead4;
+  --accent-strong: #2dd4bf;
+  --warm: #fbbf24;
+  --sky: #60a5fa;
+  --alert: #fb7185;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
@@ -28,18 +34,22 @@ body {
   padding: 0;
   overflow: hidden;
   overscroll-behavior: none;
+  /* OLED 纯黑边缘省电沉浸，仅在中心上方铺一层克制的投影氛围光晕 */
   background:
-    radial-gradient(circle at 18% 12%, rgba(101, 240, 200, 0.18), transparent 22rem),
-    radial-gradient(circle at 86% 78%, rgba(255, 209, 102, 0.12), transparent 26rem),
-    linear-gradient(135deg, #071012 0%, #0c141b 48%, #091517 100%);
+    radial-gradient(ellipse 68% 48% at 24% 10%, rgba(45, 212, 191, 0.11), transparent 68%),
+    radial-gradient(ellipse 56% 42% at 82% 84%, rgba(251, 191, 36, 0.07), transparent 65%),
+    #000000;
   color: var(--text);
   font-family:
     "PingFang SC",
+    "HarmonyOS Sans SC",
+    "MiSans",
     "Microsoft YaHei",
     system-ui,
     -apple-system,
     BlinkMacSystemFont,
     sans-serif;
+  -webkit-font-smoothing: antialiased;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -79,12 +89,8 @@ body::before {
   inset: 0;
   pointer-events: none;
   content: "";
-  background-image:
-    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
-  background-size: 3rem 3rem;
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), transparent);
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), transparent);
+  background:
+    radial-gradient(circle at 50% 0%, rgba(94, 234, 212, 0.055), transparent 55%);
 }
 
 .source-holder {
@@ -3225,4 +3231,704 @@ button[data-tool-icon]::before {
   line-height: 1.4;
   text-align: center;
   max-width: 84vw;
+}
+
+
+/* =====================================================================
+   Obsidian OLED Studio · 曜黑光影课堂（兼顾 OLED 省电沉浸 + 老花眼友好大字高对比）
+   ===================================================================== */
+
+/* ---- 主面板与卡片层级 ---- */
+.panel {
+  max-width: 34rem;
+  gap: 0.9rem;
+  padding: 1.75rem 1.5rem 1.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 22px;
+  background: linear-gradient(165deg, rgba(17, 23, 29, 0.94) 0%, rgba(9, 13, 17, 0.97) 100%);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.title {
+  font-size: 1.85rem;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: #f4fafc;
+  text-shadow: 0 2px 24px rgba(94, 234, 212, 0.16);
+}
+
+.subtitle {
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.footnote {
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: #a4b4c0;
+}
+
+.footnote-dim {
+  font-size: 0.84rem;
+  color: #8b9ca8;
+}
+
+.home-eyebrow {
+  font-size: 0.86rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--accent);
+}
+
+/* ---- 点缀插画：纯黑 OLED 边缘自然融解，无矩形边框感 ---- */
+.hero-art {
+  width: 100%;
+  max-width: 17rem;
+  margin: 0 auto 0.25rem;
+  border-radius: 16px;
+  overflow: hidden;
+  pointer-events: none;
+  background: #000000;
+}
+
+.hero-art img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  mix-blend-mode: lighten;
+  -webkit-mask-image: radial-gradient(ellipse 84% 82% at 50% 50%, #000 58%, transparent 100%);
+  mask-image: radial-gradient(ellipse 84% 82% at 50% 50%, #000 58%, transparent 100%);
+}
+
+.hero-art-menu {
+  max-width: 14rem;
+}
+
+/* ---- 输入框与 4 位连接码 ---- */
+input,
+select {
+  padding: 0.95rem 1.05rem;
+  font-size: 1.08rem;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+input:focus,
+select:focus {
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.55),
+    0 0 0 3px rgba(94, 234, 212, 0.18);
+}
+
+input::placeholder {
+  color: rgba(178, 193, 204, 0.58);
+}
+
+.code-input {
+  font-size: 2.75rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.65rem;
+  padding: 0.9rem 0.6rem 0.9rem 1.15rem;
+  border-radius: 16px;
+  color: #f4fbff;
+}
+
+.code-input-clear {
+  width: 2.35rem;
+  height: 2.35rem;
+  font-size: 1.4rem;
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text);
+}
+
+.auth-form .field > label {
+  font-size: 1.02rem;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.auth-help,
+.auth-switch {
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.auth-password button {
+  font-size: 0.92rem;
+  font-weight: 650;
+}
+
+/* ---- 按钮体系（大字、大触控区、清晰层次） ---- */
+.btn {
+  min-height: 3.6rem;
+  padding: 0.72rem 1.2rem;
+  font-size: 1.14rem;
+  font-weight: 700;
+  border-radius: 14px;
+  letter-spacing: 0.01em;
+  transition: transform 0.08s ease, opacity 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.btn-with-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+}
+
+.btn-svg {
+  width: 1.32rem;
+  height: 1.32rem;
+  flex: 0 0 auto;
+}
+
+.btn-primary {
+  color: #031512;
+  background: linear-gradient(135deg, #86f9da 0%, #49e0be 52%, #24c3a4 100%);
+  border-color: rgba(134, 249, 218, 0.55);
+  box-shadow:
+    0 10px 26px rgba(45, 212, 191, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+
+.btn-primary:active:not(:disabled) {
+  filter: brightness(0.95);
+}
+
+.btn-ghost {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.065);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.btn-ghost:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.pill {
+  min-height: 2.65rem;
+  padding: 0.45rem 1rem;
+  font-size: 0.96rem;
+  font-weight: 650;
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(14, 19, 24, 0.88);
+}
+
+/* ---- 备课页：曜黑图文头部 + 宝石色图标卡片 ---- */
+.home-heading h1 {
+  font-size: clamp(2rem, 6vw, 2.55rem);
+  font-weight: 800;
+  color: #f4fafc;
+}
+
+.home-heading > p:last-child,
+.prepare-hero-copy > p:last-child {
+  margin: 0.5rem 0 0;
+  color: var(--muted);
+  font-size: 0.98rem;
+  line-height: 1.55;
+}
+
+.prepare-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.15rem;
+  margin-bottom: 1.15rem;
+  padding: 1.15rem 1.25rem;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 22px;
+  background: linear-gradient(155deg, rgba(16, 22, 28, 0.92), rgba(7, 10, 14, 0.96));
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.prepare-hero-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.prepare-hero-art {
+  flex: 0 0 auto;
+  width: clamp(8.5rem, 32%, 14.5rem);
+  border-radius: 14px;
+  overflow: hidden;
+  background: #000000;
+  pointer-events: none;
+}
+
+.prepare-hero-art img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  mix-blend-mode: lighten;
+  -webkit-mask-image: radial-gradient(ellipse 84% 84% at 50% 50%, #000 58%, transparent 100%);
+  mask-image: radial-gradient(ellipse 84% 84% at 50% 50%, #000 58%, transparent 100%);
+}
+
+.prepare-actions {
+  gap: 0.85rem;
+}
+
+.prepare-card {
+  min-height: 5.5rem;
+  padding: 1.05rem 1.15rem;
+  gap: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 18px;
+  background: linear-gradient(160deg, rgba(18, 24, 30, 0.94), rgba(10, 14, 18, 0.96));
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.prepare-card:active {
+  transform: scale(0.988);
+  border-color: var(--line-accent);
+  background: linear-gradient(160deg, rgba(24, 33, 40, 0.98), rgba(13, 19, 24, 0.98));
+}
+
+.prepare-icon,
+.menu-tile-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 3.35rem;
+  height: 3.35rem;
+  border-radius: 14px;
+  border: 1px solid rgba(94, 234, 212, 0.28);
+  background: rgba(94, 234, 212, 0.12);
+  color: var(--accent);
+}
+
+.prepare-icon svg,
+.menu-tile-icon svg {
+  width: 1.65rem;
+  height: 1.65rem;
+}
+
+.tone-emerald {
+  border-color: rgba(94, 234, 212, 0.34);
+  background: linear-gradient(145deg, rgba(45, 212, 191, 0.2), rgba(13, 148, 136, 0.08));
+  color: #6ee7b7;
+}
+
+.tone-amber {
+  border-color: rgba(251, 191, 36, 0.34);
+  background: linear-gradient(145deg, rgba(251, 191, 36, 0.2), rgba(217, 119, 6, 0.08));
+  color: #fcd34d;
+}
+
+.tone-sky {
+  border-color: rgba(96, 165, 250, 0.36);
+  background: linear-gradient(145deg, rgba(96, 165, 250, 0.22), rgba(37, 99, 235, 0.08));
+  color: #93c5fd;
+}
+
+.prepare-text strong {
+  font-size: 1.18rem;
+  font-weight: 750;
+  color: #f4fafc;
+}
+
+.prepare-text small {
+  font-size: 0.92rem;
+  line-height: 1.48;
+  color: var(--muted);
+}
+
+.prepare-arrow {
+  font-size: 1.8rem;
+  color: #8fa1ae;
+}
+
+.home-footnote {
+  font-size: 0.88rem;
+  color: #9baab6;
+}
+
+/* ---- 课堂控制台（#viewMenu） ---- */
+.menu-panel {
+  max-width: 36rem;
+}
+
+.menu-live-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  align-self: center;
+  margin: 0.15rem 0 0.2rem;
+  padding: 0.36rem 0.95rem;
+  border-radius: 999px;
+  border: 1px solid rgba(94, 234, 212, 0.32);
+  background: rgba(45, 212, 191, 0.12);
+  color: #a7f3d0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.menu-live-badge::before {
+  content: "";
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 10px #34d399;
+}
+
+.menu-deck {
+  gap: 0.72rem;
+}
+
+.menu-tile {
+  display: flex;
+  align-items: center;
+  gap: 0.95rem;
+  width: 100%;
+  min-height: 4.75rem;
+  padding: 0.85rem 1rem;
+  text-align: left;
+  color: var(--text);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  background: linear-gradient(155deg, rgba(20, 27, 34, 0.95), rgba(11, 15, 20, 0.97));
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.menu-tile:active {
+  transform: scale(0.988);
+  border-color: var(--line-accent);
+}
+
+.menu-tile-primary,
+.menu-tile-resume {
+  border-color: rgba(94, 234, 212, 0.42);
+  background: linear-gradient(145deg, rgba(19, 46, 44, 0.94), rgba(10, 24, 25, 0.97));
+  box-shadow:
+    0 12px 30px rgba(45, 212, 191, 0.14),
+    inset 0 1px 0 rgba(134, 249, 218, 0.18);
+}
+
+.menu-tile-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+}
+
+.menu-tile-text strong {
+  font-size: 1.15rem;
+  font-weight: 750;
+  line-height: 1.28;
+  color: #f4fafc;
+}
+
+.menu-tile-text small {
+  font-size: 0.88rem;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.menu-tile-arrow {
+  flex: 0 0 auto;
+  font-size: 1.65rem;
+  line-height: 1;
+  color: #8fa1ae;
+}
+
+.menu-disconnect {
+  margin-top: 0.25rem;
+  min-height: 3.35rem;
+  color: #fda4af;
+  border-color: rgba(251, 113, 133, 0.28);
+  background: rgba(251, 113, 133, 0.08);
+}
+
+.teaching-settings {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.55rem;
+  margin-top: 0.25rem;
+}
+
+.teaching-settings .btn {
+  min-height: 2.95rem;
+  padding: 0.5rem 0.95rem;
+  font-size: 0.95rem;
+}
+
+/* ---- 设置卡片（更清晰、易读） ---- */
+.settings-card {
+  margin-bottom: 0.9rem;
+  padding: 1.15rem 1.2rem 1.2rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 20px;
+  background: linear-gradient(160deg, rgba(16, 22, 27, 0.94), rgba(9, 13, 17, 0.96));
+  box-shadow:
+    0 12px 30px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.settings-card h2 {
+  font-size: 1.16rem;
+  font-weight: 750;
+  color: #f4fafc;
+}
+
+.settings-account {
+  font-size: 0.98rem;
+}
+
+.settings-label {
+  font-size: 0.98rem;
+  margin-bottom: 0.5rem;
+}
+
+.settings-hint {
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.settings-action {
+  min-height: 2.95rem;
+  padding: 0.5rem 1.15rem;
+  font-size: 0.98rem;
+}
+
+.settings-segment {
+  padding: 4px;
+  border-color: rgba(255, 255, 255, 0.12);
+  border-radius: 13px;
+  background: #05080b;
+}
+
+.settings-segment button {
+  min-height: 2.85rem;
+  font-size: 0.98rem;
+  font-weight: 700;
+  border-radius: 10px;
+  color: var(--muted);
+}
+
+.settings-segment button[aria-pressed="true"] {
+  background: linear-gradient(135deg, #86f9da, #38d6b3);
+  color: #031512;
+  border-color: rgba(134, 249, 218, 0.5);
+  box-shadow: 0 4px 14px rgba(45, 212, 191, 0.28);
+}
+
+.settings-switch {
+  width: 3.5rem;
+  height: 2.1rem;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.settings-switch > span {
+  width: 1.55rem;
+  height: 1.55rem;
+}
+
+.settings-switch[aria-checked="true"] > span {
+  transform: translateX(1.38rem);
+}
+
+/* ---- 底部胶囊导航（OLED 悬浮岛 + 老花眼友好大图标大字） ---- */
+.home-capsule {
+  width: min(23.5rem, calc(100% - var(--safe-left) - var(--safe-right) - 1.5rem));
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(9, 13, 17, 0.92);
+  box-shadow:
+    0 18px 46px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+.home-capsule-indicator {
+  border-color: rgba(94, 234, 212, 0.42);
+  background: linear-gradient(135deg, rgba(45, 212, 191, 0.26), rgba(45, 212, 191, 0.1));
+}
+
+.home-tab {
+  min-height: 3.7rem;
+  gap: 4px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #9baab6;
+}
+
+.home-tab svg {
+  width: 1.42rem;
+  height: 1.42rem;
+}
+
+.home-tab.is-active {
+  color: #f2fffb;
+}
+
+/* ---- 课件列表（OLED 曜黑卡片 + 大字标题 + 大操作按钮） ---- */
+.list-title {
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+
+.cw-item {
+  padding: 0.95rem 1.05rem;
+  gap: 0.85rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  background: linear-gradient(160deg, rgba(16, 22, 27, 0.94), rgba(9, 13, 17, 0.97));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+.cw-item-title {
+  font-size: 1.08rem;
+  font-weight: 700;
+  line-height: 1.38;
+  color: #f4fafc;
+}
+
+.cw-item-meta {
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.cw-item-type {
+  font-size: 0.78rem;
+  padding: 0.16rem 0.45rem;
+  border-radius: 8px;
+}
+
+.cw-item-progress-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.cw-item-actions > .cw-item-dl,
+.cw-item-actions > .cw-item-del {
+  min-height: 2.55rem;
+  padding: 0.35rem 0.85rem;
+  font-size: 0.92rem;
+  font-weight: 700;
+  border-radius: 10px;
+}
+
+.file-thumbnail {
+  border-radius: 10px;
+  background: #0d1318;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* ---- 弹窗与提示条 ---- */
+.classroom-card,
+.app-dialog {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 22px;
+  background: linear-gradient(165deg, rgba(18, 24, 30, 0.98), rgba(9, 13, 17, 0.99));
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.82);
+}
+
+.toast {
+  font-size: 0.98rem;
+  font-weight: 650;
+  padding: 0.72rem 1.25rem;
+  border-radius: 14px;
+  background: rgba(14, 21, 26, 0.96);
+  border: 1px solid rgba(94, 234, 212, 0.32);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+}
+
+/* ---- 横屏平板布局精调 ---- */
+@media (orientation: landscape) {
+  .panel {
+    max-width: 54rem;
+    padding: 1.75rem 2rem;
+    gap: 1rem 2rem;
+  }
+
+  .menu-panel {
+    max-width: 58rem;
+  }
+
+  .panel .title {
+    font-size: 1.75rem;
+  }
+
+  .hero-art {
+    max-width: 19rem;
+    margin-bottom: 0.35rem;
+  }
+
+  .hero-art-menu {
+    max-width: 16rem;
+  }
+
+  .code-input {
+    font-size: 2.45rem;
+    padding: 0.8rem 0.6rem 0.8rem 1.05rem;
+  }
+}
+
+/* 矮横屏手机（如 iPhone 横屏）：自动隐藏装饰图，确保所有按钮和输入框完整落在一屏内 */
+@media (orientation: landscape) and (max-height: 34rem) {
+  .hero-art,
+  .prepare-hero-art {
+    display: none;
+  }
+
+  .prepare-hero {
+    padding: 0.75rem 1rem;
+    margin-bottom: 0.6rem;
+  }
+
+  .menu-tile {
+    min-height: 3.6rem;
+    padding: 0.55rem 0.85rem;
+  }
+
+  .menu-tile-text small {
+    display: none;
+  }
+
+  .menu-tile-icon {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+}
+
+/* 窄竖屏手机：备课头部上下排布，插画不挤压文字 */
+@media (max-width: 30rem) {
+  .prepare-hero {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 0.65rem;
+    padding: 1rem;
+  }
+
+  .prepare-hero-art {
+    width: 100%;
+    max-width: 15rem;
+    margin: 0 auto;
+  }
 }
