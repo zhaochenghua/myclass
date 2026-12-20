@@ -329,15 +329,17 @@ let blackboardInkFrame = 0;
 bootstrap();
 
 function setupDownloadEntry() {
-  const { apkUrl, apkVersion, windowsUrl, windowsVersion, tvUrl, iosUrl, iosVersion, linuxUrl } = state.config;
+  const { apkUrl, apkVersion, legacyApkUrl, legacyApkVersion, windowsUrl, windowsVersion, tvUrl, iosUrl, iosVersion, linuxUrl } = state.config;
   const packages = {
-    android: { title: '安卓/鸿蒙投屏 App', description: '安装在安卓手机或兼容安卓应用的鸿蒙设备上，输入课堂连接码即可投屏。', url: apkUrl, version: apkVersion },
+    android: { title: '安卓/鸿蒙投屏 App（新版·推荐）', description: '全新曜黑大字界面，与 iOS 端实时同步，内置校内证书、扫码连接、屏幕共享、分享上传课件与音量键翻页。', url: apkUrl, version: apkVersion },
+    'android-legacy': { title: '安卓/鸿蒙投屏 App（经典旧版）', description: '原有原生界面旧版，供习惯旧版操作的老师选用（若已装新版需先卸载再安装旧版；启动时提示更新点“稍后”即可）。', url: legacyApkUrl, version: legacyApkVersion },
     windows: { title: 'Windows 投屏程序', description: '在 Windows 电脑上下载安装，也可用手机扫码获取下载地址。', url: windowsUrl, version: windowsVersion },
     linux: { title: 'Linux 课件上传插件', description: '在统信 UOS / Deepin 电脑上安装后，右击课件文件即可一键上传到课件库（支持 PDF、PPT、DOC、ZIP、图片、视频）。银河麒麟等 peony 文件管理器已附带适配，尚待真机验证。安装时需输入管理员密码。', url: linuxUrl },
     tv: { title: '安卓 TV 大屏接收端', description: '安装在安卓电视或大屏上接收投屏，可下载安装包后通过 U 盘安装。', url: tvUrl }
   };
   const packageLinkLabels = {
-    android: '下载 APK 安装包',
+    android: '下载新版 APK 安装包',
+    'android-legacy': '下载旧版 APK 安装包',
     tv: '下载 APK 安装包',
     windows: '下载 Windows 安装程序',
     linux: '下载 Linux 插件安装包（deb）'

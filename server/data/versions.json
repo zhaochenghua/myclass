@@ -1,5 +1,6 @@
 {
-  "appVersion": "1.11.6-2026112303",
+  "appVersion": "2.1.0-2026122001",
+  "legacyAppVersion": "1.11.8-2026120501",
   "windowsVersion": "0.2.7",
   "iosVersion": "1.7.22-2026112304"
 }
