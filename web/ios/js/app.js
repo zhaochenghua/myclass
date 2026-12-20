@@ -13,7 +13,7 @@ import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './che
 import { createHomeNavigation } from './homeNav.mjs?v=20261217-home';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261220-orient1';
-import { createDocumentPreview } from './documentPreview.mjs?v=20261217-home';
+import { createDocumentPreview } from './documentPreview.mjs?v=20261220-prep1';
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261217-home';
 import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
@@ -43,7 +43,7 @@ import { MediaPipeline } from './pipeline.js?v=20260920a';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261217-cancelfix';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261217-home';
+import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261220-prep1';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261123-micfullscreen';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261217-home';
@@ -4329,14 +4329,18 @@ let recordReturnTab = 'menu';
 
 const recordSession = {
   active: false,
+  // record（录制微课）| annotate（手写备课）
+  mode: 'record',
   item: null,
   // whiteboard | pdf | image
   kind: 'whiteboard',
   pdf: null,
   page: 1,
   pageCount: 1,
+  imageIds: [],
   imageUrls: [],
   imageTitles: [],
+  loadedImagePages: new Set(),
   images: new Map(),
   // 每张图片各自的旋转角度（学生发来的照片经常有横躺的）
   rotate: new Map(),
@@ -4348,11 +4352,202 @@ const recordSession = {
   savedFile: null,
   rendering: false,
   busy: false,
+  // 手写备课持久化状态
+  annotateSessionId: '',
+  pendingActions: [],
+  failedBatches: [],
+  saveChain: Promise.resolve(),
+  prepBoardLoaded: false,
+  prepBoardDirty: false,
+  prepBoardSaveTimer: 0,
   // 录制合成画布是否需要重画：只有笔迹/翻页/缩放变化时才画，空闲时不占主线程
   composeDirty: true,
   lastComposeAt: 0,
   timerId: 0
 };
+
+function newAnnotateSessionId() {
+  try {
+    if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  } catch { /* ignore */ }
+  return `prep-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function setAnnotateSaveStatus(kind, text) {
+  if (recordSession.mode !== 'annotate') return;
+  const badge = $('recordTimer');
+  if (!badge) return;
+  badge.textContent = text;
+  badge.classList.remove('is-recording', 'is-saved', 'is-saving', 'is-save-error');
+  if (kind) badge.classList.add(`is-${kind}`);
+}
+
+function currentAnnotateTarget() {
+  const s = recordSession;
+  if (s.whiteboardActive) return null;
+  if (s.kind === 'pdf' && s.item?.id) return { id: s.item.id, page: s.page || 1 };
+  if (s.kind === 'image') {
+    const id = s.imageIds[s.page - 1];
+    return id ? { id, page: 1 } : null;
+  }
+  return null;
+}
+
+async function fetchCoursewareAnnotationsMap(itemId) {
+  const map = new Map();
+  if (!itemId || !state.apiBase || !state.token) return map;
+  try {
+    const res = await fetch(`${state.apiBase}/courseware/${encodeURIComponent(itemId)}/annotations`, {
+      headers: { Authorization: `Bearer ${state.token}` },
+      cache: 'no-store'
+    });
+    if (!res.ok) return map;
+    const data = await res.json();
+    for (const raw of [...(data.strokes || []), ...(data.active || [])]) {
+      const page = Number(raw.page) || 1;
+      const list = map.get(page) || [];
+      list.push({
+        ...raw,
+        id: raw.key || raw.strokeId,
+        colorHex: raw.color || raw.colorHex || '#D00000',
+        width: Number(raw.width) || 4,
+        points: raw.points || [],
+        page
+      });
+      map.set(page, list);
+    }
+  } catch { /* 离线或旧服务端忽略 */ }
+  return map;
+}
+
+function queueCoursewareAnnotation(payload) {
+  const s = recordSession;
+  if (s.mode !== 'annotate' || s.whiteboardActive || !payload?.action) return;
+  const target = currentAnnotateTarget();
+  if (!target) return;
+  const action = { ...payload, page: target.page };
+  if (action.strokeId) action.strokeId = `${s.annotateSessionId}:${action.strokeId}`;
+  if (action.colorHex && !action.color) action.color = action.colorHex;
+  s.pendingActions.push({ itemId: target.id, action });
+  setAnnotateSaveStatus('saving', '正在保存…');
+  if (['end', 'undo', 'clear'].includes(action.action) || s.pendingActions.length >= 24) {
+    flushCoursewareAnnotations();
+  }
+}
+
+function flushCoursewareAnnotations() {
+  const s = recordSession;
+  if (s.mode !== 'annotate' || !s.pendingActions.length) return s.saveChain;
+  const queued = s.pendingActions.splice(0, s.pendingActions.length);
+  // 按 itemId 分组顺序提交，保证每份课件笔迹严格有序
+  const groups = [];
+  for (const entry of queued) {
+    const last = groups[groups.length - 1];
+    if (last && last.itemId === entry.itemId) last.actions.push(entry.action);
+    else groups.push({ itemId: entry.itemId, actions: [entry.action] });
+  }
+  const token = state.token;
+  const apiBase = state.apiBase;
+  s.saveChain = s.saveChain.then(async () => {
+    for (const group of groups) {
+      try {
+        const res = await fetch(`${apiBase}/courseware/${encodeURIComponent(group.itemId)}/annotations`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({ actions: group.actions })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      } catch {
+        s.failedBatches.push(group);
+        setAnnotateSaveStatus('save-error', '保存失败 · 点此重试');
+        return;
+      }
+    }
+    if (!s.pendingActions.length && !s.failedBatches.length && !s.prepBoardDirty) {
+      setAnnotateSaveStatus('saved', '已自动保存');
+    }
+  });
+  return s.saveChain;
+}
+
+async function retryFailedAnnotateSaves() {
+  const s = recordSession;
+  if (s.mode !== 'annotate') return;
+  if (s.failedBatches.length) {
+    const retry = s.failedBatches.splice(0, s.failedBatches.length);
+    for (const g of retry) {
+      for (const a of g.actions) s.pendingActions.push({ itemId: g.itemId, action: a });
+    }
+    setAnnotateSaveStatus('saving', '正在重试…');
+    await flushCoursewareAnnotations();
+  }
+  if (s.prepBoardDirty) await flushPrepBoardSave();
+}
+
+async function loadPrepBoardAnnotations() {
+  const s = recordSession;
+  if (s.mode !== 'annotate' || s.prepBoardLoaded || !state.apiBase || !state.token) return;
+  s.prepBoardLoaded = true;
+  try {
+    const res = await fetch(`${state.apiBase}/prep-board/annotations`, {
+      headers: { Authorization: `Bearer ${state.token}` },
+      cache: 'no-store'
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Array.isArray(data.strokes) && data.strokes.length && s.infiniteBoard && state.screen === 'Record') {
+      s.infiniteBoard.replaceStrokes(data.strokes);
+      refreshRecordBar();
+    }
+  } catch { /* ignore */ }
+}
+
+function schedulePrepBoardSave() {
+  const s = recordSession;
+  if (s.mode !== 'annotate' || !s.whiteboardActive || !s.infiniteBoard) return;
+  s.prepBoardDirty = true;
+  setAnnotateSaveStatus('saving', '正在保存…');
+  clearTimeout(s.prepBoardSaveTimer);
+  s.prepBoardSaveTimer = window.setTimeout(() => {
+    void flushPrepBoardSave();
+  }, 500);
+}
+
+function flushPrepBoardSave() {
+  const s = recordSession;
+  clearTimeout(s.prepBoardSaveTimer);
+  s.prepBoardSaveTimer = 0;
+  if (s.mode !== 'annotate' || !s.prepBoardDirty || !s.infiniteBoard || !state.apiBase || !state.token) {
+    return s.saveChain;
+  }
+  const strokes = s.infiniteBoard.currentStrokes();
+  s.prepBoardDirty = false;
+  const token = state.token;
+  const apiBase = state.apiBase;
+  s.saveChain = s.saveChain.then(async () => {
+    try {
+      const res = await fetch(`${apiBase}/prep-board/annotations`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ strokes })
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!s.pendingActions.length && !s.failedBatches.length && !s.prepBoardDirty) {
+        setAnnotateSaveStatus('saved', '已自动保存');
+      }
+    } catch {
+      s.prepBoardDirty = true;
+      setAnnotateSaveStatus('save-error', '保存失败 · 点此重试');
+    }
+  });
+  return s.saveChain;
+}
 
 /** 标记合成画面变了（下个动画帧重画），供录制帧循环判断 */
 function markRecordDirty() {
@@ -4366,10 +4561,17 @@ function recordComposeNeeded() {
   return performance.now() - (recordSession.lastComposeAt || 0) > 400;
 }
 
-async function openMicroLessonList() {
+async function openMicroLessonList(mode = recordSession.mode || 'record') {
   if (!state.coursewareClient) return;
+  const isAnnotate = mode === 'annotate';
+  recordSession.mode = isAnnotate ? 'annotate' : 'record';
   state.screen = 'RecordList';
   showView('RecordList');
+  $('recordListTitle').textContent = isAnnotate ? '手写备课' : '录制微课';
+  $('recordListLibrary').hidden = isAnnotate;
+  $('recordListFootnote').textContent = isAnnotate
+    ? '选择课件开始手写备课，批注自动保存到服务器，预览与上课时同步显示；选「白板」可随时演算画图。支持 Wacom 手写板与触控笔。'
+    : '选一个课件开始录制。没有课件时选「白板」，全屏空白背景可以直接写；笔迹会和麦克风声音一起录进视频。';
   $('recordListBody').innerHTML = '<p class="list-empty">正在加载服务器课件...</p>';
   let items = [];
   let message = '';
@@ -4378,7 +4580,7 @@ async function openMicroLessonList() {
     if (state.screen !== 'RecordList') return;
   } catch (error) {
     if (state.screen !== 'RecordList') return;
-    message = error.message || '课件列表加载失败，可直接用白板录制';
+    message = error.message || (isAnnotate ? '课件列表加载失败，可直接打开白板备课' : '课件列表加载失败，可直接用白板录制');
   }
   renderRecordList(items, message);
 }
@@ -4405,7 +4607,13 @@ function renderRecordList(items, message) {
   recordListPreviews = new ListPreviews(body);
   body.innerHTML = '';
   if (message) body.insertAdjacentHTML('beforeend', `<p class="list-scope">${message}</p>`);
-  body.appendChild(recordListRow(null, '白板', '空白背景，没有课件时也能边写边讲'));
+  body.appendChild(recordListRow(
+    null,
+    '白板',
+    recordSession.mode === 'annotate'
+      ? '空白无限白板，支持手写板演算、插图并自动保存'
+      : '空白背景，没有课件时也能边写边讲'
+  ));
   const recordable = recordListItems.filter(recordableCourseware);
   if (recordable.length === 0 && !message) {
     body.insertAdjacentHTML('beforeend',
@@ -4455,7 +4663,8 @@ function recordListRow(item, title, subtitle) {
 }
 
 async function startMicroLesson(item) {
-  if (!microLessonRecordingSupported()) {
+  const isAnnotate = recordSession.mode === 'annotate';
+  if (!isAnnotate && !microLessonRecordingSupported()) {
     toast('当前浏览器不支持录制微课，请升级系统后重试', { warn: true });
     return;
   }
@@ -4468,20 +4677,34 @@ async function startMicroLesson(item) {
   session.kind = item ? recordCoursewareKind(item) : 'whiteboard';
   session.page = 1;
   session.pageCount = 1;
+  session.imageIds = [];
   session.imageUrls = [];
   session.imageTitles = [];
+  session.loadedImagePages.clear();
   session.images.clear();
   session.rotate.clear();
   session.strokes.clear();
   session.busy = false;
   session.savedFile = null;
+  session.annotateSessionId = newAnnotateSessionId();
+  session.pendingActions = [];
+  session.failedBatches = [];
+  session.prepBoardLoaded = false;
+  session.prepBoardDirty = false;
+  clearTimeout(session.prepBoardSaveTimer);
+  session.prepBoardSaveTimer = 0;
   if (session.pdf) destroyPdfDocument(session.pdf);
   session.pdf = null;
 
   state.screen = 'Record';
   showView('Record');
-  $('recordTimer').textContent = '00:00';
-  $('recordTimer').classList.remove('is-recording');
+  $('recordActions').hidden = isAnnotate;
+  if (isAnnotate) {
+    setAnnotateSaveStatus('saved', '已自动保存');
+  } else {
+    $('recordTimer').textContent = '00:00';
+    $('recordTimer').classList.remove('is-recording', 'is-saved', 'is-saving', 'is-save-error');
+  }
   $('recordHint').hidden = false;
   $('recordHint').textContent = item ? '正在打开课件...' : '';
   $('recordPageCanvas').hidden = true;
@@ -4493,14 +4716,20 @@ async function startMicroLesson(item) {
   session.infiniteBoard = new RecordingBoard($('recordInfiniteCanvas'), () => {
     markRecordDirty();
   });
-  session.infiniteBoard.onChange = refreshRecordBar;
+  session.infiniteBoard.emit = () => {
+    session.infiniteBoard.pendingLocal.clear();
+    if (session.mode === 'annotate') schedulePrepBoardSave();
+  };
+  session.infiniteBoard.onChange = () => {
+    refreshRecordBar();
+  };
   session.infiniteBoard.setPenWidth(state.penWidth);
   session.infiniteBoard.setPenType(state.penType);
   session.infiniteBoard.setColor(session.pageBoard.color);
   session.infiniteBoard.setEnabled(false);
 
   if (session.kind === 'whiteboard') {
-    $('recordTitle').textContent = '白板';
+    $('recordTitle').textContent = isAnnotate ? '备课白板' : '白板';
     $('recordHint').hidden = true;
     $('recordBoard').hidden = false;
     session.board.setEnabled(true);
@@ -4508,12 +4737,14 @@ async function startMicroLesson(item) {
     session.board.render();
     updateRecordPageBar();
     setRecordWhiteboard(true);
+    if (isAnnotate) await loadPrepBoardAnnotations();
     return;
   }
 
   if (session.kind === 'image') {
     // 图片模式：服务器里的图片按列表顺序串成"页"，上一页/下一页就是在图片之间切换
     const images = recordListItems.filter((it) => recordCoursewareKind(it) === 'image');
+    session.imageIds = images.map((it) => it.id || '');
     session.imageUrls = images.map((it) => it.url);
     session.imageTitles = images.map((it) => it.title || it.fileName || '图片');
     session.pageCount = Math.max(1, session.imageUrls.length);
@@ -4525,13 +4756,19 @@ async function startMicroLesson(item) {
 
   $('recordTitle').textContent = item.title || item.fileName || '课件';
   try {
-    const doc = await openPdfDocument(item.url);
+    const [doc, savedMap] = await Promise.all([
+      openPdfDocument(item.url),
+      isAnnotate && item.id ? fetchCoursewareAnnotationsMap(item.id) : Promise.resolve(new Map())
+    ]);
     if (state.screen !== 'Record' || session.item !== item) {
       destroyPdfDocument(doc);
       return;
     }
     session.pdf = doc;
     session.pageCount = Math.max(1, doc.numPages || 1);
+    if (isAnnotate) {
+      for (const [pg, list] of savedMap) session.strokes.set(pg, list);
+    }
     await renderRecordPage(1);
   } catch (error) {
     $('recordHint').hidden = false;
@@ -4556,7 +4793,7 @@ function ensureRecordBoard() {
     canvas: $('recordAnnotationCanvas'),
     getSurface: recordSurface,
     getZoom: () => recordSession.view?.zoom || 1,
-    emit: () => {},
+    emit: (payload) => queueCoursewareAnnotation(payload),
     onHover: markRecordDirty,
     onChange: () => refreshRecordBar()
   });
@@ -4607,8 +4844,18 @@ async function renderRecordPage(page) {
   session.rendering = true;
   try {
     if (session.kind === 'image') {
-      const image = await loadRecordImage(page);
+      const imageId = session.imageIds[page - 1];
+      const needAnnotations = session.mode === 'annotate' && imageId && !session.loadedImagePages.has(page);
+      const [image, savedMap] = await Promise.all([
+        loadRecordImage(page),
+        needAnnotations ? fetchCoursewareAnnotationsMap(imageId) : Promise.resolve(null)
+      ]);
       if (state.screen !== 'Record' || session.page !== page) return;
+      if (needAnnotations && savedMap) {
+        session.loadedImagePages.add(page);
+        const list = savedMap.get(1) || [];
+        if (list.length) session.strokes.set(page, list);
+      }
       $('recordPageCanvas').hidden = true;
       $('recordBoard').hidden = true;
       $('recordHint').hidden = true;
@@ -4744,6 +4991,8 @@ function recordGoToPage(delta) {
   if (!session.pdf && session.kind !== 'image') return;
   const target = clamp(session.page + delta, 1, session.pageCount);
   if (target === session.page) return;
+  session.board?.endActiveStroke(true);
+  flushCoursewareAnnotations();
   const saved = session.board.currentStrokes();
   if (saved.length > 0) session.strokes.set(session.page, saved);
   else session.strokes.delete(session.page);
@@ -5327,6 +5576,9 @@ function discardRecord() {
 
 function exitRecord() {
   const session = recordSession;
+  session.board?.endActiveStroke(true);
+  flushCoursewareAnnotations();
+  flushPrepBoardSave();
   hideRecordSavedDialog();
   session.recorder?.cancel();
   session.recorder = null;
@@ -5338,8 +5590,10 @@ function exitRecord() {
   if (session.pdf) destroyPdfDocument(session.pdf);
   session.pdf = null;
   session.strokes.clear();
+  session.loadedImagePages.clear();
   session.images.clear();
   session.rotate.clear();
+  session.imageIds = [];
   session.imageUrls = [];
   session.imageTitles = [];
   session.savedFile = null;
@@ -5355,7 +5609,9 @@ function exitRecord() {
   $('recordBoard').hidden = true;
   $('recordInfiniteCanvas').hidden = true;
   $('recordImageTools').hidden = true;
+  $('recordActions').hidden = false;
   $('recordTimer').textContent = '00:00';
+  $('recordTimer').classList.remove('is-recording', 'is-saved', 'is-saving', 'is-save-error');
   openMicroLessonList();
 }
 
@@ -5385,6 +5641,10 @@ function captureRecordPicture() {
 function setRecordWhiteboard(active, picture = null) {
   const s = recordSession;
   s.board?.endActiveStroke(true);
+  if (s.mode === 'annotate') {
+    if (active) flushCoursewareAnnotations();
+    else flushPrepBoardSave();
+  }
   if (active && !s.whiteboardActive) s.sourcePenMode = s.pageBoard.penMode;
   s.whiteboardActive = active;
   s.board = active ? s.infiniteBoard : s.pageBoard;
@@ -5394,17 +5654,21 @@ function setRecordWhiteboard(active, picture = null) {
   $('recordImageCanvas').hidden = active || s.kind !== 'image';
   $('recordBoard').hidden = true;
   $('recordHint').hidden = true;
-  $('recordTitle').textContent = active ? '白板' : s.item?.title || '课件';
+  $('recordTitle').textContent = active ? (s.mode === 'annotate' ? '备课白板' : '白板') : s.item?.title || '课件';
   if (picture) s.infiniteBoard.addImage(picture);
+  if (active && s.mode === 'annotate') void loadPrepBoardAnnotations();
   s.board.render(); markRecordBaseDirty(); updateRecordPageBar(); refreshRecordBar();
 }
 
 function bindRecordTools() {
   const session = recordSession;
+  $('recordTimer').addEventListener('click', () => {
+    if (session.mode === 'annotate') void retryFailedAnnotateSaves();
+  });
   $('recordWhiteboardButton').addEventListener('click', () => {
     if (session.rendering || session.busy) return;
     if (session.whiteboardActive) setRecordWhiteboard(false);
-    else setRecordWhiteboard(true, captureRecordPicture());
+    else setRecordWhiteboard(true, session.mode === 'record' ? captureRecordPicture() : null);
   });
   $('recordInsertImage').addEventListener('click', () => $('recordImageInput').click());
   $('recordImageInput').addEventListener('change', async event => {
@@ -5524,8 +5788,12 @@ function bindRecordTools() {
 /** 录制微课列表里上传课件：传完刷新列表并直接开录（图片会带上整组图片一起翻页） */
 async function uploadRecordCourseware(file) {
   if (!file || !state.coursewareClient) return;
-  if (recordCoursewareKind({ url: file.name }) === '' && !/\.(pdf|jpe?g|png|gif|webp|bmp)$/i.test(file.name)) {
-    toast('微课只支持 PDF 课件和图片', { warn: true });
+  const allowOffice = recordSession.mode === 'annotate';
+  const okExt = allowOffice
+    ? /\.(pdf|ppt|pptx|doc|docx|jpe?g|png|gif|webp|bmp)$/i
+    : /\.(pdf|jpe?g|png|gif|webp|bmp)$/i;
+  if (recordCoursewareKind({ url: file.name }) === '' && !okExt.test(file.name)) {
+    toast(allowOffice ? '手写备课支持 PDF、PPT、Word 课件和图片' : '微课只支持 PDF 课件和图片', { warn: true });
     return;
   }
   const controller = new AbortController();
@@ -5758,7 +6026,9 @@ function bindPageLongPress(buttonId, delta) {
  */
 function handleCoursewarePagingKey(event) {
   if (document.querySelector('.document-preview, .quick-page-modal, .lesson-tools:not([hidden])')) return;
-  if (state.screen !== 'CoursewarePlay' || !state.courseware || !state.joined) return;
+  const inCoursewarePlay = state.screen === 'CoursewarePlay' && state.courseware && state.joined;
+  const inRecordPaging = state.screen === 'Record' && !recordSession.whiteboardActive && (recordSession.pdf || recordSession.kind === 'image');
+  if (!inCoursewarePlay && !inRecordPaging) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   // 正在输入页码 / 密码时不抢按键
   if (event.target?.closest?.('input, select, textarea, [contenteditable]')) return;
@@ -5781,7 +6051,8 @@ function handleCoursewarePagingKey(event) {
       return;
   }
   event.preventDefault();
-  navigateCourseware(delta);
+  if (inRecordPaging) recordGoToPage(delta);
+  else navigateCourseware(delta);
 }
 
 // ------------------------------------------------- iOS 视口复位（键盘收起后的点击错位）
@@ -5956,9 +6227,13 @@ function bindStaticEvents() {
     manageClassesLoaded = false;
     loadServerCourseware({ forManage: true });
   });
+  $('prepareAnnotate')?.addEventListener('click', () => {
+    recordReturnTab = 'prepare';
+    openMicroLessonList('annotate');
+  });
   $('prepareRecord').addEventListener('click', () => {
     recordReturnTab = 'prepare';
-    openMicroLessonList();
+    openMicroLessonList('record');
   });
   $('prepareAdmin').addEventListener('click', () => openAdminConsole('prepare'));
 
@@ -6571,7 +6846,7 @@ async function applyUpdate({ clearCache = false } = {}) {
 let nativeShell = null;
 function setupAndroidShell() {
   if (!window.MyClassNative) return;
-  import('./nativeShell.mjs?v=20261220-oled1').then(({ setupNativeShell }) => {
+  import('./nativeShell.mjs?v=20261220-prep1').then(({ setupNativeShell }) => {
     nativeShell = setupNativeShell({
       state: () => state,
       toast,

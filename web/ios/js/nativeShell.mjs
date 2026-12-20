@@ -272,9 +272,15 @@ export function setupNativeShell(ctx) {
   // ------------------------------------------------------------ 音量键翻页
 
   const playView = document.getElementById('viewCoursewarePlay');
-  if (playView && capabilities.pagingKeys) {
-    const sync = () => native.setPagingKeys(!playView.hidden);
-    new MutationObserver(sync).observe(playView, { attributes: true, attributeFilter: ['hidden'] });
+  const recordView = document.getElementById('viewRecord');
+  if ((playView || recordView) && capabilities.pagingKeys) {
+    const sync = () => {
+      const active = Boolean((playView && !playView.hidden) || (recordView && !recordView.hidden));
+      native.setPagingKeys(active);
+    };
+    const obs = new MutationObserver(sync);
+    if (playView) obs.observe(playView, { attributes: true, attributeFilter: ['hidden'] });
+    if (recordView) obs.observe(recordView, { attributes: true, attributeFilter: ['hidden'] });
     sync();
   }
 

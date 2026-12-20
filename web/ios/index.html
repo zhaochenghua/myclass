@@ -24,7 +24,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261220-oled4" />
+    <link rel="stylesheet" href="./style.css?v=20261220-prep1" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -132,7 +132,7 @@
                     </button>
                   </div>
                   <h1>备课</h1>
-                  <p>管理课件、录制微课，也可以进入后台管理。</p>
+                  <p>管理课件、手写备课、录制微课或进入后台管理。</p>
                 </div>
                 <div class="prepare-hero-art" aria-hidden="true">
                   <img src="./art/hero-prep.jpg?v=20261220-oled1" alt="" decoding="async" />
@@ -146,6 +146,16 @@
                   <span class="prepare-text">
                     <strong>课件管理</strong>
                     <small>上传、预览、整理课件，按班级查看播放进度</small>
+                  </span>
+                  <span class="prepare-arrow" aria-hidden="true">›</span>
+                </button>
+                <button class="prepare-card" id="prepareAnnotate" type="button">
+                  <span class="prepare-icon tone-violet" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                  </span>
+                  <span class="prepare-text">
+                    <strong>手写备课</strong>
+                    <small>支持 Wacom 手写板与触控笔，课前批注课件或白板，预览与上课自动同步</small>
                   </span>
                   <span class="prepare-arrow" aria-hidden="true">›</span>
                 </button>
@@ -630,11 +640,11 @@
         </footer>
       </section>
 
-      <!-- ============ 录制微课：课件列表（白板固定排第一） ============ -->
+      <!-- ============ 录制微课 / 手写备课：课件列表（白板固定排第一） ============ -->
       <section class="view" id="viewRecordList" hidden>
         <header class="list-header">
           <button class="pill" id="recordListBack" type="button">返回</button>
-          <h2 class="list-title">录制微课</h2>
+          <h2 class="list-title" id="recordListTitle">录制微课</h2>
           <button class="pill" id="recordListRefresh" type="button">刷新</button>
         </header>
         <div class="list-body" id="recordListBody"></div>
@@ -642,7 +652,7 @@
           <button class="btn btn-primary" id="recordListUpload" type="button">上传课件</button>
           <button class="btn btn-ghost" id="recordListLibrary" type="button">已存微课</button>
         </footer>
-        <p class="footnote">
+        <p class="footnote" id="recordListFootnote">
           选一个课件开始录制。没有课件时选「白板」，全屏空白背景可以直接写；笔迹会和麦克风声音一起录进视频。
         </p>
         <input id="recordListFileInput" type="file" hidden />
@@ -868,7 +878,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261122-display"></script>
-    <script type="module" src="./js/app.js?v=20261220-oled1"></script>
+    <script type="module" src="./js/app.js?v=20261220-prep1"></script>
   </body>
 </html>
 

@@ -3,6 +3,52 @@ import { loadPageMapping, slideEntries } from './coursewarePages.mjs?v=20261022-
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261220-orient1';
 import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261122-dialog';
 import { showAppDialog } from './dialogs.mjs?v=20261122-dialog';
+import { drawAnnotationStroke } from './annotation.js?v=20261220-prep1';
+
+async function loadSavedAnnotations(item, session, signal) {
+  if (!item?.id || !session?.apiBase || !session?.token) return new Map();
+  try {
+    const res = await fetch(`${session.apiBase}/courseware/${encodeURIComponent(item.id)}/annotations`, {
+      headers: { Authorization: `Bearer ${session.token}` },
+      cache: 'no-store',
+      signal
+    });
+    if (!res.ok) return new Map();
+    const data = await res.json();
+    const byPage = new Map();
+    for (const raw of [...(data.strokes || []), ...(data.active || [])]) {
+      const page = Number(raw.page) || 1;
+      const list = byPage.get(page) || [];
+      list.push({
+        ...raw,
+        colorHex: raw.color || raw.colorHex || '#D00000',
+        width: Number(raw.width) || 4,
+        points: raw.points || []
+      });
+      byPage.set(page, list);
+    }
+    return byPage;
+  } catch {
+    return new Map();
+  }
+}
+
+function drawOverlayAnnotations(overlayCanvas, strokes, width, height) {
+  if (!overlayCanvas) return;
+  if (!strokes?.length || width <= 0 || height <= 0) {
+    overlayCanvas.width = 0;
+    overlayCanvas.height = 0;
+    overlayCanvas.hidden = true;
+    return;
+  }
+  overlayCanvas.width = width;
+  overlayCanvas.height = height;
+  overlayCanvas.hidden = false;
+  const ctx = overlayCanvas.getContext('2d');
+  ctx.clearRect(0, 0, width, height);
+  const rect = { left: 0, top: 0, width, height };
+  for (const stroke of strokes) drawAnnotationStroke(ctx, stroke, rect);
+}
 
 export function createDocumentPreview(root, {getSession, onSaved} = {}) {
   let closeCurrent = null;
@@ -24,16 +70,31 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
     const controller = new AbortController();
     let pdf = null, observer = null, closed = false, busy = false, adjustment = null, openingAdjustment = false, generation = 0;
     let rows = [], cachedBytes = 0;
+    let annotationsByPage = new Map();
     const cache = new Map();
     const local = item.preparedFile || item.file;
     let url = local ? URL.createObjectURL(local) : item.url;
+    function strokesForEntry(page) {
+      const exact = annotationsByPage.get(page.last);
+      if (exact?.length) return exact;
+      if (Array.isArray(page.pages)) {
+        for (let i = page.pages.length - 1; i >= 0; i--) {
+          const hit = annotationsByPage.get(page.pages[i]);
+          if (hit?.length) return hit;
+        }
+      }
+      return [];
+    }
     function close() {
       if (closed) return;
       closed = true; controller.abort(); observer?.disconnect();
       adjustment?.close();
       modal.querySelector('video')?.pause();
       destroyPdfDocument(pdf);
-      rows.forEach(row => { row.canvas.width = row.canvas.height = 0; });
+      rows.forEach(row => {
+        row.canvas.width = row.canvas.height = 0;
+        if (row.ink) row.ink.width = row.ink.height = 0;
+      });
       if (local) URL.revokeObjectURL(url);
       document.removeEventListener('keydown', keydown, true);
       modal.remove(); if (focus?.isConnected) focus.focus({ preventScroll: true });
@@ -56,6 +117,7 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
         if (cachedBytes <= 24 * 1024 * 1024) break;
         if (row.visible) continue;
         row.canvas.width = row.canvas.height = 0;
+        if (row.ink) { row.ink.width = row.ink.height = 0; row.ink.hidden = true; }
         row.ready = false; cache.delete(row); cachedBytes -= bytes;
       }
     }
@@ -68,6 +130,7 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
       try {
         await renderPdfPage(pdf, row.page.last, row.canvas, 2048);
         if (closed || renderGeneration !== generation) { row.canvas.width = row.canvas.height = 0; return; }
+        drawOverlayAnnotations(row.ink, strokesForEntry(row.page), row.canvas.width, row.canvas.height);
         row.node.style.aspectRatio = `${row.canvas.width} / ${row.canvas.height}`;
         row.canvas.setAttribute('aria-label', `第 ${row.page.slide} 页预览`);
         row.ready = true; row.retry.hidden = true;
@@ -93,8 +156,14 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
       status.onclick = null; status.textContent = '加载中...';
       list.querySelector('video')?.pause(); list.replaceChildren();
       try {
+        const annotPromise = (!local && item.id && getSession)
+          ? loadSavedAnnotations(item, getSession(), controller.signal)
+          : Promise.resolve(new Map());
         if (/\.pdf(?:[?#]|$)/i.test(url) || local?.type === 'application/pdf' || /\.pdf$/i.test(local?.name || '')) {
-          pdf = await openPdfDocument(url, { signal: controller.signal });
+          [pdf, annotationsByPage] = await Promise.all([
+            openPdfDocument(url, { signal: controller.signal }),
+            annotPromise
+          ]);
           if (closed) return void destroyPdfDocument(pdf);
           const mapping = await loadPageMapping(url, pdf.numPages);
           if (closed) return;
@@ -104,8 +173,11 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
             const node = document.createElement('div'); node.className = 'document-page';
             node.style.aspectRatio = `${size.width} / ${size.height}`; node.setAttribute('aria-label', `第 ${page.slide} 页`);
             const canvas = document.createElement('canvas'); canvas.width = canvas.height = 0;
+            const ink = document.createElement('canvas'); ink.width = ink.height = 0; ink.hidden = true;
+            ink.className = 'preview-annotation-canvas';
+            ink.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1';
             const retry = document.createElement('button'); retry.textContent = '加载失败，点击重试'; retry.hidden = true;
-            const row = { node, canvas, retry, page, ready: false, failed: false, visible: false };
+            const row = { node, canvas, ink, retry, page, ready: false, failed: false, visible: false };
             retry.onclick = () => { row.failed = false; retry.hidden = true; pump(); };
             const edit = document.createElement('button'); edit.textContent = '调整';
             edit.className = 'slide-adjust-entry';
@@ -118,22 +190,49 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
               try {
                 const editor=await startSavedAdjustment({root,item,entry:page,session:getSession(),getRect:layoutRect,getPoint:layoutPoint,
                   onSaved:result=>{saved=true;url=new URL(result.url,location.href).href;item.url=url;onSaved?.(item,result);},
-                  onClose:async()=>{adjustment=null;if(closed)return;if(saved){generation++;observer?.disconnect();rows.forEach(r=>{r.canvas.width=r.canvas.height=0;});cache.clear();cachedBytes=0;await destroyPdfDocument(pdf);pdf=null;await load();}else edit.focus();}});
+                  onClose:async()=>{adjustment=null;if(closed)return;if(saved){generation++;observer?.disconnect();rows.forEach(r=>{r.canvas.width=r.canvas.height=0;if(r.ink){r.ink.width=r.ink.height=0;r.ink.hidden=true;}});cache.clear();cachedBytes=0;await destroyPdfDocument(pdf);pdf=null;await load();}else edit.focus();}});
                 if(closed)editor.close();else adjustment=editor;
               }catch(error){if(!closed)await showAppDialog({title:'无法调整课件',message:error.message,confirmText:'知道了',cancelText:null,root,signal:controller.signal});}
               finally{openingAdjustment=false;edit.disabled=false;}
             };
-            node.style.position='relative';node.append(canvas, retry, edit); list.append(node); return row;
+            node.style.position='relative';node.append(canvas, ink, retry, edit); list.append(node); return row;
           });
           observer = new IntersectionObserver(updateVisible, { root: list });
           rows.forEach(row => observer.observe(row.node)); updateVisible();
         } else {
+          annotationsByPage = await annotPromise;
+          if (closed) return;
           const video = /\.(mp4|mov|m4v|webm)(?:[?#]|$)/i.test(url) || local?.type?.startsWith('video/');
           const media = document.createElement(video ? 'video' : 'img');
-          if (video) { media.controls = true; media.playsInline = true; }
-          else media.alt = item.title || '图片预览';
-          media.onerror = () => { status.textContent = '点击重试'; status.onclick = load; };
-          media.src = url; list.append(media); status.textContent = video ? '视频' : '1 / 1';
+          if (video) {
+            media.controls = true; media.playsInline = true;
+            media.onerror = () => { status.textContent = '点击重试'; status.onclick = load; };
+            media.src = url; list.append(media); status.textContent = '视频';
+          } else {
+            const wrap = document.createElement('div');
+            wrap.className = 'document-page';
+            wrap.style.position = 'relative';
+            media.alt = item.title || '图片预览';
+            media.style.cssText = 'display:block;width:100%;height:auto';
+            const ink = document.createElement('canvas');
+            ink.className = 'preview-annotation-canvas';
+            ink.hidden = true;
+            ink.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1';
+            media.onload = () => {
+              if (closed) return;
+              const pageStrokes = annotationsByPage.get(1) || [];
+              if (pageStrokes.length && media.naturalWidth > 0 && media.naturalHeight > 0) {
+                const maxEdge = 2048;
+                const scale = Math.min(1, maxEdge / Math.max(media.naturalWidth, media.naturalHeight));
+                drawOverlayAnnotations(ink, pageStrokes, Math.round(media.naturalWidth * scale), Math.round(media.naturalHeight * scale));
+              }
+            };
+            media.onerror = () => { status.textContent = '点击重试'; status.onclick = load; };
+            media.src = url;
+            wrap.append(media, ink);
+            list.append(wrap);
+            status.textContent = '1 / 1';
+          }
         }
       } catch {
         if (!closed) {

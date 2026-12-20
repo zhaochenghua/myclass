@@ -817,8 +817,60 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     });
   }
 
+  // 备课白板（按教师隔离保存无限画布笔迹，课前演算不丢失）
+  function prepBoardFile(userId) {
+    const safe = String(userId || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+    if (!safe) throw storageError(400, '无效用户');
+    return path.join(root, '.annotations', `prep-board-${safe}.json`);
+  }
+
+  async function prepBoard(userId) {
+    try {
+      const raw = JSON.parse(await fs.promises.readFile(prepBoardFile(userId), 'utf8'));
+      return Array.isArray(raw?.strokes) ? raw.strokes : [];
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }
+  }
+
+  function savePrepBoard(userId, strokes) {
+    if (!Array.isArray(strokes) || strokes.length > 5000) throw storageError(400, '白板笔迹数量超出限制');
+    const cleaned = strokes.map(s => {
+      if (!s || !Array.isArray(s.points) || s.points.length > 10000) throw storageError(400, '白板笔迹格式无效');
+      return {
+        id: typeof s.id === 'string' ? s.id.slice(0, 160) : crypto.randomUUID(),
+        colorHex: /^#[\da-f]{6}$/i.test(s.colorHex || s.color) ? (s.colorHex || s.color) : '#D00000',
+        width: Math.max(1, Math.min(200, Number(s.width) || 4)),
+        isEraser: s.isEraser === true,
+        lineMode: s.lineMode === true,
+        mode: ['solid', 'calligraphy', 'dashed', 'dashdot', 'highlighter'].includes(s.mode) ? s.mode : 'solid',
+        points: s.points.map(p => {
+          const x = Number(p?.x), y = Number(p?.y);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) throw storageError(400, '白板笔迹坐标无效');
+          const pt = { x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000 };
+          const t = Number(p.t);
+          if (Number.isFinite(t) && t >= 0) pt.t = Math.min(600000, Math.round(t));
+          const pr = Number(p.p);
+          if (Number.isFinite(pr) && pr >= 0) pt.p = Math.max(0, Math.min(1, Math.round(pr * 10000) / 10000));
+          return pt;
+        })
+      };
+    });
+    const payload = JSON.stringify({ strokes: cleaned });
+    if (Buffer.byteLength(payload) > 4 * 1024 * 1024) throw storageError(413, '白板笔迹过大');
+    return mutate(async () => {
+      const target = prepBoardFile(userId);
+      await fs.promises.mkdir(path.dirname(target), { recursive: true });
+      const tmp = `${target}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+      await fs.promises.writeFile(tmp, payload, { mode: 0o600 });
+      await fs.promises.rename(tmp, target);
+      return { count: cleaned.length };
+    });
+  }
+
   return { publish, list, remember, remove, rename, readIndex, savePlayback, removeClassPlayback, removeOwner, hasLink, fileNotes,
-    embeddedVideos, notes, saveNote, notesSupported, scanMissingFonts, regenerate };
+    prepBoard, savePrepBoard, embeddedVideos, notes, saveNote, notesSupported, scanMissingFonts, regenerate };
 }
 
 module.exports = { createCoursewareStore };
