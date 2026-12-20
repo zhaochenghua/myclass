@@ -6558,11 +6558,12 @@ async function applyUpdate({ clearCache = false } = {}) {
 let nativeShell = null;
 function setupAndroidShell() {
   if (!window.MyClassNative) return;
-  import('./nativeShell.mjs?v=20261220-shell1').then(({ setupNativeShell }) => {
+  import('./nativeShell.mjs?v=20261220-shell2').then(({ setupNativeShell }) => {
     nativeShell = setupNativeShell({
       state: () => state,
       toast,
       uploadFile: (file) => uploadCourseware(file),
+      isRecording: () => Boolean(recordSession.recorder),
       // 屏幕共享前先让出大屏：结束摄像头直播和图片视频投屏
       prepareScreenShare: () => {
         if (state.media.index >= 0) stopMediaCast();

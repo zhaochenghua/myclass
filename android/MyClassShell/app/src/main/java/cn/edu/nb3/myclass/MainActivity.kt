@@ -130,18 +130,40 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (customView != null) { hideCustomView(); return }
-                // 课堂中误触返回手势代价很大：连按两次才退出。
-                val now = System.currentTimeMillis()
-                if (now - lastBackAt < 2000) finish()
-                else {
-                    lastBackAt = now
-                    Toast.makeText(this@MainActivity, "再按一次退出", Toast.LENGTH_SHORT).show()
+                val view = webView
+                if (view != null && currentHostTrusted) {
+                    view.evaluateJavascript(
+                        "(function(){return !!(window.MyClassNativeEvents&&window.MyClassNativeEvents.back&&window.MyClassNativeEvents.back());})()"
+                    ) { result ->
+                        if (result == "true") return@evaluateJavascript
+                        if (view.canGoBack()) {
+                            view.goBack()
+                            return@evaluateJavascript
+                        }
+                        confirmExit()
+                    }
+                    return
                 }
+                if (view != null && view.canGoBack()) {
+                    view.goBack()
+                    return
+                }
+                confirmExit()
             }
         })
 
         handleIncoming(intent)
         connectToServer()
+    }
+
+    private fun confirmExit() {
+        // 课堂中误触返回手势代价很大：连按两次才退出。
+        val now = System.currentTimeMillis()
+        if (now - lastBackAt < 2000) finish()
+        else {
+            lastBackAt = now
+            Toast.makeText(this@MainActivity, "再按一次退出", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
