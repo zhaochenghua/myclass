@@ -16,7 +16,7 @@ import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './ori
 import { createDocumentPreview } from './documentPreview.mjs?v=20261217-home';
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261217-home';
-import { createQrScanner } from './qrScanner.mjs?v=20261220-qr1';
+import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：
 //   auth -> home(备课 / 上课 / 设置) -> 课堂菜单 -> (live | courseware | record)

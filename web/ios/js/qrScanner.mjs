@@ -152,7 +152,7 @@ export function createQrScanner({ toast, onResult }) {
     document.addEventListener('visibilitychange', session.onVisibility);
 
     try {
-      const [stream, detector] = await Promise.all([
+      const [stream, initialDetector, jsQR] = await Promise.all([
         navigator.mediaDevices.getUserMedia({
           audio: false,
           video: {
@@ -161,7 +161,8 @@ export function createQrScanner({ toast, onResult }) {
             height: { ideal: 720 }
           }
         }),
-        getNativeDetector()
+        getNativeDetector(),
+        loadJsQr().catch(() => null)
       ]);
       if (session.closed) {
         for (const track of stream.getTracks()) track.stop();
@@ -169,16 +170,50 @@ export function createQrScanner({ toast, onResult }) {
       }
       session.stream = stream;
       video.srcObject = stream;
+      // 尽量开启连续自动对焦，避免对着大屏/显示器时失焦
+      const videoTrack = stream.getVideoTracks()[0];
+      videoTrack?.applyConstraints?.({ advanced: [{ focusMode: 'continuous' }] })?.catch(() => {});
       await video.play().catch(() => {});
 
-      const jsQR = detector ? null : await loadJsQr();
+      let detector = initialDetector;
+      if (!detector && !jsQR) {
+        throw new Error('二维码识别模块不可用');
+      }
       if (session.closed) return;
 
       hint.textContent = '请将教室大屏上的二维码放入框内';
 
-      const canvas = detector ? null : document.createElement('canvas');
-      const ctx2d = canvas ? canvas.getContext('2d', { willReadFrequently: true }) : null;
+      const canvas = document.createElement('canvas');
+      const ctx2d = canvas.getContext('2d', { willReadFrequently: true });
       let lastInvalidAt = 0;
+      let frameIndex = 0;
+
+      const scanWithJsQr = () => {
+        if (!jsQR || !ctx2d) return null;
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        // 交替扫描：奇数帧裁切中心取景框（原分辨率更清晰，适合远距离扫大屏），偶数帧扫整幅画面
+        const useCrop = (frameIndex % 2) === 0;
+        let sx = 0, sy = 0, sw = vw, sh = vh;
+        if (useCrop) {
+          const side = Math.round(Math.min(vw, vh) * 0.65);
+          sx = Math.round((vw - side) / 2);
+          sy = Math.round((vh - side) / 2);
+          sw = side;
+          sh = side;
+        }
+        const scale = Math.min(1, MAX_SCAN_EDGE / Math.max(sw, sh));
+        const w = Math.max(1, Math.round(sw * scale));
+        const h = Math.max(1, Math.round(sh * scale));
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        ctx2d.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+        const image = ctx2d.getImageData(0, 0, w, h);
+        const found = jsQR(image.data, w, h, { inversionAttempts: 'attemptBoth' });
+        return found?.data || null;
+      };
 
       const tick = async () => {
         if (session.closed) return;
@@ -186,23 +221,18 @@ export function createQrScanner({ toast, onResult }) {
         try {
           if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
             if (detector) {
-              const codes = await detector.detect(video);
-              if (codes && codes.length > 0) rawText = codes[0].rawValue || '';
-            } else if (jsQR && ctx2d) {
-              const vw = video.videoWidth;
-              const vh = video.videoHeight;
-              const scale = Math.min(1, MAX_SCAN_EDGE / Math.max(vw, vh));
-              const w = Math.max(1, Math.round(vw * scale));
-              const h = Math.max(1, Math.round(vh * scale));
-              if (canvas.width !== w || canvas.height !== h) {
-                canvas.width = w;
-                canvas.height = h;
+              try {
+                const codes = await detector.detect(video);
+                if (codes && codes.length > 0) rawText = codes[0].rawValue || '';
+              } catch {
+                // 部分国产安卓 WebView 虽然声明支持 BarcodeDetector，但缺少 GMS 模块会抛错，直接切到 jsQR
+                detector = null;
               }
-              ctx2d.drawImage(video, 0, 0, w, h);
-              const image = ctx2d.getImageData(0, 0, w, h);
-              const found = jsQR(image.data, w, h, { inversionAttempts: 'dontInvert' });
-              if (found?.data) rawText = found.data;
             }
+            if (!rawText) {
+              rawText = scanWithJsQr();
+            }
+            frameIndex++;
           }
         } catch { /* 单帧解码异常忽略，继续下一帧 */ }
 
