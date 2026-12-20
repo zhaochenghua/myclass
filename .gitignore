@@ -69,3 +69,9 @@ scripts/tmp-*.cjs
 tools/
 软著申请材料/
 MyClass软著申请材料.zip
+
+android/MyClassShell/.gradle/
+android/MyClassShell/.kotlin/
+android/MyClassShell/build/
+android/MyClassShell/app/build/
+android/MyClassShell/local.properties
