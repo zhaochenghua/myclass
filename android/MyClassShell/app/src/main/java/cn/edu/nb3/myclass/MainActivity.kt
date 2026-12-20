@@ -245,21 +245,18 @@ class MainActivity : ComponentActivity() {
 
     private fun connectToServer() {
         showStatus("正在连接服务器…", retry = false)
-        val prefs = getSharedPreferences("myclass_shell", MODE_PRIVATE)
+        // 严格按顺序探测：每次启动都先试校内地址（10.30.13.1），不通再回退公网地址，
+        // 避免老师在校外用过后回到学校仍一直连着公网演示服。
         val candidates = listOf(BuildConfig.SERVER_BASE_URL, BuildConfig.EXTERNAL_SERVER_BASE_URL)
             .map { it.trimEnd('/') }.filter { it.isNotBlank() }.distinct()
         trustedHosts = candidates.mapNotNull { Net.hostOf(it) }.toSet()
-        // 上次连通的地址排前面：在校内/校外固定使用时能省掉一次探测超时。
-        val last = prefs.getString("last_base", null)
-        val ordered = candidates.sortedBy { if (it == last) 0 else 1 }
         thread(name = "myclass-probe") {
-            val chosen = ordered.firstOrNull { probe(it) }
+            val chosen = candidates.firstOrNull { probe(it) }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (chosen == null) {
                     showStatus("无法连接服务器\n请检查网络（校内需连接校园网）", retry = true)
                 } else {
-                    prefs.edit().putString("last_base", chosen).apply()
                     baseUrl = chosen
                     openWeb(chosen)
                     if (updateManager == null) updateManager = UpdateManager(this).also { it.checkForUpdate() }
@@ -270,7 +267,7 @@ class MainActivity : ComponentActivity() {
 
     private fun probe(base: String): Boolean = runCatching {
         val local = Net.isLanHost(Net.hostOf(base))
-        val client = Net.clientFor("$base/health", if (local) 2 else 6, 4)
+        val client = Net.clientFor("$base/health", if (local) 2 else 6, if (local) 2 else 4)
         client.newCall(Request.Builder().url("$base/health").build()).execute().use { response ->
             response.isSuccessful && response.body?.string()?.contains("\"myclass\"") == true
         }
