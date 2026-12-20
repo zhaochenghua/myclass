@@ -26,8 +26,25 @@ class NativeBridge(private val activity: MainActivity) {
         .put("screenShare", true)
         .put("pagingKeys", true)
         .put("shares", true)
+        .put("orientation", true)
+        .put("fullscreen", true)
         .put("version", BuildConfig.VERSION_NAME)
         .toString()
+
+    // ------------------------------------------------------------ 屏幕方向 / 全屏
+
+    /** mode: "auto" | "portrait" | "landscape" */
+    @JavascriptInterface
+    fun setOrientation(mode: String) {
+        if (!trusted()) return
+        activity.runOnUiThread { activity.setPreferredOrientation(mode) }
+    }
+
+    @JavascriptInterface
+    fun setFullscreen(enabled: Boolean) {
+        if (!trusted()) return
+        activity.runOnUiThread { activity.setNativeFullscreen(enabled) }
+    }
 
     // ------------------------------------------------------------ 音量键翻页
 

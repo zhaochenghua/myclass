@@ -36,9 +36,14 @@ export function setupDisplayControls({ toast }) {
   const orientation = document.getElementById('displayOrientation');
   const fullscreen = document.getElementById('displayFullscreen');
   const hint = document.getElementById('displayHint');
+  const nativeOrientation = typeof window.MyClassNative?.setOrientation === 'function';
+  const nativeImmersive = typeof window.MyClassNative?.setFullscreen === 'function';
   let mode = 'auto', immersive = false;
   try { mode = localStorage.getItem('myclass.ios.displayOrientation') || 'auto'; } catch {}
   if (!['auto', 'landscape', 'portrait'].includes(mode)) mode = 'auto';
+  if (nativeOrientation) {
+    try { window.MyClassNative.setOrientation(mode); } catch { /* ignore */ }
+  }
   const mediaRules = new WeakMap();
   // The existing media layouts support iPadOS 15. Swap their physical axes
   // during virtual rotation instead of requiring newer CSS container queries.
@@ -61,7 +66,8 @@ export function setupDisplayControls({ toast }) {
   }
   function update() {
     const { width, height } = document.body.getBoundingClientRect();
-    rotated = mode !== 'auto' && (mode === 'landscape' ? width < height : width > height);
+    // 安卓壳直接由原生 Activity 切换方向，不做 CSS 虚拟旋转，避免与系统旋转叠加错位。
+    rotated = !nativeOrientation && mode !== 'auto' && (mode === 'landscape' ? width < height : width > height);
     root.dataset.rotated = String(rotated);
     root.style.setProperty('--layout-width', `${rotated ? height : width}px`);
     root.style.setProperty('--layout-height', `${rotated ? width : height}px`);
@@ -80,6 +86,11 @@ export function setupDisplayControls({ toast }) {
     mode = next;
     try { localStorage.setItem('myclass.ios.displayOrientation', mode); } catch {}
     closeMenu();
+    if (nativeOrientation) {
+      try { window.MyClassNative.setOrientation(mode); } catch { /* ignore */ }
+      update();
+      return;
+    }
     update();
     try {
       if (mode === 'auto') screen.orientation?.unlock?.();
@@ -101,9 +112,11 @@ export function setupDisplayControls({ toast }) {
   menu.addEventListener('keydown', event => { if (event.key === 'Escape') { closeMenu(); orientation.focus(); } });
   let fullscreenBusy = false;
   function syncFullscreen() {
-    if (nativeFullscreen()) immersive = false;
+    if (!nativeImmersive && nativeFullscreen()) immersive = false;
     root.dataset.immersive = String(immersive);
-    fullscreen.textContent = nativeFullscreen() ? '退出全屏' : immersive ? (fullscreenRequest() ? '重试全屏' : '退出铺满') : '全屏';
+    fullscreen.textContent = (nativeImmersive ? immersive : nativeFullscreen())
+      ? '退出全屏'
+      : immersive ? (fullscreenRequest() ? '重试全屏' : '退出铺满') : '全屏';
     fullscreen.setAttribute('aria-pressed', String(!!nativeFullscreen() || immersive));
     update();
   }
@@ -112,6 +125,11 @@ export function setupDisplayControls({ toast }) {
     fullscreenBusy = true;
     closeMenu();
     try {
+      if (nativeImmersive) {
+        immersive = !immersive;
+        window.MyClassNative.setFullscreen(immersive);
+        return;
+      }
       if (nativeFullscreen()) {
         await changeNativeFullscreen(false);
       } else if (immersive && !fullscreenRequest()) { immersive = false; }

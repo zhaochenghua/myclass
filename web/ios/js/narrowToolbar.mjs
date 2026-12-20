@@ -1,6 +1,6 @@
 // Move existing controls, preserving their handlers and hidden state. Restore
 // exact DOM positions on rotation so portrait/tablet layouts keep working.
-import { layoutSize } from './orientation.mjs?v=20261217-home';
+import { layoutSize } from './orientation.mjs?v=20261220-orient1';
 export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[],penPrimary=[],bottom=[],onUpdate}) {
   const rail=document.createElement('aside');rail.className='lesson-rail';rail.hidden=true;view.append(rail);
   const root=document.getElementById('orientationRoot');
