@@ -22,7 +22,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261220-qr1" />
+    <link rel="stylesheet" href="./style.css?v=20261220-oled1" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -59,6 +59,9 @@
         <!-- 横屏时 panel-side / panel-main 变成左右两栏；竖屏用 display:contents 保持原有单列顺序 -->
         <div class="panel auth-panel">
           <div class="panel-side">
+            <div class="hero-art hero-art-cast" aria-hidden="true">
+              <img src="./art/hero-cast.jpg?v=20261220-oled1" alt="" decoding="async" />
+            </div>
             <h1 class="title" id="authTitle">登录上课</h1>
             <p class="subtitle" id="authHint">登录后保留课件，下次扫码自动登录</p>
             <p class="footnote">本应用由玩机器人的赵老师开发维护，保留所有权利</p>
@@ -117,20 +120,25 @@
         <div class="home-pager" id="homePager">
           <section class="home-pane" id="homePanePrepare" data-home-pane="prepare" role="tabpanel" aria-label="备课" inert>
             <div class="home-scroll">
-              <header class="home-heading">
-                <div class="home-heading-top">
-                  <p class="home-eyebrow">课前准备</p>
-                  <button class="home-fullscreen" data-home-fullscreen type="button" aria-label="全屏显示备课界面">
-                    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>
-                    <span>全屏</span>
-                  </button>
+              <header class="home-heading prepare-hero">
+                <div class="prepare-hero-copy">
+                  <div class="home-heading-top">
+                    <p class="home-eyebrow">课前准备</p>
+                    <button class="home-fullscreen" data-home-fullscreen type="button" aria-label="全屏显示备课界面">
+                      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>
+                      <span>全屏</span>
+                    </button>
+                  </div>
+                  <h1>备课</h1>
+                  <p>管理课件、录制微课，也可以进入后台管理。</p>
                 </div>
-                <h1>备课</h1>
-                <p>管理课件、录制微课，也可以进入后台管理。</p>
+                <div class="prepare-hero-art" aria-hidden="true">
+                  <img src="./art/hero-prep.jpg?v=20261220-oled1" alt="" decoding="async" />
+                </div>
               </header>
               <div class="prepare-actions">
                 <button class="prepare-card" id="prepareCourseware" type="button">
-                  <span class="prepare-icon" aria-hidden="true">
+                  <span class="prepare-icon tone-emerald" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5h6l1.7 2h9.3v8.3a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7V7.5Z"/><path d="M3.5 7.5V5.8c0-.9.8-1.6 1.7-1.6h4.4l1.5 1.8"/></svg>
                   </span>
                   <span class="prepare-text">
@@ -140,7 +148,7 @@
                   <span class="prepare-arrow" aria-hidden="true">›</span>
                 </button>
                 <button class="prepare-card" id="prepareRecord" type="button">
-                  <span class="prepare-icon" aria-hidden="true">
+                  <span class="prepare-icon tone-amber" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="m10 9.3 4.2 2.7-4.2 2.7V9.3Z" fill="currentColor" stroke="none"/></svg>
                   </span>
                   <span class="prepare-text">
@@ -150,7 +158,7 @@
                   <span class="prepare-arrow" aria-hidden="true">›</span>
                 </button>
                 <button class="prepare-card" id="prepareAdmin" type="button">
-                  <span class="prepare-icon" aria-hidden="true">
+                  <span class="prepare-icon tone-sky" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M4 12h13M21 12h-1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/><circle cx="18" cy="12" r="2"/></svg>
                   </span>
                   <span class="prepare-text">
@@ -173,8 +181,11 @@
                   <span>全屏</span>
                 </button>
               </div>
-              <div class="panel">
+              <div class="panel connect-panel">
                 <div class="panel-side">
+                  <div class="hero-art hero-art-cast" aria-hidden="true">
+                    <img src="./art/hero-cast.jpg?v=20261220-oled1" alt="" decoding="async" />
+                  </div>
                   <p class="home-eyebrow">开始上课</p>
                   <h1 class="title">连接教室大屏</h1>
                   <p class="subtitle" id="connectHint">请输入教室大屏上的 4 位连接码</p>
@@ -195,8 +206,14 @@
                     />
                     <button class="code-input-clear" id="roomCodeClear" type="button" aria-label="清空连接码" hidden>×</button>
                   </div>
-                  <button class="btn btn-primary" id="connectButton" type="button">连接</button>
-                  <button class="btn btn-ghost" id="connectScanButton" type="button">扫码连接</button>
+                  <button class="btn btn-primary btn-with-icon" id="connectButton" type="button">
+                    <svg class="btn-svg" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><line x1="2" y1="20" x2="2.01" y2="20"/></svg>
+                    <span>连接大屏</span>
+                  </button>
+                  <button class="btn btn-ghost btn-with-icon" id="connectScanButton" type="button">
+                    <svg class="btn-svg" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><rect x="8" y="8" width="8" height="8" rx="1.5"/></svg>
+                    <span>扫码连接</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -286,21 +303,48 @@
 
       <!-- ============ 功能菜单 ============ -->
       <section class="view view-center" id="viewMenu" hidden>
-        <div class="panel">
+        <div class="panel menu-panel">
           <div class="panel-side">
-            <h1 class="title">功能菜单</h1>
-            <p class="subtitle" id="menuStatus">已连接课堂</p>
+            <div class="hero-art hero-art-menu" aria-hidden="true">
+              <img src="./art/hero-cast.jpg?v=20261220-oled1" alt="" decoding="async" />
+            </div>
+            <p class="menu-live-badge" id="menuStatus">已连接课堂</p>
+            <h1 class="title">课堂控制台</h1>
             <div class="teaching-settings"><button class="btn btn-ghost" id="menuClassroom" data-classroom-settings type="button">班级 / 抽取设置</button>
               <button class="btn btn-ghost" id="stylusOnlyButton" type="button" aria-pressed="false">专用笔：关</button></div>
             <p class="footnote" id="menuVersion"></p>
           </div>
-          <div class="panel-main">
+          <div class="panel-main menu-deck">
             <!-- 课件播放中临时切出来投摄像头/图片后，从这里回到课件播放页（仅播放中显示） -->
-            <button class="btn btn-primary" id="menuResumeCourseware" type="button" hidden>继续播放课件</button>
-            <button class="btn btn-primary" id="menuCamera" type="button">摄像头直播</button>
-            <button class="btn btn-primary" id="menuMedia" type="button">图片视频投屏</button>
-            <button class="btn btn-primary" id="menuCourseware" type="button">播放课件</button>
-            <button class="btn btn-ghost" id="menuDisconnect" type="button">下课</button>
+            <button class="btn menu-tile menu-tile-resume" id="menuResumeCourseware" type="button" hidden>
+              <span class="menu-tile-icon tone-emerald" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              </span>
+              <span class="menu-tile-text"><strong>继续播放课件</strong><small>回到当前大屏正在展示的课件</small></span>
+              <span class="menu-tile-arrow" aria-hidden="true">›</span>
+            </button>
+            <button class="btn menu-tile" id="menuCamera" type="button">
+              <span class="menu-tile-icon tone-emerald" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><circle cx="12" cy="13" r="3.5"/></svg>
+              </span>
+              <span class="menu-tile-text"><strong>摄像头直播</strong><small>实物展台、作业讲解与实时标注</small></span>
+              <span class="menu-tile-arrow" aria-hidden="true">›</span>
+            </button>
+            <button class="btn menu-tile" id="menuMedia" type="button">
+              <span class="menu-tile-icon tone-amber" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>
+              </span>
+              <span class="menu-tile-text"><strong>图片视频投屏</strong><small>高清推送相册照片与示范视频</small></span>
+              <span class="menu-tile-arrow" aria-hidden="true">›</span>
+            </button>
+            <button class="btn menu-tile menu-tile-primary" id="menuCourseware" type="button">
+              <span class="menu-tile-icon tone-emerald" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+              </span>
+              <span class="menu-tile-text"><strong>播放课件</strong><small>PPT / PDF / 网页课件同步翻页与批注</small></span>
+              <span class="menu-tile-arrow" aria-hidden="true">›</span>
+            </button>
+            <button class="btn btn-ghost menu-disconnect" id="menuDisconnect" type="button">结束本节课（下课）</button>
           </div>
         </div>
       </section>
@@ -802,7 +846,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261122-display"></script>
-    <script type="module" src="./js/app.js?v=20261220-orient1"></script>
+    <script type="module" src="./js/app.js?v=20261220-oled1"></script>
   </body>
 </html>
 
