@@ -826,13 +826,15 @@ function ensureSignaling() {
       },
       onAnswer: async (sdp) => {
         try {
-          await state.publisher?.acceptAnswer(sdp);
+          if (nativeShell?.screenActive) nativeShell.answer(sdp);
+          else await state.publisher?.acceptAnswer(sdp);
         } catch (error) {
           toast('建立视频连接失败', { warn: true });
         }
       },
       onRemoteIceCandidate: async (candidate) => {
-        await state.publisher?.addIceCandidate(candidate).catch(() => {});
+        if (nativeShell?.screenActive) nativeShell.ice(candidate);
+        else await state.publisher?.addIceCandidate(candidate).catch(() => {});
       },
       onCoursewareState: handleCoursewareState,
       onCoursewareVideoState: handleCoursewareVideoState,
@@ -868,6 +870,8 @@ function ensureSignaling() {
 function handleJoinAccepted() {
   hideOverlay();
   state.joined = true;
+  // 安卓壳屏幕共享中断线重连：服务器端已丢掉旧的媒体协商，重新发 offer。
+  if (nativeShell?.screenActive) nativeShell.renegotiate();
   classroom.joined();
   if(boardSession) { boardSession.board.control('request');return; }
   $('connectHint').textContent = '连接成功';
@@ -935,6 +939,7 @@ function connectToRoom(code) {
 
 function leaveRoom() {
   dismissAppDialog();
+  nativeShell?.stop({ notify: false });
   closeBoard();
   classroom.reset();
   state.joined = false;
@@ -6547,10 +6552,31 @@ async function applyUpdate({ clearCache = false } = {}) {
   window.location.replace(url.href);
 }
 
+// ---------------------------------------------------------------- 安卓壳（WebView）
+
+/** 安卓壳注入了 window.MyClassNative 才加载桥接模块；iPhone / 浏览器不受任何影响。 */
+let nativeShell = null;
+function setupAndroidShell() {
+  if (!window.MyClassNative) return;
+  import('./nativeShell.mjs?v=20261220-shell1').then(({ setupNativeShell }) => {
+    nativeShell = setupNativeShell({
+      state: () => state,
+      toast,
+      uploadFile: (file) => uploadCourseware(file),
+      // 屏幕共享前先让出大屏：结束摄像头直播和图片视频投屏
+      prepareScreenShare: () => {
+        if (state.media.index >= 0) stopMediaCast();
+        stopLive({ notify: false });
+      }
+    });
+  }).catch((error) => console.warn('[MyClass] 安卓壳桥接加载失败', error));
+}
+
 // ---------------------------------------------------------------- 启动
 
 displayControls = setupDisplayControls({ toast });
 bootstrap();
+setupAndroidShell();
 // 记录初始方向类别，供旋转时判断是否需要重建摄像头流
 lastOrientationCategory = orientationCategory();
 

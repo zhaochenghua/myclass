@@ -1,0 +1,118 @@
+package cn.edu.nb3.myclass
+
+import android.webkit.JavascriptInterface
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 暴露给网页的原生能力（window.MyClassNative）。
+ *
+ * 约定：
+ *  - 网页 → 原生：调用本类的方法（在 WebView 的 JS 线程，这里统一切回主线程）；
+ *  - 原生 → 网页：通过 window.MyClassNativeEvents.dispatch(json)（见 MainActivity.emit）。
+ *
+ * 所有方法先校验当前主框架地址属于我们自己的服务器，防止被导航到别处的页面滥用。
+ */
+class NativeBridge(private val activity: MainActivity) {
+
+    private fun trusted() = activity.isCurrentPageTrusted()
+
+    @JavascriptInterface
+    fun version(): String = BuildConfig.VERSION_NAME
+
+    /** 网页据此决定要不要显示「屏幕共享」等仅壳内可用的入口。 */
+    @JavascriptInterface
+    fun capabilities(): String = JSONObject()
+        .put("screenShare", true)
+        .put("pagingKeys", true)
+        .put("shares", true)
+        .put("version", BuildConfig.VERSION_NAME)
+        .toString()
+
+    // ------------------------------------------------------------ 音量键翻页
+
+    /** 课件播放页可见时，网页打开它：音量键不再调系统音量，而是变成翻页键。 */
+    @JavascriptInterface
+    fun setPagingKeys(enabled: Boolean) {
+        if (!trusted()) return
+        activity.pagingKeys = enabled
+    }
+
+    // ------------------------------------------------------------ 分享收件箱
+
+    @JavascriptInterface
+    fun pendingShares(): String {
+        if (!trusted()) return "[]"
+        val array = JSONArray()
+        ShareInbox.list(activity).forEach {
+            array.put(JSONObject().put("id", it.id).put("name", it.name).put("size", it.size)
+                .put("mime", it.mime))
+        }
+        return array.toString()
+    }
+
+    @JavascriptInterface
+    fun completeShare(id: String) {
+        if (!trusted()) return
+        ShareInbox.complete(activity, id)
+    }
+
+    // ------------------------------------------------------------ 屏幕共享
+
+    /** optionsJson: {"iceServers":[{"urls":["stun:..."],"username":"..","credential":".."}]} */
+    @JavascriptInterface
+    fun startScreenShare(optionsJson: String) {
+        if (!trusted()) return
+        activity.runOnUiThread { activity.beginScreenShare(optionsJson) }
+    }
+
+    @JavascriptInterface
+    fun screenAnswer(sdp: String) {
+        if (!trusted()) return
+        activity.runOnUiThread { activity.screenPublisher?.handleAnswer(sdp) }
+    }
+
+    @JavascriptInterface
+    fun screenIce(candidateJson: String) {
+        if (!trusted()) return
+        activity.runOnUiThread {
+            val o = JSONObject(candidateJson)
+            activity.screenPublisher?.addRemoteIce(
+                o.optString("sdpMid").ifEmpty { null }, o.optInt("sdpMLineIndex"), o.getString("candidate"))
+        }
+    }
+
+    /** 服务器重连后需要重新协商。 */
+    @JavascriptInterface
+    fun screenRenegotiate() {
+        if (!trusted()) return
+        activity.runOnUiThread { runCatching { activity.screenPublisher?.startOffer() } }
+    }
+
+    @JavascriptInterface
+    fun stopScreenShare() {
+        if (!trusted()) return
+        activity.runOnUiThread { activity.endScreenShare("已停止共享", notifyWeb = false) }
+    }
+
+    // ------------------------------------------------------------ 杂项
+
+    @JavascriptInterface
+    fun toast(message: String) {
+        if (!trusted()) return
+        activity.runOnUiThread { android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_SHORT).show() }
+    }
+
+    @JavascriptInterface
+    fun suggestDownloadName(name: String) {
+        if (!trusted()) return
+        activity.downloads.suggestName(name)
+    }
+
+    /** blob: 下载分块回传（见 MainActivity 的 DownloadListener）。 */
+    @JavascriptInterface
+    fun downloadChunk(id: Int, base64: String, last: Boolean, error: String) {
+        if (!trusted()) return
+        activity.downloads.chunk(id, base64, last, error)
+    }
+}
