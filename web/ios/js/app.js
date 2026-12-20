@@ -16,6 +16,7 @@ import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './ori
 import { createDocumentPreview } from './documentPreview.mjs?v=20261217-home';
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261217-home';
+import { createQrScanner } from './qrScanner.mjs?v=20261220-qr1';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：
 //   auth -> home(备课 / 上课 / 设置) -> 课堂菜单 -> (live | courseware | record)
@@ -54,6 +55,7 @@ let recordListPreviews = null;
 let coursewareLinkControls = null;
 let documentPreview = null;
 let quickPagePicker = null;
+let qrScanner = null;
 /** 大屏回传的黑板/白板状态：按钮文字与高亮以它为准，避免两端显示不一致 */
 let boardSession = null;
 /** 登录后的主界面：底部胶囊切换与三个横向面板 */
@@ -170,6 +172,7 @@ function toggleBoard(mode) {
 
 function showView(name) {
   dismissAppDialog();
+  qrScanner?.close();
   documentPreview?.close();
   quickPagePicker?.close();
   if (name !== 'Home') {
@@ -5925,6 +5928,16 @@ function bindStaticEvents() {
   $('connectButton').addEventListener('click', () => connectToRoom($('roomCodeInput').value.trim()));
   const roomCodeInput = $('roomCodeInput'), roomCodeClear = $('roomCodeClear');
   const syncRoomCodeClear = () => { roomCodeClear.hidden = !roomCodeInput.value; };
+  qrScanner = createQrScanner({
+    toast,
+    onResult: ({ code, entry }) => {
+      if (entry) scannedEntry = { code, entry };
+      roomCodeInput.value = code;
+      syncRoomCodeClear();
+      connectToRoom(code);
+    }
+  });
+  $('connectScanButton')?.addEventListener('click', () => qrScanner.open());
   roomCodeInput.addEventListener('input', (event) => {
     event.target.value = event.target.value.replace(/\D/g, '').slice(0, 4);
     syncRoomCodeClear();
@@ -6558,7 +6571,7 @@ async function applyUpdate({ clearCache = false } = {}) {
 let nativeShell = null;
 function setupAndroidShell() {
   if (!window.MyClassNative) return;
-  import('./nativeShell.mjs?v=20261220-shell3').then(({ setupNativeShell }) => {
+  import('./nativeShell.mjs?v=20261220-qr1').then(({ setupNativeShell }) => {
     nativeShell = setupNativeShell({
       state: () => state,
       toast,

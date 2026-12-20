@@ -181,6 +181,7 @@ export function setupNativeShell(ctx) {
       return true;
     }
 
+    if (clickIfVisible('.qr-scanner-modal .qr-scanner-close')) return true;
     if (clickIfVisible('.app-dialog .app-dialog-close')) return true;
     if (clickIfVisible('.quick-page-modal .quick-page-cancel')) return true;
     if (clickIfVisible('.document-preview .pill')) return true;
