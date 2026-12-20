@@ -1,10 +1,11 @@
-﻿package cn.edu.nb3.myclass
+package cn.edu.nb3.myclass
 
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -105,7 +106,7 @@ object ShareInbox {
         var firstError: String? = null
         for (uri in uris) {
             try {
-                if (copyIn(context, uri)) added++ else duplicates++
+                if (copyIn(context, uri, intent.type)) added++ else duplicates++
             } catch (e: Exception) {
                 if (firstError == null) firstError = e.message ?: "无法读取分享的文件"
             }
@@ -136,10 +137,18 @@ object ShareInbox {
     }
 
     /** @return true 新增，false 内容重复（已在队列里） */
-    private fun copyIn(context: Context, uri: Uri): Boolean {
-        val name = displayName(context, uri)
-        val ext = name.substringAfterLast('.', "").lowercase()
-        if (ext !in extensions) throw IOException("不支持该格式：$name\n请选择文档、网页、图片、视频或 ZIP")
+    private fun copyIn(context: Context, uri: Uri, hintMime: String?): Boolean {
+        var name = displayName(context, uri)
+        var ext = name.substringAfterLast('.', "").lowercase()
+        if (ext !in extensions) {
+            // 有些来源取不到带后缀的文件名：先按 MIME 类型推断，再看文件头。
+            val mime = context.contentResolver.getType(uri) ?: hintMime
+            val byMime = mime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+            val guessed = byMime?.takeIf { it in extensions } ?: sniffExtension(context, uri)
+            if (guessed == null) throw IOException("不支持该格式：$name\n请选择文档、网页、图片、视频或 ZIP")
+            ext = guessed
+            name = "$name.$ext"
+        }
         val id = UUID.randomUUID().toString()
         val target = file(context, id)
         target.parentFile?.mkdirs()
@@ -176,6 +185,24 @@ object ShareInbox {
             throw e
         }
     }
+
+    /** 按文件头识别常见课件格式；只用于文件名缺少后缀的兜底。 */
+    private fun sniffExtension(context: Context, uri: Uri): String? = runCatching {
+        val head = ByteArray(12)
+        val n = context.contentResolver.openInputStream(uri)?.use { it.read(head) } ?: return null
+        if (n < 4) return null
+        fun starts(vararg b: Int) = b.indices.all { head[it] == b[it].toByte() }
+        when {
+            starts(0x25, 0x50, 0x44, 0x46) -> "pdf"
+            starts(0x50, 0x4B, 0x03, 0x04) -> "zip"
+            starts(0xFF, 0xD8, 0xFF) -> "jpg"
+            starts(0x89, 0x50, 0x4E, 0x47) -> "png"
+            starts(0x47, 0x49, 0x46, 0x38) -> "gif"
+            starts(0xD0, 0xCF, 0x11, 0xE0) -> "doc"
+            n >= 12 && head[4] == 0x66.toByte() && head[5] == 0x74.toByte() && head[6] == 0x79.toByte() && head[7] == 0x70.toByte() -> "mp4"
+            else -> null
+        }
+    }.getOrNull()
 
     private fun displayName(context: Context, uri: Uri): String {
         var name: String? = null
