@@ -137,6 +137,86 @@ function drawFreehandStroke(ctx, stroke, rect, width = stroke.width) {
   ctx.fill();
 }
 
+/** 在给定矩形内渲染一条归一化坐标笔迹（手写批注画板与课件预览共用同一套渲染口径）。 */
+export function drawAnnotationStroke(ctx, stroke, rect) {
+  if (!rect || !stroke?.points?.length) return;
+  const ratio = stroke.isEraser ? 0.02 : (Number(stroke.width) || PEN_WIDTH) / 1500;
+  const width = Math.max(0.8, ratio * Math.max(1, rect.width));
+  const colorHex = stroke.colorHex || stroke.color || '#D00000';
+
+  ctx.save();
+  if (stroke.isEraser) {
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.strokeStyle = '#000';
+    ctx.fillStyle = '#000';
+  } else {
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = colorHex;
+    ctx.fillStyle = colorHex;
+  }
+  ctx.lineWidth = width;
+  if (!stroke.isEraser) {
+    if (stroke.mode === 'dashed') ctx.setLineDash([width * 2.2, width * 1.6]);
+    else if (stroke.mode === 'dashdot') ctx.setLineDash([width * 2.2, width * 1.2, 0.1, width * 1.2]);
+    else if (stroke.mode === 'highlighter') { ctx.lineWidth = width * 5; ctx.globalAlpha = 0.45; }
+  }
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (!stroke.isEraser && stroke.mode === 'calligraphy') {
+    const points = stroke.points.map((point) => ({
+      x: rect.left + point.x * rect.width,
+      y: rect.top + point.y * rect.height
+    }));
+    if (globalThis.InkRenderer?.fillCalligraphy) {
+      globalThis.InkRenderer.fillCalligraphy(ctx, points, width);
+    } else if (points.length > 1) {
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      points.forEach((point, index) => (index === 0 ? ctx.moveTo(point.x, point.y) : ctx.lineTo(point.x, point.y)));
+      ctx.stroke();
+    } else if (points.length === 1) {
+      ctx.beginPath();
+      ctx.arc(points[0].x, points[0].y, Math.max(width / 2, 1), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  const solidInk = !stroke.isEraser && (stroke.mode === 'solid' || !stroke.mode) && !stroke.lineMode;
+  if (solidInk && stroke.points.length >= 3) {
+    drawFreehandStroke(ctx, stroke, rect, width);
+    ctx.restore();
+    return;
+  }
+
+  if (stroke.points.length === 1) {
+    const only = stroke.points[0];
+    ctx.beginPath();
+    ctx.arc(
+      rect.left + only.x * rect.width,
+      rect.top + only.y * rect.height,
+      Math.max(ctx.lineWidth / 2, 1),
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  ctx.beginPath();
+  stroke.points.forEach((point, index) => {
+    const x = rect.left + point.x * rect.width;
+    const y = rect.top + point.y * rect.height;
+    if (index === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  ctx.restore();
+}
+
 export class AnnotationBoard {
   /**
    * @param {object} options
@@ -672,87 +752,7 @@ export class AnnotationBoard {
   }
 
   #drawStroke(ctx, stroke, content) {
-    const rect = content || this.#contentRect();
-    if (!rect || stroke.points.length === 0) return;
-    // 线宽 = 内容宽度的千分比：4/6/9 → 0.27%/0.4%/0.6%，板擦 2%（比上一版整体细 1/3）。
-    // 与大屏 / Android 同一口径，内容矩形已含缩放，放大时线自动变粗。
-    const ratio = stroke.isEraser ? 0.02 : (Number(stroke.width) || PEN_WIDTH) / 1500;
-    const width = Math.max(0.8, ratio * Math.max(1, rect.width));
-
-    ctx.save();
-    if (stroke.isEraser) {
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.strokeStyle = '#000';
-      ctx.fillStyle = '#000';
-    } else {
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.strokeStyle = stroke.colorHex;
-      ctx.fillStyle = stroke.colorHex;
-    }
-    ctx.lineWidth = width;
-    if (!stroke.isEraser) {
-      if (stroke.mode === 'dashed') ctx.setLineDash([width * 2.2, width * 1.6]);
-      else if (stroke.mode === 'dashdot') ctx.setLineDash([width * 2.2, width * 1.2, 0.1, width * 1.2]);
-      else if (stroke.mode === 'highlighter') { ctx.lineWidth = width * 5; ctx.globalAlpha = 0.45; }
-    }
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    // 艺术钢笔：横细竖粗的可变宽度轮廓；本地与大屏共用同一套方向线宽
-    if (!stroke.isEraser && stroke.mode === 'calligraphy') {
-      const points = stroke.points.map((point) => ({
-        x: rect.left + point.x * rect.width,
-        y: rect.top + point.y * rect.height
-      }));
-      if (globalThis.InkRenderer?.fillCalligraphy) {
-        globalThis.InkRenderer.fillCalligraphy(ctx, points, width);
-      } else if (points.length > 1) {
-        ctx.lineWidth = width;
-        ctx.beginPath();
-        points.forEach((point, index) => (index === 0 ? ctx.moveTo(point.x, point.y) : ctx.lineTo(point.x, point.y)));
-        ctx.stroke();
-      } else if (points.length === 1) {
-        ctx.beginPath();
-        ctx.arc(points[0].x, points[0].y, Math.max(width / 2, 1), 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-      return;
-    }
-
-    // 实线画笔走手写轮廓（perfect-freehand，与大屏 / Android 同一套参数）；板擦、荧光笔、虚线保持等宽
-    const solidInk = !stroke.isEraser && (stroke.mode === 'solid' || !stroke.mode) && !stroke.lineMode;
-    if (solidInk && stroke.points.length >= 3) {
-      drawFreehandStroke(ctx, stroke, rect, width);
-      ctx.restore();
-      return;
-    }
-
-    if (stroke.points.length === 1) {
-      // 单点：补画圆点，与大屏端 drawAnnotationStroke 行为一致
-      const only = stroke.points[0];
-      ctx.beginPath();
-      ctx.arc(
-        rect.left + only.x * rect.width,
-        rect.top + only.y * rect.height,
-        Math.max(ctx.lineWidth / 2, 1),
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
-      ctx.restore();
-      return;
-    }
-
-    ctx.beginPath();
-    stroke.points.forEach((point, index) => {
-      const x = rect.left + point.x * rect.width;
-      const y = rect.top + point.y * rect.height;
-      if (index === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-    ctx.restore();
+    drawAnnotationStroke(ctx, stroke, content || this.#contentRect());
   }
 
   // ---------------------------------------------------------------- 输入

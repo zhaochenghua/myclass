@@ -10,6 +10,7 @@ const multer = require('multer');
 const QRCode = require('qrcode');
 const setupWebSocket = require('./websocket');
 const { RoomManager } = require('./roomManager');
+const { normalizeAnnotation } = require('./annotationStore');
 const { createCoursewareStore } = require('./coursewareStore');
 const { createChenjiSession } = require('./chenjiSession');
 const { createChenjiCredentialStore } = require('./chenjiCredentials');
@@ -278,6 +279,8 @@ server.headersTimeout = Math.min(120000, COURSEWARE_REQUEST_TIMEOUT_MS);
 app.disable('x-powered-by');
 app.use(`${PATH_PREFIX}/api/courseware/:id/adjustments`, requireAuth, express.json({ limit: '16mb' }));
 app.use(`${PATH_PREFIX}/api/chenji/courseware`, express.json({ limit: '2mb' }));
+app.use(`${PATH_PREFIX}/api/courseware/:id/annotations`, express.json({ limit: '4mb' }));
+app.use(`${PATH_PREFIX}/api/prep-board/annotations`, express.json({ limit: '4mb' }));
 const parseDefaultJson = express.json({ limit: '256kb' });
 app.use((req, res, next) => req.path.startsWith(`${PATH_PREFIX}/api/research/`) ? next() : parseDefaultJson(req, res, next));
 
@@ -832,6 +835,55 @@ app.put(`${PATH_PREFIX}/api/courseware/:id/notes`, requireAuth, async (req, res,
     }
     const saved = await coursewareStore.saveNote(item, req.user.id, slide, text);
     res.json({ ok: true, ...saved });
+  } catch (error) { next(error); }
+});
+
+// 手写备课 / 课件预览：离线读写与上课批注共用同一份 AnnotationStore 笔迹日志
+app.get(`${PATH_PREFIX}/api/courseware/:id/annotations`, requireAuth, async (req, res, next) => {
+  try {
+    const item = await findVisibleCourseware(req.user, req.params.id);
+    if (!item) return res.status(404).json({ error: '课件不存在或无权查看' });
+    res.set('Cache-Control', 'no-store');
+    const notes = await coursewareStore.fileNotes(req.user.id, item.url);
+    res.json(notes || { strokes: [], active: [] });
+  } catch (error) { next(error); }
+});
+
+app.post(`${PATH_PREFIX}/api/courseware/:id/annotations`, requireAuth, async (req, res, next) => {
+  try {
+    const item = await findVisibleCourseware(req.user, req.params.id);
+    if (!item) return res.status(404).json({ error: '课件不存在或无权批注' });
+    if (guestAccounts.isTemporaryId(req.user.id) && item.userId !== req.user.id) {
+      return res.status(403).json({ error: '临时账号不能批注公共课件' });
+    }
+    const body = req.body || {};
+    const actions = Array.isArray(body.actions) ? body.actions : [body];
+    if (!actions.length || actions.length > 200) {
+      return res.status(400).json({ error: '批注动作数量无效' });
+    }
+    for (const raw of actions) {
+      let normalized;
+      try { normalized = normalizeAnnotation(raw, raw?.page); }
+      catch (err) { return res.status(400).json({ error: err.message || '无效笔迹' }); }
+      const saved = await coursewareStore.fileNotes(req.user.id, item.url, normalized, 'teacher');
+      if (!saved) return res.status(400).json({ error: '该文件类型不支持手写批注' });
+    }
+    res.json({ ok: true });
+  } catch (error) { next(error); }
+});
+
+app.get(`${PATH_PREFIX}/api/prep-board/annotations`, requireAuth, async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    const strokes = await coursewareStore.prepBoard(req.user.id);
+    res.json({ strokes });
+  } catch (error) { next(error); }
+});
+
+app.put(`${PATH_PREFIX}/api/prep-board/annotations`, requireAuth, async (req, res, next) => {
+  try {
+    const result = await coursewareStore.savePrepBoard(req.user.id, req.body?.strokes);
+    res.json({ ok: true, ...result });
   } catch (error) { next(error); }
 });
 

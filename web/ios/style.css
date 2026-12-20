@@ -3550,6 +3550,28 @@ input::placeholder {
   color: #93c5fd;
 }
 
+.tone-violet {
+  border-color: rgba(167, 139, 250, 0.38);
+  background: linear-gradient(145deg, rgba(167, 139, 250, 0.22), rgba(109, 40, 217, 0.08));
+  color: #c4b5fd;
+}
+
+#recordTimer.is-saved {
+  border-color: rgba(94, 234, 212, 0.36);
+  color: #86f9da;
+}
+
+#recordTimer.is-saving {
+  border-color: rgba(251, 191, 36, 0.36);
+  color: #fcd34d;
+}
+
+#recordTimer.is-save-error {
+  border-color: rgba(251, 113, 133, 0.5);
+  color: #fda4af;
+  cursor: pointer;
+}
+
 .prepare-text strong {
   font-size: 1.18rem;
   font-weight: 750;
@@ -4035,20 +4057,20 @@ input::placeholder {
   }
 
   #homePanePrepare .prepare-actions {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 1rem;
   }
 
   #homePanePrepare .prepare-card {
-    flex-direction: column;
-    align-items: flex-start;
-    min-height: 11.5rem;
-    padding: 1.25rem 1.2rem;
-    gap: 0.85rem;
+    flex-direction: row;
+    align-items: center;
+    min-height: 7.4rem;
+    padding: 1.15rem 1.25rem;
+    gap: 1rem;
   }
 
   #homePanePrepare .prepare-arrow {
-    display: none;
+    display: inline;
   }
 
   .settings-grid {
