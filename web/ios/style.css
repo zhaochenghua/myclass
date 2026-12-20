@@ -3424,33 +3424,42 @@ input::placeholder {
   background: rgba(14, 19, 24, 0.88);
 }
 
-/* ---- 备课页：曜黑图文头部 + 宝石色图标卡片 ---- */
+/* ---- 备课页：紧凑水平图文头 + 宝石色图标卡片 ---- */
+.home-pane {
+  padding-top: calc(var(--safe-top) + 0.75rem);
+  padding-bottom: calc(var(--safe-bottom) + 6.4rem);
+}
+
+.home-heading {
+  margin-bottom: 0.85rem;
+}
+
 .home-heading h1 {
-  font-size: clamp(2rem, 6vw, 2.55rem);
+  font-size: clamp(1.7rem, 5vw, 2.2rem);
   font-weight: 800;
   color: #f4fafc;
 }
 
 .home-heading > p:last-child,
 .prepare-hero-copy > p:last-child {
-  margin: 0.5rem 0 0;
+  margin: 0.32rem 0 0;
   color: var(--muted);
-  font-size: 0.98rem;
-  line-height: 1.55;
+  font-size: 0.94rem;
+  line-height: 1.48;
 }
 
 .prepare-hero {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1.15rem;
-  margin-bottom: 1.15rem;
-  padding: 1.15rem 1.25rem;
+  gap: 0.9rem;
+  margin-bottom: 0.9rem;
+  padding: 0.85rem 1.05rem;
   border: 1px solid rgba(255, 255, 255, 0.11);
-  border-radius: 22px;
+  border-radius: 20px;
   background: linear-gradient(155deg, rgba(16, 22, 28, 0.92), rgba(7, 10, 14, 0.96));
   box-shadow:
-    0 18px 44px rgba(0, 0, 0, 0.65),
+    0 14px 36px rgba(0, 0, 0, 0.6),
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
@@ -3459,9 +3468,13 @@ input::placeholder {
   min-width: 0;
 }
 
+.prepare-hero-copy .home-heading-top {
+  margin-bottom: 0.18rem;
+}
+
 .prepare-hero-art {
   flex: 0 0 auto;
-  width: clamp(9rem, 34%, 15.5rem);
+  width: clamp(6.6rem, 27%, 12.5rem);
   overflow: hidden;
   background: transparent;
   pointer-events: none;
@@ -3676,10 +3689,41 @@ input::placeholder {
   font-size: 0.95rem;
 }
 
-/* ---- 设置卡片（更清晰、易读） ---- */
+/* ---- 设置页：分区清晰、宽屏双栏均衡、窄屏单列紧凑 ---- */
+.settings-heading {
+  margin-bottom: 0.85rem;
+}
+
+.settings-heading-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.9rem;
+}
+
+.settings-heading-main p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.94rem;
+  line-height: 1.45;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.85rem;
+}
+
+.settings-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
 .settings-card {
-  margin-bottom: 0.9rem;
-  padding: 1.15rem 1.2rem 1.2rem;
+  margin-bottom: 0;
+  padding: 1.05rem 1.15rem;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 20px;
   background: linear-gradient(160deg, rgba(16, 22, 27, 0.94), rgba(9, 13, 17, 0.96));
@@ -3688,31 +3732,80 @@ input::placeholder {
     inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
+.settings-account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem;
+}
+
+.settings-account-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.settings-account-row .settings-action,
+.settings-field-inline .settings-action {
+  flex: 0 0 auto;
+  margin-top: 0;
+  white-space: nowrap;
+}
+
+.settings-card-head {
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.65rem;
+}
+
 .settings-card h2 {
-  font-size: 1.16rem;
+  font-size: 1.14rem;
   font-weight: 750;
   color: #f4fafc;
 }
 
 .settings-account {
-  font-size: 0.98rem;
+  padding: 0.18rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid rgba(94, 234, 212, 0.3);
+  background: rgba(45, 212, 191, 0.12);
+  color: #86f9da;
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.settings-field {
+  margin-top: 0.85rem;
+}
+
+.settings-divider {
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.settings-divider-note {
+  margin-top: 0.7rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed rgba(255, 255, 255, 0.08);
 }
 
 .settings-label {
   font-size: 0.98rem;
-  margin-bottom: 0.5rem;
+  font-weight: 700;
+  margin-bottom: 0.45rem;
 }
 
 .settings-hint {
-  font-size: 0.88rem;
-  line-height: 1.55;
+  margin-top: 0.35rem;
+  font-size: 0.86rem;
+  line-height: 1.48;
   color: var(--muted);
 }
 
 .settings-action {
-  min-height: 2.95rem;
-  padding: 0.5rem 1.15rem;
-  font-size: 0.98rem;
+  min-height: 2.75rem;
+  padding: 0.45rem 1.05rem;
+  font-size: 0.95rem;
 }
 
 .settings-segment {
@@ -3933,28 +4026,66 @@ input::placeholder {
   }
 }
 
-/* 窄竖屏手机：备课头部上下排布，插画不挤压文字 */
-@media (max-width: 30rem) {
-  .prepare-hero {
-    flex-direction: column-reverse;
-    align-items: stretch;
-    gap: 0.65rem;
-    padding: 1rem;
+/* 宽屏平板（如 OPPO Pad 横屏 / iPad）：备课页三卡横排 + 设置页左右双栏，一屏铺满无浪费 */
+@media (min-width: 48rem) {
+  #homePanePrepare .home-scroll,
+  #homePaneSettings .settings-scroll {
+    max-width: 58rem;
+    justify-content: center;
   }
 
-  .prepare-hero-art {
-    width: 100%;
-    max-width: 15rem;
-    margin: 0 auto;
+  #homePanePrepare .prepare-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+  }
+
+  #homePanePrepare .prepare-card {
+    flex-direction: column;
+    align-items: flex-start;
+    min-height: 11.5rem;
+    padding: 1.25rem 1.2rem;
+    gap: 0.85rem;
+  }
+
+  #homePanePrepare .prepare-arrow {
+    display: none;
+  }
+
+  .settings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 1rem;
+  }
+
+  .settings-card-pen {
+    height: 100%;
   }
 }
 
-/* 竖屏上课连接页：顶部仅留插画与标题，输入框和按钮紧跟其下，
-   说明文字/网址/版本号全部移至卡片底部；键盘弹起时输入框始终在可视区上方不被遮挡。 */
+/* 窄竖屏手机：备课头部保持紧凑左右排版，不纵向堆叠浪费顶部空间 */
+@media (max-width: 30rem) {
+  .prepare-hero {
+    padding: 0.78rem 0.9rem;
+    gap: 0.65rem;
+  }
+
+  .prepare-hero-art {
+    width: 6.4rem;
+  }
+
+  .settings-account-row {
+    flex-wrap: wrap;
+    gap: 0.6rem;
+  }
+}
+
+/* 竖屏登录页与上课连接页：顶部仅留插画与标题，输入框和按钮紧跟其下，
+   说明文字/版权/网址/版本号全部移至卡片底部；键盘弹起时输入框始终在可视区上方不被遮挡。 */
 @media (orientation: portrait) {
-  .connect-panel .hero-art {
+  .connect-panel .hero-art,
+  .auth-panel .hero-art {
     order: 1;
-    max-width: 13.5rem;
+    max-width: 13rem;
     margin-bottom: 0;
   }
 
@@ -3962,9 +4093,10 @@ input::placeholder {
     display: none;
   }
 
-  .connect-panel .title {
+  .connect-panel .title,
+  .auth-panel #authTitle {
     order: 2;
-    margin-bottom: 0.25rem;
+    margin-bottom: 0.2rem;
   }
 
   .connect-panel .code-input-wrap {
@@ -3979,45 +4111,59 @@ input::placeholder {
     order: 5;
   }
 
-  .connect-panel #connectHint {
+  .auth-panel .auth-form > * {
+    order: 3;
+  }
+
+  .connect-panel #connectHint,
+  .auth-panel #authHint {
     order: 6;
-    margin: 0.5rem 0 0;
+    margin: 0.45rem 0 0;
     padding-top: 0.75rem;
     border-top: 1px solid rgba(255, 255, 255, 0.08);
     font-size: 0.9rem;
   }
 
-  .connect-panel #connectServerHint {
+  .connect-panel #connectServerHint,
+  .auth-panel .panel-side > .footnote {
     order: 7;
     margin-top: 0.1rem;
     font-size: 0.84rem;
   }
 
-  .connect-panel #connectVersion {
+  .connect-panel #connectVersion,
+  .auth-panel #authVersion {
     order: 8;
     margin-top: 0;
     font-size: 0.8rem;
   }
 }
 
-/* 竖屏窄屏手机弹出软键盘（可视高度被压缩）：自动收起装饰图与底部次要文字，保证输入框与连接按钮完整露出 */
+/* 竖屏手机弹出软键盘（可视高度被压缩）：自动收起装饰图与底部次要文字，保证输入框与主按钮完整露出 */
 @media (orientation: portrait) and (max-height: 36rem) {
   .connect-panel .hero-art,
   .connect-panel #connectServerHint,
-  .connect-panel #connectVersion {
+  .connect-panel #connectVersion,
+  .auth-panel .hero-art,
+  .auth-panel #authHint,
+  .auth-panel .panel-side > .footnote,
+  .auth-panel #authVersion {
     display: none;
   }
 
-  #viewConnect.home-pane-center {
+  #viewConnect.home-pane-center,
+  #viewAuth.view-center {
     justify-content: flex-start;
   }
 
-  .connect-panel {
-    padding: 1.1rem 1.15rem;
+  .connect-panel,
+  .auth-panel {
+    padding: 1.05rem 1.15rem;
     gap: 0.65rem;
   }
 
-  .connect-panel .title {
+  .connect-panel .title,
+  .auth-panel #authTitle {
     font-size: 1.45rem;
     margin-bottom: 0;
   }

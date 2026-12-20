@@ -22,7 +22,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261220-oled3" />
+    <link rel="stylesheet" href="./style.css?v=20261220-oled4" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -220,64 +220,84 @@
           </section>
 
           <section class="home-pane" id="homePaneSettings" data-home-pane="settings" role="tabpanel" aria-label="设置" inert>
-            <div class="home-scroll">
-              <header class="home-heading">
-                <p class="home-eyebrow">这台设备</p>
-                <h1>设置</h1>
-                <p>调整屏幕方向、书写用笔和当前账号。</p>
+            <div class="home-scroll settings-scroll">
+              <header class="home-heading settings-heading">
+                <div class="settings-heading-main">
+                  <h1>设置</h1>
+                  <p>调整账号、屏幕方向与默认书写用笔</p>
+                </div>
               </header>
 
-              <section class="settings-card" aria-labelledby="settingsAccountTitle">
-                <div class="settings-card-head">
-                  <h2 id="settingsAccountTitle">账号</h2>
-                  <span class="settings-account" id="settingsUsername">当前账号</span>
-                </div>
-                <p class="settings-hint" id="settingsAccountHint">课件、班级与录制记录归属于当前账号。</p>
-                <button class="btn btn-ghost settings-action" id="settingsSwitchUser" type="button">切换用户</button>
-              </section>
+              <div class="settings-grid">
+                <div class="settings-col">
+                  <section class="settings-card settings-card-account" aria-labelledby="settingsAccountTitle">
+                    <div class="settings-account-row">
+                      <div class="settings-account-info">
+                        <div class="settings-card-head">
+                          <h2 id="settingsAccountTitle">当前账号</h2>
+                          <span class="settings-account" id="settingsUsername">当前账号</span>
+                        </div>
+                        <p class="settings-hint" id="settingsAccountHint">课件、班级与录制记录归属于当前账号。</p>
+                      </div>
+                      <button class="btn btn-ghost settings-action" id="settingsSwitchUser" type="button">切换用户</button>
+                    </div>
+                  </section>
 
-              <section class="settings-card" aria-labelledby="settingsDisplayTitle">
-                <div class="settings-card-head">
-                  <h2 id="settingsDisplayTitle">屏幕方向</h2>
+                  <section class="settings-card settings-card-display" aria-labelledby="settingsDisplayTitle">
+                    <div class="settings-card-head">
+                      <h2 id="settingsDisplayTitle">显示与屏幕</h2>
+                    </div>
+                    <div class="settings-field">
+                      <span class="settings-label">屏幕方向</span>
+                      <div class="settings-segment" id="settingsOrientationGroup" role="group" aria-label="屏幕方向">
+                        <button type="button" data-settings-orientation="auto" aria-pressed="true">自动旋转</button>
+                        <button type="button" data-settings-orientation="portrait" aria-pressed="false">竖屏</button>
+                        <button type="button" data-settings-orientation="landscape" aria-pressed="false">横屏</button>
+                      </div>
+                      <p class="settings-hint" id="settingsOrientationHint">选择竖屏或横屏后，界面固定在该方向。</p>
+                    </div>
+                    <div class="settings-field settings-field-inline settings-divider">
+                      <div>
+                        <span class="settings-label">沉浸全屏</span>
+                        <p class="settings-hint">隐藏系统状态栏与导航栏，获得更大操作视野。</p>
+                      </div>
+                      <button class="btn btn-ghost settings-action" id="settingsFullscreen" type="button" aria-pressed="false">全屏显示</button>
+                    </div>
+                  </section>
                 </div>
-                <div class="settings-segment" id="settingsOrientationGroup" role="group" aria-label="屏幕方向">
-                  <button type="button" data-settings-orientation="auto" aria-pressed="true">自动旋转</button>
-                  <button type="button" data-settings-orientation="portrait" aria-pressed="false">竖屏</button>
-                  <button type="button" data-settings-orientation="landscape" aria-pressed="false">横屏</button>
-                </div>
-                <p class="settings-hint" id="settingsOrientationHint">选择竖屏或横屏后，界面固定在该方向。</p>
-                <button class="btn btn-ghost settings-action" id="settingsFullscreen" type="button" aria-pressed="false">全屏显示</button>
-              </section>
 
-              <section class="settings-card" aria-labelledby="settingsPenTitle">
-                <div class="settings-card-head">
-                  <h2 id="settingsPenTitle">画笔</h2>
+                <div class="settings-col">
+                  <section class="settings-card settings-card-pen" aria-labelledby="settingsPenTitle">
+                    <div class="settings-card-head">
+                      <h2 id="settingsPenTitle">书写与画笔</h2>
+                    </div>
+                    <div class="settings-field">
+                      <span class="settings-label" id="settingsPenTypeLabel">默认笔型</span>
+                      <div class="settings-segment" id="settingsPenTypes" role="group" aria-labelledby="settingsPenTypeLabel">
+                        <button type="button" data-settings-pen-type="pen" aria-pressed="true">钢笔</button>
+                        <button type="button" data-settings-pen-type="calligraphy" aria-pressed="false">艺术笔</button>
+                        <button type="button" data-settings-pen-type="highlighter" aria-pressed="false">荧光笔</button>
+                      </div>
+                    </div>
+                    <div class="settings-field settings-divider">
+                      <span class="settings-label" id="settingsPenWidthLabel">默认粗细</span>
+                      <div class="settings-segment" id="settingsPenWidths" role="group" aria-labelledby="settingsPenWidthLabel">
+                        <button type="button" data-settings-pen-width="0" aria-pressed="false">细</button>
+                        <button type="button" data-settings-pen-width="1" aria-pressed="true">中</button>
+                        <button type="button" data-settings-pen-width="2" aria-pressed="false">粗</button>
+                      </div>
+                    </div>
+                    <div class="settings-field settings-field-inline settings-divider">
+                      <div>
+                        <span class="settings-label" id="settingsStylusLabel">专用笔模式</span>
+                        <p class="settings-hint" id="settingsStylusHint">开启后仅手写笔书写，手指用于移动和缩放。</p>
+                      </div>
+                      <button class="settings-switch" id="settingsStylusOnly" type="button" role="switch" aria-checked="false" aria-labelledby="settingsStylusLabel"><span aria-hidden="true"></span></button>
+                    </div>
+                    <p class="settings-hint settings-divider-note">笔色仍在书写页工具栏选择，此处设置每次默认用笔。</p>
+                  </section>
                 </div>
-                <div class="settings-field">
-                  <span class="settings-label" id="settingsPenTypeLabel">默认笔型</span>
-                  <div class="settings-segment" id="settingsPenTypes" role="group" aria-labelledby="settingsPenTypeLabel">
-                    <button type="button" data-settings-pen-type="pen" aria-pressed="true">钢笔</button>
-                    <button type="button" data-settings-pen-type="calligraphy" aria-pressed="false">艺术笔</button>
-                    <button type="button" data-settings-pen-type="highlighter" aria-pressed="false">荧光笔</button>
-                  </div>
-                </div>
-                <div class="settings-field">
-                  <span class="settings-label" id="settingsPenWidthLabel">默认粗细</span>
-                  <div class="settings-segment" id="settingsPenWidths" role="group" aria-labelledby="settingsPenWidthLabel">
-                    <button type="button" data-settings-pen-width="0" aria-pressed="false">细</button>
-                    <button type="button" data-settings-pen-width="1" aria-pressed="true">中</button>
-                    <button type="button" data-settings-pen-width="2" aria-pressed="false">粗</button>
-                  </div>
-                </div>
-                <div class="settings-field settings-field-inline">
-                  <div>
-                    <span class="settings-label" id="settingsStylusLabel">专用笔</span>
-                    <p class="settings-hint" id="settingsStylusHint">开启后只能用设备识别的手写笔书写，手指负责移动和缩放。</p>
-                  </div>
-                  <button class="settings-switch" id="settingsStylusOnly" type="button" role="switch" aria-checked="false" aria-labelledby="settingsStylusLabel"><span aria-hidden="true"></span></button>
-                </div>
-                <p class="settings-hint">笔色仍在书写页的工具栏里选择，这里设置的是每次开始书写时默认使用的笔。</p>
-              </section>
+              </div>
             </div>
           </section>
         </div>
