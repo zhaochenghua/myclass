@@ -155,6 +155,91 @@ export function setupNativeShell(ctx) {
     stopped: (event) => stopScreen({ notify: true, toastText: event.reason || '屏幕共享已停止' })
   };
 
+  function clickIfVisible(selector) {
+    const el = typeof selector === 'string' ? document.querySelector(selector) : selector;
+    if (!el || el.hidden || el.closest('[hidden]')) return false;
+    el.click();
+    return true;
+  }
+
+  /**
+   * 处理安卓系统返回手势/返回键。
+   * 返回 true 表示已在网页内消费（关闭弹窗或返回上一级页面）；
+   * 返回 false 表示当前位于顶层页面，交给壳按“再按一次退出”处理。
+   */
+  function handleBack() {
+    const overlay = document.getElementById('overlay');
+    if (overlay && !overlay.hidden) {
+      clickIfVisible('#overlayCancel');
+      return true;
+    }
+
+    if (clickIfVisible('.app-dialog .app-dialog-close')) return true;
+    if (clickIfVisible('.quick-page-modal .quick-page-cancel')) return true;
+    if (clickIfVisible('.document-preview .pill')) return true;
+
+    const modalClosers = [
+      ['#recordSavedDialog', '#recordSavedDone'],
+      ['#updateDialog', '#updateLater'],
+      ['#clipboardDialog', '#clipboardClose'],
+      ['#chenjiDialog', '#chenjiClose'],
+      ['#recordLibraryDialog', '#recordLibraryClose'],
+      ['#classroomDialog', '#classroomClose']
+    ];
+    for (const [modalSel, closeSel] of modalClosers) {
+      const modal = document.querySelector(modalSel);
+      if (modal && !modal.hidden) {
+        clickIfVisible(closeSel);
+        return true;
+      }
+    }
+
+    const boardSheet = document.getElementById('boardSheet');
+    if (boardSheet && !boardSheet.hidden) {
+      clickIfVisible('#boardClose');
+      return true;
+    }
+
+    if (screen.panel && !screen.panel.hidden) {
+      stopScreen({ notify: true, toastText: '屏幕共享已停止' });
+      return true;
+    }
+
+    const screenName = ctx.state().screen;
+    if (screenName === 'Record') {
+      if (ctx.isRecording?.()) {
+        ctx.toast('录课中，请使用界面的“返回”或“完成”按钮');
+        return true;
+      }
+      return clickIfVisible('#recordBack');
+    }
+
+    const backButtons = {
+      RecordList: '#recordListBack',
+      Live: '#liveBack',
+      MediaSource: '#mediaSourceBack',
+      MediaCast: '#mediaBack',
+      MediaQueue: '#mediaQueueBack',
+      CoursewareSource: '#cwSourceBack',
+      CoursewareList: '#cwListBack',
+      CoursewarePlay: '#cwLeaveButton'
+    };
+    if (backButtons[screenName]) {
+      return clickIfVisible(backButtons[screenName]);
+    }
+
+    if (screenName === 'Menu') {
+      ctx.toast('正在上课中，如需离开请点「下课」');
+      return true;
+    }
+
+    if (screenName === 'Auth' && clickIfVisible('#authBackToLogin')) {
+      return true;
+    }
+
+    return false;
+  }
+
   window.MyClassNativeEvents = {
     dispatch(json) {
       let event;
@@ -164,6 +249,9 @@ export function setupNativeShell(ctx) {
     /** 原生把音量键转成网页已有的翻页键（见 app.js handleCoursewarePagingKey）。 */
     key(name) {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+    },
+    back() {
+      try { return handleBack(); } catch (error) { console.warn('native back failed', error); return false; }
     }
   };
 
