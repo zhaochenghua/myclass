@@ -17,6 +17,13 @@ const SHARE_POLL_MS = 1500;
 export function setupNativeShell(ctx) {
   const native = window.MyClassNative;
   if (!native) return null;
+  // 安卓壳里隐藏网页顶部显示栏（方向/全屏功能已在「设置」页保留，不占顶部空间）。
+  if (!document.getElementById('myclass-shell-style')) {
+    const style = document.createElement('style');
+    style.id = 'myclass-shell-style';
+    style.textContent = '#orientationRoot > .display-bar, .home-fullscreen { display: none !important; }';
+    document.head.appendChild(style);
+  }
   let capabilities = {};
   try { capabilities = JSON.parse(native.capabilities?.() || '{}'); } catch { /* 旧版壳没有 capabilities */ }
 

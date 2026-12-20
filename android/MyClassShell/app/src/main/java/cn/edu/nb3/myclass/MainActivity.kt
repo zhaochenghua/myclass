@@ -41,6 +41,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -123,6 +124,20 @@ class MainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, true)
 
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        // Android 15+（targetSdk 35）强制 edge-to-edge，setDecorFitsSystemWindows(true) 已失效。
+        // 显式把状态栏、刘海和底部导航栏/软键盘的 insets 留出来，避免网页顶部按钮压在状态栏下面点不到。
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, windowInsets ->
+            val bars = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+            if (customView != null) {
+                view.setPadding(0, 0, 0, 0)
+            } else {
+                view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            }
+            WindowInsetsCompat.CONSUMED
+        }
         statusView = buildStatusView()
         root.addView(statusView, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)

@@ -6558,7 +6558,7 @@ async function applyUpdate({ clearCache = false } = {}) {
 let nativeShell = null;
 function setupAndroidShell() {
   if (!window.MyClassNative) return;
-  import('./nativeShell.mjs?v=20261220-shell2').then(({ setupNativeShell }) => {
+  import('./nativeShell.mjs?v=20261220-shell3').then(({ setupNativeShell }) => {
     nativeShell = setupNativeShell({
       state: () => state,
       toast,
