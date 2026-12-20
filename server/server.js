@@ -52,6 +52,7 @@ function readVersions() {
     console.warn('[versions] 未找到 server/data/versions.json，appVersion 将显示为空，请通过构建脚本生成');
     return {
       appVersion: '',
+      legacyAppVersion: '',
       windowsVersion: DEFAULT_WINDOWS_VERSION,
       iosVersion: DEFAULT_IOS_VERSION
     };
@@ -61,6 +62,7 @@ function readVersions() {
   }
   let data = {
     appVersion: '',
+    legacyAppVersion: '',
     windowsVersion: DEFAULT_WINDOWS_VERSION,
     iosVersion: DEFAULT_IOS_VERSION
   };
@@ -68,6 +70,9 @@ function readVersions() {
     const raw = JSON.parse(fs.readFileSync(VERSIONS_PATH, 'utf8'));
     if (typeof raw.appVersion === 'string' && raw.appVersion.trim()) {
       data.appVersion = raw.appVersion.trim();
+    }
+    if (typeof raw.legacyAppVersion === 'string' && raw.legacyAppVersion.trim()) {
+      data.legacyAppVersion = raw.legacyAppVersion.trim();
     }
     if (typeof raw.windowsVersion === 'string' && raw.windowsVersion.trim()) {
       data.windowsVersion = raw.windowsVersion.trim();
@@ -93,8 +98,15 @@ function getApkUrl(req) {
   return `${getDownloadBaseUrl(req)}/myclass.apk?v=${encodeURIComponent(appVersion)}`;
 }
 
+function getLegacyApkUrl(req) {
+  const { legacyAppVersion } = readVersions();
+  const suffix = legacyAppVersion ? `?v=${encodeURIComponent(legacyAppVersion)}` : '';
+  return `${getDownloadBaseUrl(req)}/myclass-legacy.apk${suffix}`;
+}
+
 function getPackageUrl(req, platform) {
   if (platform === 'android') return getApkUrl(req);
+  if (platform === 'android-legacy') return getLegacyApkUrl(req);
   if (platform === 'windows') {
     return `${getDownloadBaseUrl(req)}/myclass-windows.exe?v=${encodeURIComponent(readVersions().windowsVersion)}`;
   }
@@ -167,6 +179,7 @@ const server = http.createServer(app);
 const webRoot = path.resolve(__dirname, '..', 'web');
 const publicRoot = path.join(webRoot, 'public');
 const apkPath = path.join(publicRoot, 'myclass.apk');
+const legacyApkPath = path.join(publicRoot, 'myclass-legacy.apk');
 const windowsInstallerPath = path.join(publicRoot, 'myclass-windows.exe');
 const coursewareRoot = path.resolve(process.env.COURSEWARE_ROOT || path.join(publicRoot, 'courseware'));
 const coursewareAdjustments = createCoursewareAdjustments(coursewareRoot);
@@ -308,13 +321,15 @@ app.get(`${PATH_PREFIX}/health`, (req, res) => {
 });
 
 app.get(`${PATH_PREFIX}/api/config`, (req, res) => {
-  const { appVersion, windowsVersion, iosVersion } = readVersions();
+  const { appVersion, legacyAppVersion, windowsVersion, iosVersion } = readVersions();
   const iosUrl = getIosUrl(req);
   res.set('Cache-Control', 'no-store');
   res.json({
     title: '上课投屏平台',
     apkVersion: appVersion,
     apkUrl: getApkUrl(req),
+    legacyApkVersion: legacyAppVersion,
+    legacyApkUrl: getLegacyApkUrl(req),
     windowsVersion,
     windowsUrl: getPackageUrl(req, 'windows'),
     tvUrl: getPackageUrl(req, 'tv'),
@@ -996,6 +1011,18 @@ app.get(`${PATH_PREFIX}/myclass.apk`, (req, res) => {
     return;
   }
   res.download(apkPath, `myclass-${safeDownloadVersion(readVersions().appVersion)}.apk`);
+});
+
+app.get(`${PATH_PREFIX}/myclass-legacy.apk`, (req, res) => {
+  if (!fs.existsSync(legacyApkPath)) {
+    res
+      .status(404)
+      .type('text/plain')
+      .send('myclass-legacy.apk 尚未放置。');
+    return;
+  }
+  const v = readVersions().legacyAppVersion;
+  res.download(legacyApkPath, v ? `myclass-legacy-${safeDownloadVersion(v)}.apk` : 'myclass-legacy.apk');
 });
 
 app.get(`${PATH_PREFIX}/myclass-windows.exe`, (req, res) => {
