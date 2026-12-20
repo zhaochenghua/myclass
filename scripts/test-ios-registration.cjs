@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { startTestServer } = require('../server/testSupport');
+const { openHomeTab } = require('./iosHomeTestHelpers.cjs');
 
 (async () => {
   const server = await startTestServer({ withWeb: true });
@@ -83,8 +84,9 @@ const { startTestServer } = require('../server/testSupport');
     await phone.locator('#authPassword').press('Enter');
     await phone.locator('#viewConnect').waitFor({ state: 'visible' });
     assert.deepEqual(posts, ['register', 'login', 'login']);
-    await phone.locator('#userManageButton').click();
-    await phone.locator('#userMenuSwitch').click();
+    await openHomeTab(phone, 'settings');
+    await phone.locator('#settingsSwitchUser').click();
+    await phone.locator('.app-dialog-confirm').click();
     await phone.locator('#viewAuth').waitFor({ state: 'visible' });
 
     // The primary actions stay login/guest; registration preserves the QR room.

@@ -1,5 +1,45 @@
 // 课件 HTTP 接口（与 Android 端 ExternalFileReceiver / MainActivity 使用同一组接口）。
 
+// iOS 相册/文件选择器偶尔返回没有扩展名的临时文件（例如 name="video"、type="video/quicktime"）。
+// 服务端按扩展名识别文件类型，上传前按 MIME 补上后缀，避免被误判为不支持的格式。
+const UPLOAD_MIME_EXTENSIONS = Object.freeze({
+  'video/mp4': '.mp4',
+  'video/quicktime': '.mov',
+  'video/mov': '.mov',
+  'video/x-quicktime': '.mov',
+  'video/x-m4v': '.m4v',
+  'video/m4v': '.m4v',
+  'video/webm': '.webm',
+  'video/x-matroska': '.mkv',
+  'video/mkv': '.mkv',
+  'video/3gpp': '.3gp',
+  'video/x-msvideo': '.avi',
+  'video/avi': '.avi',
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+  'image/bmp': '.bmp',
+  'application/pdf': '.pdf'
+});
+
+function normalizedUploadFile(file) {
+  const name = String(file?.name || '');
+  const stem = name.replace(/\.+$/, '');
+  if (!stem || /\.[a-z0-9]{1,8}$/i.test(stem)) return file;
+  const type = String(file.type || '').split(';')[0].trim().toLowerCase();
+  const extension = UPLOAD_MIME_EXTENSIONS[type];
+  if (!extension) return file;
+  try {
+    return new File([file], `${stem}${extension}`, {
+      type: file.type || 'application/octet-stream',
+      lastModified: file.lastModified || Date.now()
+    });
+  } catch {
+    return file;
+  }
+}
+
 export class CoursewareClient {
   constructor({ apiBase, token }) {
     this.apiBase = apiBase; // 例如 http://host/myclass/api
@@ -25,9 +65,10 @@ export class CoursewareClient {
   upload(file, onProgress, signal, uploadId = '') {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) { reject(new Error('__ABORTED__')); return; }
+      const uploadFile = normalizedUploadFile(file);
       const form = new FormData();
-      form.append('displayNameBase64', toBase64Utf8(file.name));
-      form.append('file', file, file.name);
+      form.append('displayNameBase64', toBase64Utf8(uploadFile.name));
+      form.append('file', uploadFile, uploadFile.name);
 
       const xhr = new XMLHttpRequest();
       xhr.open('POST', `${this.apiBase}/courseware`);
@@ -42,6 +83,10 @@ export class CoursewareClient {
         if (event.lengthComputable && typeof onProgress === 'function') {
           onProgress(event.loaded / event.total);
         }
+      };
+      // 请求体发完后，客户端已经无法再中止服务端转码；通知界面收起“取消”。
+      xhr.upload.onload = () => {
+        if (typeof onProgress === 'function') onProgress(1);
       };
 
       xhr.onload = () => {

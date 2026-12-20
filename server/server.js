@@ -27,6 +27,7 @@ const { extractDocumentFonts, FONT_DETECTION_VERSION } = require('./documentFont
 const { MAX_NOTE_CHARS } = require('./pptxNotes');
 const { isFamilyInstalled } = require('./fontNames');
 const { createFontRegeneration } = require('./fontRegeneration');
+const { VIDEO_EXTENSIONS, transcodeVideoToMp4 } = require('./videoTranscode');
 
 const HOST = process.env.HOST || '0.0.0.0';
 const PORT = Number(process.env.PORT || 3000);
@@ -173,6 +174,10 @@ const tempRoot = path.join(__dirname, 'tmp', 'courseware');
 const COURSEWARE_MAX_BYTES = Number(process.env.COURSEWARE_MAX_BYTES || 2 * 1024 * 1024 * 1024);
 const COURSEWARE_REQUEST_TIMEOUT_MS = Number(
   process.env.COURSEWARE_REQUEST_TIMEOUT_MS || 30 * 60 * 1000
+);
+// 视频上传后统一转成浏览器通用的 H.264/AAC 1080p MP4，不保留原始视频。
+const VIDEO_TRANSCODE_ENABLED = !['0', 'false', 'off', 'no'].includes(
+  String(process.env.VIDEO_TRANSCODE || '1').trim().toLowerCase()
 );
 const upload = multer({
   dest: tempRoot,
@@ -844,6 +849,7 @@ app.post(`${PATH_PREFIX}/api/courseware`, requireAuth, upload.single('file'), as
   // Keep cleanup behind conversion/publishing even if the phone aborts its HTTP
   // connection. A response close alone does not mean conversion has stopped.
   const release = req.user.temporary ? guestAccounts.hold((req.headers.authorization || '').slice(7)) : null;
+  let convertedPath = '';
   try {
     if (req.user.temporary && !release) throw Object.assign(new Error('课堂已结束，请重新扫码'), { status: 401 });
     if (!req.file) {
@@ -852,14 +858,47 @@ app.post(`${PATH_PREFIX}/api/courseware`, requireAuth, upload.single('file'), as
     }
     // share=true → 所有人可见(owner=admin)；否则仅上传者可见(owner=userId)
     const ownerId = req.body.share === 'true' && !req.user.temporary ? 'admin' : req.user.id;
-    const result = await publishCourseware(req.file, req.body, ownerId, req.get('X-Upload-Id') || '');
+    const uploadId = req.get('X-Upload-Id') || '';
+    let uploadFile = req.file;
+    let uploadName = preferredCoursewareName(req.file, req.body);
+    const originalExt = path.extname(uploadName);
+    if (VIDEO_EXTENSIONS.has(originalExt.toLowerCase()) && VIDEO_TRANSCODE_ENABLED) {
+      convertedPath = path.join(tempRoot, `${req.file.filename}.transcoded.mp4`);
+      try {
+        const converted = await transcodeVideoToMp4(req.file.path, convertedPath);
+        const uploadStem = path.basename(uploadName, originalExt);
+        uploadName = `${uploadStem}.mp4`;
+        uploadFile = {
+          ...req.file,
+          path: convertedPath,
+          originalname: uploadName,
+          mimetype: 'video/mp4',
+          size: converted.size
+        };
+        // 转码成功后立刻丢弃源视频，避免 4K/HEVC 原文件继续占用临时盘。
+        await fs.promises.rm(req.file.path, { force: true }).catch(error => {
+          console.warn('清理视频源文件失败:', error.message);
+        });
+      } catch (error) {
+        console.warn('视频转码失败:', error.message);
+        if (error.code === 'FFMPEG_NOT_FOUND') {
+          throw publicError(503, '服务器未安装视频转码组件（ffmpeg），请联系管理员');
+        }
+        if (error.code === 'FFMPEG_TIMEOUT') {
+          throw publicError(422, '视频转码超时，请缩短或裁剪视频后重试');
+        }
+        throw publicError(422, '视频转码失败，请确认视频没有损坏后重试');
+      }
+    }
+    const result = await publishCourseware(uploadFile, req.body, ownerId, uploadId, uploadName);
     recordUsage(req.user, 'uploads', { bytes: result.size, uniqueId: result.id });
     res.json(result);
   } catch (error) {
     next(error);
   } finally {
-    if (req.file?.path) {
-      await fs.promises.rm(req.file.path, { force: true }).catch(error => {
+    for (const tempPath of new Set([req.file?.path, convertedPath])) {
+      if (!tempPath) continue;
+      await fs.promises.rm(tempPath, { force: true }).catch(error => {
         console.warn('清理课件上传临时文件失败:', error.message);
       });
     }
@@ -1043,7 +1082,7 @@ app.get(`${PATH_PREFIX}/public/courseware/:file.pdf`, async (req, res, next) => 
   } catch (error) { next(error); }
 });
 app.use(`${PATH_PREFIX}/public/courseware`, (req, res, next) => {
-  if (!/^\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\.(pdf|zip|html?|pptx?|docx?|mp4|mov|avi|webm|mkv|3gp|jpe?g|png|gif|webp|bmp)$/i.test(req.path)) {
+  if (!/^\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\.(pdf|zip|html?|pptx?|docx?|mp4|mov|m4v|avi|webm|mkv|3gp|jpe?g|png|gif|webp|bmp)$/i.test(req.path)) {
     res.sendStatus(404);
     return;
   }
@@ -1222,9 +1261,9 @@ function safeDownloadVersion(value) {
   return value.replace(/[^a-zA-Z0-9._-]/g, '_');
 }
 
-async function publishCourseware(file, fields = {}, userId, uploadRequestId = '') {
+async function publishCourseware(file, fields = {}, userId, uploadRequestId = '', displayName = '') {
   await fontsReady;
-  return coursewareStore.publish(file, preferredCoursewareName(file, fields), userId, uploadRequestId);
+  return coursewareStore.publish(file, displayName || preferredCoursewareName(file, fields), userId, uploadRequestId);
 }
 
 async function convertOfficeToPdf(inputPath, ext, outputPdfPath, id) {
@@ -1329,10 +1368,44 @@ function publicError(statusCode, message) {
   return error;
 }
 
+// iOS Photos/Files may hand the browser a temporary file without an extension
+// (for example File.name="video", type="video/quicktime"). Restore the missing
+// suffix from the multipart MIME type so the normal extension whitelist accepts it.
+const UPLOAD_MIME_EXTENSIONS = Object.freeze({
+  'video/mp4': '.mp4',
+  'video/quicktime': '.mov',
+  'video/mov': '.mov',
+  'video/x-quicktime': '.mov',
+  'video/x-m4v': '.m4v',
+  'video/m4v': '.m4v',
+  'video/webm': '.webm',
+  'video/x-matroska': '.mkv',
+  'video/mkv': '.mkv',
+  'video/3gpp': '.3gp',
+  'video/x-msvideo': '.avi',
+  'video/avi': '.avi',
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+  'image/bmp': '.bmp',
+  'application/pdf': '.pdf'
+});
+
+function withUploadExtension(name, mimetype) {
+  const value = String(name || '');
+  const ext = path.extname(value);
+  if (ext && ext !== '.') return value;
+  const stem = value.replace(/\.+$/, '') || 'courseware';
+  const mime = String(mimetype || '').split(';')[0].trim().toLowerCase();
+  const inferred = UPLOAD_MIME_EXTENSIONS[mime];
+  return inferred ? `${stem}${inferred}` : value;
+}
+
 function preferredCoursewareName(file, fields) {
   const fromApp = decodeBase64Utf8(fields?.displayNameBase64);
   const fromMultipart = decodeMultipartFileName(file.originalname);
-  return sanitizeCoursewareName(fromApp || fromMultipart || 'courseware');
+  return withUploadExtension(sanitizeCoursewareName(fromApp || fromMultipart || 'courseware'), file.mimetype);
 }
 
 function decodeBase64Utf8(value) {

@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { startTestServer } = require('../server/testSupport');
+const { openCoursewareManager } = require('./iosHomeTestHelpers.cjs');
 
 function pdfFixture(height = 900) {
   const content = `0.9 0.95 1 rg 0 0 600 ${height} re f\n0.8 0.1 0.2 rg 30 ${height - 180} 300 100 re f\n`;
@@ -54,14 +55,15 @@ function pdfFixture(height = 900) {
       const code = await viewer.evaluate(() => state.roomCode);
       const phone = await context.newPage();
       await phone.goto(server.base + '/ios/');
-      await phone.waitForFunction(() => window.probe?.state.screen === 'Connect');
+      await phone.waitForFunction(() => window.probe?.state.screen === 'Home');
       for (let attempt = 0; attempt < 2; attempt++) {
-        await phone.locator('#manageCoursewareButton').click();
+        await openCoursewareManager(phone);
         await phone.waitForFunction(() => probe.state.screen === 'CoursewareList');
         await phone.locator('#cwListRefresh').click();
         await phone.locator('#cwListBack').click();
         await phone.screenshot({ path: path.join(output, `management-back-${viewport.width}.png`) });
-        assert.equal(await phone.evaluate(() => probe.state.screen), 'Connect');
+        assert.equal(await phone.evaluate(() => probe.state.screen), 'Home');
+        assert.equal(await phone.evaluate(() => document.getElementById('homeTabPrepare').getAttribute('aria-selected')), 'true');
         assert.equal(await phone.locator('#viewMenu').isVisible(), false);
         assert.equal(await phone.evaluate(() => probe.state.joined), false);
       }

@@ -1,6 +1,7 @@
 const { chromium, webkit } = require('playwright');
 const { PDFDocument } = require('../server/node_modules/pdf-lib');
 const { startTestServer } = require('../server/testSupport');
+const { openRecordList } = require('./iosHomeTestHelpers.cjs');
 const fs = require('node:fs/promises'), path = require('node:path'), os = require('node:os');
 const assert = require('node:assert/strict');
 (async () => {
@@ -27,7 +28,7 @@ const assert = require('node:assert/strict');
     await phone.route('**/layout.png', r => r.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') }));
     const image = { url:server.base+'/layout.png', title:'Screenshot_20261119_080559_com_tencent_mobileqq_'.repeat(3) };
     await phone.route('**/api/courseware', r => r.fulfill({ json: { items: [image] } }));
-    await phone.locator('#userManageButton').click();await phone.locator('#userMenuRecord').click();
+    await openRecordList(phone);
     await phone.locator('#recordListBody .cw-item-main').first().waitFor();
     for (const item of [null, image, {url:server.base+'/layout.pdf',title:'PDF 课件'}]) {
       await phone.evaluate(item => recordProbe.startMicroLesson(item), item);

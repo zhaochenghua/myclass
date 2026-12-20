@@ -17,7 +17,7 @@ async function startTestServer({ port = 0, withWeb = false, env = {}, seed } = {
   for (const name of ['researchData.js', 'researchStore.js', 'researchAi.js', 'researchHttp.js']) {
     await fs.copyFile(path.join(__dirname, name), path.join(serverRoot, name));
   }
-  for (const name of ['server.js', 'classStore.js', 'coursewareStore.js', 'expandAnimations.js', 'userStore.js', 'websocket.js', 'boardProtocol.js', 'roomManager.js', 'presentationState.js', 'annotationStore.js', 'pptxVideos.js', 'pptxNotes.js', 'usageStore.js', 'fontStore.js', 'fontHttp.js', 'fontArchive.js', 'fontNames.js', 'documentFonts.js', 'missingFonts.js', 'fontRegeneration.js', 'chenjiSession.js', 'chenjiCredentials.js', 'chenjiCourseware.js']) {
+  for (const name of ['server.js', 'classStore.js', 'coursewareStore.js', 'expandAnimations.js', 'userStore.js', 'websocket.js', 'boardProtocol.js', 'roomManager.js', 'presentationState.js', 'annotationStore.js', 'pptxVideos.js', 'pptxNotes.js', 'usageStore.js', 'fontStore.js', 'fontHttp.js', 'fontArchive.js', 'fontNames.js', 'documentFonts.js', 'missingFonts.js', 'fontRegeneration.js', 'videoTranscode.js', 'chenjiSession.js', 'chenjiCredentials.js', 'chenjiCourseware.js']) {
     await fs.copyFile(path.join(__dirname, name), path.join(serverRoot, name));
   }
   await fs.cp(path.join(__dirname, 'vendor'), path.join(serverRoot, 'vendor'), { recursive: true });
@@ -34,7 +34,7 @@ async function startTestServer({ port = 0, withWeb = false, env = {}, seed } = {
     await fs.symlink(path.join(__dirname, 'node_modules'), path.join(serverRoot, 'node_modules'), 'junction');
     await fs.cp(path.join(__dirname, '..', 'web', 'ios'), path.join(directory, 'web', 'ios'), { recursive: true });
     await fs.mkdir(path.join(directory, 'web'), { recursive: true });
-    for (const name of ['index.html', 'app.js', 'board-sync.js', 'sw.js', 'style.css', 'studentRoster.js', 'touchCalibration.js', 'inkRenderer.js', 'admin.html', 'admin.js', 'admin.css']) {
+    for (const name of ['index.html', 'app.js', 'board-sync.js', 'sw.js', 'style.css', 'studentRoster.js', 'touchCalibration.js', 'inkRenderer.js', 'admin.html', 'admin.js', 'admin.css', 'certificate-help.js', 'certificate.css', 'certificate.html', 'certificate-qr.svg']) {
       await fs.copyFile(path.join(__dirname, '..', 'web', name), path.join(directory, 'web', name));
     }
   }
@@ -51,7 +51,9 @@ async function startTestServer({ port = 0, withWeb = false, env = {}, seed } = {
     cwd: directory, windowsHide: true,
     env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules'), HOST: '0.0.0.0', PORT: String(port),
       HTTPS_PORT: '0', PATH_PREFIX: '/myclass', ALLOWED_HOSTS: '127.0.0.1,localhost,10.0.2.2',
-      AUTH_SECRET: secret, XDG_DATA_HOME: path.join(directory, 'font-data'), COURSEWARE_ROOT: coursewareRoot, ...env }
+      AUTH_SECRET: secret, XDG_DATA_HOME: path.join(directory, 'font-data'), COURSEWARE_ROOT: coursewareRoot,
+      // 大多数测试上传的是假视频字节；真实转码由 videoTranscode 专项测试和线上服务覆盖。
+      VIDEO_TRANSCODE: 'off', ...env }
   });
   let output = '';
   child.stderr.on('data', data => { output += data; });

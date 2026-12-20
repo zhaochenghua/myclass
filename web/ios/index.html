@@ -22,7 +22,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261218-chenji2" />
+    <link rel="stylesheet" href="./style.css?v=20261220-chenji-home" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -112,40 +112,175 @@
         </div>
       </section>
 
-      <!-- ============ 输入连接码 ============ -->
-      <section class="view view-center" id="viewConnect" hidden>
-        <div class="panel">
-          <div class="panel-side">
-            <h1 class="title">上课投屏平台</h1>
-            <p class="subtitle" id="connectHint">请输入教室大屏上的 4 位连接码</p>
-            <p class="footnote" id="connectServerHint"></p>
-            <p class="footnote footnote-dim" id="connectVersion"></p>
-          </div>
-          <div class="panel-main">
-            <div class="code-input-wrap">
-              <input
-                id="roomCodeInput"
-                class="code-input"
-                type="text"
-                inputmode="numeric"
-                pattern="[0-9]*"
-                maxlength="4"
-                autocomplete="off"
-                placeholder="----"
-              />
-              <button class="code-input-clear" id="roomCodeClear" type="button" aria-label="清空连接码" hidden>×</button>
+      <!-- ============ 登录后主界面：备课 / 上课 / 设置 ============ -->
+      <section class="view home-shell" id="viewHome" hidden>
+        <div class="home-pager" id="homePager">
+          <section class="home-pane" id="homePanePrepare" data-home-pane="prepare" role="tabpanel" aria-label="备课" inert>
+            <div class="home-scroll">
+              <header class="home-heading">
+                <div class="home-heading-top">
+                  <p class="home-eyebrow">课前准备</p>
+                  <button class="home-fullscreen" data-home-fullscreen type="button" aria-label="全屏显示备课界面">
+                    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>
+                    <span>全屏</span>
+                  </button>
+                </div>
+                <h1>备课</h1>
+                <p>管理课件、录制微课，也可以进入后台管理。</p>
+              </header>
+              <div class="prepare-actions">
+                <button class="prepare-card" id="prepareCourseware" type="button">
+                  <span class="prepare-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5h6l1.7 2h9.3v8.3a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7V7.5Z"/><path d="M3.5 7.5V5.8c0-.9.8-1.6 1.7-1.6h4.4l1.5 1.8"/></svg>
+                  </span>
+                  <span class="prepare-text">
+                    <strong>课件管理</strong>
+                    <small>上传、预览、整理课件，按班级查看播放进度</small>
+                  </span>
+                  <span class="prepare-arrow" aria-hidden="true">›</span>
+                </button>
+                <button class="prepare-card" id="prepareRecord" type="button">
+                  <span class="prepare-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="m10 9.3 4.2 2.7-4.2 2.7V9.3Z" fill="currentColor" stroke="none"/></svg>
+                  </span>
+                  <span class="prepare-text">
+                    <strong>录制微课</strong>
+                    <small>选课件或白板边讲边写，生成成片并分享</small>
+                  </span>
+                  <span class="prepare-arrow" aria-hidden="true">›</span>
+                </button>
+                <button class="prepare-card" id="prepareAdmin" type="button">
+                  <span class="prepare-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M4 12h13M21 12h-1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/><circle cx="18" cy="12" r="2"/></svg>
+                  </span>
+                  <span class="prepare-text">
+                    <strong>后台管理</strong>
+                    <small>班级名单、字体、课件与账户设置</small>
+                  </span>
+                  <span class="prepare-arrow" aria-hidden="true">›</span>
+                </button>
+              </div>
+              <p class="home-footnote" id="prepareFootnote">登录后，课件和班级资料会保存在当前账号下。</p>
             </div>
-            <button class="btn btn-primary" id="connectButton" type="button">连接</button>
-            <div class="split-row">
-              <button class="btn btn-ghost" id="manageCoursewareButton" type="button">
-                课件管理
-              </button>
-              <button class="btn btn-ghost" id="userManageButton" type="button" aria-haspopup="dialog" aria-controls="userMenuDialog" aria-expanded="false">
-                用户管理
-              </button>
+          </section>
+
+          <section class="home-pane" id="homePaneClass" data-home-pane="class" role="tabpanel" aria-label="上课">
+            <!-- ============ 输入连接码 ============ -->
+            <div class="home-scroll home-pane-center" id="viewConnect">
+              <div class="home-pane-toolbar">
+                <button class="home-fullscreen" data-home-fullscreen type="button" aria-label="全屏显示上课界面">
+                  <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>
+                  <span>全屏</span>
+                </button>
+              </div>
+              <div class="panel">
+                <div class="panel-side">
+                  <p class="home-eyebrow">开始上课</p>
+                  <h1 class="title">连接教室大屏</h1>
+                  <p class="subtitle" id="connectHint">请输入教室大屏上的 4 位连接码</p>
+                  <p class="footnote" id="connectServerHint"></p>
+                  <p class="footnote footnote-dim" id="connectVersion"></p>
+                </div>
+                <div class="panel-main">
+                  <div class="code-input-wrap">
+                    <input
+                      id="roomCodeInput"
+                      class="code-input"
+                      type="text"
+                      inputmode="numeric"
+                      pattern="[0-9]*"
+                      maxlength="4"
+                      autocomplete="off"
+                      placeholder="----"
+                    />
+                    <button class="code-input-clear" id="roomCodeClear" type="button" aria-label="清空连接码" hidden>×</button>
+                  </div>
+                  <button class="btn btn-primary" id="connectButton" type="button">连接</button>
+                </div>
+              </div>
             </div>
-          </div>
+          </section>
+
+          <section class="home-pane" id="homePaneSettings" data-home-pane="settings" role="tabpanel" aria-label="设置" inert>
+            <div class="home-scroll">
+              <header class="home-heading">
+                <p class="home-eyebrow">这台设备</p>
+                <h1>设置</h1>
+                <p>调整屏幕方向、书写用笔和当前账号。</p>
+              </header>
+
+              <section class="settings-card" aria-labelledby="settingsAccountTitle">
+                <div class="settings-card-head">
+                  <h2 id="settingsAccountTitle">账号</h2>
+                  <span class="settings-account" id="settingsUsername">当前账号</span>
+                </div>
+                <p class="settings-hint" id="settingsAccountHint">课件、班级与录制记录归属于当前账号。</p>
+                <button class="btn btn-ghost settings-action" id="settingsSwitchUser" type="button">切换用户</button>
+              </section>
+
+              <section class="settings-card" aria-labelledby="settingsDisplayTitle">
+                <div class="settings-card-head">
+                  <h2 id="settingsDisplayTitle">屏幕方向</h2>
+                </div>
+                <div class="settings-segment" id="settingsOrientationGroup" role="group" aria-label="屏幕方向">
+                  <button type="button" data-settings-orientation="auto" aria-pressed="true">自动旋转</button>
+                  <button type="button" data-settings-orientation="portrait" aria-pressed="false">竖屏</button>
+                  <button type="button" data-settings-orientation="landscape" aria-pressed="false">横屏</button>
+                </div>
+                <p class="settings-hint" id="settingsOrientationHint">选择竖屏或横屏后，界面固定在该方向。</p>
+                <button class="btn btn-ghost settings-action" id="settingsFullscreen" type="button" aria-pressed="false">全屏显示</button>
+              </section>
+
+              <section class="settings-card" aria-labelledby="settingsPenTitle">
+                <div class="settings-card-head">
+                  <h2 id="settingsPenTitle">画笔</h2>
+                </div>
+                <div class="settings-field">
+                  <span class="settings-label" id="settingsPenTypeLabel">默认笔型</span>
+                  <div class="settings-segment" id="settingsPenTypes" role="group" aria-labelledby="settingsPenTypeLabel">
+                    <button type="button" data-settings-pen-type="pen" aria-pressed="true">钢笔</button>
+                    <button type="button" data-settings-pen-type="calligraphy" aria-pressed="false">艺术笔</button>
+                    <button type="button" data-settings-pen-type="highlighter" aria-pressed="false">荧光笔</button>
+                  </div>
+                </div>
+                <div class="settings-field">
+                  <span class="settings-label" id="settingsPenWidthLabel">默认粗细</span>
+                  <div class="settings-segment" id="settingsPenWidths" role="group" aria-labelledby="settingsPenWidthLabel">
+                    <button type="button" data-settings-pen-width="0" aria-pressed="false">细</button>
+                    <button type="button" data-settings-pen-width="1" aria-pressed="true">中</button>
+                    <button type="button" data-settings-pen-width="2" aria-pressed="false">粗</button>
+                  </div>
+                </div>
+                <div class="settings-field settings-field-inline">
+                  <div>
+                    <span class="settings-label" id="settingsStylusLabel">专用笔</span>
+                    <p class="settings-hint" id="settingsStylusHint">开启后只能用设备识别的手写笔书写，手指负责移动和缩放。</p>
+                  </div>
+                  <button class="settings-switch" id="settingsStylusOnly" type="button" role="switch" aria-checked="false" aria-labelledby="settingsStylusLabel"><span aria-hidden="true"></span></button>
+                </div>
+                <p class="settings-hint">笔色仍在书写页的工具栏里选择，这里设置的是每次开始书写时默认使用的笔。</p>
+              </section>
+            </div>
+          </section>
         </div>
+
+        <nav class="home-capsule" aria-label="主功能切换" role="tablist">
+          <div class="home-tabs-track">
+            <span class="home-capsule-indicator" data-home-indicator aria-hidden="true"></span>
+            <button class="home-tab" id="homeTabPrepare" type="button" role="tab" aria-selected="false" aria-controls="homePanePrepare" data-home-tab="prepare" tabindex="-1">
+              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h10a3 3 0 0 1 3 3V20H7a2 2 0 0 1-2-2V4.5Z"/><path d="M9 9h5M9 12.5h5"/></svg>
+              <span>备课</span>
+            </button>
+            <button class="home-tab is-active" id="homeTabClass" type="button" role="tab" aria-selected="true" aria-controls="homePaneClass" data-home-tab="class" tabindex="0">
+              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/><path d="m10.3 8.2 3.8 2.3-3.8 2.3V8.2Z" fill="currentColor" stroke="none"/></svg>
+              <span>上课</span>
+            </button>
+            <button class="home-tab" id="homeTabSettings" type="button" role="tab" aria-selected="false" aria-controls="homePaneSettings" data-home-tab="settings" tabindex="-1">
+              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19 13.5v-3l-2-.5a6 6 0 0 0-.6-1.4l1-1.8-2.1-2.1-1.8 1a6 6 0 0 0-1.4-.6L11.5 3h-3l-.5 2a6 6 0 0 0-1.4.6l-1.8-1L2.7 6.7l1 1.8a6 6 0 0 0-.6 1.4L1 10.5v3l2.1.5a6 6 0 0 0 .6 1.4l-1 1.8 2.1 2.1 1.8-1a6 6 0 0 0 1.4.6l.5 2h3l.5-2a6 6 0 0 0 1.4-.6l1.8 1 2.1-2.1-1-1.8a6 6 0 0 0 .6-1.4l2.1-.5Z"/></svg>
+              <span>设置</span>
+            </button>
+          </div>
+        </nav>
       </section>
 
       <!-- ============ 功能菜单 ============ -->
@@ -649,29 +784,6 @@
       </section>
     </div>
 
-    <div class="classroom-modal" id="userMenuDialog" hidden>
-      <section class="classroom-card user-menu-card" role="dialog" aria-modal="true" aria-labelledby="userMenuTitle">
-        <header class="user-menu-header">
-          <h2 id="userMenuTitle">用户管理</h2>
-          <button class="user-menu-close" id="userMenuClose" type="button" aria-label="关闭">×</button>
-        </header>
-        <div class="user-menu-list">
-          <button class="user-menu-item" id="userMenuRecord" type="button">
-            <span class="user-menu-item-title">录制微课</span>
-            <span class="user-menu-item-hint">不用连课堂，选白板或课件边写边讲</span>
-          </button>
-          <button class="user-menu-item" id="userMenuAdmin" type="button">
-            <span class="user-menu-item-title">后台管理</span>
-            <span class="user-menu-item-hint">课件、班级、字体与账户设置</span>
-          </button>
-          <button class="user-menu-item" id="userMenuSwitch" type="button">
-            <span class="user-menu-item-title">切换用户</span>
-            <span class="user-menu-item-hint">退出当前账号并重新登录</span>
-          </button>
-        </div>
-      </section>
-    </div>
-
     <!-- 通用遮罩 -->
     <div class="overlay" id="overlay" hidden>
       <div class="overlay-card">
@@ -689,7 +801,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261122-display"></script>
-    <script type="module" src="./js/app.js?v=20261218-chenji6"></script>
+    <script type="module" src="./js/app.js?v=20261220-chenji-home2"></script>
   </body>
 </html>
 

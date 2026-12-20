@@ -78,7 +78,7 @@ export function showView(name) {
   const views = [
     'Network',
     'Auth',
-    'Connect',
+    'Home',
     'Menu',
     'Live',
     'MediaSource',

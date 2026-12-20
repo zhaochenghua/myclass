@@ -38,7 +38,7 @@ const { startTestServer } = require('../server/testSupport');
     phone.on('pageerror', e => errors.push(e.stack));
     phone.on('dialog', async d => { nativeDialogs.push(d.message()); await d.dismiss(); });
     await phone.goto(server.base + '/ios/');
-    await phone.waitForFunction(() => window.dialogProbe?.state.screen === 'Connect');
+    await phone.waitForFunction(() => window.dialogProbe?.state.screen === 'Home');
     await phone.locator('#roomCodeInput').fill(code); await phone.locator('#connectButton').click();
     await phone.locator('#viewMenu').waitFor({ state: 'visible' });
     const mode = async value => {

@@ -1,6 +1,7 @@
 // Real app, continuous pen input, MediaRecorder and decoded output timestamps.
 const { chromium } = require('playwright');
 const { startTestServer } = require('../server/testSupport');
+const { openRecordList } = require('./iosHomeTestHelpers.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises'), path = require('node:path'), os = require('node:os');
 const { execFileSync } = require('node:child_process');
@@ -29,7 +30,7 @@ const FFMPEG = process.env.FFMPEG_PATH || 'C:\\ffmpeg\\bin\\ffmpeg.exe';
       window.composeTimes=[];
     ` }));
     await phone.goto(server.base + '/ios/');
-    await phone.locator('#userManageButton').click(); await phone.locator('#userMenuRecord').click();
+    await openRecordList(phone);
     await phone.locator('#recordListBody .cw-item-main').filter({ hasText: '白板' }).first().click();
     await phone.locator('#recordToggle').click();
     await phone.waitForFunction(() => fpsProbe.recordSession.recorder?.recording);

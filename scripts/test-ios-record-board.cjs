@@ -1,6 +1,7 @@
 const { chromium, webkit } = require('playwright');
 const { PDFDocument, rgb } = require('../server/node_modules/pdf-lib');
 const { startTestServer } = require('../server/testSupport');
+const { openRecordList } = require('./iosHomeTestHelpers.cjs');
 const fs = require('node:fs/promises'), path = require('node:path'), os = require('node:os');
 const assert = require('node:assert/strict');
 (async () => {
@@ -28,7 +29,7 @@ const assert = require('node:assert/strict');
     await phone.route('**/board.png', r => r.fulfill({ contentType: 'image/png', body: bytes }));
     const item = { url: server.base + '/board.png', title: '白板插图测试' };
     await phone.route('**/api/courseware', r => r.fulfill({ json: { items: [item] } }));
-    await phone.locator('#userManageButton').click(); await phone.locator('#userMenuRecord').click();
+    await openRecordList(phone);
     await phone.locator('#recordListBody .cw-item-main').first().waitFor();
     await phone.evaluate(() => probe.startMicroLesson(null));
     await phone.locator('#recordInfiniteCanvas').waitFor({ state: 'visible' });

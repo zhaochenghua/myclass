@@ -17,7 +17,7 @@ test('HTTP upload/list/download/range/delete work on a separate storage root', {
   for (const name of ['researchData.js', 'researchStore.js', 'researchAi.js', 'researchHttp.js']) {
     await fs.copyFile(path.join(__dirname, name), path.join(serverRoot, name));
   }
-  for (const name of ['coursewareAdjustments.js', 'server.js', 'coursewareStore.js', 'expandAnimations.js', 'classStore.js', 'userStore.js', 'websocket.js', 'boardProtocol.js', 'roomManager.js', 'presentationState.js', 'annotationStore.js', 'pptxVideos.js', 'pptxNotes.js', 'usageStore.js', 'fontStore.js', 'fontHttp.js', 'fontArchive.js', 'fontNames.js', 'documentFonts.js', 'missingFonts.js', 'fontRegeneration.js', 'chenjiSession.js', 'chenjiCredentials.js', 'chenjiCourseware.js']) {
+  for (const name of ['coursewareAdjustments.js', 'server.js', 'coursewareStore.js', 'expandAnimations.js', 'classStore.js', 'userStore.js', 'websocket.js', 'boardProtocol.js', 'roomManager.js', 'presentationState.js', 'annotationStore.js', 'pptxVideos.js', 'pptxNotes.js', 'usageStore.js', 'fontStore.js', 'fontHttp.js', 'fontArchive.js', 'fontNames.js', 'documentFonts.js', 'missingFonts.js', 'fontRegeneration.js', 'videoTranscode.js', 'chenjiSession.js', 'chenjiCredentials.js', 'chenjiCourseware.js']) {
     await fs.copyFile(path.join(__dirname, name), path.join(serverRoot, name));
   }
   for (const name of ['pptxCompatibility.js', 'pptxCompatibility.py']) {
@@ -38,7 +38,7 @@ test('HTTP upload/list/download/range/delete work on a separate storage root', {
     env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules'),
       HOST: '127.0.0.1', PORT: '0', HTTPS_PORT: '0', PATH_PREFIX: '/myclass',
       ALLOWED_HOSTS: '127.0.0.1,localhost', AUTH_SECRET: 'isolated-test-secret',
-      COURSEWARE_ROOT: storageRoot, XDG_DATA_HOME: path.join(directory, 'font-data'), COURSEWARE_MAX_BYTES: '1024', COURSEWARE_LIST_LIMIT: '0' }
+      COURSEWARE_ROOT: storageRoot, XDG_DATA_HOME: path.join(directory, 'font-data'), COURSEWARE_MAX_BYTES: '1024', COURSEWARE_LIST_LIMIT: '0', VIDEO_TRANSCODE: 'off' }
   });
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) {
@@ -63,9 +63,9 @@ test('HTTP upload/list/download/range/delete work on a separate storage root', {
   const api = (route, user = 'alice', options = {}) => fetch(`${base}/myclass/api/courseware${route}`, {
     ...options, headers: { Authorization: `Bearer ${user}-test-token`, ...options.headers }
   });
-  const upload = async (user, filename, data) => {
+  const upload = async (user, filename, data, mime = 'application/octet-stream') => {
     const body = new FormData();
-    body.set('file', new Blob([data]), filename);
+    body.set('file', new Blob([data], { type: mime }), filename);
     body.set('displayNameBase64', Buffer.from(filename).toString('base64'));
     return api('', user, { method: 'POST', body });
   };
@@ -102,6 +102,21 @@ test('HTTP upload/list/download/range/delete work on a separate storage root', {
   }
   assert.equal((await upload('alice', 'large.pdf', 'a'.repeat(2048))).status, 413);
   assert.equal((await upload('alice', 'bad.exe', 'invalid')).status, 400);
+  // iOS Photos/Files 可能给浏览器无扩展名的临时视频文件；按 multipart MIME 补齐扩展名。
+  const movResponse = await upload('alice', 'video', 'ios-mov-bytes', 'video/quicktime');
+  assert.equal(movResponse.status, 200);
+  const mov = await movResponse.json();
+  assert.equal(mov.fileName, 'video.mov');
+  assert.equal(mov.title, 'video');
+  assert.equal(mov.videoUrl, mov.url);
+  const m4vResponse = await upload('alice', 'clip.m4v', 'ios-m4v-bytes', 'video/x-m4v');
+  assert.equal(m4vResponse.status, 200);
+  const m4v = await m4vResponse.json();
+  assert.equal(m4v.fileName, 'clip.m4v');
+  assert.equal(m4v.videoUrl, m4v.url);
+  assert.equal((await fetch(`${base}${m4v.url}`, { headers: { Range: 'bytes=0-2' } })).status, 206);
+  assert.equal((await api(`/${mov.id}`, 'alice', { method: 'DELETE' })).status, 200);
+  assert.equal((await api(`/${m4v.id}`, 'alice', { method: 'DELETE' })).status, 200);
   assert.equal((await api(`/${first.id}`, 'alice', { method: 'DELETE' })).status, 200);
   assert.equal((await fetch(`${base}${first.url}`)).status, 404);
   assert.equal(await (await fetch(`${base}${second.url}`)).text(), '0123456789');
