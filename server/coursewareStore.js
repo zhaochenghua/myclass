@@ -336,12 +336,24 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     });
   }
 
+  function pinnedAtFor(item, ownerKey) {
+    return ownerKey && own(item.pinnedByUser, ownerKey) && typeof item.pinnedByUser[ownerKey] === 'string'
+      ? item.pinnedByUser[ownerKey]
+      : '';
+  }
+
   async function list(userId, classId = '') {
     const classIdKey = classKey(classId);
     if (classIdKey === null) throw storageError(400, '无效班级');
     const items = (await readIndex())
       .filter(item => !userId || !item.userId || item.userId === 'admin' || item.userId === 'legacy' || item.userId === userId)
-      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+      .sort((a, b) => {
+        const aPinned = userId ? pinnedAtFor(a, userId) : '';
+        const bPinned = userId ? pinnedAtFor(b, userId) : '';
+        if (Boolean(aPinned) !== Boolean(bPinned)) return aPinned ? -1 : 1;
+        if (aPinned && bPinned && aPinned !== bPinned) return bPinned.localeCompare(aPinned);
+        return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+      });
     const visible = [];
     for (const item of items) {
       if (!item.linkUrl) {
@@ -355,7 +367,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
           throw error;
         }
       }
-      const { playbackByUser, playbackByClass, ...publicItem } = item;
+      const { playbackByUser, playbackByClass, pinnedByUser, ...publicItem } = item;
       const ownerKey = userId || item.userId;
       const classProgress = classIdKey && own(playbackByClass, ownerKey) && own(playbackByClass[ownerKey], classIdKey)
         ? playbackByClass[ownerKey][classIdKey]
@@ -363,7 +375,8 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
       const progress = classIdKey
         ? classProgress
         : (own(playbackByUser, ownerKey) ? playbackByUser[ownerKey] : null);
-      visible.push({ ...publicItem, playbackProgress: progress || null });
+      const pinnedAt = userId ? pinnedAtFor(item, userId) : '';
+      visible.push({ ...publicItem, playbackProgress: progress || null, pinned: Boolean(pinnedAt), pinnedAt: pinnedAt || null });
       if (listLimit > 0 && visible.length >= listLimit) break;
     }
     return visible;
@@ -432,6 +445,27 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
       item.title = title;
       await saveIndex(items);
       return true;
+    });
+  }
+
+  function setPinned(id, userId, pinned) {
+    checkId(id);
+    checkUserId(userId);
+    const next = pinned === true;
+    return mutate(async () => {
+      const items = await readIndex();
+      const item = items.find(entry => entry.id === id);
+      if (!item) return null;
+      const pinnedAt = next ? new Date().toISOString() : null;
+      if (next) {
+        if (!item.pinnedByUser || typeof item.pinnedByUser !== 'object') item.pinnedByUser = {};
+        item.pinnedByUser[userId] = pinnedAt;
+      } else if (item.pinnedByUser && own(item.pinnedByUser, userId)) {
+        delete item.pinnedByUser[userId];
+        if (!Object.keys(item.pinnedByUser).length) delete item.pinnedByUser;
+      }
+      await saveIndex(items);
+      return { id: item.id, pinned: next, pinnedAt };
     });
   }
 
@@ -655,6 +689,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
       for (const item of items) {
         if (item.playbackByUser) delete item.playbackByUser[userId];
         if (item.playbackByClass) delete item.playbackByClass[userId];
+        if (item.pinnedByUser) delete item.pinnedByUser[userId];
         await fs.promises.rm(overridesFile(item.id, userId), { force: true });
       }
       await saveIndex(items);
@@ -869,7 +904,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     });
   }
 
-  return { publish, list, remember, remove, rename, readIndex, savePlayback, removeClassPlayback, removeOwner, hasLink, fileNotes,
+  return { publish, list, remember, remove, rename, setPinned, readIndex, savePlayback, removeClassPlayback, removeOwner, hasLink, fileNotes,
     prepBoard, savePrepBoard, embeddedVideos, notes, saveNote, notesSupported, scanMissingFonts, regenerate };
 }
 

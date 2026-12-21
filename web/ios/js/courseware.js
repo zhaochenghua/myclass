@@ -121,6 +121,13 @@ export class CoursewareClient {
     });
   }
 
+  async setPinned(id, pinned) {
+    return this.#request(`/courseware/${encodeURIComponent(id)}/pin`, {
+      method: 'PUT',
+      body: JSON.stringify({ pinned: Boolean(pinned) })
+    });
+  }
+
   async remove(id) {
     return this.#request(`/courseware/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
