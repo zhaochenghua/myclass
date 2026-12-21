@@ -44,7 +44,7 @@ import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261221-cwpin1';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
 import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261220-prep1';
-import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261123-micfullscreen';
+import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261221-share1';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261217-home';
 import { createCoursewareLinks } from './coursewareLinks.mjs?v=20261022-reader';
@@ -5416,11 +5416,38 @@ async function rememberRecordInLibrary(file, result) {
   }
 }
 
+function normalizeRecordMime(rawMime, fileName = '') {
+  const base = String(rawMime || '').split(';')[0].trim().toLowerCase();
+  if (base && base !== 'application/octet-stream') return base;
+  return /\.webm$/i.test(String(fileName || '')) ? 'video/webm' : 'video/mp4';
+}
+
+function sanitizeRecordFileName(rawName, mime = 'video/mp4') {
+  const clean = String(rawName || '')
+    .replace(/[\\/:*?"<>|\r\n]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const ext = /webm/i.test(mime) ? 'webm' : 'mp4';
+  if (!clean) return `微课.${ext}`;
+  return /\.(mp4|webm)$/i.test(clean) ? clean : `${clean}.${ext}`;
+}
+
+function toShareableRecordFile(blobOrFile, rawName, rawMime) {
+  const mime = normalizeRecordMime(rawMime || blobOrFile?.type, rawName || blobOrFile?.name);
+  const name = sanitizeRecordFileName(rawName || blobOrFile?.name, mime);
+  return new File([blobOrFile], name, { type: mime });
+}
+
+function hasNativeFileShare() {
+  return typeof window.MyClassNative?.shareBlob === 'function';
+}
+
 function buildRecordFile(result) {
-  const extension = /mp4/i.test(result.mimeType) ? 'mp4' : 'webm';
-  // 文件名就是微课名称（服务器按它给课件列表取标题），和本地微课库里的标题一致
-  const name = `${recordEntryTitle()}.${extension}`;
-  return new File([result.blob], name, { type: result.mimeType });
+  const mime = normalizeRecordMime(result.mimeType);
+  const extension = /webm/i.test(mime) ? 'webm' : 'mp4';
+  // 文件名就是微课名称（服务器按它给课件列表取标题），去掉冒号等非法字符以兼容微信/QQ/钉钉转发
+  const name = sanitizeRecordFileName(`${recordEntryTitle()}.${extension}`, mime);
+  return new File([result.blob], name, { type: mime });
 }
 
 /** 保存成片：走浏览器下载（iOS 上落到「文件」的下载项），不经过服务器 */
@@ -5460,16 +5487,52 @@ function hideRecordSavedDialog() {
 }
 
 function recordCanShareFiles() {
+  if (!recordSession.savedFile) return false;
+  if (hasNativeFileShare()) return true;
   if (typeof navigator.share !== 'function') return false;
   try {
+    const shareFile = toShareableRecordFile(recordSession.savedFile);
     return typeof navigator.canShare !== 'function'
-      || navigator.canShare({ files: [recordSession.savedFile] });
+      || navigator.canShare({ files: [shareFile] });
   } catch {
     return false;
   }
 }
 
-/** 分享到其他软件：系统分享面板（微信 / 网盘 / 存储到文件…） */
+async function shareMicroLessonFile(blobOrFile, rawName, title = '') {
+  const shareFile = toShareableRecordFile(blobOrFile, rawName, blobOrFile?.type);
+  if (hasNativeFileShare()) {
+    const blobUrl = URL.createObjectURL(shareFile);
+    try {
+      window.MyClassNative.shareBlob(blobUrl, shareFile.name, shareFile.type);
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 180000);
+    }
+    return;
+  }
+  if (typeof navigator.share === 'function') {
+    let canShare = true;
+    try {
+      canShare = typeof navigator.canShare !== 'function' || navigator.canShare({ files: [shareFile] });
+    } catch {
+      canShare = false;
+    }
+    if (canShare) {
+      try {
+        await navigator.share({ files: [shareFile], title: title || shareFile.name });
+        return;
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+      }
+    }
+  }
+  downloadRecordFile(shareFile);
+  toast(window.MyClassNative
+    ? '已保存到相册/影片/MyClass（升级新版 App 可直接一键转发到微信/QQ/钉钉）'
+    : '已保存到手机，当前浏览器不支持直接分享文件', { duration: 4000 });
+}
+
+/** 分享到其他软件：系统分享面板（微信 / QQ / 钉钉 / 存储到文件…） */
 async function shareRecordFile() {
   const file = recordSession.savedFile;
   if (!file) {
@@ -5477,18 +5540,7 @@ async function shareRecordFile() {
     exitRecord();
     return;
   }
-  if (recordCanShareFiles()) {
-    try {
-      await navigator.share({ files: [file], title: file.name });
-      return;
-    } catch (error) {
-      if (error?.name === 'AbortError') return;
-      toast(error.message || '分享失败，可先保存到手机', { warn: true });
-      return;
-    }
-  }
-  downloadRecordFile(file);
-  toast('当前浏览器不支持直接分享，已保存到手机');
+  await shareMicroLessonFile(file, file.name, file.name);
 }
 
 // ------------------------------------------------- "已存微课"：播放 / 删除 / 转发
@@ -5570,26 +5622,7 @@ function playRecordLibraryEntry(entry) {
 }
 
 async function shareRecordLibraryEntry(entry) {
-  const file = new File([entry.blob], entry.name || '微课.mp4',
-    { type: entry.blob?.type || 'video/mp4' });
-  if (typeof navigator.share === 'function') {
-    let canShare = true;
-    try {
-      canShare = typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] });
-    } catch {
-      canShare = false;
-    }
-    if (canShare) {
-      try {
-        await navigator.share({ files: [file], title: entry.title || file.name });
-        return;
-      } catch (error) {
-        if (error?.name === 'AbortError') return;
-      }
-    }
-  }
-  downloadRecordFile(file);
-  toast('已保存到手机，当前浏览器不支持直接分享文件');
+  await shareMicroLessonFile(entry.blob, entry.name || '微课.mp4', entry.title || entry.name || '微课');
 }
 
 async function deleteRecordLibraryEntry(entry) {

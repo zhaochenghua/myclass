@@ -1,8 +1,10 @@
 package cn.edu.nb3.myclass
 
 import android.app.DownloadManager
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -13,6 +15,7 @@ import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.webkit.WebView
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
 import java.io.OutputStream
@@ -24,7 +27,7 @@ import java.io.OutputStream
 class Downloads(private val context: Context, private val webView: () -> WebView?,
                 private val runOnUi: (Runnable) -> Unit) {
 
-    private class Sink(val name: String, val mime: String) {
+    private class Sink(val name: String, val mime: String, val shareAfter: Boolean = false) {
         var out: OutputStream? = null
         var uri: Uri? = null
         var file: File? = null
@@ -41,11 +44,22 @@ class Downloads(private val context: Context, private val webView: () -> WebView
     }
 
     fun start(url: String, userAgent: String?, contentDisposition: String?, mime: String?) {
-        val type = mime?.takeIf { it.isNotBlank() && it != "application/octet-stream" } ?: guessMime(url)
+        val type = cleanMime(mime)?.takeIf { it != "application/octet-stream" } ?: guessMime(url)
         val hint = suggested?.takeIf { System.currentTimeMillis() - it.second < 10_000 }?.first
         val name = if (hint != null && (url.startsWith("blob:") || url.startsWith("data:")))
-            hint.replace(Regex("""[\\/:*?"<>|]"""), "_") else fileName(url, contentDisposition, type)
-        if (url.startsWith("blob:") || url.startsWith("data:")) startBlob(url, name, type) else startHttp(url, userAgent, name, type)
+            sanitizeName(hint) else fileName(url, contentDisposition, type)
+        if (url.startsWith("blob:") || url.startsWith("data:")) startBlob(url, name, type, shareAfter = false) else startHttp(url, userAgent, name, type)
+    }
+
+    /** 将网页里的 blob: 视频/文件分块落到应用缓存目录，完成后调起系统转发面板（微信/QQ/钉钉等）。 */
+    fun startShare(url: String, rawName: String, rawMime: String?) {
+        if (!url.startsWith("blob:") && !url.startsWith("data:")) {
+            toast("暂不支持转发该链接")
+            return
+        }
+        val cleanName = sanitizeName(rawName.ifBlank { "微课.mp4" })
+        val mime = cleanMime(rawMime) ?: guessMime(cleanName)
+        startBlob(url, cleanName, mime, shareAfter = true)
     }
 
     private fun startHttp(url: String, userAgent: String?, name: String, mime: String) {
@@ -62,9 +76,9 @@ class Downloads(private val context: Context, private val webView: () -> WebView
         }.onFailure { toast("下载失败：${it.message}") }
     }
 
-    private fun startBlob(url: String, name: String, mime: String) {
+    private fun startBlob(url: String, name: String, mime: String, shareAfter: Boolean = false) {
         val id = synchronized(this) { nextId++ }
-        synchronized(this) { sinks[id] = Sink(name, mime) }
+        synchronized(this) { sinks[id] = Sink(name, mime, shareAfter) }
         val js = """
             (async () => {
               const bridge = window.MyClassNative;
@@ -85,7 +99,7 @@ class Downloads(private val context: Context, private val webView: () -> WebView
         """.trimIndent()
         runOnUi(Runnable {
             webView()?.evaluateJavascript(js, null)
-            toast("正在保存：$name")
+            toast(if (shareAfter) "正在准备转发：$name" else "正在保存：$name")
         })
     }
 
@@ -104,6 +118,14 @@ class Downloads(private val context: Context, private val webView: () -> WebView
     }
 
     private fun open(sink: Sink) {
+        if (sink.shareAfter) {
+            val dir = File(context.cacheDir, "shared_exports").apply { mkdirs() }
+            pruneOldSharedExports(dir)
+            val file = File(dir, sink.name)
+            sink.file = file
+            sink.out = file.outputStream()
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val video = sink.mime.startsWith("video/")
             val values = ContentValues().apply {
@@ -131,6 +153,15 @@ class Downloads(private val context: Context, private val webView: () -> WebView
     private fun finish(id: Int, sink: Sink) {
         sink.out?.close()
         sinks.remove(id)
+        if (sink.shareAfter) {
+            val file = sink.file
+            if (file == null || !file.exists() || file.length() <= 0L) {
+                toast("转发失败：文件为空")
+                return
+            }
+            launchShareSheet(file, sink.name, sink.mime)
+            return
+        }
         sink.uri?.let {
             val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
             context.contentResolver.update(it, values, null, null)
@@ -140,6 +171,49 @@ class Downloads(private val context: Context, private val webView: () -> WebView
         } else sink.file?.parentFile?.path ?: ""
         toast("已保存：${sink.name}\n$where")
     }
+
+    private fun launchShareSheet(file: File, name: String, mime: String) {
+        runOnUi(Runnable {
+            runCatching {
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                // 微信/QQ/钉钉对 video/mp4 支持最完善；webm 用 video/* 以免在部分机型分享列表中被过滤。
+                val shareType = when {
+                    mime.equals("video/webm", ignoreCase = true) -> "video/*"
+                    mime.isNotBlank() -> mime
+                    else -> "*/*"
+                }
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = shareType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, name)
+                    putExtra(Intent.EXTRA_TITLE, name)
+                    clipData = ClipData.newRawUri(name, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(send, "转发微课").apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(chooser)
+            }.onFailure {
+                toast("无法打开系统分享：${it.message}")
+            }
+        })
+    }
+
+    private fun pruneOldSharedExports(dir: File) {
+        val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+        dir.listFiles()?.forEach { f ->
+            if (f.isFile && f.lastModified() < cutoff) runCatching { f.delete() }
+        }
+    }
+
+    private fun cleanMime(raw: String?): String? {
+        val base = raw?.substringBefore(';')?.trim()?.lowercase()
+        return base?.takeIf { it.isNotBlank() }
+    }
+
+    private fun sanitizeName(raw: String): String =
+        raw.replace(Regex("""[\\/:*?"<>|\r\n]"""), "_").trim().ifBlank { "微课.mp4" }
 
     private fun abort(id: Int, sink: Sink) {
         runCatching { sink.out?.close() }
