@@ -26,6 +26,7 @@ class NativeBridge(private val activity: MainActivity) {
         .put("screenShare", true)
         .put("pagingKeys", true)
         .put("shares", true)
+        .put("shareFile", true)
         .put("orientation", true)
         .put("fullscreen", true)
         .put("version", BuildConfig.VERSION_NAME)
@@ -131,5 +132,12 @@ class NativeBridge(private val activity: MainActivity) {
     fun downloadChunk(id: Int, base64: String, last: Boolean, error: String) {
         if (!trusted()) return
         activity.downloads.chunk(id, base64, last, error)
+    }
+
+    /** 转发微课等本地文件：分块读取 blob 后调起安卓系统分享（微信/QQ/钉钉等）。 */
+    @JavascriptInterface
+    fun shareBlob(blobUrl: String, name: String, mime: String) {
+        if (!trusted()) return
+        activity.downloads.startShare(blobUrl, name, mime)
     }
 }

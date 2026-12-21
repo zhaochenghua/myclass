@@ -11,9 +11,11 @@ export const MICRO_LESSON_FPS = 30;
 const VIDEO_BITS_PER_SECOND = 1500000;
 const MAX_FRAME_EDGE = 1280;
 
-// Safari 先支持 mp4；Chrome/Edge 走 webm。取第一个浏览器认的容器。
+// 优先选 MP4（Safari 与新版 Chromium WebView 均支持，微信/QQ/钉钉转发播放兼容性最好）；回退到 webm。
 const MIME_CANDIDATES = [
   'video/mp4;codecs=avc1.42001E,mp4a.40.2',
+  'video/mp4;codecs=avc1,mp4a.40.2',
+  'video/mp4;codecs=avc1',
   'video/mp4',
   'video/webm;codecs=vp9,opus',
   'video/webm;codecs=vp8,opus',
