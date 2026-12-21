@@ -44,6 +44,13 @@ export function setupDisplayControls({ toast }) {
   if (nativeOrientation) {
     try { window.MyClassNative.setOrientation(mode); } catch { /* ignore */ }
   }
+  if (nativeImmersive) {
+    let savedFullscreen = null;
+    try { savedFullscreen = localStorage.getItem('myclass.ios.nativeFullscreen'); } catch {}
+    // 安卓壳全局默认沉浸全屏；若用户在「设置」页手动退出，则记住偏好。
+    immersive = savedFullscreen !== 'false';
+    try { window.MyClassNative.setFullscreen(immersive); } catch { /* ignore */ }
+  }
   const mediaRules = new WeakMap();
   // The existing media layouts support iPadOS 15. Swap their physical axes
   // during virtual rotation instead of requiring newer CSS container queries.
@@ -114,6 +121,7 @@ export function setupDisplayControls({ toast }) {
   function syncFullscreen() {
     if (!nativeImmersive && nativeFullscreen()) immersive = false;
     root.dataset.immersive = String(immersive);
+    fullscreen.hidden = nativeImmersive;
     fullscreen.textContent = (nativeImmersive ? immersive : nativeFullscreen())
       ? '退出全屏'
       : immersive ? (fullscreenRequest() ? '重试全屏' : '退出铺满') : '全屏';
@@ -127,6 +135,7 @@ export function setupDisplayControls({ toast }) {
     try {
       if (nativeImmersive) {
         immersive = !immersive;
+        try { localStorage.setItem('myclass.ios.nativeFullscreen', String(immersive)); } catch {}
         window.MyClassNative.setFullscreen(immersive);
         return;
       }

@@ -12,7 +12,7 @@ import { setupClipboardLink } from './clipboardLink.mjs?v=20261014-clipboard';
 import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './chenji.mjs?v=20261221-chenji-offline1';
 import { createHomeNavigation } from './homeNav.mjs?v=20261217-home';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
-import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261220-orient1';
+import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261221-fs1';
 import { createDocumentPreview } from './documentPreview.mjs?v=20261220-prep1';
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261217-home';
@@ -6865,7 +6865,7 @@ async function applyUpdate({ clearCache = false } = {}) {
 let nativeShell = null;
 function setupAndroidShell() {
   if (!window.MyClassNative) return;
-  import('./nativeShell.mjs?v=20261220-prep1').then(({ setupNativeShell }) => {
+  import('./nativeShell.mjs?v=20261221-fs1').then(({ setupNativeShell }) => {
     nativeShell = setupNativeShell({
       state: () => state,
       toast,

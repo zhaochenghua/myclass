@@ -17,11 +17,12 @@ const SHARE_POLL_MS = 1500;
 export function setupNativeShell(ctx) {
   const native = window.MyClassNative;
   if (!native) return null;
-  // 安卓壳里隐藏网页顶部显示栏（方向/全屏功能已在「设置」页保留，不占顶部空间）。
+  // 安卓壳里隐藏网页顶部显示栏与悬浮/工具栏内的「全屏/退出全屏」按钮
+  // （全局默认沉浸全屏，开关已收进「设置」页，不重复占用课堂工具栏空间）。
   if (!document.getElementById('myclass-shell-style')) {
     const style = document.createElement('style');
     style.id = 'myclass-shell-style';
-    style.textContent = '#orientationRoot > .display-bar, .home-fullscreen { display: none !important; }';
+    style.textContent = '#orientationRoot > .display-bar, #displayFullscreen, .home-fullscreen { display: none !important; }';
     document.head.appendChild(style);
   }
   let capabilities = {};

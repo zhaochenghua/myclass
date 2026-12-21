@@ -1,6 +1,6 @@
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
 import { loadPageMapping, slideEntries } from './coursewarePages.mjs?v=20261022-reader';
-import { layoutPoint, layoutRect } from './orientation.mjs?v=20261220-orient1';
+import { layoutPoint, layoutRect } from './orientation.mjs?v=20261221-fs1';
 import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261122-dialog';
 import { showAppDialog } from './dialogs.mjs?v=20261122-dialog';
 import { drawAnnotationStroke } from './annotation.js?v=20261220-prep1';
