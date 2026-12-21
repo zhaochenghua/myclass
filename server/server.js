@@ -285,7 +285,7 @@ server.headersTimeout = Math.min(120000, COURSEWARE_REQUEST_TIMEOUT_MS);
 
 app.disable('x-powered-by');
 app.use(`${PATH_PREFIX}/api/courseware/:id/adjustments`, requireAuth, express.json({ limit: '16mb' }));
-app.use(`${PATH_PREFIX}/api/chenji/courseware`, express.json({ limit: '2mb' }));
+app.use(`${PATH_PREFIX}/api/chenji/courseware`, express.json({ limit: '80mb' }));
 app.use(`${PATH_PREFIX}/api/courseware/:id/annotations`, express.json({ limit: '4mb' }));
 app.use(`${PATH_PREFIX}/api/prep-board/annotations`, express.json({ limit: '4mb' }));
 const parseDefaultJson = express.json({ limit: '256kb' });
@@ -1000,7 +1000,43 @@ app.post(`${PATH_PREFIX}/api/courseware`, requireAuth, upload.single('file'), as
   }
 });
 
-// -- 晨计生成课件（前端从晨计取数，后端渲染课件） --
+// -- 晨计生成课件（前端直连晨计登录/取数/拉图，后端纯离线存取凭据与渲染 PDF） --
+app.get(`${PATH_PREFIX}/api/chenji/credentials`, requireAuth, async (req, res, next) => {
+  try {
+    if (req.user.temporary) return res.status(403).json({ error: '晨计生成课件仅供正式账号使用' });
+    const creds = await chenjiCredentials.read(req.user.id);
+    if (!creds) {
+      res.status(428).set('Cache-Control', 'no-store').json({
+        error: '首次使用请输入你的晨计账号和密码',
+        code: 'CHENJI_CREDENTIALS_REQUIRED',
+        needsCredentials: true
+      });
+      return;
+    }
+    res.set('Cache-Control', 'no-store').json({
+      account: creds.account,
+      password: creds.password
+    });
+  } catch (error) { next(error); }
+});
+app.put(`${PATH_PREFIX}/api/chenji/credentials`, requireAuth, async (req, res, next) => {
+  try {
+    if (req.user.temporary) return res.status(403).json({ error: '晨计生成课件仅供正式账号使用' });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const saved = await chenjiCredentials.save(req.user.id, {
+      account: body.account,
+      password: body.password
+    });
+    res.set('Cache-Control', 'no-store').json(saved);
+  } catch (error) { next(error); }
+});
+app.delete(`${PATH_PREFIX}/api/chenji/credentials`, requireAuth, async (req, res, next) => {
+  try {
+    if (req.user.temporary) return res.status(403).json({ error: '晨计生成课件仅供正式账号使用' });
+    await chenjiCredentials.remove(req.user.id);
+    res.set('Cache-Control', 'no-store').json({ ok: true });
+  } catch (error) { next(error); }
+});
 app.post(`${PATH_PREFIX}/api/chenji/session`, requireAuth, async (req, res, next) => {
   try {
     if (req.user.temporary) return res.status(403).json({ error: '晨计生成课件仅供正式账号使用' });

@@ -3,12 +3,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
+const { pathToFileURL } = require('node:url');
 const { PDFDocument } = require('pdf-lib');
 const { startTestServer } = require('./testSupport');
 const { createChenjiSession } = require('./chenjiSession');
 const { createChenjiCredentialStore } = require('./chenjiCredentials');
 const {
+  createChenjiCoursewareGenerator,
   normalizePayload,
+  normalizeClientImages,
   sanitizeHtml,
   allowedImageUrl,
   collectImageUrls,
@@ -363,4 +367,228 @@ test('student score list paginates after the cover and before question analysis'
   const pdf = await PDFDocument.load(Buffer.from(await pdfResponse.arrayBuffer()));
   // 1页首页 + 至少3页学生成绩 + 1页试题
   assert.ok(pdf.getPageCount() >= 5, `expected cover + score pages + question, got ${pdf.getPageCount()}`);
+});
+
+test('offline credential endpoints store per-user credentials without outbound network', async t => {
+  const server = await startTestServer();
+  t.after(() => server.close());
+  const aliceAuth = { Authorization: 'Bearer alice-test-token', 'Content-Type': 'application/json' };
+  const bobAuth = { Authorization: 'Bearer bob-test-token', 'Content-Type': 'application/json' };
+
+  assert.equal((await fetch(`${server.base}/api/chenji/credentials`)).status, 401);
+
+  const initial = await fetch(`${server.base}/api/chenji/credentials`, { headers: aliceAuth });
+  assert.equal(initial.status, 428);
+  const initialBody = await initial.json();
+  assert.equal(initialBody.needsCredentials, true);
+
+  const saved = await fetch(`${server.base}/api/chenji/credentials`, {
+    method: 'PUT',
+    headers: aliceAuth,
+    body: JSON.stringify({ account: '13800001234', password: 'my-chenji-password' })
+  });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await saved.json(), { account: '13800001234' });
+
+  const loaded = await fetch(`${server.base}/api/chenji/credentials`, { headers: aliceAuth });
+  assert.equal(loaded.status, 200);
+  assert.deepEqual(await loaded.json(), { account: '13800001234', password: 'my-chenji-password' });
+
+  // 其他教师账号不能读取 alice 的凭据
+  const bobLoaded = await fetch(`${server.base}/api/chenji/credentials`, { headers: bobAuth });
+  assert.equal(bobLoaded.status, 428);
+
+  const removed = await fetch(`${server.base}/api/chenji/credentials`, { method: 'DELETE', headers: aliceAuth });
+  assert.equal(removed.status, 200);
+  const afterRemove = await fetch(`${server.base}/api/chenji/credentials`, { headers: aliceAuth });
+  assert.equal(afterRemove.status, 428);
+});
+
+test('backend renders client-prefetched images with zero outbound network calls', { timeout: 60000 }, async t => {
+  const imgUrl = 'https://amp-prod.tos-cn-beijing.volces.com/muse/image/offline-test.png';
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+  const normalized = normalizeClientImages({
+    [imgUrl]: tinyPng,
+    'https://evil.example.com/bad.png': tinyPng,
+    'https://x.volces.com/not-image.png': 'javascript:alert(1)'
+  });
+  assert.equal(normalized.size, 1);
+  assert.equal(normalized.get(imgUrl), tinyPng);
+
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'myclass-chenji-offline-gen-'));
+  t.after(() => fs.rm(tempRoot, { recursive: true, force: true }));
+  let outboundCalls = 0;
+  let publishedPdfBytes = null;
+  const generator = createChenjiCoursewareGenerator({
+    tempRoot,
+    fetchImpl: async () => {
+      outboundCalls += 1;
+      throw new Error('offline server must not call fetch');
+    },
+    publishCourseware: async (file, fields, userId) => {
+      publishedPdfBytes = await fs.readFile(file.path);
+      return { id: 'cw-offline-1', userId, url: '/public/courseware/cw-offline-1.pdf', size: publishedPdfBytes.length };
+    }
+  });
+
+  const result = await generator.generate('alice', {
+    examName: '离线生成测试',
+    subjectName: '通用技术',
+    className: '高三1班',
+    questions: [{
+      no: '1',
+      stemHtml: `<p>含图试题<img src="${imgUrl}" style="width: 40px; height: 40px;" /></p>`,
+      answer: 'A',
+      stats: [{ label: 'A', rate: '100', count: 10, correct: true }]
+    }],
+    images: { [imgUrl]: tinyPng }
+  });
+  assert.equal(outboundCalls, 0);
+  assert.equal(result.item.id, 'cw-offline-1');
+  assert.ok(publishedPdfBytes && publishedPdfBytes.subarray(0, 5).toString('latin1') === '%PDF-');
+});
+
+test('frontend chenji.mjs encrypts passwords with RSA-PKCS1-v1.5 and logs in / prefetches images directly', async t => {
+  const chenjiModuleUrl = pathToFileURL(path.resolve(__dirname, '..', 'web', 'ios', 'js', 'chenji.mjs')).href;
+  const {
+    encryptPasswordWithRsaPem,
+    requestChenjiSession,
+    prefetchChenjiImages
+  } = await import(chenjiModuleUrl);
+
+  // 1. 验证前端纯 JS RSA-PKCS1-v1.5 加密可被标准 OpenSSL 私钥正确解密
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+  });
+  const secretPassword = 'Nb3#Pass2026!中文';
+  const encryptedBase64 = encryptPasswordWithRsaPem(secretPassword, publicKey);
+  const decrypted = crypto.privateDecrypt(
+    { key: privateKey, padding: crypto.constants.RSA_PKCS1_PADDING },
+    Buffer.from(encryptedBase64, 'base64')
+  ).toString('utf8');
+  assert.equal(decrypted, secretPassword);
+
+  // 2. 验证前端直连晨计登录（含 RSA 回退）+ 仅调用本地 /chenji/credentials（不调 /chenji/session）
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const savedCreds = new Map();
+  const seenUrls = [];
+  const pngBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64'
+  );
+  globalThis.fetch = async (url, options = {}) => {
+    const href = String(url);
+    seenUrls.push({ method: options.method || 'GET', href });
+    const parsed = new URL(href);
+    const jsonResp = (data, status = 200) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      async json() { return data; }
+    });
+    if (parsed.origin === 'http://local.myclass' && parsed.pathname === '/api/chenji/credentials') {
+      if ((options.method || 'GET') === 'GET') {
+        const creds = savedCreds.get('alice');
+        if (!creds) return jsonResp({ error: '首次使用请输入你的晨计账号和密码', needsCredentials: true }, 428);
+        return jsonResp(creds);
+      }
+      if (options.method === 'PUT') {
+        const body = JSON.parse(options.body);
+        savedCreds.set('alice', body);
+        return jsonResp({ account: body.account });
+      }
+    }
+    if (parsed.origin === 'https://teacher.chenji100.com') {
+      if (parsed.pathname === '/api/organization/auth/account_password_login') {
+        const body = JSON.parse(options.body);
+        if (body.password === secretPassword) {
+          // 模拟晨计拒绝明文密码，强制走 RSA 加密路径
+          return jsonResp({ code: 400, message: '请使用加密密码' });
+        }
+        const plain = crypto.privateDecrypt(
+          { key: privateKey, padding: crypto.constants.RSA_PKCS1_PADDING },
+          Buffer.from(body.password, 'base64')
+        ).toString('utf8');
+        if (body.account_or_mobile === '13900001111' && plain === secretPassword) {
+          return jsonResp({ code: 200, data: { token: 'direct-x-token' } });
+        }
+        return jsonResp({ code: 400, message: '账号或密码错误' });
+      }
+      if (parsed.pathname === '/api/infra/kms/frontier/get_config') {
+        return jsonResp({ code: 200, data: publicKey });
+      }
+      if (parsed.pathname === '/api/organization/auth') {
+        assert.equal(options.headers['X-TOKEN'], 'direct-x-token');
+        return jsonResp({ code: 200, data: { select_tenant_id: 't-100', account_info: { name: '张老师' } } });
+      }
+      if (parsed.pathname === '/api/organization/account/get_tenant_user_info') {
+        return jsonResp({
+          code: 200,
+          data: {
+            school_info: { school_id: 's-100' },
+            tenant_info: { tenant_id: 'c-100' },
+            institution_user_info: { name: '张老师' },
+            relation_info: [{ base_subject_name: '物理' }]
+          }
+        });
+      }
+    }
+    if (href === 'https://amp-prod.tos-cn-beijing.volces.com/q1.png') {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'image/png' }),
+        async arrayBuffer() { return pngBytes.buffer.slice(pngBytes.byteOffset, pngBytes.byteOffset + pngBytes.byteLength); }
+      };
+    }
+    if (href === 'https://amp-prod.tos-cn-beijing.volces.com/broken.png') {
+      return { ok: false, status: 404, headers: new Headers() };
+    }
+    throw new Error(`unexpected fetch: ${href}`);
+  };
+
+  // 首次无凭据 -> 触发输入提示
+  await assert.rejects(
+    requestChenjiSession({ apiBase: 'http://local.myclass/api', token: 'local-tok' }),
+    error => error.needsCredentials === true
+  );
+
+  // 提交账号密码 -> 前端直连登录（RSA 回退成功）并保存到本地服务器
+  const session = await requestChenjiSession({
+    apiBase: 'http://local.myclass/api',
+    token: 'local-tok',
+    account: '13900001111',
+    password: secretPassword
+  });
+  assert.deepEqual(session, {
+    token: 'direct-x-token',
+    tenantId: 't-100',
+    schoolId: 's-100',
+    campusId: 'c-100',
+    userName: '张老师',
+    account: '13900001111',
+    subjectNames: ['物理']
+  });
+  assert.equal(seenUrls.some(item => item.href.includes('/api/chenji/session')), false);
+
+  // 再次打开无需重输密码，自动从本地服务器读凭据并在前端直连晨计
+  const second = await requestChenjiSession({ apiBase: 'http://local.myclass/api', token: 'local-tok' });
+  assert.equal(second.token, 'direct-x-token');
+
+  // 3. 验证前端图片预拉取（仅拉白名单域名、自动转 data:image/png;base64、失败项不阻断）
+  const progressEvents = [];
+  const prefetched = await prefetchChenjiImages([{
+    stemHtml: '<p><img src="https://amp-prod.tos-cn-beijing.volces.com/q1.png"><img src="https://evil.example/skip.png"></p>',
+    analysisHtml: '<p><img src="https://amp-prod.tos-cn-beijing.volces.com/broken.png"></p>',
+    options: []
+  }], { onProgress: event => progressEvents.push(event) });
+  assert.equal(prefetched.total, 2);
+  assert.equal(prefetched.downloaded, 1);
+  assert.equal(prefetched.failed, 1);
+  assert.match(prefetched.images['https://amp-prod.tos-cn-beijing.volces.com/q1.png'], /^data:image\/png;base64,/);
+  assert.ok(progressEvents.length >= 2);
 });
