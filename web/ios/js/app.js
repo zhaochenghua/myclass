@@ -9,10 +9,10 @@ let embeddedVideoControls = null;
 import { createPresenter } from './presenter.mjs?v=20261122-display';
 let presenterControls = null;
 import { setupClipboardLink } from './clipboardLink.mjs?v=20261014-clipboard';
-import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './chenji.mjs?v=20261218-chenji6';
+import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './chenji.mjs?v=20261221-chenji-offline1';
 import { createHomeNavigation } from './homeNav.mjs?v=20261217-home';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
-import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261220-orient1';
+import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261221-fs1';
 import { createDocumentPreview } from './documentPreview.mjs?v=20261220-prep1';
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261217-home';
@@ -3945,12 +3945,31 @@ async function generateChenjiCoursewareFromDialog() {
   setChenjiStatus(`正在获取「${exam.name}」 · ${subject.name} · ${classItem.name} 的试题与班级作答统计…`);
   try {
     const result = await buildChenjiCourseware({
-      apiBase, token, session, exam, examInfo: { version: chenji.version }, subject, classInfo: classItem, signal
+      apiBase,
+      token,
+      session,
+      exam,
+      examInfo: { version: chenji.version },
+      subject,
+      classInfo: classItem,
+      signal,
+      onProgress: progress => {
+        if (id !== chenji.requestId || !chenji.open) return;
+        if (progress?.stage === 'images' && progress.total > 0) {
+          setChenjiStatus(`正在从设备端下载试题图片（${progress.done}/${progress.total}）…`);
+        } else if (progress?.stage === 'render') {
+          setChenjiStatus('试题与图片已就绪，正在由本地服务器生成 PDF 课件…');
+        }
+      }
     });
     if (id !== chenji.requestId || !chenji.open) return;
     chenji.generating = false;
     closeChenjiDialog();
-    toast(`已生成《${result.title}》`);
+    if (result.imageFailed > 0) {
+      toast(`已生成《${result.title}》（${result.imageFailed} 张图片未成功下载）`, { warn: true });
+    } else {
+      toast(`已生成《${result.title}》`);
+    }
     await loadServerCourseware({ forManage: coursewareManageMode, classId: coursewareManageMode ? manageClassId : null });
   } catch (error) {
     if (id !== chenji.requestId || !chenji.open || error?.name === 'AbortError') return;
@@ -6846,7 +6865,7 @@ async function applyUpdate({ clearCache = false } = {}) {
 let nativeShell = null;
 function setupAndroidShell() {
   if (!window.MyClassNative) return;
-  import('./nativeShell.mjs?v=20261220-prep1').then(({ setupNativeShell }) => {
+  import('./nativeShell.mjs?v=20261221-fs1').then(({ setupNativeShell }) => {
     nativeShell = setupNativeShell({
       state: () => state,
       toast,

@@ -1,10 +1,12 @@
-// 晨计数据抓取（在手机/平板浏览器端执行）。
-// 登录由后端用服务器保存的晨计账号换取短期 X-TOKEN；考试、班级、试题与
-// 作答分布由前端直接请求 teacher.chenji100.com（该站允许跨域），最后把
-// 精简后的数据交给后端渲染 PDF 课件。
+// 晨计数据抓取（完全在手机/平板浏览器端执行，支持后端纯断网内网运行）。
+// 登录、考试、班级、试题、作答分布与试题图片均由前端直接请求晨计平台；
+// 后端仅负责加密存取当前教师的晨计账号密码，以及把前端汇总好的数据和图片渲染成 PDF 课件。
 
 export const CHENJI_ORIGIN = 'https://teacher.chenji100.com';
 const CHENJI_APP_ID = '5';
+const IMAGE_HOST_SUFFIXES = ['chenji100.com', 'volces.com', 'aliyuncs.com', 'myqcloud.com', 'qcloud.com'];
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_PREFETCH_IMAGES = 200;
 
 function abortError() {
   const error = new Error('已取消');
@@ -51,12 +53,18 @@ async function requestJson(url, options, { parent, timeoutMs = 30000, timeoutMes
     return payload;
   } catch (error) {
     if (parent?.aborted) throw abortError();
-    if (guard.timedOut()) throw new Error(timeoutMessage || '请求超时，请稍后重试');
+    if (guard.timedOut()) {
+      const timeoutError = new Error(timeoutMessage || '请求超时，请稍后重试');
+      timeoutError.isTimeout = true;
+      throw timeoutError;
+    }
     if (error?.status) throw error;
     if (error?.name === 'AbortError') throw abortError();
     if (networkMessage) {
       if (error instanceof TypeError || /fetch|network|load failed/i.test(error?.message || '')) {
-        throw new Error(networkMessage);
+        const netError = new Error(networkMessage);
+        netError.isNetworkError = true;
+        throw netError;
       }
       throw error;
     }
@@ -91,21 +99,279 @@ async function chenjiPost(session, pathname, body, { signal, timeoutMs = 30000 }
   return payload?.data ?? payload;
 }
 
-export async function requestChenjiSession({ apiBase, token, signal, account, password }) {
-  const body = account !== undefined || password !== undefined
-    ? { account: String(account ?? ''), password: String(password ?? '') }
-    : {};
-  const payload = await requestJson(`${apiBase}/chenji/session`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
+function base64ToBytes(base64) {
+  const clean = String(base64 || '').replace(/[^A-Za-z0-9+/=]/g, '');
+  const binary = atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function bytesToBase64(bytes) {
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function readDerNode(bytes, offset) {
+  if (offset >= bytes.length) throw new Error('无效公钥格式');
+  const tag = bytes[offset++];
+  let length = bytes[offset++];
+  if (length === undefined) throw new Error('无效公钥长度');
+  if (length & 0x80) {
+    const count = length & 0x7f;
+    if (count < 1 || count > 4 || offset + count > bytes.length) throw new Error('无效公钥长度字段');
+    length = 0;
+    for (let i = 0; i < count; i++) length = (length << 8) | bytes[offset++];
+  }
+  const start = offset;
+  const end = start + length;
+  if (end > bytes.length) throw new Error('公钥数据截断');
+  return { tag, start, end, next: end };
+}
+
+function bytesToBigInt(bytes) {
+  let result = 0n;
+  for (const byte of bytes) result = (result << 8n) | BigInt(byte);
+  return result;
+}
+
+function bigIntToBytes(value, size) {
+  const out = new Uint8Array(size);
+  let current = value;
+  for (let i = size - 1; i >= 0; i--) {
+    out[i] = Number(current & 0xffn);
+    current >>= 8n;
+  }
+  return out;
+}
+
+function modPow(base, exponent, modulus) {
+  let result = 1n;
+  let b = base % modulus;
+  let e = exponent;
+  while (e > 0n) {
+    if (e & 1n) result = (result * b) % modulus;
+    e >>= 1n;
+    b = (b * b) % modulus;
+  }
+  return result;
+}
+
+function parseRsaPublicKeyPem(pem) {
+  const body = String(pem || '')
+    .replace(/-----BEGIN [A-Z ]+-----/g, '')
+    .replace(/-----END [A-Z ]+-----/g, '')
+    .replace(/\s+/g, '');
+  const der = base64ToBytes(body);
+  const outer = readDerNode(der, 0);
+  if (outer.tag !== 0x30) throw new Error('公钥根节点不是 SEQUENCE');
+  const first = readDerNode(der, outer.start);
+  let keyBytes = der;
+  let keyOffset = outer.start;
+  if (first.tag === 0x30) {
+    // SubjectPublicKeyInfo (SPKI): SEQUENCE { AlgorithmIdentifier, BIT STRING }
+    const bitString = readDerNode(der, first.next);
+    if (bitString.tag !== 0x03 || bitString.end <= bitString.start + 1) {
+      throw new Error('SPKI 公钥缺少 BIT STRING');
+    }
+    keyBytes = der.subarray(bitString.start + 1, bitString.end);
+    const inner = readDerNode(keyBytes, 0);
+    if (inner.tag !== 0x30) throw new Error('RSA 公钥体不是 SEQUENCE');
+    keyOffset = inner.start;
+  }
+  const modNode = readDerNode(keyBytes, keyOffset);
+  const expNode = readDerNode(keyBytes, modNode.next);
+  if (modNode.tag !== 0x02 || expNode.tag !== 0x02) throw new Error('RSA 公钥缺少模数或指数');
+  const modulus = bytesToBigInt(keyBytes.subarray(modNode.start, modNode.end));
+  const exponent = bytesToBigInt(keyBytes.subarray(expNode.start, expNode.end));
+  const keySize = Math.ceil(modulus.toString(2).length / 8);
+  if (keySize < 64) throw new Error('RSA 公钥长度异常');
+  return { modulus, exponent, keySize };
+}
+
+export function encryptPasswordWithRsaPem(password, pem) {
+  const { modulus, exponent, keySize } = parseRsaPublicKeyPem(pem);
+  const message = new TextEncoder().encode(String(password ?? ''));
+  const psLen = keySize - message.length - 3;
+  if (psLen < 8) throw new Error('密码过长，无法使用公钥加密');
+  const padded = new Uint8Array(keySize);
+  padded[0] = 0x00;
+  padded[1] = 0x02;
+  const randomBuf = new Uint8Array(psLen * 2);
+  let filled = 0;
+  while (filled < psLen) {
+    globalThis.crypto.getRandomValues(randomBuf);
+    for (let i = 0; i < randomBuf.length && filled < psLen; i++) {
+      if (randomBuf[i] !== 0) padded[2 + filled++] = randomBuf[i];
+    }
+  }
+  padded[2 + psLen] = 0x00;
+  padded.set(message, 3 + psLen);
+  const encrypted = modPow(bytesToBigInt(padded), exponent, modulus);
+  return bytesToBase64(bigIntToBytes(encrypted, keySize));
+}
+
+function isNetworkFailure(error) {
+  if (!error) return false;
+  if (error.name === 'AbortError' || error.isNetworkError || error.isTimeout) return true;
+  return !error.status;
+}
+
+async function chenjiDirectRequest(pathname, { method = 'POST', body, token, signal, timeoutMs = 20000 } = {}) {
+  const headers = { 'X-APP-ID': CHENJI_APP_ID };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (token) headers['X-TOKEN'] = token;
+  return requestJson(`${CHENJI_ORIGIN}${pathname}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body)
   }, {
     parent: signal,
-    timeoutMs: 25000,
-    timeoutMessage: '获取晨计登录状态超时，请稍后重试'
+    timeoutMs,
+    timeoutMessage: '连接晨计平台超时，请检查手机/平板的网络后重试',
+    networkMessage: '无法连接晨计平台，请确认手机/平板能访问外网（teacher.chenji100.com）'
   });
-  if (!payload?.token || !payload?.tenantId || !payload?.schoolId) throw new Error('晨计登录状态无效，请稍后重试');
-  return payload;
+}
+
+export async function loginChenjiDirectly(account, password, { signal } = {}) {
+  let login = null;
+  let lastErrorMessage = '';
+  try {
+    login = await chenjiDirectRequest('/api/organization/auth/account_password_login', {
+      body: { account_or_mobile: account, password },
+      signal
+    });
+  } catch (error) {
+    if (isNetworkFailure(error)) throw error;
+    lastErrorMessage = error.message || '';
+  }
+  let token = login?.data?.token;
+  if (!token) {
+    // 明文若被服务端拒绝，按官网做法用 RSA 公钥加密密码后再试一次。
+    let config = null;
+    try {
+      config = await chenjiDirectRequest('/api/infra/kms/frontier/get_config', {
+        body: { key: 'password_rsa_pub' },
+        signal
+      });
+    } catch (error) {
+      if (isNetworkFailure(error)) throw error;
+    }
+    const pem = typeof config?.data === 'string' ? config.data.trim() : '';
+    if (config?.code === 200 && pem.includes('PUBLIC KEY')) {
+      try {
+        const encrypted = encryptPasswordWithRsaPem(password, pem);
+        const retry = await chenjiDirectRequest('/api/organization/auth/account_password_login', {
+          body: { account_or_mobile: account, password: encrypted },
+          signal
+        });
+        token = retry?.data?.token;
+        if (!token && (retry?.message || retry?.data?.auth_msg)) {
+          lastErrorMessage = retry.message || retry.data.auth_msg;
+        }
+      } catch (error) {
+        if (isNetworkFailure(error)) throw error;
+        lastErrorMessage = error.message || lastErrorMessage;
+      }
+    }
+  }
+  if (!token) {
+    const message = login?.message || login?.data?.auth_msg || lastErrorMessage || '账号或密码错误';
+    const error = new Error(`晨计登录失败：${message}`);
+    error.authFailed = true;
+    throw error;
+  }
+
+  const auth = await chenjiDirectRequest('/api/organization/auth', { method: 'GET', token, signal });
+  if (auth?.code !== 200 || !auth?.data) {
+    throw new Error(auth?.message || '晨计登录状态读取失败');
+  }
+  const tenantId = String(auth.data.select_tenant_id || '');
+  if (!tenantId) throw new Error('晨计账号未选择学校，无法读取考试列表');
+
+  const info = await chenjiDirectRequest(
+    `/api/organization/account/get_tenant_user_info?tenant_id=${encodeURIComponent(tenantId)}`,
+    { body: {}, token, signal }
+  );
+  const data = info?.data || {};
+  const schoolId = String(data.school_info?.school_id || data.school_info?.id || '');
+  const campusId = String(data.tenant_info?.tenant_id || tenantId);
+  if (!schoolId) throw new Error('晨计账号缺少学校信息，无法读取考试列表');
+  const subjectNames = [...new Set((Array.isArray(data.relation_info) ? data.relation_info : [])
+    .map(item => String(item?.base_subject_name || item?.subject_name || '').trim())
+    .filter(Boolean))];
+  return {
+    token,
+    tenantId,
+    schoolId,
+    campusId,
+    userName: String(data.institution_user_info?.name || auth.data.account_info?.name || ''),
+    account,
+    subjectNames
+  };
+}
+
+export async function requestChenjiSession({ apiBase, token, signal, account, password }) {
+  const submitted = account !== undefined || password !== undefined;
+  let creds;
+  if (submitted) {
+    const cleanAccount = String(account ?? '').trim();
+    const cleanPassword = String(password ?? '');
+    if (!cleanAccount || !cleanPassword) throw new Error('请输入完整的晨计账号和密码');
+    if (cleanAccount.length > 100 || cleanPassword.length > 200) throw new Error('晨计账号或密码过长');
+    creds = { account: cleanAccount, password: cleanPassword };
+  } else {
+    const saved = await requestJson(`${apiBase}/chenji/credentials`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` }
+    }, {
+      parent: signal,
+      timeoutMs: 15000,
+      timeoutMessage: '读取已保存的晨计账号超时，请稍后重试'
+    });
+    if (!saved?.account || !saved?.password) {
+      const error = new Error('首次使用请输入你的晨计账号和密码');
+      error.code = 'CHENJI_CREDENTIALS_REQUIRED';
+      error.needsCredentials = true;
+      throw error;
+    }
+    creds = { account: String(saved.account), password: String(saved.password) };
+  }
+
+  let session;
+  try {
+    session = await loginChenjiDirectly(creds.account, creds.password, { signal });
+  } catch (error) {
+    if (!submitted && error?.authFailed) {
+      const relogin = new Error('晨计登录已失效，请重新输入你的晨计账号和密码');
+      relogin.code = 'CHENJI_CREDENTIALS_REQUIRED';
+      relogin.needsCredentials = true;
+      relogin.account = creds.account;
+      throw relogin;
+    }
+    throw error;
+  }
+
+  if (submitted) {
+    await requestJson(`${apiBase}/chenji/credentials`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(creds)
+    }, {
+      parent: signal,
+      timeoutMs: 15000,
+      timeoutMessage: '保存晨计账号超时，请稍后重试'
+    });
+  }
+
+  if (!session?.token || !session?.tenantId || !session?.schoolId) {
+    throw new Error('晨计登录状态无效，请稍后重试');
+  }
+  return session;
 }
 
 function normalizeSubject(subject) {
@@ -322,7 +588,106 @@ function aggregateGradeDistributes(items) {
   }));
 }
 
-export async function buildChenjiCourseware({ apiBase, token, session, exam, examInfo, subject, classInfo, signal }) {
+function allowedImageUrl(raw) {
+  let parsed;
+  try { parsed = new URL(String(raw || '')); } catch { return null; }
+  if (!['https:', 'http:'].includes(parsed.protocol)) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.local')) return null;
+  if (!IMAGE_HOST_SUFFIXES.some(suffix => host === suffix || host.endsWith(`.${suffix}`))) return null;
+  parsed.hash = '';
+  return parsed.href;
+}
+
+function attrValue(tag, name) {
+  const match = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
+  return (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').replace(/&amp;/gi, '&').trim();
+}
+
+export function collectChenjiImageUrls(questions) {
+  const urls = new Set();
+  const scan = html => {
+    const pattern = /<img\b[^>]*>/gi;
+    let match;
+    while ((match = pattern.exec(String(html || '')))) {
+      const src = attrValue(match[0], 'src');
+      if (!src || /^data:/i.test(src)) continue;
+      const url = allowedImageUrl(src);
+      if (url) urls.add(url);
+    }
+  };
+  for (const question of Array.isArray(questions) ? questions : []) {
+    scan(question?.stemHtml);
+    scan(question?.answer);
+    scan(question?.analysisHtml);
+    for (const option of Array.isArray(question?.options) ? question.options : []) {
+      scan(option?.html);
+    }
+  }
+  return [...urls].slice(0, MAX_PREFETCH_IMAGES);
+}
+
+function sniffImageMime(bytes) {
+  if (bytes.length >= 3 && bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) return 'image/jpeg';
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47
+    && bytes[4] === 0x0D && bytes[5] === 0x0A && bytes[6] === 0x1A && bytes[7] === 0x0A) return 'image/png';
+  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
+    && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) return 'image/gif';
+  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'image/webp';
+  if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4D) return 'image/bmp';
+  return '';
+}
+
+async function fetchImageAsDataUrl(url, { signal, timeoutMs = 15000 } = {}) {
+  const guard = linkedSignal(signal, timeoutMs);
+  try {
+    const response = await fetch(url, {
+      mode: 'cors',
+      referrerPolicy: 'no-referrer',
+      cache: 'force-cache',
+      signal: guard.signal
+    });
+    if (!response.ok) return '';
+    const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+    if (contentType && !contentType.startsWith('image/')) return '';
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length < 12 || bytes.length > MAX_IMAGE_BYTES) return '';
+    const mime = sniffImageMime(bytes) || (/^image\/(png|jpe?g|gif|webp|bmp)/i.test(contentType) ? contentType.split(';')[0] : '');
+    if (!mime) return '';
+    return `data:${mime};base64,${bytesToBase64(bytes)}`;
+  } catch (error) {
+    if (signal?.aborted) throw abortError();
+    return '';
+  } finally {
+    guard.cleanup();
+  }
+}
+
+export async function prefetchChenjiImages(questions, { signal, onProgress } = {}) {
+  const urls = collectChenjiImageUrls(questions);
+  const images = {};
+  if (!urls.length) return { images, total: 0, downloaded: 0, failed: 0 };
+  let done = 0;
+  let downloaded = 0;
+  let failed = 0;
+  onProgress?.({ stage: 'images', done: 0, total: urls.length });
+  await mapWithLimit(urls, 6, async url => {
+    const dataUrl = await fetchImageAsDataUrl(url, { signal });
+    if (dataUrl) {
+      images[url] = dataUrl;
+      downloaded += 1;
+    } else {
+      failed += 1;
+    }
+    done += 1;
+    onProgress?.({ stage: 'images', done, total: urls.length });
+  });
+  return { images, total: urls.length, downloaded, failed };
+}
+
+export async function buildChenjiCourseware({ apiBase, token, session, exam, examInfo, subject, classInfo, signal, onProgress }) {
+  onProgress?.({ stage: 'questions' });
   const reportBody = {
     report_id: exam.id,
     choice_label_code: '0',
@@ -469,13 +834,22 @@ export async function buildChenjiCourseware({ apiBase, token, session, exam, exa
     }
     return a.code.localeCompare(b.code, 'zh-CN', { numeric: true }) || a.name.localeCompare(b.name, 'zh-CN');
   });
+  const questionPayloads = questions.map(item => item.payload);
+  const imageResult = await prefetchChenjiImages(questionPayloads, { signal, onProgress });
+  onProgress?.({
+    stage: 'render',
+    imageTotal: imageResult.total,
+    imageDownloaded: imageResult.downloaded,
+    imageFailed: imageResult.failed
+  });
   const payload = {
     examName: exam.name,
     subjectName: subject.name,
     className: classInfo.name,
     summary,
     students,
-    questions: questions.map(item => item.payload)
+    questions: questionPayloads,
+    images: imageResult.images
   };
   const result = await requestJson(`${apiBase}/chenji/courseware`, {
     method: 'POST',
@@ -483,9 +857,16 @@ export async function buildChenjiCourseware({ apiBase, token, session, exam, exa
     body: JSON.stringify(payload)
   }, {
     parent: signal,
-    timeoutMs: 120000,
+    timeoutMs: 180000,
     timeoutMessage: '后端生成课件超时，请稍后重试'
   });
   if (!result?.item?.id) throw new Error('后端未返回生成的课件');
-  return { item: result.item, title: result.title || result.item.title || payload.examName, count: questions.length };
+  return {
+    item: result.item,
+    title: result.title || result.item.title || payload.examName,
+    count: questions.length,
+    imageTotal: imageResult.total,
+    imageDownloaded: imageResult.downloaded,
+    imageFailed: imageResult.failed
+  };
 }

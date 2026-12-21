@@ -14,6 +14,8 @@ const ALLOWED_HTML_TAGS = new Set([
 const VOID_TAGS = new Set(['br', 'hr']);
 const IMAGE_HOST_SUFFIXES = ['chenji100.com', 'volces.com', 'aliyuncs.com', 'myqcloud.com', 'qcloud.com'];
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_CLIENT_IMAGES = 250;
+const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|gif|webp|bmp);base64,[A-Za-z0-9+/]+=*$/;
 const IMAGE_FETCH_TIMEOUT_MS = Math.max(1000, Number(process.env.CHENJI_IMAGE_TIMEOUT_MS || 12000));
 const PDF_COMMAND_TIMEOUT_MS = Math.max(5000, Number(process.env.CHENJI_PDF_TIMEOUT_MS || 60000));
 
@@ -156,6 +158,25 @@ function allowedImageUrl(raw) {
   return parsed.href;
 }
 
+function normalizeClientImages(rawImages) {
+  if (rawImages === undefined || rawImages === null) return null;
+  if (typeof rawImages !== 'object' || Array.isArray(rawImages)) {
+    throw fail(400, '课件图片数据格式无效');
+  }
+  const map = new Map();
+  let count = 0;
+  for (const [rawUrl, rawData] of Object.entries(rawImages)) {
+    if (count >= MAX_CLIENT_IMAGES) break;
+    const url = allowedImageUrl(rawUrl);
+    if (!url || typeof rawData !== 'string') continue;
+    const dataUrl = rawData.trim();
+    if (!SAFE_DATA_IMAGE_RE.test(dataUrl) || dataUrl.length > 12 * 1024 * 1024) continue;
+    map.set(url, dataUrl);
+    count += 1;
+  }
+  return map;
+}
+
 function collectImageUrls(html, set = new Set()) {
   const pattern = /<img\b[^>]*>/gi;
   let match;
@@ -264,7 +285,7 @@ function sanitizeHtml(input, imageMap = new Map()) {
     if (tagName === 'img') {
       const src = attrValue(token, 'src');
       let safeSrc = '';
-      if (/^data:image\/(png|jpeg|jpg|gif|webp|bmp);base64,[A-Za-z0-9+/]+=*$/.test(src) && src.length <= 12 * 1024 * 1024) safeSrc = src;
+      if (SAFE_DATA_IMAGE_RE.test(src) && src.length <= 12 * 1024 * 1024) safeSrc = src;
       else {
         const url = allowedImageUrl(src);
         safeSrc = (url && imageMap.get(url)) || '';
@@ -1247,17 +1268,24 @@ function createChenjiCoursewareGenerator({ publishCourseware, tempRoot, fetchImp
 
   async function generate(userId, body) {
     const data = normalizePayload(body);
+    const clientImages = normalizeClientImages(body?.images);
     await fs.mkdir(tempRoot, { recursive: true });
     const workDir = await fs.mkdtemp(path.join(tempRoot, 'chenji-'));
     try {
-      const urls = new Set();
-      for (const question of data.questions) {
-        collectImageUrls(question.stemHtml, urls);
-        collectImageUrls(question.answer, urls);
-        collectImageUrls(question.analysisHtml, urls);
-        for (const option of question.options) collectImageUrls(option.html, urls);
+      let imageMap;
+      if (clientImages !== null) {
+        // 前端已负责拉取图片并随请求传入，后端不再发起任何外网请求（适配断网内网服务器）。
+        imageMap = clientImages;
+      } else {
+        const urls = new Set();
+        for (const question of data.questions) {
+          collectImageUrls(question.stemHtml, urls);
+          collectImageUrls(question.answer, urls);
+          collectImageUrls(question.analysisHtml, urls);
+          for (const option of question.options) collectImageUrls(option.html, urls);
+        }
+        imageMap = await fetchImageMap(urls, fetchImpl);
       }
-      const imageMap = await fetchImageMap(urls, fetchImpl);
       const html = buildCoursewareHtml(data, imageMap);
       const htmlPath = path.join(workDir, 'slides.html');
       const pdfPath = path.join(workDir, 'slides.pdf');
@@ -1278,6 +1306,7 @@ function createChenjiCoursewareGenerator({ publishCourseware, tempRoot, fetchImp
 module.exports = {
   createChenjiCoursewareGenerator,
   normalizePayload,
+  normalizeClientImages,
   sanitizeHtml,
   collectImageUrls,
   allowedImageUrl,

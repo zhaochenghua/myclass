@@ -1,7 +1,7 @@
 // Temporary teaching sheet: fixed document coordinates, disposable input handlers.
 import getStroke from './perfect-freehand.mjs';
 import { canWrite } from './stylusInput.mjs?v=20261118';
-import { layoutPoint, layoutRect } from './orientation.mjs?v=20261220-orient1';
+import { layoutPoint, layoutRect } from './orientation.mjs?v=20261221-fs1';
 import { notePenEvent, stylusBusy } from './strokeInput.mjs?v=20261124-hoverfix';
 
 export class TeachingBoard {
