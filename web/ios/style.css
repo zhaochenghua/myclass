@@ -597,6 +597,21 @@ input::placeholder {
   border-top: 1px solid var(--line);
 }
 
+#viewCoursewareList > .list-footer {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+#viewCoursewareList > .list-footer > .btn {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+#cwChenjiButton[hidden] {
+  display: none;
+}
+
 /* 课件管理：按班级查看播放进度。独立一行，窄屏和横屏都不会挤占标题栏按钮。 */
 .list-filter {
   display: flex;
@@ -1606,6 +1621,7 @@ button.file-thumbnail { cursor: pointer; }
     grid-area: upload;
     display: flex;
     align-items: center;
+    gap: 0.5rem;
     padding-top: 0;
     padding-bottom: 0.6rem;
     padding-left: 0.75rem;
@@ -1613,11 +1629,12 @@ button.file-thumbnail { cursor: pointer; }
     border-bottom: 1px solid var(--line);
   }
 
-  #cwListUpload {
+  #viewCoursewareList > .list-footer > .btn {
+    flex: 0 0 auto;
     width: auto;
     min-height: 2.5rem;
-    padding: 0.4rem 0.75rem;
-    font-size: 0.85rem;
+    padding: 0.4rem 0.85rem;
+    font-size: 0.88rem;
   }
 
   /* ---- 图片视频投屏：左预览 + 右侧竖栏 ---- */
@@ -2214,8 +2231,25 @@ button.file-thumbnail { cursor: pointer; }
 }
 
 #cwChenjiButton,
+#cwListUpload,
 #chenjiGenerate {
   white-space: nowrap;
+}
+
+.cw-upload-card {
+  max-width: 26rem;
+}
+
+.cw-upload-hint {
+  margin: 0 0 0.75rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.cw-upload-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
 }
 
 /* ---------- 已存微课等弹窗头部（原用户管理菜单共用） ---------- */

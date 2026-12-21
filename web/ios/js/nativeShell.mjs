@@ -196,6 +196,7 @@ export function setupNativeShell(ctx) {
     const modalClosers = [
       ['#recordSavedDialog', '#recordSavedDone'],
       ['#updateDialog', '#updateLater'],
+      ['#cwUploadDialog', '#cwUploadClose'],
       ['#clipboardDialog', '#clipboardClose'],
       ['#chenjiDialog', '#chenjiClose'],
       ['#recordLibraryDialog', '#recordLibraryClose'],
