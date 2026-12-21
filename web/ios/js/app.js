@@ -41,7 +41,7 @@ import { createClassroom } from './classroom.js?v=20261122-class';
 import { LivePublisher } from './publisher.js';
 import { MediaPipeline } from './pipeline.js?v=20260920a';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
-import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261217-cancelfix';
+import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261221-cwpin1';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
 import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261220-prep1';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261123-micfullscreen';
@@ -4019,6 +4019,34 @@ async function loadServerCourseware({ forManage = false, classId = null } = {}) 
   }
 }
 
+function sortCoursewareItems(items) {
+  return [...items].sort((a, b) => {
+    const aPinned = a?.pinned ? String(a.pinnedAt || '') : '';
+    const bPinned = b?.pinned ? String(b.pinnedAt || '') : '';
+    if (Boolean(aPinned) !== Boolean(bPinned)) return aPinned ? -1 : 1;
+    if (aPinned && bPinned && aPinned !== bPinned) return bPinned.localeCompare(aPinned);
+    return String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''));
+  });
+}
+
+async function toggleCoursewarePin(item, items, forManage, className, button) {
+  if (!state.coursewareClient || !item?.id || button.disabled) return;
+  const nextPinned = !item.pinned;
+  button.disabled = true;
+  try {
+    const result = await state.coursewareClient.setPinned(item.id, nextPinned);
+    item.pinned = result?.pinned === true;
+    item.pinnedAt = result?.pinnedAt || null;
+    const sorted = sortCoursewareItems(items);
+    renderCoursewareList(sorted, forManage, className);
+    if (item.pinned) $('cwListBody')?.scrollTo?.({ top: 0, behavior: 'smooth' });
+    toast(item.pinned ? `已置顶《${item.title || item.fileName || '课件'}》` : '已取消置顶');
+  } catch (error) {
+    button.disabled = false;
+    toast(error.message || '置顶操作失败', { warn: true });
+  }
+}
+
 function renderCoursewareList(items, forManage, className = '') {
   const body = $('cwListBody');
   coursewareListPreviews?.destroy();
@@ -4039,7 +4067,7 @@ function renderCoursewareList(items, forManage, className = '') {
 
   for (const item of items) {
     const row = document.createElement('div');
-    row.className = 'cw-item';
+    row.className = `cw-item${item.pinned ? ' is-pinned' : ''}`;
 
     const main = document.createElement('button');
     main.type = 'button';
@@ -4098,8 +4126,20 @@ function renderCoursewareList(items, forManage, className = '') {
     del.textContent = '删除';
     del.addEventListener('click', () => confirmDeleteCourseware(item));
 
+    const thumbCol = document.createElement('div');
+    thumbCol.className = 'cw-item-thumb-col';
+    if (thumbnail) thumbCol.appendChild(thumbnail);
+    const pinBtn = document.createElement('button');
+    pinBtn.type = 'button';
+    pinBtn.className = `cw-item-pin${item.pinned ? ' is-pinned' : ''}`;
+    pinBtn.setAttribute('aria-pressed', String(Boolean(item.pinned)));
+    pinBtn.textContent = item.pinned ? '已置顶' : '置顶';
+    pinBtn.title = item.pinned ? '取消置顶' : '置顶到列表顶部';
+    pinBtn.addEventListener('click', () => toggleCoursewarePin(item, items, forManage, className, pinBtn));
+    thumbCol.appendChild(pinBtn);
+
     actions.append(dl, del);
-    row.appendChild(thumbnail);
+    row.appendChild(thumbCol);
     row.appendChild(main);
     row.appendChild(actions);
     body.appendChild(row);

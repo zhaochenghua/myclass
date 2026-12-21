@@ -240,6 +240,7 @@ const {
   remember: rememberCourseware,
   remove: deleteStoredCourseware,
   rename: renameStoredCourseware,
+  setPinned: setCoursewarePinned,
   readIndex: readCoursewareIndex
 } = coursewareStore;
 
@@ -885,6 +886,30 @@ app.put(`${PATH_PREFIX}/api/prep-board/annotations`, requireAuth, async (req, re
     const result = await coursewareStore.savePrepBoard(req.user.id, req.body?.strokes);
     res.json({ ok: true, ...result });
   } catch (error) { next(error); }
+});
+
+// 课件置顶 / 取消置顶（按当前教师账号独立保存）
+app.put(`${PATH_PREFIX}/api/courseware/:id/pin`, requireAuth, express.json(), async (req, res, next) => {
+  try {
+    const { pinned } = req.body || {};
+    if (typeof pinned !== 'boolean') {
+      res.status(400).json({ error: '请提供有效的置顶状态' });
+      return;
+    }
+    const item = await findVisibleCourseware(req.user, req.params.id);
+    if (!item) {
+      res.status(404).json({ error: '课件不存在或无权操作' });
+      return;
+    }
+    const result = await setCoursewarePinned(item.id, req.user.id, pinned);
+    if (!result) {
+      res.status(404).json({ error: '课件不存在' });
+      return;
+    }
+    res.set('Cache-Control', 'no-store').json({ ok: true, ...result });
+  } catch (error) {
+    next(error);
+  }
 });
 
 // 课件重命名

@@ -4011,6 +4011,52 @@ input::placeholder {
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+.cw-item-thumb-col {
+  flex: 0 0 96px;
+  width: 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.34rem;
+}
+
+.cw-item-thumb-col > .file-thumbnail {
+  flex: 0 0 auto;
+  width: 100%;
+  height: 72px;
+}
+
+.cw-item-pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 1.75rem;
+  padding: 0.18rem 0.3rem;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cw-item-pin:active:not(:disabled) {
+  opacity: 0.72;
+}
+
+.cw-item-pin.is-pinned {
+  color: var(--warm);
+  border-color: rgba(255, 209, 102, 0.55);
+  background: rgba(255, 209, 102, 0.14);
+}
+
+.cw-item.is-pinned {
+  border-color: rgba(255, 209, 102, 0.36);
+}
+
 /* ---- 弹窗与提示条 ---- */
 .classroom-card,
 .app-dialog {
@@ -4145,6 +4191,24 @@ input::placeholder {
     flex: 0 0 64px;
     width: 64px;
     height: 48px;
+  }
+
+  .cw-item > .cw-item-thumb-col {
+    flex: 0 0 64px;
+    width: 64px;
+    gap: 0.28rem;
+  }
+
+  .cw-item > .cw-item-thumb-col > .file-thumbnail {
+    width: 64px;
+    height: 48px;
+  }
+
+  .cw-item-pin {
+    min-height: 1.55rem;
+    padding: 0.14rem 0.2rem;
+    font-size: 0.72rem;
+    border-radius: 7px;
   }
 
   .cw-item-main {
