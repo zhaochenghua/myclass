@@ -36,7 +36,7 @@ import {
   isStandalone,
   isIos
 } from './util.js?v=20260919f';
-import { SignalingClient, resolveWebSocketUrl } from './signaling.js?v=20261124-straighten';
+import { SignalingClient, resolveWebSocketUrl } from './signaling.js?v=20261221-imgfit1';
 import { createClassroom } from './classroom.js?v=20261122-class';
 import { LivePublisher } from './publisher.js';
 import { MediaPipeline } from './pipeline.js?v=20260920a';
@@ -785,7 +785,8 @@ function resumeCourseware() {
     title: cw.title,
     page: cw.page || 1,
     screen: cw.screen || 1,
-    linkUrl: cw.linkUrl
+    linkUrl: cw.linkUrl,
+    fitMode: 'fit-width'
   });
   // 本地预览还在就按当前页重画一遍（离开期间页码可能已变），不在就重新准备
   if (state.cwPdf.doc) renderCoursewarePage(cw.page || 1);
@@ -896,7 +897,7 @@ function handleJoinAccepted() {
   if (state.screen === 'CoursewarePlay' && state.courseware && !state.coursewareSuspended) {
     const cw = state.courseware;
     state.signaling?.sendCoursewareOpen({ url: cw.url, title: cw.title,
-      page: cw.page || 1, screen: cw.screen || 1, linkUrl: cw.linkUrl });
+      page: cw.page || 1, screen: cw.screen || 1, linkUrl: cw.linkUrl, fitMode: 'fit-width' });
     notifyCoursewareViewport(true);
     return;
   }
@@ -4362,7 +4363,8 @@ async function openCourseware(item) {
     title: state.courseware.title,
     page: startPage,
     screen: 1,
-    linkUrl: state.courseware.linkUrl
+    linkUrl: state.courseware.linkUrl,
+    fitMode: 'fit-width'
   });
 
   state.screen = 'CoursewarePlay';

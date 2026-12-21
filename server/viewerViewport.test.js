@@ -64,3 +64,68 @@ test('viewport reporting recovers after stopped playback, disconnected socket an
   tick();
   assert.equal(reports[2].page,3);
 });
+
+test('courseware image uses FitWidth when progress=true while media cast keeps FitContain', () => {
+  const handleStart = source.indexOf('function handleCoursewareImageViewport(message) {');
+  const handleEnd = source.indexOf('// ---- 手机端画笔同步 ----', handleStart);
+  const baseStart = source.indexOf('function setImageViewFitMode(mode) {');
+  const clampEnd = source.indexOf('function imageViewHasPanRange()', baseStart);
+  assert.ok(handleStart > 0 && handleEnd > handleStart && baseStart > 0 && clampEnd > baseStart);
+  const snippet = [
+    source.slice(handleStart, handleEnd),
+    source.slice(baseStart, clampEnd)
+  ].join('\n');
+
+  const classes = new Set();
+  const img = {
+    naturalWidth: 1000,
+    naturalHeight: 1500,
+    style: { width: '', height: '' },
+    get offsetWidth() { return parseFloat(this.style.width) || 0; },
+    get offsetHeight() { return parseFloat(this.style.height) || 0; }
+  };
+  const overlay = {
+    clientWidth: 1920,
+    clientHeight: 1080,
+    classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) }
+  };
+  const state = {
+    courseware: null,
+    pendingTeacherViewport: null,
+    imageView: { scale: 1, centerX: 0.5, centerY: 0.5, rotation: 0, fitMode: 'fit-contain', MIN_SCALE: 1, MAX_SCALE: 8 }
+  };
+  const context = vm.createContext({
+    state,
+    elements: {
+      coursewareImage: img,
+      imagePlayerOverlay: overlay,
+      videoView: { getBoundingClientRect: () => rect(0, 0, 1920, 1080) }
+    },
+    currentContentKind: () => 'image',
+    clamp: (n, a, b) => Math.max(a, Math.min(b, n)),
+    normalizeImageRotation: r => Number(r) || 0,
+    imageRotationRefitFactor: () => 1,
+    scheduleCoursewareImageViewRender: () => {}
+  });
+  vm.runInContext(snippet, context);
+
+  // 播放课件 -> 图片（progress: true）：按大屏宽度铺满（1920 x 2880），而非 FitContain 缩成 720 x 1080
+  vm.runInContext('handleCoursewareImageViewport({ scale: 1, centerX: 0, centerY: 0, rotation: 0, page: 1, progress: true });', context);
+  assert.equal(state.imageView.fitMode, 'fit-width');
+  assert.equal(classes.has('is-fit-width'), true);
+  assert.equal(img.offsetWidth, 1920);
+  assert.equal(img.offsetHeight, 2880);
+  // 顶部对齐：limitY = (1 - 1080/2880) / 2 = 0.3125 -> centerY = 0.5 - 0.3125 = 0.1875
+  assert.ok(Math.abs(state.imageView.centerY - 0.1875) < 0.001, `expected top-aligned centerY 0.1875, got ${state.imageView.centerY}`);
+
+  // 滚动到底部（progressY = 1）-> centerY = 0.8125
+  vm.runInContext('handleCoursewareImageViewport({ scale: 1, centerX: 0, centerY: 1, rotation: 0, page: 1, progress: true });', context);
+  assert.ok(Math.abs(state.imageView.centerY - 0.8125) < 0.001, `expected bottom-aligned centerY 0.8125, got ${state.imageView.centerY}`);
+
+  // 图片投屏（progress: false）：保持 FitContain（720 x 1080）
+  vm.runInContext('handleCoursewareImageViewport({ scale: 1, centerX: 0.5, centerY: 0.5, rotation: 0 });', context);
+  assert.equal(state.imageView.fitMode, 'fit-contain');
+  assert.equal(classes.has('is-fit-width'), false);
+  assert.equal(img.offsetWidth, 720);
+  assert.equal(img.offsetHeight, 1080);
+});

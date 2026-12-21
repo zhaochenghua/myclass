@@ -1716,6 +1716,13 @@ body.toolbar-chrome-collapsed .video-status:not(.courseware-error) {
   object-fit: contain;
 }
 
+/* 课件模式图片（FitWidth）：允许按大屏宽度铺满并超出高度，由视口 transform 控制滚动与缩放 */
+.image-player-overlay.is-fit-width img {
+  max-width: none;
+  max-height: none;
+  flex-shrink: 0;
+}
+
 #coursewareVideo {
   width: 100%;
   height: 100%;

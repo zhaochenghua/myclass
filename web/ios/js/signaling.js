@@ -131,9 +131,10 @@ export class SignalingClient {
     return this.send({ type: 'teacher.orientation', ...payload });
   }
 
-  sendCoursewareOpen({ url, title, page = 1, screen = 1, linkUrl = null }) {
+  sendCoursewareOpen({ url, title, page = 1, screen = 1, linkUrl = null, fitMode = null }) {
     const message = { type: 'courseware.open', url, title, page, screen };
     if (linkUrl) message.linkUrl = linkUrl;
+    if (fitMode) message.fitMode = fitMode;
     return this.send(message);
   }
 
