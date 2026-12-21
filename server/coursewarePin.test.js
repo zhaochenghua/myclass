@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
 const { startTestServer } = require('./testSupport');
 
 async function addLink(base, token, title, url) {
@@ -13,7 +15,22 @@ async function addLink(base, token, title, url) {
 }
 
 test('courseware pin orders pinned items first per teacher and supports unpinning', async t => {
-  const server = await startTestServer();
+  const shared = {
+    id: 'shared-pin-test-1',
+    userId: 'admin',
+    title: '公共课件',
+    fileName: '公共课件',
+    linkUrl: 'https://example.com/shared',
+    url: 'https://example.com/shared',
+    size: 0,
+    createdAt: '2026-01-01T00:00:00.000Z'
+  };
+  const server = await startTestServer({
+    seed: async ({ coursewareRoot }) => {
+      await fs.mkdir(coursewareRoot, { recursive: true });
+      await fs.writeFile(path.join(coursewareRoot, 'index.json'), JSON.stringify([shared], null, 2));
+    }
+  });
   t.after(() => server.close());
   const aliceAuth = { Authorization: 'Bearer alice-test-token', 'Content-Type': 'application/json' };
   const bobAuth = { Authorization: 'Bearer bob-test-token', 'Content-Type': 'application/json' };
@@ -23,7 +40,6 @@ test('courseware pin orders pinned items first per teacher and supports unpinnin
   const second = await addLink(server.base, 'alice-test-token', '课件二', 'https://example.com/2');
   await new Promise(resolve => setTimeout(resolve, 15));
   const third = await addLink(server.base, 'alice-test-token', '课件三', 'https://example.com/3');
-  const shared = await addLink(server.base, 'admin-test-token', '公共课件', 'https://example.com/shared');
 
   // 未登录 / 参数无效 / 越权校验
   assert.equal((await fetch(`${server.base}/api/courseware/${first.id}/pin`, {
