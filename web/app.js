@@ -148,6 +148,7 @@ const state = {
     centerX: 0.5,
     centerY: 0.5,
     rotation: 0,
+    fitMode: 'fit-contain',
     MIN_SCALE: 1,
     MAX_SCALE: 8,
     // 单指/鼠标拖动平移
@@ -2019,7 +2020,8 @@ function openCourseware(message) {
     resetAnnotations();
     showCoursewareViewForImage({
       url,
-      title: typeof message.title === 'string' ? message.title : '图片'
+      title: typeof message.title === 'string' ? message.title : '图片',
+      fitMode: message.fitMode === 'fit-width' ? 'fit-width' : 'fit-contain'
     });
     return;
   }
@@ -2196,14 +2198,21 @@ function showCoursewareViewForImage(info) {
   // 打开新图片时复位缩放/平移，并裁剪溢出部分（避免沿用上一张的视口）
   elements.imagePlayerOverlay.style.overflow = 'hidden';
   resetImageViewState();
+  setImageViewFitMode(info.fitMode === 'fit-width' ? 'fit-width' : 'fit-contain');
+  elements.coursewareImage.style.width = '';
+  elements.coursewareImage.style.height = '';
   elements.coursewareImage.style.transform = '';
   elements.coursewareImage.style.transformOrigin = '';
-  elements.coursewareImage.src = info.url;
   elements.coursewareImage.onload = () => {
-    if (state.pendingTeacherViewport) handleCoursewareImageViewport(state.pendingTeacherViewport);
+    if (state.pendingTeacherViewport) {
+      handleCoursewareImageViewport(state.pendingTeacherViewport);
+    } else if (state.imageView.fitMode === 'fit-width') {
+      state.imageView.centerY = imageViewResetCenterY();
+    }
     resizeAnnotationCanvas();
     applyCoursewareImageViewTransform();
   };
+  elements.coursewareImage.src = info.url;
   elements.coursewareImage.alt = info.title || '图片';
   elements.imagePlayerOverlay.hidden = false;
   resizeAnnotationCanvas();
@@ -2598,6 +2607,9 @@ function handleCoursewareImageViewport(message) {
   if (state.courseware?.pdfDocument && state.courseware.displayedPage !== state.courseware.page) return;
   // 图片与 PDF 课件都接受手机端视口：统一写入 state.imageView 后按内容层渲染
   if (currentContentKind() === 'none') return;
+  if (currentContentKind() === 'image') {
+    setImageViewFitMode(message.progress ? 'fit-width' : 'fit-contain');
+  }
   const view = state.imageView;
   const rawScale = Number(message.scale);
   const rawCenterX = Number(message.centerX);
@@ -3054,6 +3066,21 @@ function isImageViewPanMode() {
  * baseWidth/baseHeight 与 centerX/centerY 同为屏幕方向的量，
  * 因此平移换算不需要再按旋转角度分支。
  */
+function setImageViewFitMode(mode) {
+  const next = mode === 'fit-width' ? 'fit-width' : 'fit-contain';
+  state.imageView.fitMode = next;
+  elements.imagePlayerOverlay.classList.toggle('is-fit-width', next === 'fit-width');
+}
+
+function imageViewResetCenterY() {
+  if (state.imageView.fitMode !== 'fit-width') return 0.5;
+  const { baseHeight } = imageViewBaseSize();
+  if (!baseHeight) return 0.5;
+  const rect = elements.videoView.getBoundingClientRect();
+  const limitY = Math.max(0, (1 - rect.height / baseHeight) / 2);
+  return 0.5 - limitY;
+}
+
 function imageViewBaseSize() {
   // PDF 课件：基准尺寸即整页适应后的 CSS 尺寸，页面方向固定不参与旋转换算
   if (currentContentKind() === 'pdf') {
@@ -3061,16 +3088,22 @@ function imageViewBaseSize() {
     return { baseWidth: courseware.cssWidth, baseHeight: courseware.cssHeight, refit: 1 };
   }
   const img = elements.coursewareImage;
-  const viewport=elements.imagePlayerOverlay;
-  if(img.naturalWidth && img.naturalHeight && viewport.clientWidth && viewport.clientHeight) {
-    const fit=Math.min(viewport.clientWidth/img.naturalWidth,viewport.clientHeight/img.naturalHeight);
-    img.style.width=`${img.naturalWidth*fit}px`;img.style.height=`${img.naturalHeight*fit}px`;
+  const viewport = elements.imagePlayerOverlay;
+  const isFitWidth = state.imageView.fitMode === 'fit-width';
+  if (img.naturalWidth && img.naturalHeight && viewport.clientWidth && viewport.clientHeight) {
+    // 播放课件模式图片（progress=true）与 PDF 课件、平板端保持一致走 FitWidth（按宽度铺满，长图可滚动）；
+    // 图片投屏模式保持 FitContain（整张图完整显示在屏幕内）。
+    const fit = isFitWidth
+      ? viewport.clientWidth / img.naturalWidth
+      : Math.min(viewport.clientWidth / img.naturalWidth, viewport.clientHeight / img.naturalHeight);
+    img.style.width = `${img.naturalWidth * fit}px`;
+    img.style.height = `${img.naturalHeight * fit}px`;
   }
   const width = img.offsetWidth;
   const height = img.offsetHeight;
   if (!width || !height) return { baseWidth: 0, baseHeight: 0, refit: 1 };
   const rotation = state.imageView.rotation;
-  const refit = imageRotationRefitFactor(img, rotation);
+  const refit = isFitWidth ? 1 : imageRotationRefitFactor(img, rotation);
   const swapped = rotation === 90 || rotation === 270;
   return {
     baseWidth: (swapped ? height : width) * refit,
@@ -3188,8 +3221,11 @@ function resetImageViewState() {
 
 /** 复位视图并立即生效（图片与 PDF 课件通用） */
 function resetImageView() {
-  if (currentContentKind() === 'none') return;
+  const kind = currentContentKind();
+  if (kind === 'none') return;
   resetImageViewState();
+  if (kind === 'pdf') state.imageView.centerY = coursewareResetCenterY();
+  else if (kind === 'image') state.imageView.centerY = imageViewResetCenterY();
   applyCoursewareImageViewTransform();
 }
 
@@ -4822,7 +4858,7 @@ function canResetPresentationView() {
   }
   if (kind === 'image') {
     return Math.abs(view.scale - 1) > 0.001 || Math.abs(view.centerX - 0.5) > 0.001 ||
-      Math.abs(view.centerY - 0.5) > 0.001 || Math.abs(view.rotation) > 0.001;
+      Math.abs(view.centerY - imageViewResetCenterY()) > 0.001 || Math.abs(view.rotation) > 0.001;
   }
   return false;
 }
