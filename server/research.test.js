@@ -127,15 +127,41 @@ test('production server wires research API', async t => {
   const response = await server.api('/research/settings','bob'); assert.equal((await response.json()).configured,false);
   assert.equal((await fetch(server.base+'/data/research')).status,404);
 });
-test('idle cleanup retains research accounts across terms but still removes other idle accounts', async t => {
-  const server = await startTestServer({ seed: async ({serverRoot}) => {
+test('idle cleanup keeps inactive accounts and research data while removing only their courseware', async t => {
+  const server = await startTestServer({ seed: async ({serverRoot, coursewareRoot}) => {
     const usersFile=path.join(serverRoot,'data','users.json'), users=JSON.parse(await fs.readFile(usersFile,'utf8'));
-    users.forEach(u=>{u.lastLoginAt='2020-01-01T00:00:00.000Z';}); await fs.writeFile(usersFile,JSON.stringify(users));
+    users.forEach(u=>{u.lastLoginAt='2020-01-01T00:00:00.000Z';});
+    users.push({ id: 'active', username: 'active_test', role: 'user', token: 'active-test-token',
+      passwordHash: users[0].passwordHash, createdAt: new Date().toISOString(), lastLoginAt: new Date().toISOString() });
+    await fs.writeFile(usersFile,JSON.stringify(users));
     const store=createResearchStore(path.join(serverRoot,'data','research')); await studyFixture(store);
+    await fs.mkdir(coursewareRoot, { recursive: true });
+    await fs.writeFile(path.join(coursewareRoot, 'bob-old.pdf'), '%PDF-1.4\n');
+    await fs.writeFile(path.join(coursewareRoot, 'active-keep.pdf'), '%PDF-1.4\n');
+    await fs.writeFile(path.join(coursewareRoot, 'admin-shared.pdf'), '%PDF-1.4\n');
+    await fs.writeFile(path.join(coursewareRoot, 'index.json'), JSON.stringify([
+      { id: 'bob-old', userId: 'bob', title: '旧课件', fileName: 'bob-old.pdf', size: 9, createdAt: '2020-01-01T00:00:00.000Z', url: '/myclass/public/courseware/bob-old.pdf' },
+      { id: 'active-keep', userId: 'active', title: '活跃课件', fileName: 'active-keep.pdf', size: 9, createdAt: new Date().toISOString(), url: '/myclass/public/courseware/active-keep.pdf' },
+      { id: 'admin-shared', userId: 'admin', title: '公共课件', fileName: 'admin-shared.pdf', size: 9, createdAt: '2020-01-01T00:00:00.000Z', url: '/myclass/public/courseware/admin-shared.pdf' }
+    ], null, 2));
   }}); t.after(server.close);
-  const file=path.join(server.directory,'server','data','users.json');
-  let users;
-  for(let i=0;i<50;i++){users=JSON.parse(await fs.readFile(file,'utf8'));if(!users.some(u=>u.id==='bob'))break;await new Promise(r=>setTimeout(r,20));}
-  assert.ok(users.some(u=>u.id==='alice')); assert.ok(!users.some(u=>u.id==='bob'));
-  assert.equal((await server.api('/research/studies')).status,200);
+  const indexFile = path.join(server.directory, 'courseware', 'index.json');
+  let index;
+  for (let i = 0; i < 50; i++) {
+    index = JSON.parse(await fs.readFile(indexFile, 'utf8'));
+    if (!index.some(item => item.id === 'bob-old')) break;
+    await new Promise(r => setTimeout(r, 20));
+  }
+  const users = JSON.parse(await fs.readFile(path.join(server.directory, 'server', 'data', 'users.json'), 'utf8'));
+  // 不活跃账号全部保留，不再删除账号
+  assert.ok(users.some(u => u.id === 'alice'));
+  assert.ok(users.some(u => u.id === 'bob'));
+  assert.ok(users.some(u => u.id === 'active'));
+  // 不活跃账号下的课件已清理，活跃账号与公共课件保留
+  assert.ok(!index.some(item => item.id === 'bob-old'));
+  assert.ok(index.some(item => item.id === 'active-keep'));
+  assert.ok(index.some(item => item.id === 'admin-shared'));
+  // 两个账号均可正常访问接口，研究资料保留
+  assert.equal((await server.api('/research/studies', 'alice')).status, 200);
+  assert.equal((await server.api('/courseware', 'bob')).status, 200);
 });

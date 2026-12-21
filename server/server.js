@@ -1667,37 +1667,40 @@ async function requireAdmin(req, res, next) {
   next();
 }
 
-// -- 自动清理不活跃用户 --
+// -- 自动清理不活跃账号下的课件（保留账号、班级与研究数据，仅释放课件存储空间） --
 async function cleanupInactiveUsers() {
   try {
     const users = await readUsers();
     const cutoff = Date.now() - INACTIVE_USER_DELETE_DAYS * 24 * 60 * 60 * 1000;
-    const inactive = [];
+    const inactiveIds = new Set();
     for (const u of users) {
-      if (new Date(u.lastLoginAt).getTime() < cutoff && !(await researchStore.hasData(u.id))) inactive.push(u);
+      if (!u || u.temporary || u.role === 'admin' || u.id === 'admin') continue;
+      const lastLogin = new Date(u.lastLoginAt).getTime();
+      if (!Number.isFinite(lastLogin) || lastLogin >= cutoff) continue;
+      inactiveIds.add(u.id);
     }
-    if (inactive.length === 0) return;
+    if (inactiveIds.size === 0) return;
     const index = await readCoursewareIndex();
-    const inactiveIds = new Set(inactive.map((u) => u.id));
+    const cleanedOwners = new Set();
+    let deletedCourseware = 0;
     for (const item of index) {
       if (inactiveIds.has(item.userId)) {
-        await deleteStoredCourseware(item.id, item.userId).catch(() => {});
+        const deleted = await deleteStoredCourseware(item.id, item.userId).catch(() => false);
+        if (deleted) {
+          await coursewareAdjustments.remove(item.id).catch(() => {});
+          cleanedOwners.add(item.userId);
+          deletedCourseware += 1;
+        }
       }
     }
-    for (let i = users.length - 1; i >= 0; i -= 1) {
-      if (inactiveIds.has(users[i].id)) {
-        await classStore.removeOwner(users[i].id);
-        await researchStore.removeOwner(users[i].id);
-        researchRoutes.clearOwner(users[i].id);
-        users.splice(i, 1);
-      }
+    if (deletedCourseware > 0) {
+      console.log(`清理了 ${cleanedOwners.size} 个不活跃账号下的 ${deletedCourseware} 份课件（账号已保留）`);
     }
-    await writeUsers(users);
-    console.log(`清理了 ${inactive.length} 个不活跃用户及课件`);
   } catch (error) {
-    console.error('清理不活跃用户失败:', error.message);
+    console.error('清理不活跃账号课件失败:', error.message);
   }
 }
 
-// 启动时清理
+// 启动时清理，并每日定期检查一次
 cleanupInactiveUsers();
+setInterval(cleanupInactiveUsers, 24 * 60 * 60 * 1000).unref();
