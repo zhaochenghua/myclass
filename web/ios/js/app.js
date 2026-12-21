@@ -6457,7 +6457,41 @@ function bindStaticEvents() {
     if (coursewareManageMode) manageClassesLoaded = false;
     loadServerCourseware({ forManage: coursewareManageMode });
   });
-  $('cwListUpload').addEventListener('click', () => pickCoursewareFile());
+  let cwUploadPreviousFocus = null;
+  function openCwUploadDialog() {
+    if (!state.token) {
+      toast('请先登录后再上传课件', { warn: true });
+      return;
+    }
+    cwUploadPreviousFocus = document.activeElement;
+    $('cwUploadDialog').hidden = false;
+    $('cwUploadPickFile').focus();
+  }
+  function closeCwUploadDialog({ restoreFocus = true } = {}) {
+    const dialog = $('cwUploadDialog');
+    if (dialog.hidden) return;
+    dialog.hidden = true;
+    if (restoreFocus) cwUploadPreviousFocus?.focus?.();
+    cwUploadPreviousFocus = null;
+  }
+  $('cwListUpload').addEventListener('click', openCwUploadDialog);
+  $('cwUploadClose').addEventListener('click', () => closeCwUploadDialog());
+  $('cwUploadDialog').addEventListener('click', (event) => {
+    if (event.target === $('cwUploadDialog')) closeCwUploadDialog();
+  });
+  $('cwUploadPickFile').addEventListener('click', () => {
+    closeCwUploadDialog({ restoreFocus: false });
+    pickCoursewareFile();
+  });
+  $('cwUploadPickLink').addEventListener('click', () => {
+    closeCwUploadDialog({ restoreFocus: false });
+  }, true);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !$('cwUploadDialog').hidden) {
+      event.preventDefault();
+      closeCwUploadDialog();
+    }
+  });
   $('cwListFileInput').addEventListener('change', (event) => uploadCourseware(event.target.files?.[0]));
   $('cwChenjiButton').addEventListener('click', openChenjiDialog);
   $('chenjiClose').addEventListener('click', closeChenjiDialog);
@@ -6865,7 +6899,7 @@ async function applyUpdate({ clearCache = false } = {}) {
 let nativeShell = null;
 function setupAndroidShell() {
   if (!window.MyClassNative) return;
-  import('./nativeShell.mjs?v=20261221-fs1').then(({ setupNativeShell }) => {
+  import('./nativeShell.mjs?v=20261221-cwupload1').then(({ setupNativeShell }) => {
     nativeShell = setupNativeShell({
       state: () => state,
       toast,

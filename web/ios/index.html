@@ -24,7 +24,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261221-cwlist1" />
+    <link rel="stylesheet" href="./style.css?v=20261221-cwupload1" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -543,7 +543,6 @@
         <div class="list-body" id="cwListBody"></div>
         <footer class="list-footer">
           <button class="btn btn-primary" id="cwChenjiButton" type="button" hidden>从晨计生成课件</button>
-          <button class="btn btn-ghost" data-clipboard-link type="button">剪贴板链接</button>
           <button class="btn btn-primary" id="cwListUpload" type="button">本地上传</button>
         </footer>
         <input id="cwListFileInput" type="file" hidden />
@@ -826,6 +825,32 @@
       </section>
     </div>
 
+    <div class="classroom-modal" id="cwUploadDialog" hidden>
+      <section class="classroom-card cw-upload-card" role="dialog" aria-modal="true" aria-labelledby="cwUploadTitle">
+        <header class="user-menu-header">
+          <h2 id="cwUploadTitle">本地上传</h2>
+          <button class="user-menu-close" id="cwUploadClose" type="button" aria-label="关闭">×</button>
+        </header>
+        <p class="cw-upload-hint">请选择上传方式：</p>
+        <div class="cw-upload-options">
+          <button class="btn menu-tile menu-tile-primary" id="cwUploadPickFile" type="button">
+            <span class="menu-tile-icon tone-emerald" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>
+            </span>
+            <span class="menu-tile-text"><strong>本机文件</strong><small>选择 PPT、PDF、Word、图片、视频或网页课件</small></span>
+            <span class="menu-tile-arrow" aria-hidden="true">›</span>
+          </button>
+          <button class="btn menu-tile" id="cwUploadPickLink" data-clipboard-link type="button">
+            <span class="menu-tile-icon tone-sky" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            </span>
+            <span class="menu-tile-text"><strong>剪贴板链接</strong><small>读取剪贴板中的网页或视频链接并保存为课件</small></span>
+            <span class="menu-tile-arrow" aria-hidden="true">›</span>
+          </button>
+        </div>
+      </section>
+    </div>
+
     <div class="classroom-modal" id="clipboardDialog" hidden>
         <section class="classroom-card clipboard-card" role="dialog" aria-modal="true" aria-labelledby="clipboardTitle">
         <h2 id="clipboardTitle">保存剪贴板链接</h2>
@@ -878,7 +903,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261122-display"></script>
-    <script type="module" src="./js/app.js?v=20261221-fs1"></script>
+    <script type="module" src="./js/app.js?v=20261221-cwupload1"></script>
   </body>
 </html>
 
