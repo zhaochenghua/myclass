@@ -5439,7 +5439,7 @@ async function startMicroLesson(item) {
       session.board.setEnabled(true);
       session.board.setPenMode(true);
       session.board.replaceStrokes([]);
-      void session.board.replaceImages([]);
+      session.board.setImages([]);
       session.board.render();
       setAnnotateSaveStatus('saved', '空白白板 · 书写后自动存为课件');
       updateRecordPageBar();
