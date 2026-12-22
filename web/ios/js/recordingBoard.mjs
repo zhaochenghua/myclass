@@ -1,20 +1,54 @@
 import { TeachingBoard } from './teachingBoard.mjs?v=20261217-home';
 import { layoutPoint } from './orientation.mjs?v=20261221-fs1';
 
+function canvasToDataUrl(source) {
+  if (typeof source?.toDataURL === 'function') {
+    try { return source.toDataURL('image/jpeg', 0.86); } catch { /* fallback */ }
+  }
+  const w = source?.naturalWidth || source?.width || 1;
+  const h = source?.naturalHeight || source?.height || 1;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(source, 0, 0, w, h);
+  return c.toDataURL('image/jpeg', 0.86);
+}
+
 // The classroom board's world coordinates and gestures, with a local document
 // instead of the classroom's authoritative websocket document.
 export class RecordingBoard extends TeachingBoard {
   constructor(canvas, changed) {
     super({ canvas, emit: () => {}, onChange: changed, onHover: changed });
-    this.ready = true; this.light = true; this.images = []; this.editImages = false; this.redoStack = [];
+    this.ready = true;
+    this.light = true;
+    this.images = [];
+    this.editImages = false;
+    this.redoStack = [];
     this.emit = () => { this.pendingLocal.clear(); };
     this.onRender = changed;
+    this.imageSeq = 0;
   }
+
   get enabled() { return this.ready; }
   get penMode() { return !this.panMode && !this.editImages; }
   get count() { return this.strokes.length + (this.active ? 1 : 0); }
   get canRedo() { return this.redoStack.length > 0; }
-  setEnabled(value) { this.ready = value; if (!value) { this.finish(); this.clearHover(); this.pointers.clear(); this.stylusPointers.clear(); this.touchPen = null; this.penContact = null; } }
+
+  setEnabled(value) {
+    this.ready = value;
+    if (!value) {
+      this.finish();
+      this.clearHover();
+      this.pointers.clear();
+      this.stylusPointers.clear();
+      this.touchPen = null;
+      this.penContact = null;
+    }
+  }
+
   setPenMode(value) { this.finish(); this.panMode = !value; this.editImages = false; }
   setColor(color) { this.finish(); this.color = color; this.eraser = false; this.editImages = false; }
   setPenType(type) { this.finish(); this.penType = ['pen', 'calligraphy', 'highlighter'].includes(type) ? type : 'pen'; this.eraser = false; this.editImages = false; }
@@ -23,36 +57,225 @@ export class RecordingBoard extends TeachingBoard {
   endActiveStroke() { this.finish(); this.pointers.clear(); }
   currentStrokes() { this.finish(); return structuredClone(this.strokes); }
   replaceStrokes(strokes) { this.strokes = structuredClone(strokes); this.redoStack = []; this.draw(); }
-  undo() { this.finish(); if (!this.strokes.length) return false; const removed = this.strokes.pop(); if (removed) this.redoStack.push(removed); this.emit({ action: 'undo' }); this.draw(); this.onChange?.(); return true; }
-  redo() { this.finish(); if (!this.redoStack.length) return false; this.strokes.push(this.redoStack.pop()); this.emit({ action: 'redo' }); this.draw(); this.onChange?.(); return true; }
-  clear() { this.finish(); const any = !!this.strokes.length; this.strokes = []; this.redoStack = []; this.emit({ action: 'clear' }); this.draw(); this.onChange?.(); return any; }
-  reset() { this.finish(); this.touchPen = null; this.penContact = null; this.strokes = []; this.redoStack = []; this.images = []; this.selected = null; this.resetViewport(); }
+
+  exportImages() {
+    return (this.images || []).map((item) => {
+      if (!item.dataUrl) item.dataUrl = canvasToDataUrl(item.image);
+      return {
+        id: item.id,
+        x: Math.round(item.x * 100) / 100,
+        y: Math.round(item.y * 100) / 100,
+        w: Math.round(item.w * 100) / 100,
+        h: Math.round(item.h * 100) / 100,
+        dataUrl: item.dataUrl
+      };
+    });
+  }
+
+  async replaceImages(list) {
+    const entries = Array.isArray(list) ? list : [];
+    const loaded = [];
+    for (const raw of entries) {
+      if (!raw?.dataUrl) continue;
+      try {
+        const img = await new Promise((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('load failed'));
+          el.src = raw.dataUrl;
+        });
+        loaded.push({
+          id: raw.id || `img-${Date.now()}-${++this.imageSeq}`,
+          image: img,
+          dataUrl: raw.dataUrl,
+          x: Number(raw.x) || 0,
+          y: Number(raw.y) || 0,
+          w: Math.max(24, Number(raw.w) || img.naturalWidth || 200),
+          h: Math.max(24, Number(raw.h) || img.naturalHeight || 200)
+        });
+      } catch { /* ignore corrupted image */ }
+    }
+    this.images = loaded;
+    this.selected = null;
+    this.draw();
+    this.onChange?.();
+  }
+
+  undo() {
+    this.finish();
+    if (!this.strokes.length) return false;
+    const removed = this.strokes.pop();
+    if (removed) this.redoStack.push(removed);
+    this.emit({ action: 'undo' });
+    this.draw();
+    this.onChange?.();
+    return true;
+  }
+
+  redo() {
+    this.finish();
+    if (!this.redoStack.length) return false;
+    this.strokes.push(this.redoStack.pop());
+    this.emit({ action: 'redo' });
+    this.draw();
+    this.onChange?.();
+    return true;
+  }
+
+  clear() {
+    this.finish();
+    const any = !!this.strokes.length;
+    this.strokes = [];
+    this.redoStack = [];
+    this.emit({ action: 'clear' });
+    this.draw();
+    this.onChange?.();
+    return any;
+  }
+
+  reset() {
+    this.finish();
+    this.touchPen = null;
+    this.penContact = null;
+    this.strokes = [];
+    this.redoStack = [];
+    this.images = [];
+    this.selected = null;
+    this.resetViewport();
+  }
+
   render() { this.draw(); }
   invalidate() { this.draw(); }
   requestFullRedraw() {}
   flushPendingRender() { this.draw(); }
+
   setHover(e) {
     const { r, scale, x, y } = this.geometry(), p = layoutPoint(e);
     this.hoverPoint = { x: (p.x - r.left - x) / (1600 * scale), y: (p.y - r.top - y) / (900 * scale), radius: 10 / (1600 * scale) };
-    this.queueHover(this.hoverPoint); this.draw();
+    this.queueHover(this.hoverPoint);
+    this.draw();
   }
+
   addImage(image) {
     this.finish();
     const { r, scale, x, y } = this.geometry();
-    const fit = Math.min(r.width * .7 / image.width, r.height * .7 / image.height) / scale;
-    const w = image.width * fit, h = image.height * fit;
-    this.selected = { image, x: (r.width / 2 - x) / scale - w / 2, y: (r.height / 2 - y) / scale - h / 2, w, h };
-    this.images.push(this.selected); this.editImages = true; this.draw(); this.onChange?.();
+    const iw = Math.max(1, image.naturalWidth || image.width || 1);
+    const ih = Math.max(1, image.naturalHeight || image.height || 1);
+    const fit = Math.min((r.width * 0.72) / iw, (r.height * 0.72) / ih) / scale;
+    const w = Math.max(48, iw * fit);
+    const h = Math.max(48, ih * fit);
+    const entry = {
+      id: `img-${Date.now()}-${++this.imageSeq}`,
+      image,
+      dataUrl: canvasToDataUrl(image),
+      x: (r.width / 2 - x) / scale - w / 2,
+      y: (r.height / 2 - y) / scale - h / 2,
+      w,
+      h
+    };
+    this.selected = entry;
+    this.images.push(entry);
+    this.editImages = true;
+    this.emit({ action: 'images' });
+    this.draw();
+    this.onChange?.();
   }
-  removeImage() { if (!this.selected) return; this.images = this.images.filter(i => i !== this.selected); this.selected = null; this.draw(); this.onChange?.(); }
-  resizeImage(factor) {
-    const i = this.selected; if (!i) return;
-    const next = Math.max(24, Math.min(20000, i.w * factor)), ratio = next / i.w;
-    i.x -= (next - i.w) / 2; i.y -= (i.h * ratio - i.h) / 2; i.w = next; i.h *= ratio; this.draw();
+
+  removeImage() {
+    if (!this.selected) return;
+    this.images = this.images.filter((i) => i !== this.selected);
+    this.selected = this.images.at(-1) || null;
+    if (!this.images.length) this.editImages = false;
+    this.emit({ action: 'images' });
+    this.draw();
+    this.onChange?.();
   }
+
+  resizeImage(factor, notify = true) {
+    const i = this.selected;
+    if (!i) return;
+    const next = Math.max(24, Math.min(20000, i.w * factor));
+    const ratio = next / i.w;
+    i.x -= (next - i.w) / 2;
+    i.y -= (i.h * ratio - i.h) / 2;
+    i.w = next;
+    i.h *= ratio;
+    if (notify) this.emit({ action: 'images' });
+    this.draw();
+  }
+
+  rotateImage() {
+    const i = this.selected;
+    if (!i || !i.image) return;
+    const sw = i.image.naturalWidth || i.image.width || 1;
+    const sh = i.image.naturalHeight || i.image.height || 1;
+    const c = document.createElement('canvas');
+    c.width = sh;
+    c.height = sw;
+    const ctx = c.getContext('2d');
+    ctx.translate(c.width / 2, c.height / 2);
+    ctx.rotate(Math.PI / 2);
+    ctx.drawImage(i.image, -sw / 2, -sh / 2, sw, sh);
+    const cx = i.x + i.w / 2;
+    const cy = i.y + i.h / 2;
+    const nextW = i.h;
+    const nextH = i.w;
+    i.image = c;
+    i.dataUrl = canvasToDataUrl(c);
+    i.w = nextW;
+    i.h = nextH;
+    i.x = cx - nextW / 2;
+    i.y = cy - nextH / 2;
+    this.emit({ action: 'images' });
+    this.draw();
+    this.onChange?.();
+  }
+
+  replaceSelectedImage(canvas) {
+    const i = this.selected;
+    if (!i || !canvas) return;
+    const cx = i.x + i.w / 2;
+    const cy = i.y + i.h / 2;
+    const area = Math.max(48 * 48, i.w * i.h);
+    const aspect = (canvas.width || 1) / Math.max(1, canvas.height || 1);
+    const nextW = Math.max(48, Math.min(20000, Math.sqrt(area * aspect)));
+    const nextH = Math.max(48, nextW / aspect);
+    i.image = canvas;
+    i.dataUrl = canvasToDataUrl(canvas);
+    i.w = nextW;
+    i.h = nextH;
+    i.x = cx - nextW / 2;
+    i.y = cy - nextH / 2;
+    this.emit({ action: 'images' });
+    this.draw();
+    this.onChange?.();
+  }
+
   drawBackground(ctx, { scale, x, y }) {
-    for (const i of this.images || []) ctx.drawImage(i.image, x + i.x * scale, y + i.y * scale, i.w * scale, i.h * scale);
+    for (const i of this.images || []) {
+      ctx.drawImage(i.image, x + i.x * scale, y + i.y * scale, i.w * scale, i.h * scale);
+      if (this.editImages && i === this.selected) {
+        const bx = x + i.x * scale;
+        const by = y + i.y * scale;
+        const bw = i.w * scale;
+        const bh = i.h * scale;
+        ctx.save();
+        ctx.strokeStyle = '#0ea5e9';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeRect(bx, by, bw, bh);
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#0ea5e9';
+        for (const [hx, hy] of [[bx, by], [bx + bw, by], [bx, by + bh], [bx + bw, by + bh]]) {
+          ctx.beginPath();
+          ctx.arc(hx, hy, 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
   }
+
   input(e) {
     if (!this.ready) return;
     if (!this.editImages) {
@@ -66,17 +289,34 @@ export class RecordingBoard extends TeachingBoard {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       try { this.canvas.setPointerCapture(e.pointerId); } catch {}
       const wx = (p.x - r.left - x) / scale, wy = (p.y - r.top - y) / scale;
-      if (!this.pointers.size) this.selected = [...this.images].reverse().find(i => wx >= i.x && wx <= i.x + i.w && wy >= i.y && wy <= i.y + i.h) || null;
+      if (!this.pointers.size) {
+        this.selected = [...this.images].reverse().find(i => wx >= i.x && wx <= i.x + i.w && wy >= i.y && wy <= i.y + i.h) || null;
+        this.draw();
+        this.onChange?.();
+      }
       this.pointers.set(e.pointerId, p);
+      this.imageDragged = false;
     } else if (e.type === 'pointermove') {
       const before = this.pointers.get(e.pointerId);
       if (!before) return;
       const other = [...this.pointers.entries()].find(([id]) => id !== e.pointerId)?.[1];
       if (this.selected) {
-        if (other) this.resizeImage(Math.hypot(p.x - other.x, p.y - other.y) / Math.max(1, Math.hypot(before.x - other.x, before.y - other.y)));
-        else { this.selected.x += (p.x - before.x) / scale; this.selected.y += (p.y - before.y) / scale; }
+        if (other) {
+          this.resizeImage(Math.hypot(p.x - other.x, p.y - other.y) / Math.max(1, Math.hypot(before.x - other.x, before.y - other.y)), false);
+        } else {
+          this.selected.x += (p.x - before.x) / scale;
+          this.selected.y += (p.y - before.y) / scale;
+        }
+        this.imageDragged = true;
       }
-      this.pointers.set(e.pointerId, p); this.draw();
-    } else { this.pointers.delete(e.pointerId); }
+      this.pointers.set(e.pointerId, p);
+      this.draw();
+    } else {
+      this.pointers.delete(e.pointerId);
+      if (this.imageDragged && !this.pointers.size) {
+        this.imageDragged = false;
+        this.emit({ action: 'images' });
+      }
+    }
   }
 }

@@ -868,15 +868,21 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
   async function prepBoard(userId) {
     try {
       const raw = JSON.parse(await fs.promises.readFile(prepBoardFile(userId), 'utf8'));
-      return Array.isArray(raw?.strokes) ? raw.strokes : [];
+      return {
+        strokes: Array.isArray(raw?.strokes) ? raw.strokes : [],
+        images: Array.isArray(raw?.images) ? raw.images : []
+      };
     } catch (error) {
-      if (error.code === 'ENOENT') return [];
+      if (error.code === 'ENOENT') return { strokes: [], images: [] };
       throw error;
     }
   }
 
-  function savePrepBoard(userId, strokes) {
+  function savePrepBoard(userId, strokes, images = []) {
     if (!Array.isArray(strokes) || strokes.length > 5000) throw storageError(400, '白板笔迹数量超出限制');
+    if (images !== undefined && (!Array.isArray(images) || images.length > 24)) {
+      throw storageError(400, '白板图片数量超出限制');
+    }
     const cleaned = strokes.map(s => {
       if (!s || !Array.isArray(s.points) || s.points.length > 10000) throw storageError(400, '白板笔迹格式无效');
       return {
@@ -898,15 +904,33 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
         })
       };
     });
-    const payload = JSON.stringify({ strokes: cleaned });
-    if (Buffer.byteLength(payload) > 4 * 1024 * 1024) throw storageError(413, '白板笔迹过大');
+    const cleanedImages = (Array.isArray(images) ? images : []).map(img => {
+      const x = Number(img?.x), y = Number(img?.y), w = Number(img?.w), h = Number(img?.h);
+      const dataUrl = typeof img?.dataUrl === 'string' ? img.dataUrl : '';
+      if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0 || w > 30000 || h > 30000) {
+        throw storageError(400, '白板图片尺寸无效');
+      }
+      if (!/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl) || dataUrl.length > 6 * 1024 * 1024) {
+        throw storageError(400, '白板图片格式无效或过大');
+      }
+      return {
+        id: typeof img.id === 'string' ? img.id.slice(0, 120) : crypto.randomUUID(),
+        x: Math.round(x * 100) / 100,
+        y: Math.round(y * 100) / 100,
+        w: Math.round(w * 100) / 100,
+        h: Math.round(h * 100) / 100,
+        dataUrl
+      };
+    });
+    const payload = JSON.stringify({ strokes: cleaned, images: cleanedImages });
+    if (Buffer.byteLength(payload) > 16 * 1024 * 1024) throw storageError(413, '白板内容过大');
     return mutate(async () => {
       const target = prepBoardFile(userId);
       await fs.promises.mkdir(path.dirname(target), { recursive: true });
       const tmp = `${target}.${crypto.randomBytes(6).toString('hex')}.tmp`;
       await fs.promises.writeFile(tmp, payload, { mode: 0o600 });
       await fs.promises.rename(tmp, target);
-      return { count: cleaned.length };
+      return { count: cleaned.length, imageCount: cleanedImages.length };
     });
   }
 

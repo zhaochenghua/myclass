@@ -1,6 +1,6 @@
 import { TeachingBoard } from './teachingBoard.mjs?v=20261217-home';
 import { bindStylusShortcuts } from './stylusShortcuts.mjs?v=20261123';
-import { RecordingBoard } from './recordingBoard.mjs?v=20261222-prep2';
+import { RecordingBoard } from './recordingBoard.mjs?v=20261222-prep3';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
 import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261217-home';
 let lessonToolbars=[];
@@ -18,6 +18,7 @@ import { createDocumentPreview } from './documentPreview.mjs?v=20261222-prep2';
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261222-prep2';
 import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
+import { openImageCropper, openCoursewareSnipDialog } from './imageCropper.mjs?v=20261222-prep3';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：
 //   auth -> home(备课 / 上课 / 设置) -> 课堂菜单 -> (live | courseware | record)
@@ -4574,8 +4575,13 @@ async function loadPrepBoardAnnotations() {
     });
     if (!res.ok) return;
     const data = await res.json();
-    if (Array.isArray(data.strokes) && data.strokes.length && s.infiniteBoard && state.screen === 'Record') {
-      s.infiniteBoard.replaceStrokes(data.strokes);
+    if (s.infiniteBoard && state.screen === 'Record') {
+      if (Array.isArray(data.strokes) && data.strokes.length) {
+        s.infiniteBoard.replaceStrokes(data.strokes);
+      }
+      if (Array.isArray(data.images) && data.images.length) {
+        await s.infiniteBoard.replaceImages(data.images);
+      }
       refreshRecordBar();
     }
   } catch { /* ignore */ }
@@ -4600,6 +4606,7 @@ function flushPrepBoardSave() {
     return s.saveChain;
   }
   const strokes = s.infiniteBoard.currentStrokes();
+  const images = s.infiniteBoard.exportImages();
   s.prepBoardDirty = false;
   const token = state.token;
   const apiBase = state.apiBase;
@@ -4611,7 +4618,7 @@ function flushPrepBoardSave() {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({ strokes })
+        body: JSON.stringify({ strokes, images })
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       if (!s.pendingActions.length && !s.failedBatches.length && !s.prepBoardDirty) {
@@ -5406,7 +5413,14 @@ function refreshRecordBar() {
   $('recordInsertImage').hidden = !whiteboard;
   $('recordEditImage').hidden = !whiteboard || !session.infiniteBoard?.images.length;
   $('recordResetBoard').hidden = !whiteboard;
-  $('recordImageTools').hidden = !whiteboard || !session.infiniteBoard?.editImages;
+  const editingImg = whiteboard && !!session.infiniteBoard?.editImages;
+  $('recordImageTools').hidden = !editingImg;
+  if (editingImg) {
+    const hasSel = !!session.infiniteBoard?.selected;
+    for (const id of ['recordImageSmaller', 'recordImageLarger', 'recordImageRotate', 'recordImageCrop', 'recordImageDelete']) {
+      if ($(id)) $(id).disabled = !hasSel;
+    }
+  }
   if ($('recordToMicroLesson')) {
     $('recordToMicroLesson').hidden = session.mode !== 'annotate' || !microLessonRecordingSupported();
   }
@@ -5820,6 +5834,7 @@ function exitRecord() {
   $('recordBoard').hidden = true;
   $('recordInfiniteCanvas').hidden = true;
   $('recordImageTools').hidden = true;
+  if ($('recordInsertDialog')) $('recordInsertDialog').hidden = true;
   $('recordActions').hidden = false;
   $('recordTimer').textContent = '00:00';
   $('recordTimer').classList.remove('is-recording', 'is-saved', 'is-saving', 'is-save-error');
@@ -5881,27 +5896,103 @@ function bindRecordTools() {
     if (session.whiteboardActive) setRecordWhiteboard(false);
     else setRecordWhiteboard(true, session.mode === 'record' ? captureRecordPicture() : null);
   });
-  $('recordInsertImage').addEventListener('click', () => $('recordImageInput').click());
+  $('recordInsertImage').addEventListener('click', () => {
+    if (!session.whiteboardActive || !session.infiniteBoard) return;
+    $('recordInsertDialog').hidden = false;
+  });
+  $('recordInsertClose')?.addEventListener('click', () => { $('recordInsertDialog').hidden = true; });
+  $('recordInsertDialog')?.addEventListener('click', (event) => {
+    if (event.target === $('recordInsertDialog')) $('recordInsertDialog').hidden = true;
+  });
+  $('recordInsertLocal')?.addEventListener('click', () => {
+    $('recordInsertDialog').hidden = true;
+    const input = $('recordImageInput');
+    input.value = '';
+    input.click();
+  });
+  $('recordInsertCourseware')?.addEventListener('click', async () => {
+    $('recordInsertDialog').hidden = true;
+    const board = session.infiniteBoard;
+    if (!board || !session.whiteboardActive) return;
+    try {
+      let items = recordListItems;
+      if ((!items || !items.length) && state.coursewareClient) {
+        items = await state.coursewareClient.list(classroom.currentClassId()).catch(() => []);
+        if (items.length) recordListItems = items;
+      }
+      const cropped = await openCoursewareSnipDialog({
+        root: $('displayContent'),
+        items,
+        currentItem: session.item,
+        currentPage: session.page || 1
+      });
+      if (!cropped) return;
+      if (board !== session.infiniteBoard || !session.whiteboardActive || state.screen !== 'Record') return;
+      board.addImage(cropped);
+      markRecordDirty();
+      refreshRecordBar();
+      toast('已插入截取画面，可拖动/双指缩放调整，点「完成」开始书写');
+    } catch (error) {
+      toast(error?.message || '截取课件画面失败', { warn: true });
+    }
+  });
   $('recordImageInput').addEventListener('change', async event => {
-    const board = session.infiniteBoard, files = [...event.target.files]; event.target.value = '';
+    const board = session.infiniteBoard, files = [...(event.target.files || [])]; event.target.value = '';
+    if (!files.length) return;
     for (const file of files) {
       const url = URL.createObjectURL(file);
       try {
         const image = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = () => reject(new Error('图片无法打开')); i.src = url; });
         if (board !== session.infiniteBoard || !session.whiteboardActive || state.screen !== 'Record') return;
-        const canvas = document.createElement('canvas'), fit = Math.min(1, 1920 / Math.max(image.width, image.height));
-        canvas.width = Math.max(1, Math.round(image.width * fit)); canvas.height = Math.max(1, Math.round(image.height * fit));
-        canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height); board.addImage(canvas);
+        const cropped = await openImageCropper({
+          root: $('displayContent'),
+          source: image,
+          title: '裁剪要插入的图片',
+          confirmText: '确认插入'
+        });
+        if (!cropped) continue;
+        if (board !== session.infiniteBoard || !session.whiteboardActive || state.screen !== 'Record') return;
+        board.addImage(cropped);
+        markRecordDirty();
+        toast('已插入图片，可拖动/双指缩放调整，点「完成」开始书写');
       } catch (error) { toast(error.message || '图片无法打开', { warn: true }); }
       finally { URL.revokeObjectURL(url); }
     }
     refreshRecordBar();
   });
-  $('recordEditImage').addEventListener('click', () => { session.board.endActiveStroke(); session.infiniteBoard.editImages = true; refreshRecordBar(); });
-  $('recordImageDone').addEventListener('click', () => { session.infiniteBoard.editImages = false; refreshRecordBar(); });
-  $('recordImageSmaller').addEventListener('click', () => session.infiniteBoard.resizeImage(1 / 1.2));
-  $('recordImageLarger').addEventListener('click', () => session.infiniteBoard.resizeImage(1.2));
-  $('recordImageDelete').addEventListener('click', () => { session.infiniteBoard.removeImage(); refreshRecordBar(); });
+  $('recordEditImage').addEventListener('click', () => {
+    session.board.endActiveStroke();
+    if (!session.infiniteBoard.selected && session.infiniteBoard.images.length) {
+      session.infiniteBoard.selected = session.infiniteBoard.images.at(-1);
+    }
+    session.infiniteBoard.editImages = true;
+    session.infiniteBoard.draw();
+    refreshRecordBar();
+  });
+  $('recordImageDone').addEventListener('click', () => {
+    session.infiniteBoard.editImages = false;
+    session.infiniteBoard.draw();
+    refreshRecordBar();
+  });
+  $('recordImageSmaller').addEventListener('click', () => { session.infiniteBoard.resizeImage(1 / 1.2); markRecordDirty(); });
+  $('recordImageLarger').addEventListener('click', () => { session.infiniteBoard.resizeImage(1.2); markRecordDirty(); });
+  $('recordImageRotate')?.addEventListener('click', () => { session.infiniteBoard.rotateImage(); markRecordDirty(); });
+  $('recordImageCrop')?.addEventListener('click', async () => {
+    const board = session.infiniteBoard;
+    const sel = board?.selected;
+    if (!sel?.image) return;
+    const cropped = await openImageCropper({
+      root: $('displayContent'),
+      source: sel.image,
+      title: '重新裁剪图片',
+      confirmText: '确认裁剪'
+    });
+    if (!cropped || board !== session.infiniteBoard || board.selected !== sel) return;
+    board.replaceSelectedImage(cropped);
+    markRecordDirty();
+    refreshRecordBar();
+  });
+  $('recordImageDelete').addEventListener('click', () => { session.infiniteBoard.removeImage(); markRecordDirty(); refreshRecordBar(); });
   $('recordResetBoard').addEventListener('click', () => session.infiniteBoard.resetViewport());
   // 任何落笔/拖动都算画面变了：录制时按这个标记重画合成帧，
   // 没在写的时候不再每 67ms 合成一次，主线程专心处理笔迹。
