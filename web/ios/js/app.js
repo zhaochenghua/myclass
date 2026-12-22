@@ -4977,7 +4977,11 @@ function renderRecordList(items, message) {
   }
   for (const item of filtered) {
     const kind = recordCoursewareKind(item);
-    const pages = Number(item.playbackProgress?.pageCount) || 0;
+    const pages = Number(item.pageCount)
+      || Number(item.playbackProgress?.pageCount)
+      || Number(item.conversion?.statePages?.length)
+      || Number(item.conversion?.slideCount)
+      || 0;
     let subtitle = '课件';
     if (kind === 'image') subtitle = '图片';
     else if (pages > 0) subtitle = `课件 · ${pages} 页`;
