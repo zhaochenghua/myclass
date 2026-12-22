@@ -9,6 +9,8 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.projection.MediaProjectionManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
@@ -78,6 +80,10 @@ class MainActivity : ComponentActivity() {
     private var trustedHosts: Set<String> = emptySet()
     private var updateManager: UpdateManager? = null
     private var lastBackAt = 0L
+    @Volatile private var probingServer = false
+    private var lastRecheckAt = 0L
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val scheduledRecheck = Runnable { recheckServerIfNeeded(force = false) }
 
     /** 课件播放页打开时由网页置位：音量键翻页。 */
     @Volatile var pagingKeys = false
@@ -170,6 +176,7 @@ class MainActivity : ComponentActivity() {
         })
 
         handleIncoming(intent)
+        registerNetworkMonitor()
         connectToServer()
     }
 
@@ -193,6 +200,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         updateManager?.onResumeFromSettings()
         webView?.onResume()
+        // 从后台回到前台（例如从校外回到校内，或从校内回到校外）：自动复测，优先切回校内。
+        recheckServerIfNeeded(force = false)
     }
 
     override fun onPause() {
@@ -202,6 +211,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        unregisterNetworkMonitor()
         endScreenShare("应用已关闭", notifyWeb = false)
         main.removeCallbacksAndMessages(null)
         webView?.let {
@@ -243,31 +253,126 @@ class MainActivity : ComponentActivity() {
         statusView.bringToFront()
     }
 
+    private fun internalBaseUrl(): String = BuildConfig.SERVER_BASE_URL.trimEnd('/')
+    private fun externalBaseUrl(): String = BuildConfig.EXTERNAL_SERVER_BASE_URL.trimEnd('/')
+
+    private fun serverCandidates(): List<String> = listOf(internalBaseUrl(), externalBaseUrl())
+        .filter { it.isNotBlank() }
+        .distinct()
+
+    private fun registerNetworkMonitor() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                // 切网/连上 Wi-Fi 后稍等 800ms 让路由与 DHCP 稳定，再复测校内是否通畅。
+                main.removeCallbacks(scheduledRecheck)
+                main.postDelayed(scheduledRecheck, 800L)
+            }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        }
+    }
+
+    private fun unregisterNetworkMonitor() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
+    }
+
+    fun reconnectServer() {
+        runOnUiThread { connectToServer() }
+    }
+
     private fun connectToServer() {
+        if (probingServer) return
+        probingServer = true
         showStatus("正在连接服务器…", retry = false)
-        // 严格按顺序探测：每次启动都先试校内地址（10.30.13.1），不通再回退公网地址，
-        // 避免老师在校外用过后回到学校仍一直连着公网演示服。
-        val candidates = listOf(BuildConfig.SERVER_BASE_URL, BuildConfig.EXTERNAL_SERVER_BASE_URL)
-            .map { it.trimEnd('/') }.filter { it.isNotBlank() }.distinct()
+        // 严格按顺序探测：每次连接都先快速试校内地址（10.30.13.1），只有校内不通才临时切到校外公网地址。
+        val candidates = serverCandidates()
         trustedHosts = candidates.mapNotNull { Net.hostOf(it) }.toSet()
+        val internal = internalBaseUrl()
+        val external = externalBaseUrl()
         thread(name = "myclass-probe") {
             val chosen = candidates.firstOrNull { probe(it) }
             runOnUiThread {
+                probingServer = false
+                lastRecheckAt = System.currentTimeMillis()
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (chosen == null) {
                     showStatus("无法连接服务器\n请检查网络（校内需连接校园网）", retry = true)
                 } else {
+                    val prev = baseUrl
                     baseUrl = chosen
                     openWeb(chosen)
+                    if (chosen == external && internal.isNotBlank() && chosen != internal && prev != external) {
+                        Toast.makeText(this, "校内网络暂不可达，已临时切换至校外服务器", Toast.LENGTH_SHORT).show()
+                    }
                     if (updateManager == null) updateManager = UpdateManager(this).also { it.checkForUpdate() }
                 }
             }
         }
     }
 
+    /**
+     * 前台恢复或网络切换时静默复测：
+     * - 当前在校外服时：只要校内服一通，立即切回校内服；
+     * - 当前在校内服时：校内服通则无打扰保持；只有确认校内服不通且校外服通时，才临时切到校外服。
+     */
+    private fun recheckServerIfNeeded(force: Boolean) {
+        if (isFinishing || isDestroyed || probingServer || screenPublisher != null) return
+        val current = baseUrl
+        if (current == null) {
+            connectToServer()
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (!force && now - lastRecheckAt < 2500L) return
+        lastRecheckAt = now
+        val internal = internalBaseUrl()
+        val external = externalBaseUrl()
+        if (internal.isBlank() || external.isBlank() || internal == external) return
+
+        probingServer = true
+        thread(name = "myclass-reprobe") {
+            var target: String? = null
+            var notice: String? = null
+            try {
+                if (current != internal) {
+                    // 当前在临时校外服：只要校内通畅，立刻切回校内。
+                    if (probe(internal)) {
+                        target = internal
+                        notice = "已检测到校园网，已切换回校内服务器"
+                    }
+                } else {
+                    // 当前在校内服：若一次探测失败，间隔 500ms 再复核一次，避免校园 Wi-Fi 瞬断误切校外。
+                    if (!probe(internal)) {
+                        Thread.sleep(500L)
+                        if (!probe(internal) && probe(external)) {
+                            target = external
+                            notice = "校内网络不可达，已临时切换至校外服务器"
+                        }
+                    }
+                }
+            } finally {
+                runOnUiThread {
+                    probingServer = false
+                    lastRecheckAt = System.currentTimeMillis()
+                    if (isFinishing || isDestroyed || screenPublisher != null) return@runOnUiThread
+                    val next = target ?: return@runOnUiThread
+                    if (next != baseUrl) {
+                        baseUrl = next
+                        openWeb(next)
+                        notice?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+                    }
+                }
+            }
+        }
+    }
+
     private fun probe(base: String): Boolean = runCatching {
-        val local = Net.isLanHost(Net.hostOf(base))
-        val client = Net.clientFor("$base/health", if (local) 2 else 6, if (local) 2 else 4)
+        val client = Net.probeClient("$base/health")
         client.newCall(Request.Builder().url("$base/health").build()).execute().use { response ->
             response.isSuccessful && response.body?.string()?.contains("\"myclass\"") == true
         }
