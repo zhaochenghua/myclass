@@ -455,21 +455,27 @@ async function connectCampus() {
   state.token = token;
   state.coursewareClient.setToken(token);
   showNetwork('校园网络已连接，正在恢复登录…');
+  let me;
   try {
-    const me = await apiMe();
-    state.username = me.username;
-    state.temporary = me.temporary === true;
-    if (!state.temporary) storage.set('username', me.username);
-    $('menuVersion').textContent = `已登录：${me.username}${versionText ? ` · ${versionText}` : ''}`;
-    enterAfterAuth();
+    me = await apiMe();
   } catch (error) {
     if (error.status === 401) {
       clearAuth(); showAuth(); toast('登录已过期，请重新登录', { warn: true });
-    } else showNetwork();
-  } finally {
+    } else {
+      campusFailure = error?.campusFailure ?? { url: `${state.apiBase}/auth/me`, reason: describeFetchError(error) };
+      showNetwork();
+    }
     campusChecking = false;
     $('networkRetry').disabled = false;
+    return;
   }
+  state.username = me.username;
+  state.temporary = me.temporary === true;
+  if (!state.temporary) storage.set('username', me.username);
+  updateDisplayedVersion();
+  campusChecking = false;
+  $('networkRetry').disabled = false;
+  enterAfterAuth();
 }
 
 async function loadConfig() {
@@ -6853,9 +6859,9 @@ function updateDisplayedVersion() {
   const versionText = version ? `v${version}` : '';
   $('authVersion').textContent = versionText;
   $('connectVersion').textContent = versionText;
-  if (!state.temporary) {
-    $('menuVersion').textContent = `已登录：${state.username || ''}${versionText ? ` · ${versionText}` : ''}`;
-  }
+  $('menuVersion').textContent = state.temporary
+    ? '临时使用 · 下课后清除全部资料'
+    : `已登录：${state.username || ''}${versionText ? ` · ${versionText}` : ''}`;
 }
 
 // 本机“上次运行的版本号”。与服务端 /api/config 的 iosVersion 不一致，说明服务器已升级。
