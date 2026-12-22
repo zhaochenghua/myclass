@@ -45,7 +45,7 @@ import { MediaPipeline } from './pipeline.js?v=20261222-neutral1';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261221-cwpin1';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261222-prep5';
+import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261222-prep5';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261221-share1';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261217-home';
@@ -5117,6 +5117,99 @@ function guessCoursewareMime(url, fallback = 'application/octet-stream') {
   return fallback;
 }
 
+function renderStrokesToTransparentPng(strokes, width, height) {
+  if (!Array.isArray(strokes) || !strokes.length || width <= 0 || height <= 0) return '';
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, width, height);
+  const rect = { left: 0, top: 0, width, height };
+  for (const stroke of strokes) drawAnnotationStroke(ctx, stroke, rect);
+  return canvas.toDataURL('image/png');
+}
+
+async function deliverShareFile(file, title = '') {
+  if (hasNativeFileShare()) {
+    const blobUrl = URL.createObjectURL(file);
+    try {
+      window.MyClassNative.shareBlob(blobUrl, file.name, file.type);
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 180000);
+    }
+    return;
+  }
+  if (typeof navigator.share === 'function') {
+    let canShare = true;
+    try {
+      canShare = typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] });
+    } catch { canShare = false; }
+    if (canShare) {
+      try {
+        await navigator.share({ files: [file], title: title || file.name });
+        return;
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+      }
+    }
+  }
+  downloadRecordFile(file);
+  toast(window.MyClassNative
+    ? '已保存到本机（升级新版 App 可直接一键转发到微信/QQ/钉钉）'
+    : '当前浏览器不支持直接转发，已开始下载到本地', { duration: 4000 });
+}
+
+async function exportAnnotatedImageBlob(item, strokes, pageImages) {
+  const baseImg = await new Promise((resolve, reject) => {
+    const el = new Image();
+    el.crossOrigin = 'anonymous';
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('读取原图片失败'));
+    el.src = new URL(item.url, window.location.href).href;
+  });
+  const maxEdge = 2048;
+  const scale = Math.min(1, maxEdge / Math.max(1, baseImg.naturalWidth, baseImg.naturalHeight));
+  const w = Math.max(1, Math.round(baseImg.naturalWidth * scale));
+  const h = Math.max(1, Math.round(baseImg.naturalHeight * scale));
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(baseImg, 0, 0, w, h);
+
+  // 1. 页内插图（在笔迹下方）
+  for (const meta of (pageImages || [])) {
+    if (!meta?.url) continue;
+    try {
+      const overlayImg = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.crossOrigin = 'anonymous';
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('load failed'));
+        el.src = new URL(meta.url, window.location.href).href;
+      });
+      ctx.drawImage(overlayImg, meta.x * w, meta.y * h, meta.w * w, meta.h * h);
+    } catch { /* ignore */ }
+  }
+
+  // 2. 独立离屏笔迹层（保证板擦 destination-out 只擦笔迹不擦图片）
+  if (strokes?.length) {
+    const inkCanvas = document.createElement('canvas');
+    inkCanvas.width = w;
+    inkCanvas.height = h;
+    const inkCtx = inkCanvas.getContext('2d');
+    const rect = { left: 0, top: 0, width: w, height: h };
+    for (const stroke of strokes) drawAnnotationStroke(inkCtx, stroke, rect);
+    ctx.drawImage(inkCanvas, 0, 0, w, h);
+  }
+
+  return new Promise((resolve, reject) => {
+    out.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('合成图片失败'))), 'image/jpeg', 0.92);
+  });
+}
+
 async function sharePrepCourseware(item) {
   if (!item || item.linkUrl) {
     toast('该课件不支持转发文件', { warn: true });
@@ -5127,46 +5220,120 @@ async function sharePrepCourseware(item) {
     toast('课件地址无效', { warn: true });
     return;
   }
-  const fileName = coursewareDownloadName(item, item.url || source)
-    .replace(/[\\/:*?"<>|\r\n]/g, '-');
-  showOverlay('正在准备转发文件…');
+  // 若正在画板里转发当前课件，先落盘待保存的笔迹和插图
+  if (state.screen === 'Record' && recordSession.mode === 'annotate' && !recordSession.whiteboardActive) {
+    recordSession.board?.endActiveStroke(true);
+    await Promise.all([flushCoursewareAnnotations(), flushCoursewareImagesSave()]);
+  }
+
+  const kind = recordCoursewareKind(item);
+  let annotatedMode = false;
+  if (kind === 'pdf') {
+    const choice = await showAppDialog({
+      title: '转发课件',
+      message: '「带批注精简转发」会合成手写批注与页内插图，并自动略过无批注的动画过程页（保留每张幻灯片最终页、有批注页和插入页）。',
+      confirmText: '带批注精简转发',
+      cancelText: '转发原文件'
+    });
+    if (choice === null) return;
+    annotatedMode = choice === true;
+  } else if (kind === 'image') {
+    const savedPreview = item.id ? await fetchCoursewareAnnotationsMap(item.id) : { strokes: new Map(), images: new Map() };
+    const hasOverlay = (savedPreview.strokes.get(1)?.length || 0) > 0 || (savedPreview.images.get(1)?.length || 0) > 0;
+    if (hasOverlay) {
+      const choice = await showAppDialog({
+        title: '转发图片',
+        message: '这张图片包含手写批注或页内插图，请选择要转发的版本：',
+        confirmText: '带批注转发',
+        cancelText: '转发原图'
+      });
+      if (choice === null) return;
+      annotatedMode = choice === true;
+    }
+  }
+
+  const cleanStem = String(item.title || item.fileName || '课件')
+    .replace(/\.[^.]{1,8}$/, '')
+    .replace(/[\\/:*?"<>|\r\n]/g, '-')
+    .trim()
+    .slice(0, 72) || '课件';
+
+  showOverlay(annotatedMode ? '正在合成带批注文件…' : '正在准备转发文件…');
+  let tempPdf = null;
   try {
+    if (annotatedMode && kind === 'pdf') {
+      const savedData = item.id
+        ? await fetchCoursewareAnnotationsMap(item.id)
+        : { strokes: new Map(), images: new Map() };
+      const overlays = {};
+      if (savedData.strokes.size > 0) {
+        const reuseDoc = state.screen === 'Record' && recordSession.item?.id === item.id && recordSession.pdf
+          ? recordSession.pdf
+          : null;
+        const doc = reuseDoc || await openPdfDocument(new URL(source, window.location.href).href);
+        if (!reuseDoc) tempPdf = doc;
+        for (const [pageNum, strokes] of savedData.strokes) {
+          if (!strokes.length || pageNum < 1 || pageNum > doc.numPages) continue;
+          const pdfPage = await doc.getPage(pageNum);
+          const vp = pdfPage.getViewport({ scale: 1 });
+          pdfPage.cleanup?.();
+          const maxEdge = 1600;
+          const scale = Math.min(2, maxEdge / Math.max(1, vp.width, vp.height));
+          const w = Math.max(1, Math.round(vp.width * scale));
+          const h = Math.max(1, Math.round(vp.height * scale));
+          const png = renderStrokesToTransparentPng(strokes, w, h);
+          if (png) overlays[String(pageNum)] = png;
+        }
+      }
+      const res = await fetch(`${state.apiBase}/courseware/${encodeURIComponent(item.id)}/export`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${state.token}`
+        },
+        body: JSON.stringify({ overlays })
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        throw new Error(errBody?.error || `合成导出失败（HTTP ${res.status}）`);
+      }
+      const exportedPages = Number(res.headers.get('X-Export-Pages')) || 0;
+      const sourcePages = Number(res.headers.get('X-Source-Pages')) || 0;
+      const blob = await res.blob();
+      const file = new File([blob], `${cleanStem}-含批注.pdf`, { type: 'application/pdf' });
+      hideOverlay();
+      if (exportedPages > 0 && sourcePages > exportedPages) {
+        toast(`已精简合成 ${exportedPages} 页（原 ${sourcePages} 页）`);
+      }
+      await deliverShareFile(file, item.title || file.name);
+      return;
+    }
+
+    if (annotatedMode && kind === 'image') {
+      const savedData = item.id
+        ? await fetchCoursewareAnnotationsMap(item.id)
+        : { strokes: new Map(), images: new Map() };
+      const blob = await exportAnnotatedImageBlob(item, savedData.strokes.get(1) || [], savedData.images.get(1) || []);
+      const file = new File([blob], `${cleanStem}-含批注.jpg`, { type: 'image/jpeg' });
+      hideOverlay();
+      await deliverShareFile(file, item.title || file.name);
+      return;
+    }
+
+    const fileName = coursewareDownloadName(item, item.url || source)
+      .replace(/[\\/:*?"<>|\r\n]/g, '-');
     const response = await fetch(new URL(source, window.location.href).href, { cache: 'no-store' });
     if (!response.ok) throw new Error(`读取课件失败（HTTP ${response.status}）`);
     const blob = await response.blob();
     const mime = guessCoursewareMime(item.url || source, (blob.type || '').split(';')[0].trim() || 'application/octet-stream');
     const file = new File([blob], fileName, { type: mime });
     hideOverlay();
-    if (hasNativeFileShare()) {
-      const blobUrl = URL.createObjectURL(file);
-      try {
-        window.MyClassNative.shareBlob(blobUrl, file.name, file.type);
-      } finally {
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 180000);
-      }
-      return;
-    }
-    if (typeof navigator.share === 'function') {
-      let canShare = true;
-      try {
-        canShare = typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] });
-      } catch { canShare = false; }
-      if (canShare) {
-        try {
-          await navigator.share({ files: [file], title: item.title || file.name });
-          return;
-        } catch (error) {
-          if (error?.name === 'AbortError') return;
-        }
-      }
-    }
-    downloadRecordFile(file);
-    toast(window.MyClassNative
-      ? '已保存到本机（升级新版 App 可直接一键转发到微信/QQ/钉钉）'
-      : '当前浏览器不支持直接转发，已开始下载到本地', { duration: 4000 });
+    await deliverShareFile(file, item.title || file.name);
   } catch (error) {
     hideOverlay();
     toast(error?.message || '转发失败，请重试', { warn: true });
+  } finally {
+    if (tempPdf) destroyPdfDocument(tempPdf);
   }
 }
 

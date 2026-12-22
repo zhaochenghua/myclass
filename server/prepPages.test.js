@@ -180,3 +180,85 @@ test('insert and delete pages work for PDF, single image, and prep whiteboard wh
   const wbPdf = await PDFDocument.load(await (await fetch(new URL(wbData.item.url, server.base))).arrayBuffer());
   assert.equal(wbPdf.getPageCount(), 2);
 });
+
+test('annotated PDF export keeps annotated pages, inserted pages, and final animation frames while dropping unannotated intermediate steps', { timeout: 25000 }, async t => {
+  const animId = 'animexport01';
+  const makeAnimatedPdf = async () => {
+    const doc = await PDFDocument.create();
+    // Give each page a unique width so we can assert exact kept pages
+    for (let i = 1; i <= 6; i += 1) doc.addPage([700 + i, 500]);
+    return Buffer.from(await doc.save());
+  };
+
+  const server = await startTestServer({
+    seed: async ({ coursewareRoot }) => {
+      await fs.mkdir(coursewareRoot, { recursive: true });
+      await fs.writeFile(path.join(coursewareRoot, `${animId}.pdf`), await makeAnimatedPdf());
+      await fs.writeFile(path.join(coursewareRoot, 'index.json'), JSON.stringify([{
+        id: animId,
+        userId: 'alice',
+        title: '动画课件',
+        fileName: 'slides.pptx',
+        size: 1000,
+        createdAt: new Date().toISOString(),
+        url: `/myclass/public/courseware/${animId}.pdf`,
+        originalUrl: `/myclass/public/courseware/${animId}.pptx`,
+        conversion: {
+          slideCount: 3,
+          statePages: [1, 1, 1, 2, 2, 3]
+        }
+      }]));
+    }
+  });
+  t.after(() => server.close());
+
+  const headers = {
+    Authorization: 'Bearer alice-test-token',
+    'Content-Type': 'application/json'
+  };
+
+  // Annotate intermediate page 2 (slide 1 step 2), leave intermediate page 1 unannotated
+  await fetch(`${server.base}/api/courseware/${animId}/annotations`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      actions: [
+        { action: 'begin', page: 2, strokeId: 'a:1', color: '#D00000', width: 4, mode: 'solid', points: [{ x: 0.2, y: 0.2 }, { x: 0.4, y: 0.4 }] },
+        { action: 'end', page: 2, strokeId: 'a:1' }
+      ]
+    })
+  });
+  // Insert overlay image on intermediate page 4 (slide 2 step 1)
+  await fetch(`${server.base}/api/courseware/${animId}/images`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({
+      page: 4,
+      images: [{ id: 'ov-1', x: 0.1, y: 0.1, w: 0.4, h: 0.4, dataUrl: TINY_JPG_DATA_URL }]
+    })
+  });
+  // Insert a blank page after page 3 (becomes page 4 with width 703; old 4/5/6 become 5/6/7)
+  const ins = await fetch(`${server.base}/api/courseware/${animId}/pages`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ action: 'insert', page: 3 })
+  });
+  assert.equal(ins.status, 200);
+
+  // Export with transparent ink PNG overlay for page 2
+  const exp = await fetch(`${server.base}/api/courseware/${animId}/export`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ overlays: { '2': TINY_PNG_DATA_URL } })
+  });
+  assert.equal(exp.status, 200);
+  assert.equal(exp.headers.get('content-type'), 'application/pdf');
+  assert.equal(exp.headers.get('x-source-pages'), '7');
+  assert.equal(exp.headers.get('x-export-pages'), '6');
+
+  const outPdf = await PDFDocument.load(await exp.arrayBuffer());
+  assert.equal(outPdf.getPageCount(), 6);
+  // Page 1 (width 701, unannotated intermediate step) must be omitted!
+  const widths = Array.from({ length: outPdf.getPageCount() }, (_, i) => outPdf.getPage(i).getWidth());
+  assert.deepEqual(widths, [702, 703, 703, 704, 705, 706]);
+});
