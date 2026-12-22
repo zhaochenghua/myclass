@@ -420,11 +420,7 @@ async function connectCampus() {
   state.coursewareClient = new CoursewareClient({ apiBase: state.apiBase, token: null });
   if (!state.pipeline) setupPipeline();
 
-  const version = state.config.iosVersion || state.config.apkVersion || '';
-  const versionText = version ? `v${version}` : '';
-  $('authVersion').textContent = versionText;
-  $('connectVersion').textContent = versionText;
-  $('menuVersion').textContent = `已登录：${state.username || ''}${versionText ? ` · ${versionText}` : ''}`;
+  updateDisplayedVersion();
   $('connectServerHint').textContent = `投屏及管理地址：${window.location.host}/myclass`;
 
   // 启动即做一次版本自检：服务端已升级而本机仍是旧代码时提示更新
@@ -747,7 +743,7 @@ function showMenu() {
   }
   state.screen = 'Menu';
   showView('Menu');
-  const version = state.config?.iosVersion || state.config?.apkVersion || '';
+  const version = displayAppVersion();
   $('menuVersion').textContent = state.temporary ? '临时使用 · 下课后清除全部资料' : `已登录：${state.username || ''}${version ? ` · v${version}` : ''}`;
   $('menuStatus').textContent = `已连接课堂 ${state.roomCode || ''}`;
   // 课件仍在大屏播放时才给"继续播放课件"入口（上课途中临时投摄像头/图片后回到课件用）
@@ -6836,7 +6832,25 @@ async function dropLegacyServiceWorker() {
   }
 }
 
-// ---------------------------------------------------------------- 版本自检 / 更新
+function displayAppVersion() {
+  try {
+    const nativeVer = typeof window.MyClassNative?.version === 'function'
+      ? String(window.MyClassNative.version() || '').trim()
+      : '';
+    if (nativeVer) return nativeVer;
+  } catch { /* ignore */ }
+  return String(state.config?.iosVersion || state.config?.apkVersion || '').trim();
+}
+
+function updateDisplayedVersion() {
+  const version = displayAppVersion();
+  const versionText = version ? `v${version}` : '';
+  $('authVersion').textContent = versionText;
+  $('connectVersion').textContent = versionText;
+  if (!state.temporary) {
+    $('menuVersion').textContent = `已登录：${state.username || ''}${versionText ? ` · ${versionText}` : ''}`;
+  }
+}
 
 // 本机“上次运行的版本号”。与服务端 /api/config 的 iosVersion 不一致，说明服务器已升级。
 const VERSION_STORAGE_KEY = 'seenVersion';
