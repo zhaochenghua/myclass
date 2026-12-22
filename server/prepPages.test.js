@@ -7,6 +7,8 @@ const { startTestServer } = require('./testSupport');
 
 const TINY_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const TINY_PNG_DATA_URL = `data:image/png;base64,${TINY_PNG_BASE64}`;
+const TINY_JPG_BASE64 = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+const TINY_JPG_DATA_URL = `data:image/jpeg;base64,${TINY_JPG_BASE64}`;
 
 test('insert and delete pages work for PDF, single image, and prep whiteboard while shifting annotations and images', { timeout: 25000 }, async t => {
   const pdfId = 'pagespdf001';
@@ -162,11 +164,11 @@ test('insert and delete pages work for PDF, single image, and prep whiteboard wh
   assert.equal(imgNotes.strokes.length, 1);
   assert.equal(imgNotes.strokes[0].page, 1);
 
-  // 3. Standalone prep whiteboard -> insert page -> brand-new 2-page PDF courseware
+  // 3. Standalone prep whiteboard -> insert page with small JPEG (tests pooled Buffer byteOffset) -> 2-page PDF
   const wbResp = await fetch(`${server.base}/api/prep-board/to-pdf`, {
     method: 'POST',
     headers: headers('alice'),
-    body: JSON.stringify({ title: '几何板书', firstPageDataUrl: TINY_PNG_DATA_URL })
+    body: JSON.stringify({ title: '几何板书', firstPageDataUrl: TINY_JPG_DATA_URL })
   });
   assert.equal(wbResp.status, 200);
   const wbData = await wbResp.json();

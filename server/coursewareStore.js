@@ -1036,7 +1036,23 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     if (typeof dataUrl !== 'string' || !dataUrl) return null;
     const m = dataUrl.match(/^data:image\/(png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/);
     if (!m || dataUrl.length > 14 * 1024 * 1024) throw storageError(400, '页面图片格式无效或过大');
-    return { kind: m[1] === 'png' ? 'png' : 'jpg', buffer: Buffer.from(m[2], 'base64') };
+    return Uint8Array.from(Buffer.from(m[2], 'base64'));
+  }
+
+  // pdf-lib 的 JpegEmbedder 会直接用 new DataView(imageData.buffer) 忽略 byteOffset，
+  // Node.js 小 Buffer 默认从共享 8KB slab 分配（byteOffset > 0）就会报 "SOI not found in JPEG"。
+  // 统一转成独立 0 偏移的 Uint8Array，并按实际魔数识别 PNG / JPEG。
+  async function embedImageIntoPdf(pdf, rawBuffer) {
+    const bytes = rawBuffer instanceof Uint8Array && rawBuffer.byteOffset === 0 && rawBuffer.buffer.byteLength === rawBuffer.byteLength
+      ? rawBuffer
+      : Uint8Array.from(rawBuffer);
+    if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+      return pdf.embedPng(bytes);
+    }
+    if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+      return pdf.embedJpg(bytes);
+    }
+    throw storageError(400, '页面图片格式暂不支持，请重试');
   }
 
   function modifyPages(id, ownerUserId, { action, page = 1, firstPageDataUrl = '' } = {}) {
@@ -1063,12 +1079,10 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
         let embedded = null;
         const decoded = decodeDataUrlImage(firstPageDataUrl);
         if (decoded) {
-          embedded = decoded.kind === 'png' ? await pdf.embedPng(decoded.buffer) : await pdf.embedJpg(decoded.buffer);
+          embedded = await embedImageIntoPdf(pdf, decoded);
         } else {
           const rawBytes = await fs.promises.readFile(path.join(root, `${id}${ext}`));
-          if (ext === '.png') embedded = await pdf.embedPng(rawBytes);
-          else if (ext === '.jpg' || ext === '.jpeg') embedded = await pdf.embedJpg(rawBytes);
-          else throw storageError(400, '请重试以转换该图片格式');
+          embedded = await embedImageIntoPdf(pdf, rawBytes);
         }
         const pageW = 960;
         const pageH = Math.max(240, Math.min(3600, Math.round(pageW * (embedded.height / Math.max(1, embedded.width)))));
@@ -1181,7 +1195,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     const p1 = pdf.addPage([pageW, pageH]);
     const decoded = decodeDataUrlImage(firstPageDataUrl);
     if (decoded) {
-      const embedded = decoded.kind === 'png' ? await pdf.embedPng(decoded.buffer) : await pdf.embedJpg(decoded.buffer);
+      const embedded = await embedImageIntoPdf(pdf, decoded);
       const scale = Math.min(pageW / Math.max(1, embedded.width), pageH / Math.max(1, embedded.height));
       const drawW = embedded.width * scale;
       const drawH = embedded.height * scale;
