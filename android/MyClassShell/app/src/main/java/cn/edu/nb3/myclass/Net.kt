@@ -43,6 +43,35 @@ object Net {
 
     private val strictCache = HashMap<Pair<Long, Long>, OkHttpClient>()
     private val lenientCache = HashMap<Pair<Long, Long>, OkHttpClient>()
+    private var lanProbeClient: OkHttpClient? = null
+    private var wanProbeClient: OkHttpClient? = null
+
+    /** 快速探测专用客户端：带总超时 callTimeout 且关闭重试，保证校外探测内网 1.5 秒内快速失败切换。 */
+    @Synchronized
+    fun probeClient(url: String): OkHttpClient {
+        return if (isLanHost(hostOf(url))) {
+            lanProbeClient ?: run {
+                val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustAll), SecureRandom()) }
+                OkHttpClient.Builder()
+                    .connectTimeout(1500, TimeUnit.MILLISECONDS)
+                    .readTimeout(1500, TimeUnit.MILLISECONDS)
+                    .callTimeout(1800, TimeUnit.MILLISECONDS)
+                    .retryOnConnectionFailure(false)
+                    .sslSocketFactory(context.socketFactory, trustAll)
+                    .hostnameVerifier { host, _ -> isLanHost(host) }
+                    .build()
+                    .also { lanProbeClient = it }
+            }
+        } else {
+            wanProbeClient ?: OkHttpClient.Builder()
+                .connectTimeout(5000, TimeUnit.MILLISECONDS)
+                .readTimeout(5000, TimeUnit.MILLISECONDS)
+                .callTimeout(6000, TimeUnit.MILLISECONDS)
+                .retryOnConnectionFailure(false)
+                .build()
+                .also { wanProbeClient = it }
+        }
+    }
 
     /** 按目标地址挑选客户端：内网放宽证书，其余走系统校验。 */
     @Synchronized

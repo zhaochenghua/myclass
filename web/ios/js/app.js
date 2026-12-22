@@ -378,7 +378,13 @@ async function bootstrap() {
   setupAnnotationBoards();
   bindStaticEvents();
   registerServiceWorker();
-  $('networkRetry').addEventListener('click', connectCampus);
+  $('networkRetry').addEventListener('click', () => {
+    if (typeof window.MyClassNative?.reconnectServer === 'function') {
+      window.MyClassNative.reconnectServer();
+      return;
+    }
+    void connectCampus();
+  });
   $('networkClearCache').addEventListener('click', clearCacheAndReopen);
   window.addEventListener('online', () => { if (state.screen === 'Network') connectCampus(); });
   window.addEventListener('offline', () => { if (['Auth', 'Home'].includes(state.screen)) showNetwork(); });

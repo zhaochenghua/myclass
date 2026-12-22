@@ -134,6 +134,13 @@ class NativeBridge(private val activity: MainActivity) {
         activity.downloads.chunk(id, base64, last, error)
     }
 
+    /** 重新探测校内/校外服务器（网页端提示断网点击“重新检测”时触发）。 */
+    @JavascriptInterface
+    fun reconnectServer() {
+        if (!trusted()) return
+        activity.reconnectServer()
+    }
+
     /** 转发微课等本地文件：分块读取 blob 后调起安卓系统分享（微信/QQ/钉钉等）。 */
     @JavascriptInterface
     fun shareBlob(blobUrl: String, name: String, mime: String) {
