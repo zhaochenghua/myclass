@@ -4689,7 +4689,8 @@ function schedulePrepBoardSave() {
   const s = recordSession;
   if (s.mode !== 'annotate' || !s.whiteboardActive || !s.infiniteBoard) return;
   const run = s.whiteboardRun || startFreshWhiteboardRun();
-  const hasContent = (s.infiniteBoard.currentStrokes?.().length || 0) > 0
+  const hasContent = (s.infiniteBoard.strokes?.length || 0) > 0
+    || Boolean(s.infiniteBoard.active)
     || (s.infiniteBoard.images?.length || 0) > 0;
   if (!hasContent && !run.coursewareId) {
     s.prepBoardDirty = false;
@@ -4705,15 +4706,20 @@ function schedulePrepBoardSave() {
   }, 900);
 }
 
-function flushPrepBoardSave() {
+function flushPrepBoardSave({ force = false } = {}) {
   const s = recordSession;
   clearTimeout(s.prepBoardSaveTimer);
   s.prepBoardSaveTimer = 0;
   if (s.mode !== 'annotate' || !s.prepBoardDirty || !s.infiniteBoard || !state.apiBase || !state.token) {
     return s.saveChain;
   }
+  // 正在落笔书写中不要打断当前笔画，等抬笔后再保存
+  if (!force && s.infiniteBoard.active) {
+    s.prepBoardSaveTimer = window.setTimeout(() => { void flushPrepBoardSave(); }, 400);
+    return s.saveChain;
+  }
   const run = s.whiteboardRun || startFreshWhiteboardRun();
-  const hasContent = (s.infiniteBoard.currentStrokes?.().length || 0) > 0
+  const hasContent = (s.infiniteBoard.strokes?.length || 0) > 0
     || (s.infiniteBoard.images?.length || 0) > 0;
   if (!hasContent && !run.coursewareId) {
     s.prepBoardDirty = false;
@@ -5456,9 +5462,12 @@ async function startMicroLesson(item) {
   session.infiniteBoard = new RecordingBoard($('recordInfiniteCanvas'), () => {
     markRecordDirty();
   });
-  session.infiniteBoard.emit = () => {
+  session.infiniteBoard.emit = (payload) => {
     session.infiniteBoard.pendingLocal.clear();
-    if (session.mode === 'annotate') schedulePrepBoardSave();
+    const action = payload?.action || '';
+    if (session.mode === 'annotate' && action !== 'begin' && action !== 'points' && action !== 'straight') {
+      schedulePrepBoardSave();
+    }
   };
   session.infiniteBoard.onChange = () => {
     refreshRecordBar();
@@ -6045,7 +6054,7 @@ function refreshRecordBar() {
   $('recordFinish').disabled = !active || session.busy;
   $('recordTimer').classList.toggle('is-recording', recording);
   const whiteboard = !!session.whiteboardActive;
-  $('recordWhiteboardButton').hidden = !session.item;
+  $('recordWhiteboardButton').hidden = session.mode === 'annotate' || !session.item;
   $('recordWhiteboardButton').textContent = whiteboard ? '返回课件' : '白板';
   $('recordWhiteboardButton').disabled = session.rendering || session.busy;
   $('recordInsertImage').hidden = false;
@@ -6453,7 +6462,7 @@ function exitRecord() {
   const savePromise = Promise.all([
     flushCoursewareAnnotations(),
     flushCoursewareImagesSave(),
-    flushPrepBoardSave()
+    flushPrepBoardSave({ force: true })
   ]);
   hideRecordSavedDialog();
   session.recorder?.cancel();
