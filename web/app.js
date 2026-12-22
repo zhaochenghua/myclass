@@ -1261,10 +1261,21 @@ async function loadConfig() {
 }
 
 const ROOM_CODE_STORAGE_KEY = 'myclass.viewer.roomCode';
+const RECOVERY_KEY_STORAGE_KEY = 'myclass.viewerRecoveryKey';
+const VIEWER_TAB_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+let viewerTabChannel = null;
 
 function readStoredRoomCode() {
   try {
-    return window.localStorage.getItem(ROOM_CODE_STORAGE_KEY) || null;
+    return window.sessionStorage.getItem(ROOM_CODE_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function readStoredRecoveryKey() {
+  try {
+    return window.sessionStorage.getItem(RECOVERY_KEY_STORAGE_KEY) || null;
   } catch {
     return null;
   }
@@ -1272,12 +1283,78 @@ function readStoredRoomCode() {
 
 function storeRoomCode(code) {
   try {
+    // 清除旧版写在 localStorage 里的共享连接码，避免同屏多标签页互相串码
+    window.localStorage.removeItem(ROOM_CODE_STORAGE_KEY);
     if (code) {
-      window.localStorage.setItem(ROOM_CODE_STORAGE_KEY, String(code));
+      window.sessionStorage.setItem(ROOM_CODE_STORAGE_KEY, String(code));
     }
   } catch {
-    // 隐私模式等场景下 localStorage 不可用，忽略即可
+    // 隐私模式等场景下 storage 不可用，忽略即可
   }
+}
+
+function clearTabRoomSession() {
+  try {
+    window.sessionStorage.removeItem(ROOM_CODE_STORAGE_KEY);
+    window.sessionStorage.removeItem(RECOVERY_KEY_STORAGE_KEY);
+  } catch {
+    // 忽略
+  }
+}
+
+function setupViewerTabChannel() {
+  if (viewerTabChannel || typeof window.BroadcastChannel !== 'function') return;
+  try {
+    viewerTabChannel = new window.BroadcastChannel('myclass.viewer.tabs');
+    viewerTabChannel.addEventListener('message', (event) => {
+      const msg = event.data;
+      if (!msg || msg.from === VIEWER_TAB_ID) return;
+      if (msg.type === 'probe' && viewerJoinedThisPage) {
+        const myCode = state.roomCode || readStoredRoomCode();
+        const myKey = readStoredRecoveryKey();
+        if ((msg.code && myCode && String(msg.code) === String(myCode)) ||
+            (msg.recoveryKey && myKey && msg.recoveryKey === myKey)) {
+          viewerTabChannel.postMessage({
+            type: 'claimed',
+            from: VIEWER_TAB_ID,
+            to: msg.from,
+            code: myCode,
+            recoveryKey: myKey
+          });
+        }
+      }
+    });
+  } catch {
+    viewerTabChannel = null;
+  }
+}
+
+/** 检测当前标签页是否是从已打开的大屏页“复制标签页”而来（浏览器会克隆 sessionStorage） */
+function detectClaimedByAnotherTab(code, recoveryKey) {
+  if (!code && !recoveryKey) return Promise.resolve(false);
+  setupViewerTabChannel();
+  if (!viewerTabChannel) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (claimed) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      viewerTabChannel?.removeEventListener('message', onMsg);
+      resolve(claimed);
+    };
+    const onMsg = (event) => {
+      const msg = event.data;
+      if (msg?.type === 'claimed' && msg.to === VIEWER_TAB_ID) done(true);
+    };
+    const timer = setTimeout(() => done(false), 80);
+    viewerTabChannel.addEventListener('message', onMsg);
+    try {
+      viewerTabChannel.postMessage({ type: 'probe', from: VIEWER_TAB_ID, code, recoveryKey });
+    } catch {
+      done(false);
+    }
+  });
 }
 
 function connectSignaling() {
@@ -1304,14 +1381,23 @@ function connectSignaling() {
     state.reconnectTimer = setTimeout(connectSignaling, delay);
   };
 
-  socket.addEventListener('open', () => {
+  socket.addEventListener('open', async () => {
     if (state.socket !== socket) return;
     clearTimeout(connectTimeout);
     state.reconnectAttempts = 0;
-    // 断线重连时带上次的连接码，服务端在宽限期内会复用房间，避免教师端重连。
-    const savedCode = readStoredRoomCode();
-    let recoveryKey = null;
-    try { recoveryKey = sessionStorage.getItem('myclass.viewerRecoveryKey'); } catch {}
+    setupViewerTabChannel();
+    // 断线重连或本标签页刷新时带回本页的连接码；若检测到是“复制标签页”与已有页面冲突，则清空重申新码。
+    let savedCode = readStoredRoomCode();
+    let recoveryKey = readStoredRecoveryKey();
+    if (!viewerJoinedThisPage && (savedCode || recoveryKey)) {
+      const claimed = await detectClaimedByAnotherTab(savedCode, recoveryKey);
+      if (state.socket !== socket) return;
+      if (claimed) {
+        clearTabRoomSession();
+        savedCode = null;
+        recoveryKey = null;
+      }
+    }
     sendMessage({ type: 'viewer.join', roomCode: savedCode, recoveryKey, supportsRecovery: true,
       freshPage: !viewerJoinedThisPage });
     setWaitingStatus(savedCode ? '正在恢复课堂...' : '正在创建课堂...');
@@ -1334,7 +1420,14 @@ function connectSignaling() {
     } catch (error) { console.warn('无效课堂消息', error); }
   });
 
-  socket.addEventListener('close', recover);
+  socket.addEventListener('close', (event) => {
+    // 若被同码连接替换，主动放弃原连接码以申请独立新码，避免两个大屏页互相踢下线
+    if (event?.code === 4000) {
+      clearTabRoomSession();
+      viewerJoinedThisPage = false;
+    }
+    recover();
+  });
 
   socket.addEventListener('error', () => {
     if (state.socket !== socket) return;
@@ -1398,6 +1491,7 @@ async function handleSignalMessage(message) {
       state.roomCode = message.code;
       storeRoomCode(message.code);
       elements.roomCode.textContent = message.code;
+      document.title = `上课投屏平台 · ${message.code}`;
       updateClassroomQr(message.entryKey);
       elements.coursewareConnCode.textContent = message.code;
       setWaitingStatus(message.resumed ? '已恢复原连接码，等待教师连接...' : '等待教师连接...');
