@@ -1261,7 +1261,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     const targetId = String(coursewareId || '').trim();
     if (targetId) {
       checkId(targetId);
-      return queueIndex(async () => {
+      return mutate(async () => {
         const items = await readIndex();
         const index = items.findIndex((it) => it.id === targetId && it.userId === userId);
         if (index < 0) throw storageError(404, '白板课件不存在');
