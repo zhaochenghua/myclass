@@ -181,6 +181,8 @@ function showView(name) {
   quickPagePicker?.close();
   recordQuickPagePicker?.close();
   recordPresenterControls?.close();
+  closePrepActionDialog();
+  closePrepRenameDialog();
   if (name !== 'Home') {
     const active = document.activeElement;
     if (active && $('viewHome')?.contains(active)) active.blur?.();
@@ -4920,7 +4922,7 @@ async function openMicroLessonList(mode = recordSession.mode || 'record') {
     });
   }
   $('recordListFootnote').textContent = isAnnotate
-    ? '选择课件开始手写备课，批注自动保存到服务器，预览与上课时同步显示；选「白板」可随时演算画图。支持 Wacom 手写板与触控笔。'
+    ? '选择课件开始手写备课，长按课件可转发、重命名或删除；选「白板」可随时演算画图。'
     : '选一个课件开始录制。没有课件时选「白板」，全屏空白背景可以直接写；笔迹会和麦克风声音一起录进视频。';
   $('recordListBody').innerHTML = '<p class="list-empty">正在加载服务器课件...</p>';
   let items = [];
@@ -5022,12 +5024,174 @@ function recordListRow(item, title, subtitle) {
     noteBadge.textContent = kind === 'image' ? '已批注' : `已批注 ${annotatedPages} 页`;
     meta.appendChild(noteBadge);
   }
+  let longPressTriggered = false;
+  if (item) {
+    let pressTimer = 0;
+    let startX = 0;
+    let startY = 0;
+    const cancelPress = () => {
+      if (pressTimer) {
+        clearTimeout(pressTimer);
+        pressTimer = 0;
+      }
+    };
+    row.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      longPressTriggered = false;
+      startX = event.clientX;
+      startY = event.clientY;
+      cancelPress();
+      pressTimer = window.setTimeout(() => {
+        pressTimer = 0;
+        longPressTriggered = true;
+        try { navigator.vibrate?.(18); } catch { /* ignore */ }
+        openPrepActionDialog(item);
+      }, 450);
+    });
+    row.addEventListener('pointermove', (event) => {
+      if (!pressTimer) return;
+      if (Math.hypot(event.clientX - startX, event.clientY - startY) > 10) cancelPress();
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+      row.addEventListener(type, cancelPress);
+    }
+    row.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      cancelPress();
+      longPressTriggered = true;
+      openPrepActionDialog(item);
+    });
+  }
   main.addEventListener('click', () => {
+    if (longPressTriggered) {
+      longPressTriggered = false;
+      return;
+    }
     startMicroLesson(item).catch((error) => toast(error.message || '课件打开失败', { warn: true }));
   });
   row.appendChild(thumb);
   row.appendChild(main);
   return row;
+}
+
+let prepActionItem = null;
+let prepRenameItem = null;
+
+function openPrepActionDialog(item) {
+  if (!item?.id) return;
+  prepActionItem = item;
+  $('prepActionTitle').textContent = item.title || item.fileName || '课件操作';
+  $('prepActionDialog').hidden = false;
+}
+
+function closePrepActionDialog() {
+  prepActionItem = null;
+  if ($('prepActionDialog')) $('prepActionDialog').hidden = true;
+}
+
+function openPrepRenameDialog(item) {
+  if (!item?.id) return;
+  prepRenameItem = item;
+  const input = $('prepRenameInput');
+  input.value = item.title || item.fileName || '';
+  $('prepRenameDialog').hidden = false;
+  window.setTimeout(() => {
+    input.focus();
+    input.select?.();
+  }, 40);
+}
+
+function closePrepRenameDialog() {
+  prepRenameItem = null;
+  if ($('prepRenameDialog')) $('prepRenameDialog').hidden = true;
+}
+
+function guessCoursewareMime(url, fallback = 'application/octet-stream') {
+  const clean = String(url || '').split('?')[0].toLowerCase();
+  if (clean.endsWith('.pdf')) return 'application/pdf';
+  if (clean.endsWith('.png')) return 'image/png';
+  if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg';
+  if (clean.endsWith('.webp')) return 'image/webp';
+  if (clean.endsWith('.gif')) return 'image/gif';
+  if (clean.endsWith('.bmp')) return 'image/bmp';
+  return fallback;
+}
+
+async function sharePrepCourseware(item) {
+  if (!item || item.linkUrl) {
+    toast('该课件不支持转发文件', { warn: true });
+    return;
+  }
+  const source = recordPdfUrl(item) || item.url || '';
+  if (!source) {
+    toast('课件地址无效', { warn: true });
+    return;
+  }
+  const fileName = coursewareDownloadName(item, item.url || source)
+    .replace(/[\\/:*?"<>|\r\n]/g, '-');
+  showOverlay('正在准备转发文件…');
+  try {
+    const response = await fetch(new URL(source, window.location.href).href, { cache: 'no-store' });
+    if (!response.ok) throw new Error(`读取课件失败（HTTP ${response.status}）`);
+    const blob = await response.blob();
+    const mime = guessCoursewareMime(item.url || source, (blob.type || '').split(';')[0].trim() || 'application/octet-stream');
+    const file = new File([blob], fileName, { type: mime });
+    hideOverlay();
+    if (hasNativeFileShare()) {
+      const blobUrl = URL.createObjectURL(file);
+      try {
+        window.MyClassNative.shareBlob(blobUrl, file.name, file.type);
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 180000);
+      }
+      return;
+    }
+    if (typeof navigator.share === 'function') {
+      let canShare = true;
+      try {
+        canShare = typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] });
+      } catch { canShare = false; }
+      if (canShare) {
+        try {
+          await navigator.share({ files: [file], title: item.title || file.name });
+          return;
+        } catch (error) {
+          if (error?.name === 'AbortError') return;
+        }
+      }
+    }
+    downloadRecordFile(file);
+    toast(window.MyClassNative
+      ? '已保存到本机（升级新版 App 可直接一键转发到微信/QQ/钉钉）'
+      : '当前浏览器不支持直接转发，已开始下载到本地', { duration: 4000 });
+  } catch (error) {
+    hideOverlay();
+    toast(error?.message || '转发失败，请重试', { warn: true });
+  }
+}
+
+async function deletePrepCourseware(item) {
+  if (!item?.id || !state.coursewareClient) return;
+  const token = state.token;
+  if (await showAppDialog({
+    title: '删除课件',
+    message: `确定删除《${item.title || item.fileName || '未命名课件'}》？删除后不能恢复。`,
+    confirmText: '删除',
+    danger: true
+  }) !== true || state.token !== token) return;
+  try {
+    await state.coursewareClient.remove(item.id);
+    recordListItems = recordListItems.filter((it) => it.id !== item.id);
+    if (state.screen === 'Record' && recordSession.item?.id === item.id) {
+      toast('课件已删除');
+      exitRecord();
+      return;
+    }
+    renderRecordList(recordListItems, '');
+    toast('课件已删除');
+  } catch (error) {
+    toast(error?.message || '删除失败', { warn: true });
+  }
 }
 
 async function startMicroLesson(item) {
@@ -6291,6 +6455,39 @@ function bindRecordTools() {
   $('recordImageDelete').addEventListener('click', () => { currentImageBoard()?.removeImage(); markRecordDirty(); refreshRecordBar(); });
   $('recordInsertPage')?.addEventListener('click', () => { void insertRecordPage(); });
   $('recordDeletePage')?.addEventListener('click', () => { void deleteRecordPage(); });
+  // 在备课画板顶部标题上同样支持长按调出转发 / 重命名 / 删除菜单
+  const recordTitleEl = $('recordTitle');
+  if (recordTitleEl) {
+    let titlePressTimer = 0;
+    const cancelTitlePress = () => { if (titlePressTimer) { clearTimeout(titlePressTimer); titlePressTimer = 0; } };
+    const currentTitleItem = () => {
+      if (session.mode !== 'annotate' || session.whiteboardActive) return null;
+      if (session.kind === 'image') {
+        const id = session.imageIds[(session.page || 1) - 1];
+        return recordListItems.find((it) => it.id === id) || null;
+      }
+      return session.item || null;
+    };
+    recordTitleEl.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      const target = currentTitleItem();
+      if (!target) return;
+      cancelTitlePress();
+      titlePressTimer = window.setTimeout(() => {
+        titlePressTimer = 0;
+        try { navigator.vibrate?.(18); } catch { /* ignore */ }
+        openPrepActionDialog(target);
+      }, 450);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) recordTitleEl.addEventListener(type, cancelTitlePress);
+    recordTitleEl.addEventListener('contextmenu', (event) => {
+      const target = currentTitleItem();
+      if (!target) return;
+      event.preventDefault();
+      cancelTitlePress();
+      openPrepActionDialog(target);
+    });
+  }
   $('recordResetBoard').addEventListener('click', () => session.infiniteBoard.resetViewport());
   // 任何落笔/拖动都算画面变了：录制时按这个标记重画合成帧，
   // 没在写的时候不再每 67ms 合成一次，主线程专心处理笔迹。
@@ -6419,6 +6616,61 @@ function bindRecordTools() {
   $('recordLibraryClose').addEventListener('click', () => closeRecordLibrary());
   $('recordLibraryDialog').addEventListener('click', (event) => {
     if (event.target === $('recordLibraryDialog')) closeRecordLibrary();
+  });
+  $('prepActionClose')?.addEventListener('click', closePrepActionDialog);
+  $('prepActionDialog')?.addEventListener('click', (event) => {
+    if (event.target === $('prepActionDialog')) closePrepActionDialog();
+  });
+  $('prepActionShare')?.addEventListener('click', () => {
+    const item = prepActionItem;
+    closePrepActionDialog();
+    if (item) void sharePrepCourseware(item);
+  });
+  $('prepActionRename')?.addEventListener('click', () => {
+    const item = prepActionItem;
+    closePrepActionDialog();
+    if (item) openPrepRenameDialog(item);
+  });
+  $('prepActionDelete')?.addEventListener('click', () => {
+    const item = prepActionItem;
+    closePrepActionDialog();
+    if (item) void deletePrepCourseware(item);
+  });
+  $('prepRenameClose')?.addEventListener('click', closePrepRenameDialog);
+  $('prepRenameCancel')?.addEventListener('click', closePrepRenameDialog);
+  $('prepRenameDialog')?.addEventListener('click', (event) => {
+    if (event.target === $('prepRenameDialog')) closePrepRenameDialog();
+  });
+  $('prepRenameForm')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const item = prepRenameItem;
+    if (!item?.id || !state.coursewareClient) return;
+    const nextTitle = $('prepRenameInput').value.trim();
+    if (!nextTitle) {
+      toast('名称不能为空', { warn: true });
+      $('prepRenameInput').focus();
+      return;
+    }
+    const saveBtn = $('prepRenameSave');
+    saveBtn.disabled = true;
+    try {
+      const updated = await state.coursewareClient.rename(item.id, nextTitle);
+      const finalTitle = updated?.title || nextTitle;
+      recordListItems = recordListItems.map((it) => (it.id === item.id ? { ...it, title: finalTitle } : it));
+      if (recordSession.item?.id === item.id) {
+        recordSession.item = { ...recordSession.item, title: finalTitle };
+        if (state.screen === 'Record' && !recordSession.whiteboardActive) {
+          $('recordTitle').textContent = finalTitle;
+        }
+      }
+      closePrepRenameDialog();
+      if (state.screen === 'RecordList') renderRecordList(recordListItems, '');
+      toast('已重命名');
+    } catch (error) {
+      toast(error?.message || '重命名失败', { warn: true });
+    } finally {
+      saveBtn.disabled = false;
+    }
   });
 }
 
