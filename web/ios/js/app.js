@@ -4725,6 +4725,171 @@ function flushPrepBoardSave() {
   return s.saveChain;
 }
 
+function recordPdfUrl(item, revision = 0) {
+  const base = item?.url || '';
+  const rev = Number(revision || item?.pageRevision) || 0;
+  if (!base || !rev) return base;
+  const sep = base.includes('?') ? '&' : '?';
+  return `${base}${sep}rev=${rev}`;
+}
+
+function captureCanvasJpeg(sourceCanvas, maxEdge = 1600) {
+  if (!sourceCanvas || !sourceCanvas.width || !sourceCanvas.height) return '';
+  const scale = Math.min(1, maxEdge / Math.max(sourceCanvas.width, sourceCanvas.height));
+  const out = document.createElement('canvas');
+  out.width = Math.max(1, Math.round(sourceCanvas.width * scale));
+  out.height = Math.max(1, Math.round(sourceCanvas.height * scale));
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.drawImage(sourceCanvas, 0, 0, out.width, out.height);
+  return out.toDataURL('image/jpeg', 0.9);
+}
+
+async function reloadRecordPdfAfterPageChange(item, targetPage, revision) {
+  const session = recordSession;
+  if (session.pdf) destroyPdfDocument(session.pdf);
+  session.pdf = null;
+  if (session.whiteboardActive) {
+    session.whiteboardActive = false;
+    session.infiniteBoard?.setEnabled(false);
+    session.board = session.pageBoard;
+  }
+  session.item = item;
+  session.kind = 'pdf';
+  session.imageIds = [];
+  session.imageUrls = [];
+  session.imageTitles = [];
+  session.loadedImagePages.clear();
+  session.images.clear();
+  session.rotate.clear();
+  session.strokes.clear();
+  session.pageImages.clear();
+  $('recordTitle').textContent = item.title || item.fileName || '课件';
+  const [doc, savedData] = await Promise.all([
+    openPdfDocument(recordPdfUrl(item, revision)),
+    item.id ? fetchCoursewareAnnotationsMap(item.id) : Promise.resolve({ strokes: new Map(), images: new Map() })
+  ]);
+  if (state.screen !== 'Record') {
+    destroyPdfDocument(doc);
+    return;
+  }
+  session.pdf = doc;
+  session.pageCount = Math.max(1, doc.numPages || 1);
+  session.mapping = await loadPageMapping(item.url, session.pageCount).catch(() => null);
+  for (const [pg, list] of savedData.strokes) session.strokes.set(pg, list);
+  for (const [pg, list] of savedData.images) session.pageImages.set(pg, list);
+  const nextPage = clamp(Number(targetPage) || 1, 1, session.pageCount);
+  session.page = nextPage;
+  await renderRecordPage(nextPage);
+}
+
+async function insertRecordPage() {
+  const session = recordSession;
+  if (session.mode !== 'annotate' || session.busy || session.rendering) return;
+  if (!state.apiBase || !state.token) { toast('登录状态已失效，请重新登录', { warn: true }); return; }
+  const isStandaloneWb = session.kind === 'whiteboard' && session.whiteboardActive;
+  const isPageMode = !session.whiteboardActive && (session.kind === 'pdf' || session.kind === 'image');
+  if (!isStandaloneWb && !isPageMode) return;
+
+  session.busy = true;
+  refreshRecordBar();
+  showOverlay(isStandaloneWb || session.kind === 'image' ? '正在生成 2 页 PDF 课件…' : '正在插入空白页…');
+  try {
+    session.board?.endActiveStroke(true);
+    await Promise.all([flushCoursewareAnnotations(), flushCoursewareImagesSave(), flushPrepBoardSave()]);
+
+    if (isStandaloneWb) {
+      session.infiniteBoard?.draw();
+      const firstPageDataUrl = captureCanvasJpeg($('recordInfiniteCanvas'));
+      const res = await fetch(`${state.apiBase}/prep-board/to-pdf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}` },
+        body: JSON.stringify({ firstPageDataUrl })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || `生成失败（HTTP ${res.status}）`);
+      recordListItems = [data.item, ...recordListItems.filter((it) => it.id !== data.item.id)];
+      await reloadRecordPdfAfterPageChange(data.item, data.targetPage || 2, data.revision);
+      toast('已将白板转为 2 页 PDF 课件并跳至第 2 页');
+      return;
+    }
+
+    const oldPage = session.page || 1;
+    const targetId = session.kind === 'image' ? session.imageIds[oldPage - 1] : session.item?.id;
+    if (!targetId) throw new Error('当前课件不支持插入页面');
+    const body = { action: 'insert', page: session.kind === 'image' ? 1 : oldPage };
+    if (session.kind === 'image') {
+      body.firstPageDataUrl = captureCanvasJpeg($('recordImageCanvas'));
+    }
+    const res = await fetch(`${state.apiBase}/courseware/${encodeURIComponent(targetId)}/pages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}` },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error || `插入页失败（HTTP ${res.status}）`);
+    if (data?.item?.id) {
+      const idx = recordListItems.findIndex((it) => it.id === data.item.id);
+      if (idx >= 0) recordListItems[idx] = { ...recordListItems[idx], ...data.item };
+    }
+    await reloadRecordPdfAfterPageChange(data.item, data.targetPage || oldPage + 1, data.revision);
+    toast(data.converted ? '已将图片转为 2 页 PDF 课件并跳至第 2 页' : `已在第 ${oldPage} 页后插入空白页`);
+  } catch (error) {
+    toast(error?.message || '插入页失败，请重试', { warn: true, duration: 3500 });
+  } finally {
+    hideOverlay();
+    session.busy = false;
+    refreshRecordBar();
+  }
+}
+
+async function deleteRecordPage() {
+  const session = recordSession;
+  if (session.mode !== 'annotate' || session.busy || session.rendering) return;
+  if (session.whiteboardActive || session.kind !== 'pdf' || !session.item?.id) return;
+  if (session.pageCount <= 1) {
+    toast('至少保留 1 页，无法删除最后一页', { warn: true });
+    return;
+  }
+  const targetPage = session.page || 1;
+  const ok = await showAppDialog({
+    title: `删除第 ${targetPage} 页？`,
+    message: '将从这份课件中永久删除该页及其批注与插图，后续页码自动前移。',
+    confirmText: '确认删除',
+    cancelText: '取消',
+    danger: true
+  });
+  if (ok !== true) return;
+
+  session.busy = true;
+  refreshRecordBar();
+  showOverlay(`正在删除第 ${targetPage} 页…`);
+  try {
+    session.board?.endActiveStroke(true);
+    await Promise.all([flushCoursewareAnnotations(), flushCoursewareImagesSave()]);
+    const res = await fetch(`${state.apiBase}/courseware/${encodeURIComponent(session.item.id)}/pages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}` },
+      body: JSON.stringify({ action: 'delete', page: targetPage })
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error || `删除页失败（HTTP ${res.status}）`);
+    if (data?.item?.id) {
+      const idx = recordListItems.findIndex((it) => it.id === data.item.id);
+      if (idx >= 0) recordListItems[idx] = { ...recordListItems[idx], ...data.item };
+    }
+    await reloadRecordPdfAfterPageChange(data.item, data.targetPage || Math.min(targetPage, session.pageCount - 1), data.revision);
+    toast(`已删除第 ${targetPage} 页`);
+  } catch (error) {
+    toast(error?.message || '删除页失败，请重试', { warn: true, duration: 3500 });
+  } finally {
+    hideOverlay();
+    session.busy = false;
+    refreshRecordBar();
+  }
+}
+
 /** 标记合成画面变了（下个动画帧重画），供录制帧循环判断 */
 function markRecordDirty() {
   recordSession.composeDirty = true;
@@ -4966,7 +5131,7 @@ async function startMicroLesson(item) {
   $('recordTitle').textContent = item.title || item.fileName || '课件';
   try {
     const [doc, savedData] = await Promise.all([
-      openPdfDocument(item.url),
+      openPdfDocument(recordPdfUrl(item)),
       isAnnotate && item.id ? fetchCoursewareAnnotationsMap(item.id) : Promise.resolve({ strokes: new Map(), images: new Map() })
     ]);
     if (state.screen !== 'Record' || session.item !== item) {
@@ -5519,6 +5684,19 @@ function refreshRecordBar() {
   $('recordWhiteboardButton').disabled = session.rendering || session.busy;
   $('recordInsertImage').hidden = false;
   $('recordEditImage').hidden = !(board?.images?.length > 0);
+  const canInsertPage = session.mode === 'annotate' && (
+    (session.kind === 'whiteboard' && whiteboard)
+    || (!whiteboard && (session.kind === 'pdf' || session.kind === 'image'))
+  );
+  const canDeletePage = session.mode === 'annotate' && !whiteboard && session.kind === 'pdf';
+  if ($('recordInsertPage')) {
+    $('recordInsertPage').hidden = !canInsertPage;
+    $('recordInsertPage').disabled = session.busy || session.rendering;
+  }
+  if ($('recordDeletePage')) {
+    $('recordDeletePage').hidden = !canDeletePage;
+    $('recordDeletePage').disabled = session.busy || session.rendering || session.pageCount <= 1;
+  }
   $('recordResetBoard').hidden = !whiteboard;
   const editingImg = !!board?.editImages;
   $('recordImageTools').hidden = !editingImg;
@@ -6111,6 +6289,8 @@ function bindRecordTools() {
     refreshRecordBar();
   });
   $('recordImageDelete').addEventListener('click', () => { currentImageBoard()?.removeImage(); markRecordDirty(); refreshRecordBar(); });
+  $('recordInsertPage')?.addEventListener('click', () => { void insertRecordPage(); });
+  $('recordDeletePage')?.addEventListener('click', () => { void deleteRecordPage(); });
   $('recordResetBoard').addEventListener('click', () => session.infiniteBoard.resetViewport());
   // 任何落笔/拖动都算画面变了：录制时按这个标记重画合成帧，
   // 没在写的时候不再每 67ms 合成一次，主线程专心处理笔迹。

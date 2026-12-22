@@ -980,6 +980,231 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     });
   }
 
+  async function remapCoursewareImages(id, mapper) {
+    const existing = await readCoursewareImages(id);
+    if (!existing.length) return;
+    const kept = [];
+    for (const img of existing) {
+      const nextPage = mapper(Number(img.page) || 1);
+      if (!Number.isInteger(nextPage) || nextPage < 1) continue;
+      kept.push({ id: img.id, page: nextPage, x: img.x, y: img.y, w: img.w, h: img.h, file: img.file });
+    }
+    const target = coursewareImagesFile(id);
+    const dir = coursewareImagesDir(id);
+    if (!kept.length) {
+      await fs.promises.rm(target, { force: true });
+      await fs.promises.rm(dir, { recursive: true, force: true });
+      return;
+    }
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    const tmp = `${target}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    await fs.promises.writeFile(tmp, JSON.stringify({ version: 1, images: kept }), { mode: 0o600 });
+    await fs.promises.rename(tmp, target);
+    const keepFiles = new Set(kept.map(i => i.file));
+    try {
+      for (const name of await fs.promises.readdir(dir)) {
+        if (!keepFiles.has(name)) await fs.promises.rm(path.join(dir, name), { force: true });
+      }
+    } catch { /* ignore */ }
+  }
+
+  async function remapNoteOverrides(id, mapper) {
+    const dir = path.join(notesRoot, id);
+    let files;
+    try { files = await fs.promises.readdir(dir); }
+    catch (error) { if (error.code === 'ENOENT') return; throw error; }
+    for (const name of files) {
+      if (!name.endsWith('.json')) continue;
+      const file = path.join(dir, name);
+      try {
+        const raw = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+        const slides = raw?.slides;
+        if (!slides || typeof slides !== 'object') continue;
+        const nextSlides = {};
+        for (const [k, v] of Object.entries(slides)) {
+          const next = mapper(Number(k));
+          if (Number.isInteger(next) && next >= 1) nextSlides[next] = v;
+        }
+        const tmp = `${file}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+        await fs.promises.writeFile(tmp, JSON.stringify({ version: 1, slides: nextSlides, updatedAt: new Date().toISOString() }));
+        await fs.promises.rename(tmp, file);
+      } catch { /* ignore individual corrupted note */ }
+    }
+  }
+
+  function decodeDataUrlImage(dataUrl) {
+    if (typeof dataUrl !== 'string' || !dataUrl) return null;
+    const m = dataUrl.match(/^data:image\/(png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/);
+    if (!m || dataUrl.length > 14 * 1024 * 1024) throw storageError(400, '页面图片格式无效或过大');
+    return { kind: m[1] === 'png' ? 'png' : 'jpg', buffer: Buffer.from(m[2], 'base64') };
+  }
+
+  function modifyPages(id, ownerUserId, { action, page = 1, firstPageDataUrl = '' } = {}) {
+    checkId(id);
+    if (!['insert', 'delete'].includes(action)) throw storageError(400, '无效页面操作');
+    const pageNum = Number(page);
+    if (!Number.isInteger(pageNum) || pageNum < 1 || pageNum > 100000) throw storageError(400, '页码无效');
+    return mutate(async () => {
+      const items = await readIndex();
+      const index = items.findIndex(entry => entry.id === id);
+      if (index === -1) throw storageError(404, '课件不存在');
+      const item = items[index];
+      if (!canEdit(item, ownerUserId)) throw storageError(403, '只能修改自己上传的课件');
+      if (item.linkUrl || item.kind === 'html') throw storageError(400, '该课件不支持增删页面');
+
+      const pathname = new URL(item.url, 'http://localhost').pathname;
+      const ext = path.extname(pathname).toLowerCase();
+      const { PDFDocument } = require('pdf-lib');
+
+      // 单张图片课件点「插入页」：原图转为第 1 页，后附空白第 2 页，升级为 2 页 PDF 课件
+      if (IMAGE.has(ext)) {
+        if (action === 'delete') throw storageError(400, '至少保留 1 页，无法删除最后一页');
+        const pdf = await PDFDocument.create();
+        let embedded = null;
+        const decoded = decodeDataUrlImage(firstPageDataUrl);
+        if (decoded) {
+          embedded = decoded.kind === 'png' ? await pdf.embedPng(decoded.buffer) : await pdf.embedJpg(decoded.buffer);
+        } else {
+          const rawBytes = await fs.promises.readFile(path.join(root, `${id}${ext}`));
+          if (ext === '.png') embedded = await pdf.embedPng(rawBytes);
+          else if (ext === '.jpg' || ext === '.jpeg') embedded = await pdf.embedJpg(rawBytes);
+          else throw storageError(400, '请重试以转换该图片格式');
+        }
+        const pageW = 960;
+        const pageH = Math.max(240, Math.min(3600, Math.round(pageW * (embedded.height / Math.max(1, embedded.width)))));
+        const p1 = pdf.addPage([pageW, pageH]);
+        p1.drawImage(embedded, { x: 0, y: 0, width: pageW, height: pageH });
+        pdf.addPage([pageW, pageH]);
+        const outBytes = await pdf.save();
+        const pdfPath = path.join(root, `${id}.pdf`);
+        const tmp = `${pdfPath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+        await fs.promises.writeFile(tmp, outBytes);
+        await fs.promises.rename(tmp, pdfPath);
+        await fs.promises.rm(path.join(root, `${id}${ext}`), { force: true });
+
+        const nextUrl = urlFor(id, '.pdf');
+        const revision = Date.now();
+        const updated = {
+          ...item,
+          url: nextUrl,
+          originalUrl: nextUrl,
+          fileName: `${path.basename(item.fileName || item.title || id, path.extname(item.fileName || ''))}.pdf`,
+          size: outBytes.length,
+          originalSize: outBytes.length,
+          pageRevision: revision
+        };
+        delete updated.imageUrl;
+        delete updated.conversion;
+        items[index] = updated;
+        await saveIndex(items);
+        const { playbackByUser, playbackByClass, pinnedByUser, ...publicItem } = updated;
+        return { item: publicItem, converted: true, pageCount: 2, targetPage: 2, revision };
+      }
+
+      if (ext !== '.pdf') throw storageError(400, '仅 PDF 或图片课件支持增删页面');
+
+      const pdfPath = path.join(root, `${id}.pdf`);
+      const pdfBytes = await fs.promises.readFile(pdfPath);
+      const pdf = await PDFDocument.load(pdfBytes);
+      const total = pdf.getPageCount();
+      if (pageNum > total) throw storageError(400, '页码超出课件总页数');
+      if (action === 'delete' && total <= 1) throw storageError(400, '至少保留 1 页，无法删除最后一页');
+      if (action === 'insert' && total >= 500) throw storageError(400, '课件页数已达上限');
+
+      let targetPage = pageNum;
+      let mapper;
+      if (action === 'insert') {
+        const { width, height } = pdf.getPage(pageNum - 1).getSize();
+        pdf.insertPage(pageNum, [width, height]);
+        targetPage = pageNum + 1;
+        mapper = (p) => (p > pageNum ? p + 1 : p);
+      } else {
+        pdf.removePage(pageNum - 1);
+        targetPage = Math.min(pageNum, total - 1);
+        mapper = (p) => (p === pageNum ? null : (p > pageNum ? p - 1 : p));
+      }
+
+      const outBytes = await pdf.save();
+      const tmp = `${pdfPath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+      await fs.promises.writeFile(tmp, outBytes);
+      await fs.promises.rename(tmp, pdfPath);
+
+      await annotations.remapPages(id, mapper);
+      await remapCoursewareImages(id, mapper);
+
+      let nextConversion = item.conversion;
+      if (Array.isArray(item.conversion?.statePages) && item.conversion.statePages.length === total) {
+        const statePages = item.conversion.statePages.slice();
+        if (action === 'insert') {
+          const curSlide = Number(statePages[pageNum - 1]) || pageNum;
+          const insertedSlide = curSlide + 1;
+          for (let i = pageNum; i < statePages.length; i += 1) statePages[i] = (Number(statePages[i]) || i + 1) + 1;
+          statePages.splice(pageNum, 0, insertedSlide);
+          nextConversion = { ...item.conversion, statePages, slideCount: Math.max(...statePages) };
+        } else {
+          statePages.splice(pageNum - 1, 1);
+          const unique = [...new Set(statePages)].sort((a, b) => a - b);
+          const renumber = new Map(unique.map((s, idx) => [s, idx + 1]));
+          const compacted = statePages.map(s => renumber.get(s) || 1);
+          nextConversion = { ...item.conversion, statePages: compacted, slideCount: unique.length };
+        }
+      } else {
+        await remapNoteOverrides(id, mapper);
+      }
+
+      const revision = Date.now();
+      const updated = {
+        ...item,
+        size: outBytes.length,
+        pageRevision: revision,
+        ...(nextConversion ? { conversion: nextConversion } : {})
+      };
+      items[index] = updated;
+      await saveIndex(items);
+      const { playbackByUser, playbackByClass, pinnedByUser, ...publicItem } = updated;
+      return {
+        item: publicItem,
+        converted: false,
+        pageCount: pdf.getPageCount(),
+        targetPage,
+        revision
+      };
+    });
+  }
+
+  async function createPdfFromWhiteboard(userId, { title = '', firstPageDataUrl = '' } = {}) {
+    checkUserId(userId);
+    const { PDFDocument } = require('pdf-lib');
+    const pdf = await PDFDocument.create();
+    const pageW = 960;
+    const pageH = 540;
+    const p1 = pdf.addPage([pageW, pageH]);
+    const decoded = decodeDataUrlImage(firstPageDataUrl);
+    if (decoded) {
+      const embedded = decoded.kind === 'png' ? await pdf.embedPng(decoded.buffer) : await pdf.embedJpg(decoded.buffer);
+      const scale = Math.min(pageW / Math.max(1, embedded.width), pageH / Math.max(1, embedded.height));
+      const drawW = embedded.width * scale;
+      const drawH = embedded.height * scale;
+      p1.drawImage(embedded, { x: (pageW - drawW) / 2, y: (pageH - drawH) / 2, width: drawW, height: drawH });
+    }
+    pdf.addPage([pageW, pageH]);
+    const outBytes = await pdf.save();
+
+    const now = new Date();
+    const stamp = `${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+    const cleanTitle = String(title || '').replace(/[\\/:*?"<>|\r\n]/g, '').trim().slice(0, 60) || `备课白板-${stamp}`;
+    await fs.promises.mkdir(root, { recursive: true });
+    const tmp = path.join(root, `.wb-${crypto.randomBytes(6).toString('hex')}.pdf`);
+    try {
+      await fs.promises.writeFile(tmp, outBytes);
+      const item = await publish({ path: tmp }, `${cleanTitle}.pdf`, userId);
+      const { playbackByUser, playbackByClass, pinnedByUser, ...publicItem } = item;
+      return { item: publicItem, converted: true, pageCount: 2, targetPage: 2, revision: Date.now() };
+    } finally {
+      await fs.promises.rm(tmp, { force: true });
+    }
+  }
+
   // 备课白板（按教师隔离保存无限画布笔迹，课前演算不丢失）
   function prepBoardFile(userId) {
     const safe = String(userId || '').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -1057,7 +1282,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
   }
 
   return { publish, list, remember, remove, rename, setPinned, readIndex, savePlayback, removeClassPlayback, removeOwner, hasLink, fileNotes,
-    saveCoursewareImages, coursewareImageFile, readCoursewareImages,
+    saveCoursewareImages, coursewareImageFile, readCoursewareImages, modifyPages, createPdfFromWhiteboard,
     prepBoard, savePrepBoard, embeddedVideos, notes, saveNote, notesSupported, scanMissingFonts, regenerate };
 }
 

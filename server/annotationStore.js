@@ -64,6 +64,46 @@ class AnnotationStore {
     return notes;
   }
   async remove(id) { this.cache.delete(id); this.pageCountCache.delete(id); await fs.rm(this.file(id), { force: true }); }
+  async remapPages(id, mapper) {
+    const notes = await this.load(id);
+    const all = [...notes.strokes, ...notes.active.values()];
+    if (!all.length) return;
+    const lines = [];
+    let seq = 0;
+    for (const s of all) {
+      const nextPage = mapper(Number(s.page) || 1);
+      if (!Number.isInteger(nextPage) || nextPage < 1) continue;
+      const strokeId = String(s.strokeId || s.key || `r${++seq}`).slice(0, 160);
+      const pts = Array.isArray(s.points) ? s.points : [];
+      if (!pts.length) continue;
+      const begin = {
+        type: 'courseware.annotation',
+        action: 'begin',
+        page: nextPage,
+        strokeId,
+        color: s.color || s.colorHex || '#D00000',
+        width: Number(s.width) || 4,
+        isEraser: s.isEraser === true,
+        lineMode: s.lineMode === true,
+        mode: s.mode || 'solid',
+        points: pts
+      };
+      const end = { type: 'courseware.annotation', action: 'end', page: nextPage, strokeId };
+      lines.push(JSON.stringify({ message: begin, role: 'teacher' }));
+      lines.push(JSON.stringify({ message: end, role: 'teacher' }));
+    }
+    this.cache.delete(id);
+    this.pageCountCache.delete(id);
+    if (!lines.length) {
+      await fs.rm(this.file(id), { force: true });
+      return;
+    }
+    await fs.mkdir(this.root, { recursive: true });
+    const target = this.file(id);
+    const tmp = `${target}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+    await fs.writeFile(tmp, lines.join('\n') + '\n', { mode: 0o600 });
+    await fs.rename(tmp, target);
+  }
 }
 
 function normalizeAnnotation(message, page) {
