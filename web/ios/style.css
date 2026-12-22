@@ -4766,3 +4766,108 @@ input::placeholder {
   font-size: 0.78rem;
   color: #94a3b8;
 }
+
+/* =====================================================================
+ * 竖屏手机：课堂控制台（#viewMenu）一屏紧凑排版
+ * 隐藏纯装饰图、压缩间距与卡片高度，确保底部「播放课件」「结束本节课」完整落在首屏内。
+ * ===================================================================== */
+@media (orientation: portrait) and (max-width: 34rem) {
+  #viewMenu.view-center {
+    justify-content: flex-start;
+    padding-top: calc(var(--safe-top) + 0.65rem);
+    padding-bottom: calc(var(--safe-bottom) + 0.65rem);
+  }
+
+  #viewMenu .menu-panel {
+    margin: auto 0;
+    padding: 0.95rem 0.9rem 0.9rem;
+    gap: 0.55rem;
+    border-radius: 18px;
+  }
+
+  #viewMenu .hero-art-menu {
+    display: none;
+  }
+
+  #viewMenu .menu-live-badge {
+    margin: 0;
+    padding: 0.24rem 0.75rem;
+    font-size: 0.84rem;
+  }
+
+  #viewMenu .title {
+    margin: 0;
+    font-size: 1.38rem;
+    line-height: 1.2;
+  }
+
+  #viewMenu .teaching-settings {
+    flex-wrap: nowrap;
+    gap: 0.45rem;
+    margin-top: 0.1rem;
+  }
+
+  #viewMenu .teaching-settings .btn {
+    min-height: 2.4rem;
+    padding: 0.36rem 0.65rem;
+    font-size: 0.86rem;
+    white-space: nowrap;
+  }
+
+  #viewMenu #menuVersion {
+    margin: 0;
+    font-size: 0.76rem;
+    line-height: 1.3;
+  }
+
+  #viewMenu .menu-deck {
+    gap: 0.46rem;
+  }
+
+  #viewMenu .menu-tile {
+    min-height: 3.35rem;
+    padding: 0.52rem 0.78rem;
+    gap: 0.72rem;
+    border-radius: 13px;
+  }
+
+  #viewMenu .menu-tile-icon {
+    width: 2.45rem;
+    height: 2.45rem;
+    border-radius: 11px;
+  }
+
+  #viewMenu .menu-tile-icon svg {
+    width: 1.32rem;
+    height: 1.32rem;
+  }
+
+  #viewMenu .menu-tile-text {
+    gap: 0.08rem;
+  }
+
+  #viewMenu .menu-tile-text strong {
+    font-size: 1.02rem;
+    line-height: 1.22;
+  }
+
+  #viewMenu .menu-tile-text small {
+    font-size: 0.76rem;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #viewMenu .menu-tile-arrow {
+    font-size: 1.35rem;
+  }
+
+  #viewMenu .menu-disconnect {
+    margin-top: 0.15rem;
+    min-height: 2.75rem;
+    padding: 0.45rem 0.85rem;
+    font-size: 0.94rem;
+    border-radius: 13px;
+  }
+}
