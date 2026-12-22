@@ -116,9 +116,20 @@ object ExternalFileReceiver {
         val rawName = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: uri.lastPathSegment ?: "courseware"
-        val name = rawName.substringAfterLast('/').substringAfterLast('\\').replace(Regex("[\\r\\n]"), "_")
+        val decodedRaw = decodeSharedFileName(rawName)
+        var name = decodedRaw.substringAfterLast('/').substringAfterLast('\\').replace(Regex("[\\r\\n]"), "_").trim()
         val ext = name.substringAfterLast('.', "").lowercase()
         if (ext !in extensions) throw IOException("不支持该格式，请选择文档、网页、图片、视频或 ZIP")
+        // 部分安卓应用（如微信/钉钉）转发文件时 DISPLAY_NAME 是哈希串，但会在 EXTRA_SUBJECT/EXTRA_TITLE 带上真实文件名
+        val subjectHint = (intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: intent.getStringExtra(Intent.EXTRA_TITLE))
+            ?.let { decodeSharedFileName(it) }
+            ?.replace(Regex("[\\\\/:*?\"<>|\\r\\n]"), " ")
+            ?.trim()
+            .orEmpty()
+        val stem = name.substringBeforeLast('.', name)
+        if (subjectHint.length >= 2 && looksLikeOpaqueName(stem) && !looksLikeOpaqueName(subjectHint)) {
+            name = if (subjectHint.lowercase().endsWith(".$ext")) subjectHint else "$subjectHint.$ext"
+        }
         val item = Pending(UUID.randomUUID().toString(), name, owner = owner(context))
         val target = file(context, item)
         target.parentFile?.mkdirs()
@@ -159,5 +170,31 @@ object ExternalFileReceiver {
     @Synchronized fun cancelDraftLink(context: Context) {
         val index = queue.indexOfLast { it.url.isNotBlank() && !it.ready }
         if (index >= 0) { queue.removeAt(index); persist(context) }
+    }
+
+    private fun decodeSharedFileName(raw: String): String {
+        var current = raw.trim()
+        for (pass in 0 until 2) {
+            if (!Regex("%[0-9A-Fa-f]{2}").containsMatchIn(current)) break
+            val decoded = runCatching { Uri.decode(current) }.getOrNull() ?: break
+            if (decoded == current || decoded.contains('\uFFFD')) break
+            current = decoded
+        }
+        val colonPrefix = Regex("^(?:primary|raw|home|document|msf|image|video|audio|downloads):", RegexOption.IGNORE_CASE)
+        if (colonPrefix.containsMatchIn(current)) {
+            val tail = current.substringAfter(':').substringAfterLast('/').substringAfterLast('\\')
+            if (tail.isNotBlank()) current = tail
+        }
+        return current
+    }
+
+    private fun looksLikeOpaqueName(stem: String): Boolean {
+        val s = stem.trim()
+        if (s.isEmpty()) return true
+        if (Regex("[\\u4e00-\\u9fff]").containsMatchIn(s)) return false
+        if (Regex("^(?:mmexport|wx_camera_|wx_file_|micromsg[._-]|dingtalk[_-]|qq_pic_|tmp[_-]|temp[_-]|file[_-]|document[_-]|msf[_-])[0-9a-z_-]{6,}$", RegexOption.IGNORE_CASE).matches(s)) return true
+        if (Regex("(?:^|[_-])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\\d)[0-9a-f]{16,}(?:[_-]|$)", RegexOption.IGNORE_CASE).containsMatchIn(s)) return true
+        if (Regex("^\\d{12,}(?:[_-]\\d+)*$").matches(s)) return true
+        return false
     }
 }

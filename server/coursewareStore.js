@@ -1234,8 +1234,9 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     });
   }
 
-  async function createPdfFromWhiteboard(userId, { title = '', firstPageDataUrl = '' } = {}) {
+  async function createPdfFromWhiteboard(userId, { title = '', firstPageDataUrl = '', pageCount = 2, coursewareId = '' } = {}) {
     checkUserId(userId);
+    const totalPages = Number(pageCount) === 1 ? 1 : 2;
     const { PDFDocument } = require('pdf-lib');
     const pdf = await PDFDocument.create();
     const pageW = 960;
@@ -1249,8 +1250,43 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
       const drawH = embedded.height * scale;
       p1.drawImage(embedded, { x: (pageW - drawW) / 2, y: (pageH - drawH) / 2, width: drawW, height: drawH });
     }
-    pdf.addPage([pageW, pageH]);
+    if (totalPages === 2) {
+      pdf.addPage([pageW, pageH]);
+    }
     const outBytes = await pdf.save();
+    const revision = Date.now();
+
+    // 同一次白板会话内重复自动保存或升级为 2 页 PDF 时，原地更新已有课件避免生成重复条目。
+    const targetId = String(coursewareId || '').trim();
+    if (targetId) {
+      checkId(targetId);
+      return queueIndex(async () => {
+        const items = await readIndex();
+        const index = items.findIndex((it) => it.id === targetId && it.userId === userId);
+        if (index < 0) throw storageError(404, '白板课件不存在');
+        const item = items[index];
+        const pdfPath = path.join(root, `${targetId}.pdf`);
+        const tmp = path.join(root, `.wb-upd-${crypto.randomBytes(6).toString('hex')}.pdf`);
+        await fs.promises.writeFile(tmp, outBytes);
+        await fs.promises.rename(tmp, pdfPath);
+        const updated = {
+          ...item,
+          size: outBytes.length,
+          pageCount: totalPages,
+          pageRevision: revision
+        };
+        items[index] = updated;
+        await saveIndex(items);
+        const { playbackByUser, playbackByClass, pinnedByUser, ...publicItem } = updated;
+        return {
+          item: publicItem,
+          converted: totalPages === 2,
+          pageCount: totalPages,
+          targetPage: totalPages,
+          revision
+        };
+      });
+    }
 
     const now = new Date();
     const stamp = `${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
@@ -1261,7 +1297,13 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
       await fs.promises.writeFile(tmp, outBytes);
       const item = await publish({ path: tmp }, `${cleanTitle}.pdf`, userId);
       const { playbackByUser, playbackByClass, pinnedByUser, ...publicItem } = item;
-      return { item: publicItem, converted: true, pageCount: 2, targetPage: 2, revision: Date.now() };
+      return {
+        item: { ...publicItem, pageCount: totalPages, pageRevision: revision },
+        converted: totalPages === 2,
+        pageCount: totalPages,
+        targetPage: totalPages,
+        revision
+      };
     } finally {
       await fs.promises.rm(tmp, { force: true });
     }
