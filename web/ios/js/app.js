@@ -4977,14 +4977,15 @@ function renderRecordList(items, message) {
   }
   for (const item of filtered) {
     const kind = recordCoursewareKind(item);
+    const format = coursewareFormatLabel(item);
     const pages = Number(item.pageCount)
       || Number(item.playbackProgress?.pageCount)
       || Number(item.conversion?.statePages?.length)
       || Number(item.conversion?.slideCount)
       || 0;
-    let subtitle = '课件';
-    if (kind === 'image') subtitle = '图片';
-    else if (pages > 0) subtitle = `课件 · ${pages} 页`;
+    const subtitle = kind === 'image'
+      ? format
+      : (pages > 0 ? `${format} · ${pages} 页` : format);
     body.appendChild(recordListRow(item, item.title || item.fileName || '未命名课件', subtitle));
   }
 }
@@ -4993,14 +4994,15 @@ function recordListRow(item, title, subtitle) {
   const row = document.createElement('div');
   row.className = 'cw-item';
   const kind = item ? recordCoursewareKind(item) : '';
+  const format = item ? coursewareFormatLabel(item) : '白板';
   let thumb = null;
   if (item && recordListPreviews) {
-    thumb = recordListPreviews.add(item, kind === 'image' ? '图片' : 'PDF');
+    thumb = recordListPreviews.add(item, format);
   }
   if (!thumb) {
     thumb = document.createElement('div');
     thumb.className = 'file-thumbnail';
-    thumb.textContent = item ? (kind === 'image' ? '图片' : 'PDF') : '白板';
+    thumb.textContent = format;
     if (!item) thumb.classList.add('is-whiteboard');
   }
   const main = document.createElement('button');
