@@ -1,5 +1,6 @@
 // Only the campus deployment uses the school's private CA.
 (() => {
+  if (window.MyClassNative) return;
   if (!['10.30.13.1', 'ai.nbsdszx.cn'].includes(location.hostname)) return;
   const base = new URL('.', document.currentScript.src);
   const mobile = location.pathname.startsWith(base.pathname + 'ios');

@@ -146,7 +146,7 @@ export function setupDisplayControls({ toast }) {
         if (fullscreenRequest()) await changeNativeFullscreen(true);
         if (!nativeFullscreen()) {
           immersive = true;
-          toast('已铺满网页。微信若不支持隐藏顶部栏，可在 Safari 中打开并添加到主屏幕。');
+          toast('已铺满网页。若内置浏览器无法隐藏顶部栏，可在系统浏览器中打开。');
         }
       }
     } catch {

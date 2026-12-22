@@ -39,7 +39,7 @@ import {
 import { SignalingClient, resolveWebSocketUrl } from './signaling.js?v=20261221-imgfit1';
 import { createClassroom } from './classroom.js?v=20261122-class';
 import { LivePublisher } from './publisher.js';
-import { MediaPipeline } from './pipeline.js?v=20260920a';
+import { MediaPipeline } from './pipeline.js?v=20261222-neutral1';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261221-cwpin1';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
@@ -2828,7 +2828,7 @@ function setCoursewarePenMode(on) {
     return;
   }
   if (on && !board.enabled) {
-    toast('当前课件不支持在 iPad 上标注', { warn: true });
+    toast('当前课件不支持在本设备标注', { warn: true });
     return;
   }
   board.setPenMode(on);
@@ -2881,7 +2881,7 @@ async function prepareCoursewarePreview() {
   $('cwPageImage').hidden = true;
   $('cwStageHint').hidden = false;
   $('cwStageHint').textContent =
-    kind === 'link' ? '链接课件由大屏直接打开，不支持在 iPad 上标注' : '该课件暂不支持在 iPad 上预览标注';
+    kind === 'link' ? '链接课件由大屏直接打开，不支持在本设备标注' : '该课件暂不支持在本设备预览标注';
   state.cwBoard?.setEnabled(false);
 }
 
@@ -6463,7 +6463,7 @@ function bindStaticEvents() {
     const next = !state.torchOn;
     const ok = await state.pipeline.setTorch(next);
     if (!ok) {
-      toast('iPhone 网页版暂不支持补光灯，请使用环境光或开启闪光灯手电', { warn: true, duration: 3500 });
+      toast('当前设备暂不支持网页开启补光灯，请使用环境光或手动打开手电筒', { warn: true, duration: 3500 });
       return;
     }
     state.torchOn = next;
@@ -7023,9 +7023,8 @@ setupAndroidShell();
 // 记录初始方向类别，供旋转时判断是否需要重建摄像头流
 lastOrientationCategory = orientationCategory();
 
-if (!isIos()) {
-  // 不是 iOS 也允许使用（便于桌面调试），但提示一次
-  console.info('[MyClass] 当前不是 iOS 设备，页面以兼容模式运行');
+if (!isIos() && !window.MyClassNative) {
+  console.info('[MyClass] 以通用移动端兼容模式运行');
 }
 if (isStandalone()) {
   console.info('[MyClass] 以全屏 App 模式运行');

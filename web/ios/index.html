@@ -50,7 +50,7 @@
         <div class="panel"><div class="panel-side"><h1 class="title">连接投屏服务</h1>
           <p class="subtitle" id="networkMessage">正在检测校园投屏服务…</p></div>
           <div class="panel-main">
-            <p class="network-hint">请确认 iPhone 已连接校园 Wi-Fi。若浏览器里打开正常、只有主屏幕图标不行，点下面的“清除缓存并重新打开”。</p>
+            <p class="network-hint">请确认设备已连接网络（校内请连接校园 Wi-Fi）。若页面一直无法打开，可点下面的“重新检测”或“清除缓存并重新打开”。</p>
             <p class="network-detail" id="networkDetail" hidden></p>
             <button class="btn btn-primary" id="networkRetry" type="button">重新检测</button>
             <button class="btn btn-ghost" id="networkClearCache" type="button">清除缓存并重新打开</button>
@@ -731,7 +731,7 @@
       <section class="classroom-card" role="dialog" aria-modal="true" aria-labelledby="recordSavedTitle">
         <h2 id="recordSavedTitle">微课已生成</h2>
         <p class="subtitle" id="recordSavedInfo"></p>
-        <p class="footnote">视频已开始下载到手机的「文件」。没找到的话，用「分享」可以直接选存到哪里，或发给微信等应用。</p>
+        <p class="footnote">视频已开始保存到本机。也可直接点「分享」，转发给微信、QQ、钉钉等应用或另存到其他位置。</p>
         <div class="record-saved-actions">
           <button class="btn btn-primary" id="recordShareButton" type="button">分享到其他软件</button>
           <button class="btn btn-ghost" id="recordSavedDone" type="button">完成</button>
@@ -903,7 +903,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261122-display"></script>
-    <script type="module" src="./js/app.js?v=20261222-loginfix1"></script>
+    <script type="module" src="./js/app.js?v=20261222-neutral1"></script>
   </body>
 </html>
 

@@ -54,7 +54,7 @@ export class MediaPipeline {
   async openCamera({ facing = 'back', width = 1280, height = 960, fps = 24, preserveLockedFrame = false } = {}) {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error(
-        '当前环境无法访问摄像头。iOS 要求通过 https 打开本页面，请在 Safari 中访问 https 地址后重试。'
+        '当前环境无法访问摄像头，请确认已授予摄像头权限并通过 HTTPS 打开页面后重试。'
       );
     }
 
