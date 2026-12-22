@@ -29,7 +29,7 @@ const { PDFDocument } = require('../server/node_modules/pdf-lib');
     };
     const assertToolsFit = async () => {
       const result = await phone.evaluate(async () => {
-        const { layoutRect } = await import('./js/orientation.mjs?v=20261217-home');
+        const { layoutRect } = await import('./js/orientation.mjs?v=20261221-fs1');
         const panel = document.querySelector('.lesson-tools'), bounds = layoutRect(panel);
         const buttons = [...panel.querySelectorAll('button')].filter(el => el.getClientRects().length);
         return { width: panel.clientWidth, height: panel.clientHeight, scrollWidth: panel.scrollWidth, scrollHeight: panel.scrollHeight,
@@ -64,7 +64,7 @@ const { PDFDocument } = require('../server/node_modules/pdf-lib');
       await mode('landscape');
       await phone.waitForFunction(() => document.getElementById('orientationRoot').dataset.coursewareFocus === 'true');
       const measure = () => phone.evaluate(async () => {
-        const { layoutRect, layoutSize } = await import('./js/orientation.mjs?v=20261217-home');
+        const { layoutRect, layoutSize } = await import('./js/orientation.mjs?v=20261221-fs1');
         return { ...layoutSize(), stage: layoutRect(document.getElementById('cwStage')), image: layoutRect(document.getElementById('cwPageImage')),
           rail: layoutRect(document.querySelector('.lesson-rail-compact')) };
       });

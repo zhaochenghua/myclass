@@ -131,8 +131,6 @@ h1 {
   background: white;
   border-radius: 8px;
 }
-.classroom-entry strong { font-size: clamp(.95rem, 1.2vw, 1.25rem); }
-.classroom-entry span { color: var(--muted); font-size: .8rem; }
 @media (max-width: 600px) {
   .code-main { flex-direction: column; }
   .classroom-entry img { width: 160px; }

@@ -12,6 +12,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
@@ -51,7 +52,10 @@ class UpdateManager(private val activity: Activity) {
                     val config = fetchConfig(base) ?: continue
                     val remoteVersion = config.optString("apkVersion", "")
                     if (remoteVersion.isBlank()) continue
-                    if (!isNewerVersion(BuildConfig.VERSION_NAME, remoteVersion)) return@runCatching
+                    if (!isNewerVersion(BuildConfig.VERSION_NAME, remoteVersion)) {
+                        pruneStaleApks()
+                        return@runCatching
+                    }
                     // 下载地址必须跟"能连上的那个 base"走，否则外网用户会去下内网地址
                     val apkUrl = "$base/myclass.apk?v=${URLEncoder.encode(remoteVersion, "UTF-8")}"
                     val cached = cachedApkFor(remoteVersion)
@@ -155,9 +159,46 @@ class UpdateManager(private val activity: Activity) {
         return File(updateDir, "myclass_$safeName.apk")
     }
 
-    /** 已经下载完成的同版本安装包，没有则返回 null */
-    private fun cachedApkFor(version: String): File? =
-        apkFileFor(version).takeIf { it.exists() && it.length() > 0L }
+    /** 校验 APK 文件本身确实是本应用且比当前安装版本更新，防止坏包或服务端未同步的旧包导致死循环弹窗。 */
+    private fun inspectApk(apkFile: File): Pair<Long, String>? {
+        if (!apkFile.exists() || apkFile.length() <= 0L) return null
+        val info = runCatching {
+            @Suppress("DEPRECATION")
+            activity.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+        }.getOrNull() ?: return null
+        if (info.packageName != activity.packageName) return null
+        val code = PackageInfoCompat.getLongVersionCode(info)
+        val name = info.versionName ?: ""
+        return code to name
+    }
+
+    private fun isValidNewerApk(apkFile: File): Boolean {
+        val (code, _) = inspectApk(apkFile) ?: return false
+        return code > BuildConfig.VERSION_CODE.toLong()
+    }
+
+    /** 已经下载完成且校验确实比当前版本更新的安装包，否则自动清理脏缓存返回 null */
+    private fun cachedApkFor(version: String): File? {
+        val file = apkFileFor(version)
+        if (!file.exists()) return null
+        if (!isValidNewerApk(file)) {
+            runCatching { file.delete() }
+            return null
+        }
+        return file
+    }
+
+    /** 当前已是最新版时，清理缓存目录里不再需要的旧安装包或临时文件 */
+    private fun pruneStaleApks() {
+        val updateDir = File(activity.cacheDir, "apk_updates")
+        if (!updateDir.isDirectory) return
+        updateDir.listFiles()?.forEach { file ->
+            if (!file.isFile) return@forEach
+            if (file.name.endsWith(".part") || !isValidNewerApk(file)) {
+                runCatching { file.delete() }
+            }
+        }
+    }
 
     private fun downloadApkBlocking(
         apkUrl: String,
@@ -165,36 +206,55 @@ class UpdateManager(private val activity: Activity) {
         onProgress: (Int) -> Unit
     ): File {
         val apkFile = apkFileFor(version)
-        // 已经下载好同一版本（例如去开启安装权限后返回）：直接用，不重新下载
+        // 已经下载好且通过版本号校验的同一版本（例如去开启安装权限后返回）：直接用，不重新下载
         cachedApkFor(version)?.let { return it }
         if (apkFile.exists()) apkFile.delete()
 
-        val request = Request.Builder().url(apkUrl).get().build()
-        Net.clientFor(request.url.toString()).newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IOException("下载失败：HTTP ${response.code}")
-            }
-            val body = response.body ?: throw IOException("下载失败：空响应")
-            val totalBytes = body.contentLength()
-            var downloadedBytes = 0L
-            val inputStream = body.byteStream()
-            val buffer = ByteArray(8192)
-            var lastPercent = -1
-            FileOutputStream(apkFile).use { fos ->
-                while (true) {
-                    val read = inputStream.read(buffer)
-                    if (read == -1) break
-                    fos.write(buffer, 0, read)
-                    downloadedBytes += read
-                    if (totalBytes > 0) {
-                        val percent = ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
-                        if (percent != lastPercent) {
-                            lastPercent = percent
-                            onProgress(percent)
+        val tempFile = File(apkFile.parentFile, "${apkFile.name}.part")
+        if (tempFile.exists()) tempFile.delete()
+
+        try {
+            val request = Request.Builder().url(apkUrl).get().build()
+            Net.clientFor(request.url.toString()).newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("下载失败：HTTP ${response.code}")
+                }
+                val body = response.body ?: throw IOException("下载失败：空响应")
+                val totalBytes = body.contentLength()
+                var downloadedBytes = 0L
+                val inputStream = body.byteStream()
+                val buffer = ByteArray(8192)
+                var lastPercent = -1
+                FileOutputStream(tempFile).use { fos ->
+                    while (true) {
+                        val read = inputStream.read(buffer)
+                        if (read == -1) break
+                        fos.write(buffer, 0, read)
+                        downloadedBytes += read
+                        if (totalBytes > 0) {
+                            val percent = ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                onProgress(percent)
+                            }
                         }
                     }
                 }
             }
+            val parsed = inspectApk(tempFile)
+                ?: throw IOException("下载的安装包无效或已损坏，请稍后重试")
+            val (apkCode, apkVersionName) = parsed
+            if (apkCode <= BuildConfig.VERSION_CODE.toLong()) {
+                val verLabel = apkVersionName.ifBlank { apkCode.toString() }
+                throw IOException("服务器安装包仍是 v$verLabel，尚未更新为新版本，请稍后再试")
+            }
+            if (!tempFile.renameTo(apkFile)) {
+                tempFile.copyTo(apkFile, overwrite = true)
+                tempFile.delete()
+            }
+        } catch (e: Exception) {
+            runCatching { tempFile.delete() }
+            throw e
         }
         // 下载成功后清掉其它版本的旧包，避免缓存越积越多
         apkFile.parentFile?.listFiles()?.forEach { other ->
@@ -206,10 +266,14 @@ class UpdateManager(private val activity: Activity) {
     /** 下载完成后不直接安装，先给出「立即安装」按钮 */
     private fun showInstallDialog(apkFile: File) {
         pendingInstallApk = apkFile
+        val nextVer = inspectApk(apkFile)?.second?.takeIf { it.isNotBlank() }
+        val versionLine = if (nextVer != null) {
+            "即将安装：v$nextVer（当前：v${BuildConfig.VERSION_NAME}）\n\n"
+        } else ""
         AlertDialog.Builder(activity)
             .setTitle("新版本已下载完成")
             .setMessage(
-                "点「立即安装」开始安装。\n\n" +
+                "${versionLine}点「立即安装」开始安装。\n\n" +
                     "若系统提示需要允许安装未知应用，开启后返回本应用再点一次「立即安装」即可，" +
                     "安装包已经下载好，不会再重新下载。"
             )
@@ -310,9 +374,9 @@ class UpdateManager(private val activity: Activity) {
                 if (r < l) return false
             }
 
-            // 语义版本相同，比较日期部分（如 20260702）
-            val localDate = localParts.getOrElse(1) { "0" }.toIntOrNull() ?: 0
-            val remoteDate = remoteParts.getOrElse(1) { "0" }.toIntOrNull() ?: 0
+            // 语义版本相同，比较日期部分（如 20260702 / 2026122201）
+            val localDate = localParts.getOrElse(1) { "0" }.toLongOrNull() ?: 0L
+            val remoteDate = remoteParts.getOrElse(1) { "0" }.toLongOrNull() ?: 0L
             return remoteDate > localDate
         }
 
