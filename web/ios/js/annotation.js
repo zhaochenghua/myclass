@@ -233,12 +233,21 @@ export class AnnotationBoard {
     this.emit = options.emit || (() => {});
     this.onHover = options.onHover || (() => {});
     this.onChange = options.onChange || (() => {});
+    this.onImagesChange = options.onImagesChange || (() => {});
 
     this.penMode = false;
     this.penType = 'pen';
     this.color = DEFAULT_COLOR;
     this.eraser = false;
     this.enabled = false;
+    // 课件页插入图片（归一化坐标 0..1，相对 #contentRect()）
+    this.images = [];
+    this.editImages = false;
+    this.selected = null;
+    this.imageSeq = 0;
+    this.imagePointers = new Map();
+    this.imageDragged = false;
+    this.imageCache = new Map();
     // 笔画粗细（三档）与最近一次指针压力：压力为 0.5 表示手指/电容笔
     this.penWidth = PEN_WIDTH;
     this.lastPressure = 0.5;
@@ -305,6 +314,7 @@ export class AnnotationBoard {
 
   setPenMode(on) {
     this.penMode = on === true;
+    if (this.penMode) this.editImages = false;
     this.hoverBlockPoint = null;
     if (!this.penMode) this.#clearHover();
     if (!this.penMode) this.endActiveStroke(true);
@@ -315,14 +325,17 @@ export class AnnotationBoard {
     if (!colorHex) return;
     this.color = colorHex;
     this.eraser = false;
+    this.editImages = false;
   }
 
   setPenType(type) {
     this.penType = PEN_TYPES.includes(type) ? type : 'pen';
+    this.editImages = false;
   }
 
   setEraser(on) {
     this.eraser = on === true;
+    if (this.eraser) this.editImages = false;
   }
 
   /** 笔画粗细（CSS px）：细 / 中 / 粗三档由调用方决定 */
@@ -337,6 +350,10 @@ export class AnnotationBoard {
     this.endActiveStroke(false);
     this.strokes = [];
     this.redoStack = [];
+    this.images = [];
+    this.selected = null;
+    this.editImages = false;
+    this.imagePointers.clear();
     this.remoteStrokes.clear();
     this.pendingPoints = [];
     this.lastSyncedPoint = null;
@@ -363,6 +380,220 @@ export class AnnotationBoard {
     this.endActiveStroke(false);
     this.#flushRemoteStrokes();
     return this.strokes.map((stroke) => ({ ...stroke, points: stroke.points.slice() }));
+  }
+
+  // ---------------------------------------------------------------- 页面插入图片
+
+  #canvasToDataUrl(source) {
+    if (typeof source?.toDataURL === 'function') {
+      try { return source.toDataURL('image/jpeg', 0.86); } catch { /* ignore */ }
+    }
+    const w = source?.naturalWidth || source?.width || 1;
+    const h = source?.naturalHeight || source?.height || 1;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(source, 0, 0, w, h);
+    return c.toDataURL('image/jpeg', 0.86);
+  }
+
+  setImages(list) {
+    const entries = Array.isArray(list) ? list : [];
+    const next = [];
+    for (const raw of entries) {
+      if (!raw) continue;
+      const src = raw.url || raw.dataUrl || '';
+      let image = raw.image || (src ? this.imageCache.get(src) : null) || null;
+      const item = {
+        id: raw.id || `pimg_${Date.now()}_${++this.imageSeq}`,
+        x: Number(raw.x) || 0,
+        y: Number(raw.y) || 0,
+        w: Math.max(0.02, Number(raw.w) || 0.4),
+        h: Math.max(0.02, Number(raw.h) || 0.4),
+        file: raw.file || '',
+        url: raw.url || '',
+        dataUrl: raw.dataUrl || '',
+        image
+      };
+      if (!image && src) {
+        const el = new Image();
+        el.crossOrigin = 'anonymous';
+        el.onload = () => {
+          this.imageCache.set(src, el);
+          item.image = el;
+          this.requestFullRedraw();
+          this.invalidate();
+        };
+        el.src = src;
+      }
+      next.push(item);
+    }
+    this.images = next;
+    this.selected = null;
+    this.editImages = false;
+    this.imagePointers.clear();
+    this.requestFullRedraw();
+    this.invalidate();
+    this.onChange();
+  }
+
+  currentImages() {
+    return this.images.map((item) => ({ ...item }));
+  }
+
+  exportImages() {
+    return this.images.map((item) => {
+      const out = {
+        id: item.id,
+        x: round4(item.x),
+        y: round4(item.y),
+        w: round4(item.w),
+        h: round4(item.h)
+      };
+      if (item.file) out.file = item.file;
+      if (item.url) out.url = item.url;
+      if (!item.url && !item.file) {
+        if (!item.dataUrl && item.image) item.dataUrl = this.#canvasToDataUrl(item.image);
+        out.dataUrl = item.dataUrl;
+      } else if (item.dirtyData && item.image) {
+        item.dataUrl = this.#canvasToDataUrl(item.image);
+        out.dataUrl = item.dataUrl;
+      }
+      return out;
+    });
+  }
+
+  applySavedImages(savedList) {
+    if (!Array.isArray(savedList)) return;
+    const byId = new Map(savedList.map((s) => [s.id, s]));
+    for (const item of this.images) {
+      const match = byId.get(item.id);
+      if (match) {
+        item.file = match.file || item.file;
+        item.url = match.url || item.url;
+        item.dirtyData = false;
+        item.dataUrl = '';
+        if (item.url && item.image) this.imageCache.set(item.url, item.image);
+      }
+    }
+  }
+
+  addImage(canvas) {
+    if (!canvas) return;
+    this.endActiveStroke(true);
+    const content = this.#contentRect() || { width: 1600, height: 900 };
+    const iw = Math.max(1, canvas.naturalWidth || canvas.width || 1);
+    const ih = Math.max(1, canvas.naturalHeight || canvas.height || 1);
+    const fit = Math.min((content.width * 0.68) / iw, (content.height * 0.68) / ih);
+    const w = Math.max(0.06, Math.min(1, (iw * fit) / Math.max(1, content.width)));
+    const h = Math.max(0.06, Math.min(1, (ih * fit) / Math.max(1, content.height)));
+    const entry = {
+      id: `pimg_${Date.now()}_${++this.imageSeq}`,
+      x: (1 - w) / 2,
+      y: (1 - h) / 2,
+      w,
+      h,
+      file: '',
+      url: '',
+      dataUrl: this.#canvasToDataUrl(canvas),
+      dirtyData: true,
+      image: canvas
+    };
+    this.images.push(entry);
+    this.selected = entry;
+    this.editImages = true;
+    this.requestFullRedraw();
+    this.invalidate();
+    this.onChange();
+    this.onImagesChange();
+  }
+
+  resizeImage(factor, notify = true) {
+    const i = this.selected;
+    if (!i) return;
+    const nextW = Math.max(0.04, Math.min(2.5, i.w * factor));
+    const ratio = nextW / Math.max(0.0001, i.w);
+    const nextH = Math.max(0.04, Math.min(2.5, i.h * ratio));
+    i.x -= (nextW - i.w) / 2;
+    i.y -= (nextH - i.h) / 2;
+    i.w = nextW;
+    i.h = nextH;
+    this.requestFullRedraw();
+    this.invalidate();
+    if (notify) this.onImagesChange();
+  }
+
+  rotateImage() {
+    const i = this.selected;
+    if (!i?.image) return;
+    const sw = i.image.naturalWidth || i.image.width || 1;
+    const sh = i.image.naturalHeight || i.image.height || 1;
+    const c = document.createElement('canvas');
+    c.width = sh;
+    c.height = sw;
+    const ctx = c.getContext('2d');
+    ctx.translate(c.width / 2, c.height / 2);
+    ctx.rotate(Math.PI / 2);
+    ctx.drawImage(i.image, -sw / 2, -sh / 2, sw, sh);
+    const content = this.#contentRect() || { width: 1600, height: 900 };
+    const physW = i.w * content.width;
+    const physH = i.h * content.height;
+    const cx = i.x + i.w / 2;
+    const cy = i.y + i.h / 2;
+    const nextW = Math.max(0.04, physH / Math.max(1, content.width));
+    const nextH = Math.max(0.04, physW / Math.max(1, content.height));
+    i.image = c;
+    i.dataUrl = this.#canvasToDataUrl(c);
+    i.dirtyData = true;
+    i.url = '';
+    i.file = '';
+    i.w = nextW;
+    i.h = nextH;
+    i.x = cx - nextW / 2;
+    i.y = cy - nextH / 2;
+    this.requestFullRedraw();
+    this.invalidate();
+    this.onChange();
+    this.onImagesChange();
+  }
+
+  replaceSelectedImage(canvas) {
+    const i = this.selected;
+    if (!i || !canvas) return;
+    const content = this.#contentRect() || { width: 1600, height: 900 };
+    const cx = i.x + i.w / 2;
+    const cy = i.y + i.h / 2;
+    const physArea = Math.max(48 * 48, (i.w * content.width) * (i.h * content.height));
+    const aspect = (canvas.width || 1) / Math.max(1, canvas.height || 1);
+    const physW = Math.sqrt(physArea * aspect);
+    const physH = physW / aspect;
+    i.image = canvas;
+    i.dataUrl = this.#canvasToDataUrl(canvas);
+    i.dirtyData = true;
+    i.url = '';
+    i.file = '';
+    i.w = Math.max(0.04, Math.min(2.5, physW / Math.max(1, content.width)));
+    i.h = Math.max(0.04, Math.min(2.5, physH / Math.max(1, content.height)));
+    i.x = cx - i.w / 2;
+    i.y = cy - i.h / 2;
+    this.requestFullRedraw();
+    this.invalidate();
+    this.onChange();
+    this.onImagesChange();
+  }
+
+  removeImage() {
+    if (!this.selected) return;
+    this.images = this.images.filter((i) => i !== this.selected);
+    this.selected = this.images.at(-1) || null;
+    if (!this.images.length) this.editImages = false;
+    this.requestFullRedraw();
+    this.invalidate();
+    this.onChange();
+    this.onImagesChange();
   }
 
   // ---------------------------------------------------------------- 编辑
@@ -678,6 +909,40 @@ export class AnnotationBoard {
     ctx.drawImage(this.base, 0, 0, rect.width, rect.height);
     for (const stroke of this.remoteStrokes.values()) this.#drawStroke(ctx, stroke, content);
     if (this.activeStroke) this.#drawStroke(ctx, this.activeStroke, content);
+    if (content && this.images.length) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-over';
+      for (const item of this.images) {
+        if (!item.image || !(item.image.naturalWidth || item.image.width)) continue;
+        ctx.drawImage(
+          item.image,
+          content.left + item.x * content.width,
+          content.top + item.y * content.height,
+          item.w * content.width,
+          item.h * content.height
+        );
+      }
+      ctx.restore();
+      if (this.editImages && this.selected) {
+        const bx = content.left + this.selected.x * content.width;
+        const by = content.top + this.selected.y * content.height;
+        const bw = this.selected.w * content.width;
+        const bh = this.selected.h * content.height;
+        ctx.save();
+        ctx.strokeStyle = '#0ea5e9';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeRect(bx, by, bw, bh);
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#0ea5e9';
+        for (const [hx, hy] of [[bx, by], [bx + bw, by], [bx, by + bh], [bx + bw, by + bh]]) {
+          ctx.beginPath();
+          ctx.arc(hx, hy, 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
     if (this.hoverPoint && content) {
       ctx.fillStyle = 'rgba(239,35,60,0.25)';
       ctx.beginPath();
@@ -798,6 +1063,59 @@ export class AnnotationBoard {
   // ---------------------------------------------------------------- 输入
 
   #bindPointerEvents() {
+    const handleImagePointer = (event) => {
+      if (!this.editImages) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const content = this.#contentRect();
+      if (!content || content.width <= 0 || content.height <= 0) return;
+      const canvasRect = layoutRect(this.canvas);
+      const pt = layoutPoint(event);
+      const lx = pt.x - canvasRect.left;
+      const ly = pt.y - canvasRect.top;
+      if (event.type === 'pointerdown') {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        try { this.canvas.setPointerCapture(event.pointerId); } catch {}
+        const nx = (lx - content.left) / content.width;
+        const ny = (ly - content.top) / content.height;
+        if (!this.imagePointers.size) {
+          this.selected = [...this.images].reverse().find(
+            (i) => nx >= i.x && nx <= i.x + i.w && ny >= i.y && ny <= i.y + i.h
+          ) || null;
+          this.invalidate();
+          this.onChange();
+        }
+        this.imagePointers.set(event.pointerId, { x: lx, y: ly });
+        this.imageDragged = false;
+      } else if (event.type === 'pointermove') {
+        const before = this.imagePointers.get(event.pointerId);
+        if (!before) return;
+        const other = [...this.imagePointers.entries()].find(([id]) => id !== event.pointerId)?.[1];
+        if (this.selected) {
+          if (other) {
+            const dNow = Math.hypot(lx - other.x, ly - other.y);
+            const dPrev = Math.max(1, Math.hypot(before.x - other.x, before.y - other.y));
+            this.resizeImage(dNow / dPrev, false);
+          } else {
+            this.selected.x += (lx - before.x) / content.width;
+            this.selected.y += (ly - before.y) / content.height;
+            this.requestFullRedraw();
+            this.invalidate();
+          }
+          this.imageDragged = true;
+        }
+        this.imagePointers.set(event.pointerId, { x: lx, y: ly });
+      } else {
+        this.imagePointers.delete(event.pointerId);
+        if (this.imageDragged && !this.imagePointers.size) {
+          this.imageDragged = false;
+          this.onImagesChange();
+        }
+      }
+    };
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
+      this.canvas.addEventListener(type, handleImagePointer, { capture: true, passive: false });
+    }
     this.pointerInput = bindStrokePointerInput(this.canvas, {
       onStart: (event, pointerType) => this.#pointerStart(event, pointerType),
       onMove: (event) => this.#pointerMove(event),

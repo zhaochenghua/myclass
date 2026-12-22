@@ -98,4 +98,38 @@ test('prep annotations persist per courseware and prep whiteboard isolates per t
   const bobBoard = await (await fetch(`${server.base}/api/prep-board/annotations`, { headers: headers('bob') })).json();
   assert.equal(bobBoard.strokes.length, 0);
   assert.equal(bobBoard.images.length, 0);
+
+  // Courseware page overlay images save, load with annotations, and serve via public URL
+  const putPageImg = await fetch(`${server.base}/api/courseware/${pdfId}/images`, {
+    method: 'PUT',
+    headers: headers('alice'),
+    body: JSON.stringify({
+      page: 2,
+      images: [{ id: 'slide-img-1', x: 0.15, y: 0.2, w: 0.5, h: 0.35, dataUrl: sampleDataUrl }]
+    })
+  });
+  assert.equal(putPageImg.status, 200);
+  const putPageImgBody = await putPageImg.json();
+  assert.equal(putPageImgBody.images.length, 1);
+  assert.ok(putPageImgBody.images[0].url.includes(`/public/courseware/${pdfId}.img/`));
+
+  const readWithImg = await (await fetch(`${server.base}/api/courseware/${pdfId}/annotations`, { headers: headers('alice') })).json();
+  assert.equal(readWithImg.images.length, 1);
+  assert.equal(readWithImg.images[0].page, 2);
+  assert.equal(readWithImg.images[0].x, 0.15);
+
+  const imgUrl = new URL(putPageImgBody.images[0].url, server.base).href;
+  const imgResp = await fetch(imgUrl);
+  assert.equal(imgResp.status, 200);
+  assert.ok((await imgResp.arrayBuffer()).byteLength > 20);
+
+  // Clearing page images removes file and clears metadata
+  const clearPageImg = await fetch(`${server.base}/api/courseware/${pdfId}/images`, {
+    method: 'PUT',
+    headers: headers('alice'),
+    body: JSON.stringify({ page: 2, images: [] })
+  });
+  assert.equal(clearPageImg.status, 200);
+  const afterClearImg = await (await fetch(`${server.base}/api/courseware/${pdfId}/annotations`, { headers: headers('alice') })).json();
+  assert.equal(afterClearImg.images, undefined);
 });

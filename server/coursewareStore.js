@@ -425,6 +425,8 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
       // If interrupted afterwards, leftover files stay unlisted, never shared.
       await saveIndex(remaining);
       await annotations.remove(id);
+      await fs.promises.rm(coursewareImagesFile(id), { force: true });
+      await fs.promises.rm(coursewareImagesDir(id), { recursive: true, force: true });
       await fs.promises.rm(path.join(notesRoot, id), { recursive: true, force: true });
       await fs.promises.rm(path.join(notesRoot, `${id}.base.json`), { force: true });
       // Wait for an in-progress lazy extraction before removing the last copy.
@@ -710,8 +712,14 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
       if (!userId || !item || item.linkUrl || !/\.(pdf|jpe?g|png|gif|webp|bmp)$/i.test(pathname) ||
           (item.userId && !['admin', 'legacy', userId].includes(item.userId))) return null;
       const notes = message ? await annotations.apply(item.id, message, role) : await annotations.load(item.id);
-      return message ? true : JSON.parse(JSON.stringify({ strokes: notes.strokes, active: [...notes.active.values()],
-        ...(Object.values(notes.cleared).some(history => history.length) ? { cleared: notes.cleared } : {}) }));
+      if (message) return true;
+      const pageImages = await readCoursewareImages(item.id);
+      return JSON.parse(JSON.stringify({
+        strokes: notes.strokes,
+        active: [...notes.active.values()],
+        ...(Object.values(notes.cleared).some(history => history.length) ? { cleared: notes.cleared } : {}),
+        ...(pageImages.length ? { images: pageImages } : {})
+      }));
     });
   }
 
@@ -858,6 +866,120 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     });
   }
 
+  // 课件页面插入图片（按课件 + 页码保存归一化坐标，二进制文件落盘供预览与上课大屏读取）
+  function coursewareImagesFile(id) {
+    checkId(id);
+    return path.join(root, '.annotations', `${id}.images.json`);
+  }
+
+  function coursewareImagesDir(id) {
+    checkId(id);
+    return path.join(root, '.annotations', `${id}.imgs`);
+  }
+
+  function coursewareImageFile(id, fileName) {
+    checkId(id);
+    if (typeof fileName !== 'string' || !/^[a-zA-Z0-9_-]{1,80}\.(?:jpg|png|webp)$/.test(fileName)) return null;
+    return path.join(coursewareImagesDir(id), fileName);
+  }
+
+  async function readCoursewareImages(id) {
+    try {
+      const raw = JSON.parse(await fs.promises.readFile(coursewareImagesFile(id), 'utf8'));
+      const list = Array.isArray(raw?.images) ? raw.images : [];
+      return list
+        .filter(img => img && typeof img.file === 'string' && /^[a-zA-Z0-9_-]{1,80}\.(?:jpg|png|webp)$/.test(img.file))
+        .map(img => ({
+          id: String(img.id || img.file),
+          page: Number(img.page) || 1,
+          x: Number(img.x) || 0,
+          y: Number(img.y) || 0,
+          w: Number(img.w) || 0.4,
+          h: Number(img.h) || 0.4,
+          file: img.file,
+          url: `${prefix}/public/courseware/${id}.img/${img.file}`
+        }));
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }
+  }
+
+  function saveCoursewareImages(item, page, pageImages) {
+    if (!item || item.linkUrl || !/\.(pdf|jpe?g|png|gif|webp|bmp)(?:[?#]|$)/i.test(item.url || '')) {
+      throw storageError(400, '该课件不支持插入图片');
+    }
+    checkId(item.id);
+    const pageNum = Number(page);
+    if (!Number.isInteger(pageNum) || pageNum < 1 || pageNum > 100000) throw storageError(400, '页码无效');
+    if (!Array.isArray(pageImages) || pageImages.length > 20) throw storageError(400, '单页图片数量超出限制');
+    return mutate(async () => {
+      const existing = await readCoursewareImages(item.id);
+      const others = existing.filter(img => img.page !== pageNum);
+      const existingByFile = new Map(existing.map(img => [img.file, img]));
+      const dir = coursewareImagesDir(item.id);
+      const nextForPage = [];
+      for (const raw of pageImages) {
+        const x = Number(raw?.x), y = Number(raw?.y), w = Number(raw?.w), h = Number(raw?.h);
+        if (![x, y, w, h].every(Number.isFinite) || w < 0.01 || h < 0.01 || w > 4 || h > 4 || x < -2 || y < -2 || x > 3 || y > 3) {
+          throw storageError(400, '图片位置或尺寸无效');
+        }
+        const safeId = (typeof raw?.id === 'string' ? raw.id.replace(/[^a-zA-Z0-9_-]/g, '') : '').slice(0, 64)
+          || `img_${crypto.randomBytes(6).toString('hex')}`;
+        let fileName = typeof raw?.file === 'string' && existingByFile.has(raw.file) ? raw.file : '';
+        if (!fileName && typeof raw?.url === 'string') {
+          const matched = raw.url.match(/\/([a-zA-Z0-9_-]{1,80}\.(?:jpg|png|webp))(?:[?#]|$)/);
+          if (matched && existingByFile.has(matched[1])) fileName = matched[1];
+        }
+        if (typeof raw?.dataUrl === 'string' && raw.dataUrl.length > 0) {
+          const m = raw.dataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/);
+          if (!m || raw.dataUrl.length > 8 * 1024 * 1024) throw storageError(400, '图片格式无效或过大');
+          const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
+          const buf = Buffer.from(m[2], 'base64');
+          if (!buf.length || buf.length > 6 * 1024 * 1024) throw storageError(400, '图片内容过大');
+          await fs.promises.mkdir(dir, { recursive: true });
+          fileName = `${safeId}_${crypto.randomBytes(3).toString('hex')}.${ext}`;
+          await fs.promises.writeFile(path.join(dir, fileName), buf, { mode: 0o600 });
+        }
+        if (!fileName) throw storageError(400, '缺少图片数据');
+        nextForPage.push({
+          id: safeId,
+          page: pageNum,
+          x: Math.round(x * 10000) / 10000,
+          y: Math.round(y * 10000) / 10000,
+          w: Math.round(w * 10000) / 10000,
+          h: Math.round(h * 10000) / 10000,
+          file: fileName
+        });
+      }
+      const combined = [
+        ...others.map(({ id, page: p, x, y, w, h, file }) => ({ id, page: p, x, y, w, h, file })),
+        ...nextForPage
+      ];
+      if (combined.length > 200) throw storageError(400, '该课件插入图片总数超出限制');
+      const target = coursewareImagesFile(item.id);
+      if (combined.length === 0) {
+        await fs.promises.rm(target, { force: true });
+        await fs.promises.rm(dir, { recursive: true, force: true });
+      } else {
+        await fs.promises.mkdir(path.dirname(target), { recursive: true });
+        const tmp = `${target}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+        await fs.promises.writeFile(tmp, JSON.stringify({ version: 1, images: combined }), { mode: 0o600 });
+        await fs.promises.rename(tmp, target);
+        const keepFiles = new Set(combined.map(img => img.file));
+        try {
+          for (const name of await fs.promises.readdir(dir)) {
+            if (!keepFiles.has(name)) await fs.promises.rm(path.join(dir, name), { force: true });
+          }
+        } catch { /* ignore */ }
+      }
+      return {
+        page: pageNum,
+        images: nextForPage.map(img => ({ ...img, url: `${prefix}/public/courseware/${item.id}.img/${img.file}` }))
+      };
+    });
+  }
+
   // 备课白板（按教师隔离保存无限画布笔迹，课前演算不丢失）
   function prepBoardFile(userId) {
     const safe = String(userId || '').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -935,6 +1057,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
   }
 
   return { publish, list, remember, remove, rename, setPinned, readIndex, savePlayback, removeClassPlayback, removeOwner, hasLink, fileNotes,
+    saveCoursewareImages, coursewareImageFile, readCoursewareImages,
     prepBoard, savePrepBoard, embeddedVideos, notes, saveNote, notesSupported, scanMissingFonts, regenerate };
 }
 

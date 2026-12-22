@@ -72,6 +72,8 @@ const state = {
   },
   annotations: {
     strokes: [],
+    images: [],
+    imageCache: new Map(),
     activeStrokes: new Map(),  // Local ink and independently synchronized remote strokes.
     currentColor: '#D00000',
     tool: 'pen',
@@ -2089,9 +2091,35 @@ function sameFileUrl(a, b) {
   if (!a || !b) return false;
   try { return new URL(a, location.href).href === new URL(b, location.href).href; } catch { return false; }
 }
+function setAnnotationOverlayImages(list) {
+  const entries = Array.isArray(list) ? list : [];
+  state.annotations.images = entries.map((raw) => {
+    const img = {
+      id: raw.id || '',
+      page: Number(raw.page) || 1,
+      x: Number(raw.x) || 0,
+      y: Number(raw.y) || 0,
+      w: Number(raw.w) || 0.4,
+      h: Number(raw.h) || 0.4,
+      url: raw.url || ''
+    };
+    if (img.url && !state.annotations.imageCache.has(img.url)) {
+      const el = new Image();
+      el.crossOrigin = 'anonymous';
+      el.onload = () => {
+        state.annotations.imageCache.set(img.url, el);
+        scheduleAnnotationRedraw();
+      };
+      el.src = img.url;
+    }
+    return img;
+  });
+}
+
 function restoreFileAnnotations(snapshot) {
   if (!sameFileUrl(displayedFileUrl, snapshot.url)) return;
   state.annotations.cleared = snapshot.cleared || {};
+  setAnnotationOverlayImages(snapshot.images || []);
   state.annotations.strokes = [...(snapshot.strokes || []), ...(snapshot.active || [])].map(s => ({
     ...s, points: normalizeAnnotationPoints(s.points), color: s.isEraser ? '#000' : (s.color || '#ff4d6d'),
     width: Number(s.width) || 4, page: Number(s.page) || 1
@@ -5100,6 +5128,7 @@ function clearAnnotations() {
 function resetAnnotations() {
   resetHandwritingTouches(elements.annotationCanvas);
   state.annotations.strokes = [];
+  state.annotations.images = [];
   state.annotations.cleared = {};
   state.annotations.activeStrokes.clear();
   drawAnnotations();
@@ -5501,6 +5530,23 @@ function drawAnnotations(rebuild = true) {
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   for (const stroke of state.annotations.activeStrokes.values()) {
     drawAnnotationStroke(context, stroke, canvasRect, videoRect, crop);
+  }
+  const pageImages = (state.annotations.images || []).filter(img => !img.page || img.page === page);
+  if (pageImages.length) {
+    context.save();
+    context.globalCompositeOperation = 'destination-over';
+    for (const img of pageImages) {
+      const el = state.annotations.imageCache.get(img.url);
+      if (!el || !(el.naturalWidth || el.width)) continue;
+      context.drawImage(
+        el,
+        (videoRect.left - canvasRect.left) + img.x * videoRect.width,
+        (videoRect.top - canvasRect.top) + img.y * videoRect.height,
+        img.w * videoRect.width,
+        img.h * videoRect.height
+      );
+    }
+    context.restore();
   }
 }
 
