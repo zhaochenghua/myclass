@@ -24,7 +24,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261223-prepaction1" />
+    <link rel="stylesheet" href="./style.css?v=20261223-cjimg1" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -739,14 +739,14 @@
       </section>
     </main>
 
-    <!-- 白板插入图片方式选择：手机相册裁剪 / 服务器课件局部截取 -->
+    <!-- 插入图片方式选择：手机相册裁剪 / 服务器课件局部截取 / 晨计学生答题图 -->
     <div class="classroom-modal" id="recordInsertDialog" hidden>
       <section class="classroom-card cw-upload-card" role="dialog" aria-modal="true" aria-labelledby="recordInsertTitle">
         <header class="user-menu-header">
           <h2 id="recordInsertTitle">插入图片</h2>
           <button class="user-menu-close" id="recordInsertClose" type="button" aria-label="关闭">×</button>
         </header>
-        <p class="cw-upload-hint">支持框选裁剪只插入需要的题目或局部：</p>
+        <p class="cw-upload-hint">支持框选裁剪或直接插入课堂典型素材：</p>
         <div class="cw-upload-options">
           <button class="btn menu-tile" id="recordInsertLocal" type="button">
             <span class="menu-tile-icon tone-emerald" aria-hidden="true">
@@ -760,6 +760,13 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 9h8M8 13h5M8 17h3"/></svg>
             </span>
             <span class="menu-tile-text"><strong>从服务器课件截取</strong><small>任选课件某一页，框选其中一道题或局部画面</small></span>
+            <span class="menu-tile-arrow" aria-hidden="true">›</span>
+          </button>
+          <button class="btn menu-tile" id="recordInsertChenji" type="button">
+            <span class="menu-tile-icon tone-amber" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/><path d="m9 10 2 2 4-4"/></svg>
+            </span>
+            <span class="menu-tile-text"><strong>从晨计平台插入</strong><small>选考试、班级和有图主观题，预览并插入学生答题</small></span>
             <span class="menu-tile-arrow" aria-hidden="true">›</span>
           </button>
         </div>
@@ -993,7 +1000,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261122-display"></script>
-    <script type="module" src="./js/app.js?v=20261223-orig1"></script>
+    <script type="module" src="./js/app.js?v=20261223-cjimg1"></script>
   </body>
 </html>
 

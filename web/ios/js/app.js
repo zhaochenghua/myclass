@@ -10,7 +10,7 @@ import { createPresenter } from './presenter.mjs?v=20261222-prep2';
 let presenterControls = null;
 let recordPresenterControls = null;
 import { setupClipboardLink } from './clipboardLink.mjs?v=20261014-clipboard';
-import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './chenji.mjs?v=20261221-chenji-offline1';
+import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './chenji.mjs?v=20261223-cjimg1';
 import { createHomeNavigation } from './homeNav.mjs?v=20261217-home';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261221-fs1';
@@ -19,6 +19,7 @@ import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog
 import { createQuickPagePicker } from './quickPage.mjs?v=20261222-prep4';
 import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
 import { openImageCropper, openCoursewareSnipDialog } from './imageCropper.mjs?v=20261222-prep3';
+import { openChenjiAnswerPicker } from './chenjiAnswerPicker.mjs?v=20261223-cjimg1';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：
 //   auth -> home(备课 / 上课 / 设置) -> 课堂菜单 -> (live | courseware | record)
@@ -6567,6 +6568,58 @@ function bindRecordTools() {
       toast('已插入截取画面，可拖动/双指缩放调整，点「完成」开始书写');
     } catch (error) {
       toast(error?.message || '截取课件画面失败', { warn: true });
+    }
+  });
+  $('recordInsertChenji')?.addEventListener('click', async () => {
+    $('recordInsertDialog').hidden = true;
+    const board = currentImageBoard();
+    const wasWhiteboard = session.whiteboardActive;
+    const openedPage = session.page;
+    if (!board) return;
+    if (!state.token) {
+      toast('请先登录后再连接晨计平台', { warn: true });
+      return;
+    }
+    try {
+      const result = await openChenjiAnswerPicker({
+        root: $('displayContent'),
+        apiBase: state.apiBase,
+        token: state.token,
+        ownerKey: state.user?.id || state.user?.username || state.token,
+        initialSession: chenji.session,
+        onSessionUpdate: (nextSession) => {
+          if (nextSession?.token) {
+            chenji.session = nextSession;
+            chenji.account = String(nextSession.account || chenji.account || '');
+          }
+        }
+      });
+      if (!result?.canvases?.length) return;
+      if (board !== currentImageBoard() || session.whiteboardActive !== wasWhiteboard || (!wasWhiteboard && session.page !== openedPage) || state.screen !== 'Record') return;
+      const list = result.canvases;
+      list.forEach((canvas, idx) => {
+        board.addImage(canvas);
+        if (list.length > 1 && idx > 0 && board.selected) {
+          // 批量插入多张学生答题时稍微错开位置，方便课堂对比讲解
+          if (wasWhiteboard) {
+            const step = Math.min(48, Math.max(24, (board.selected.w || 320) * 0.08));
+            board.selected.x += step * idx;
+            board.selected.y += step * idx;
+          } else {
+            const step = 0.045;
+            board.selected.x = clamp(board.selected.x + step * idx, 0, Math.max(0, 1 - board.selected.w));
+            board.selected.y = clamp(board.selected.y + step * idx, 0, Math.max(0, 1 - board.selected.h));
+          }
+          board.render?.();
+        }
+      });
+      markRecordDirty();
+      refreshRecordBar();
+      toast(list.length > 1
+        ? `已插入 ${list.length} 份学生答题，可拖动/双指缩放排布，点「完成」开始书写`
+        : '已插入学生答题，可拖动/双指缩放调整，点「完成」开始书写');
+    } catch (error) {
+      toast(error?.message || '从晨计平台插入答题图失败', { warn: true });
     }
   });
   $('recordImageInput').addEventListener('change', async event => {

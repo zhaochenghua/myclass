@@ -870,3 +870,262 @@ export async function buildChenjiCourseware({ apiBase, token, session, exam, exa
     imageFailed: imageResult.failed
   };
 }
+
+export function collectMarkingPointNodes(tree) {
+  const nodes = [];
+  const seen = new Set();
+  function formatTitle(rawTitle, parentTitle) {
+    const title = String(rawTitle || '').trim();
+    const parent = String(parentTitle || '').trim();
+    if (!title) return parent;
+    if (parent && /^[（(]/.test(title)) return `${parent}${title}`;
+    return title;
+  }
+  function walk(items, section = '', parentTitle = '') {
+    for (const node of Array.isArray(items) ? items : []) {
+      if (!node || typeof node !== 'object') continue;
+      const isSection = Number(node.node_type) === 1 && !node.paper_question && !node.is_mark_point;
+      const nextSection = isSection ? String(node.question_title || section || '').trim() : section;
+      const qid = String(node.question_id || node.paper_question?.id || '').trim();
+      const displayTitle = formatTitle(node.question_title || node.paper_question?.name || '', isSection ? '' : parentTitle);
+      if (node.is_mark_point && qid && !seen.has(qid)) {
+        seen.add(qid);
+        nodes.push({
+          questionId: qid,
+          title: displayTitle || `题目 ${nodes.length + 1}`,
+          section: nextSection,
+          questionType: Number(node.question_type) || 0,
+          fullScore: String(node.full_score ?? node.paper_question?.score ?? '').trim(),
+          classRate: String(node.class_score_rate ?? '').trim()
+        });
+      }
+      if (Array.isArray(node.children) && node.children.length) {
+        const nextParent = isSection ? '' : (String(node.question_title || '').trim() || parentTitle);
+        walk(node.children, nextSection, nextParent);
+      }
+    }
+  }
+  walk(tree);
+  if (nodes.length) return nodes;
+  // 兜底：若个别考试未标记 is_mark_point，则收集所有无子节点的叶题目。
+  function walkLeaves(items, section = '', parentTitle = '') {
+    for (const node of Array.isArray(items) ? items : []) {
+      if (!node || typeof node !== 'object') continue;
+      const isSection = Number(node.node_type) === 1 && !node.paper_question;
+      const nextSection = isSection ? String(node.question_title || section || '').trim() : section;
+      const children = Array.isArray(node.children) ? node.children : [];
+      if (children.length) {
+        const nextParent = isSection ? '' : (String(node.question_title || '').trim() || parentTitle);
+        walkLeaves(children, nextSection, nextParent);
+        continue;
+      }
+      if (isSection) continue;
+      const qid = String(node.question_id || node.paper_question?.id || '').trim();
+      if (!qid || seen.has(qid)) continue;
+      seen.add(qid);
+      nodes.push({
+        questionId: qid,
+        title: formatTitle(node.question_title || node.paper_question?.name || '', parentTitle) || `题目 ${nodes.length + 1}`,
+        section: nextSection,
+        questionType: Number(node.question_type) || 0,
+        fullScore: String(node.full_score ?? node.paper_question?.score ?? '').trim(),
+        classRate: String(node.class_score_rate ?? '').trim()
+      });
+    }
+  }
+  walkLeaves(tree);
+  return nodes;
+}
+
+export function extractSubjectiveAnswersFromDistributes(distributes, fullScore = '') {
+  const fullScoreNum = Number.parseFloat(String(fullScore ?? ''));
+  const byStudent = new Map();
+  const bucketCounts = new Map();
+  const bucketOrder = [];
+
+  for (const dist of Array.isArray(distributes) ? distributes : []) {
+    const bucketName = String(dist?.name ?? '').trim();
+    const isGoodBucket = bucketName === '优秀作答';
+    const isWrongBucket = bucketName === '典型错误';
+    const isTagBucket = isGoodBucket || isWrongBucket;
+    const isFullBucket = dist?.right_or_full === true || bucketName === '满分';
+    let imagedInBucket = 0;
+
+    for (const raw of Array.isArray(dist?.student_answers) ? dist.student_answers : []) {
+      const imageUrl = allowedImageUrl(raw?.image_url);
+      if (!imageUrl) continue;
+      imagedInBucket += 1;
+      const student = raw?.student && typeof raw.student === 'object' ? raw.student : {};
+      const studentId = String(student.student_id || raw?.student_id || '').trim();
+      const studentNo = String(student.student_no || raw?.student_no || '').trim();
+      const studentName = String(student.student_name || student.name || raw?.student_name || '').trim() || '未命名学生';
+      const key = studentId || studentNo || `${studentName}#${imageUrl}`;
+      const score = raw?.student_score === undefined || raw?.student_score === null ? '' : String(raw.student_score).trim();
+      const parsedScore = Number.parseFloat(score);
+      const scoreNum = Number.isFinite(parsedScore) ? parsedScore : -1;
+      const isGood = raw?.is_good_answer === true || isGoodBucket;
+      const isTypicalWrong = raw?.is_typical_wrong === true || isWrongBucket;
+      const isFullScore = isFullBucket || (Number.isFinite(fullScoreNum) && fullScoreNum > 0 && Number.isFinite(parsedScore) && parsedScore >= fullScoreNum);
+
+      const existing = byStudent.get(key);
+      if (existing) {
+        if (isGood) existing.isGood = true;
+        if (isTypicalWrong) existing.isTypicalWrong = true;
+        if (isFullScore) existing.isFullScore = true;
+        if (!existing.bucket && bucketName && !isTagBucket) existing.bucket = bucketName;
+        if (!existing.score && score) {
+          existing.score = score;
+          existing.scoreNum = scoreNum;
+        }
+        continue;
+      }
+
+      byStudent.set(key, {
+        key,
+        studentId,
+        studentNo,
+        studentName,
+        score,
+        scoreNum,
+        fullScore: String(fullScore ?? '').trim(),
+        isFullScore,
+        bucket: isTagBucket ? '' : bucketName,
+        isGood,
+        isTypicalWrong,
+        imageUrl
+      });
+    }
+
+    if (bucketName && imagedInBucket > 0) {
+      if (!bucketCounts.has(bucketName)) {
+        bucketCounts.set(bucketName, { label: bucketName, count: 0, kind: isGoodBucket ? 'good' : (isWrongBucket ? 'wrong' : (isFullBucket ? 'full' : 'score')) });
+        bucketOrder.push(bucketName);
+      }
+      bucketCounts.get(bucketName).count += imagedInBucket;
+    }
+  }
+
+  const answers = [...byStudent.values()];
+  answers.sort((a, b) => {
+    if (b.scoreNum !== a.scoreNum) return b.scoreNum - a.scoreNum;
+    if (a.isGood !== b.isGood) return a.isGood ? -1 : 1;
+    return a.studentNo.localeCompare(b.studentNo, 'zh-CN', { numeric: true })
+      || a.studentName.localeCompare(b.studentName, 'zh-CN');
+  });
+
+  // 统计每个筛选标签对应的真实去重人数
+  const goodCount = answers.filter(item => item.isGood).length;
+  const wrongCount = answers.filter(item => item.isTypicalWrong).length;
+  const buckets = [];
+  if (goodCount > 0) buckets.push({ key: '__good__', label: '优秀作答', count: goodCount, kind: 'good' });
+  if (wrongCount > 0) buckets.push({ key: '__wrong__', label: '典型错误', count: wrongCount, kind: 'wrong' });
+  for (const name of bucketOrder) {
+    if (name === '优秀作答' || name === '典型错误') continue;
+    const count = answers.filter(item => item.bucket === name).length;
+    if (count > 0) {
+      buckets.push({ key: `bucket:${name}`, label: name, count, kind: bucketCounts.get(name)?.kind || 'score' });
+    }
+  }
+  return { answers, buckets };
+}
+
+export async function loadChenjiSubjectiveAnswers({ session, exam, examInfo, subject, classInfo, signal }) {
+  const reportBody = {
+    report_id: exam.id,
+    choice_label_code: '0',
+    exam_subject: Number(subject.id) || subject.id,
+    config_group_id: exam.configGroupId,
+    version: examInfo?.version || '',
+    with_assign_score: false,
+    with_weight_score: false,
+    with_convert_score: false,
+    with_visit_student: true,
+    with_art_student: true,
+    with_sport_student: true,
+    campus_ids: [session.campusId],
+    class_ids: [classInfo.id],
+    class_dim: classInfo.classDim === 2 ? 2 : 1,
+    school_id: session.schoolId,
+    report_level: 1
+  };
+  const sheet = await chenjiPost(session, '/api/edu/halo/get_report_sheet', {
+    ...reportBody,
+    sheet_types: [22]
+  }, { signal, timeoutMs: 45000 });
+  const markingPoints = collectMarkingPointNodes(sheet?.question_answer_detail?.questions);
+  if (!markingPoints.length) {
+    return { questions: [], totalMarkingPoints: 0 };
+  }
+  const distribute = await chenjiPost(session, '/api/edu/halo/get_question_student_answer_distribute', {
+    question_ids: markingPoints.map(item => item.questionId),
+    report_id: exam.id,
+    exam_subject: Number(subject.id) || subject.id,
+    version: examInfo?.version || '',
+    config_group_id: exam.configGroupId,
+    choice_label_code: '0',
+    class_ids: [classInfo.id]
+  }, { signal, timeoutMs: 45000 });
+  const map = distribute?.question_distribute_map || {};
+  const questions = [];
+  for (const mp of markingPoints) {
+    const entry = map[mp.questionId];
+    const { answers, buckets } = extractSubjectiveAnswersFromDistributes(entry?.distributes, mp.fullScore);
+    if (!answers.length) continue;
+    questions.push({
+      questionId: mp.questionId,
+      title: mp.title,
+      section: mp.section,
+      fullScore: mp.fullScore,
+      classRate: mp.classRate,
+      answerCount: answers.length,
+      buckets,
+      answers
+    });
+  }
+  return { questions, totalMarkingPoints: markingPoints.length };
+}
+
+export async function fetchChenjiAnswerImageCanvas(url, { signal, timeoutMs = 20000, maxEdge = 2048 } = {}) {
+  const safeUrl = allowedImageUrl(url);
+  if (!safeUrl) throw new Error('学生答题图片地址无效');
+  const guard = linkedSignal(signal, timeoutMs);
+  let objectUrl = '';
+  try {
+    const response = await fetch(safeUrl, {
+      mode: 'cors',
+      referrerPolicy: 'no-referrer',
+      cache: 'force-cache',
+      signal: guard.signal
+    });
+    if (!response.ok) throw new Error(`读取答题图片失败（HTTP ${response.status}）`);
+    const blob = await response.blob();
+    if (!blob || blob.size < 16 || blob.size > MAX_IMAGE_BYTES) {
+      throw new Error('答题图片数据异常');
+    }
+    objectUrl = URL.createObjectURL(blob);
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('答题图片解码失败'));
+      el.src = objectUrl;
+    });
+    const sw = Math.max(1, img.naturalWidth || img.width || 1);
+    const sh = Math.max(1, img.naturalHeight || img.height || 1);
+    const scale = Math.min(1, maxEdge / Math.max(sw, sh));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(sw * scale));
+    canvas.height = Math.max(1, Math.round(sh * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  } catch (error) {
+    if (signal?.aborted) throw abortError();
+    if (guard.timedOut()) throw new Error('下载学生答题图片超时，请重试');
+    throw error;
+  } finally {
+    guard.cleanup();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}

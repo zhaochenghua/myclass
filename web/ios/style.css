@@ -4909,3 +4909,508 @@ input::placeholder {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.6rem;
 }
+
+/* =====================================================================
+ * 晨计平台学生主观题答题图选择器（前端直连晨计）
+ * ===================================================================== */
+.chenji-answer-modal {
+  padding: max(0.5rem, var(--safe-top)) max(0.5rem, var(--safe-right)) max(0.5rem, var(--safe-bottom)) max(0.5rem, var(--safe-left));
+}
+
+.chenji-answer-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(1040px, 100%);
+  height: 100%;
+  max-height: 100%;
+  background: #0b1320;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+
+.chenji-answer-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.65rem 0.8rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(15, 23, 42, 0.86);
+  flex: 0 0 auto;
+}
+
+.chenji-ans-title-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+}
+
+.chenji-ans-title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #f8fafc;
+}
+
+.chenji-ans-sub {
+  margin: 0.15rem 0 0;
+  font-size: 0.78rem;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chenji-ans-sub.is-error {
+  color: #fda4af;
+}
+
+.chenji-ans-creds {
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 28rem;
+  width: 100%;
+  margin: 0.5rem auto;
+}
+
+.chenji-ans-creds[hidden],
+.chenji-ans-filters[hidden],
+.chenji-ans-toolbar[hidden],
+.chenji-ans-grid[hidden],
+.chenji-ans-empty[hidden],
+.chenji-ans-lightbox[hidden],
+.chenji-ans-subject-wrap[hidden],
+.chenji-ans-toggle-filter[hidden],
+.chenji-ans-clear-sel[hidden],
+.chenji-ans-crop-btn[hidden] {
+  display: none !important;
+}
+
+.chenji-ans-filters {
+  flex: 0 0 auto;
+  padding: 0.65rem 0.85rem 0.55rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(15, 23, 42, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.chenji-ans-filters.is-collapsed {
+  display: none;
+}
+
+.chenji-ans-select-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem 0.65rem;
+}
+
+.chenji-ans-select-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  min-width: 0;
+}
+
+.chenji-ans-select-cell.chenji-ans-span-2 {
+  grid-column: 1 / -1;
+}
+
+.chenji-ans-select-cell span {
+  font-size: 0.76rem;
+  color: #94a3b8;
+}
+
+.chenji-ans-select-cell select {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.35rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.chenji-ans-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.chenji-ans-question-info {
+  font-size: 0.82rem;
+  color: #bae6fd;
+  font-weight: 500;
+}
+
+.chenji-ans-meta-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.chenji-ans-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.85rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(11, 19, 32, 0.92);
+}
+
+.chenji-ans-chips {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.chenji-ans-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.chenji-ans-chip {
+  flex: 0 0 auto;
+  min-height: 2rem;
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(255, 255, 255, 0.04);
+  color: #cbd5e1;
+  font: inherit;
+  font-size: 0.82rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chenji-ans-chip.is-active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: #38bdf8;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.chenji-ans-chip.is-good.is-active {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: #34d399;
+}
+
+.chenji-ans-chip.is-wrong.is-active {
+  background: rgba(244, 63, 94, 0.24);
+  border-color: #fb7185;
+}
+
+.chenji-ans-sort {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-height: 2rem;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.8rem;
+}
+
+.chenji-ans-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 0.75rem 0.85rem;
+}
+
+.chenji-ans-empty {
+  padding: 2.5rem 1rem;
+  text-align: center;
+  font-size: 0.94rem;
+  color: #94a3b8;
+  line-height: 1.55;
+}
+
+.chenji-ans-empty.is-error {
+  color: #fda4af;
+}
+
+.chenji-ans-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.75rem;
+}
+
+.chenji-ans-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 13px;
+  border: 1.5px solid rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.72);
+  overflow: hidden;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.chenji-ans-card.is-selected {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28);
+}
+
+.chenji-ans-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  padding: 0.45rem 0.6rem;
+  background: rgba(15, 23, 42, 0.78);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.chenji-ans-check {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.15rem 0;
+  border: 0;
+  background: transparent;
+  color: #f8fafc;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chenji-ans-check-box {
+  flex: 0 0 auto;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 6px;
+  border: 1.5px solid rgba(148, 163, 184, 0.55);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: #04140f;
+  background: rgba(15, 23, 42, 0.6);
+}
+
+.chenji-ans-card.is-selected .chenji-ans-check-box {
+  background: #38bdf8;
+  border-color: #38bdf8;
+}
+
+.chenji-ans-name {
+  font-size: 0.96rem;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chenji-ans-badges {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.chenji-ans-tag {
+  padding: 0.1rem 0.42rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.chenji-ans-tag.is-good {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+
+.chenji-ans-tag.is-wrong {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fda4af;
+}
+
+.chenji-ans-score {
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.chenji-ans-score.is-full {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+}
+
+.chenji-ans-score.is-partial {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fcd34d;
+}
+
+.chenji-ans-score.is-zero {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fda4af;
+}
+
+.chenji-ans-thumb-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 132px;
+  max-height: 220px;
+  padding: 0.35rem;
+  border: 0;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.chenji-ans-thumb {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 206px;
+  object-fit: contain;
+}
+
+.chenji-ans-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.65rem 0.85rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(15, 23, 42, 0.94);
+}
+
+.chenji-ans-foot-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.chenji-ans-sel-count {
+  font-size: 0.84rem;
+  color: #cbd5e1;
+}
+
+.chenji-ans-foot-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.chenji-ans-foot-actions .btn {
+  min-height: 2.5rem;
+  padding: 0.45rem 0.95rem;
+  font-size: 0.92rem;
+  white-space: nowrap;
+}
+
+/* 大图预览灯箱 */
+.chenji-ans-lightbox {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  background: #070d16;
+}
+
+.chenji-ans-lb-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.8rem;
+  background: rgba(15, 23, 42, 0.94);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.chenji-ans-lb-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chenji-ans-lb-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.75rem;
+  overflow: auto;
+  background: #0f172a;
+}
+
+.chenji-ans-lb-img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  background: #ffffff;
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.chenji-ans-lb-foot {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 0.45rem;
+  padding: 0.65rem 0.8rem;
+  background: rgba(15, 23, 42, 0.94);
+  border-top: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.chenji-ans-lb-foot .btn {
+  min-height: 2.55rem;
+  padding: 0.45rem 0.7rem;
+  font-size: 0.9rem;
+}
+
+@media (max-width: 34rem) {
+  .chenji-ans-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chenji-ans-foot {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
+  .chenji-ans-foot-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  }
+
+  .chenji-ans-lb-foot {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
