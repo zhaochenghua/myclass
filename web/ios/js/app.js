@@ -16,7 +16,7 @@ import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewar
 import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261221-fs1';
 import { createDocumentPreview } from './documentPreview.mjs?v=20261222-prep2';
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog';
-import { createQuickPagePicker } from './quickPage.mjs?v=20261222-prep2';
+import { createQuickPagePicker } from './quickPage.mjs?v=20261222-prep4';
 import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
 import { openImageCropper, openCoursewareSnipDialog } from './imageCropper.mjs?v=20261222-prep3';
 // iPhone 网页版教师端主流程。
