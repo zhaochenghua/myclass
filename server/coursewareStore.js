@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { AnnotationStore } = require('./annotationStore');
@@ -1266,7 +1267,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
         if (index < 0) throw storageError(404, '白板课件不存在');
         const item = items[index];
         const pdfPath = path.join(root, `${targetId}.pdf`);
-        const tmp = path.join(root, `.wb-upd-${crypto.randomBytes(6).toString('hex')}.pdf`);
+        const tmp = path.join(root, `.wb-upd-${crypto.randomBytes(6).toString('hex')}.tmp`);
         await fs.promises.writeFile(tmp, outBytes);
         await fs.promises.rename(tmp, pdfPath);
         const updated = {
@@ -1291,8 +1292,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     const now = new Date();
     const stamp = `${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
     const cleanTitle = String(title || '').replace(/[\\/:*?"<>|\r\n]/g, '').trim().slice(0, 60) || `备课白板-${stamp}`;
-    await fs.promises.mkdir(root, { recursive: true });
-    const tmp = path.join(root, `.wb-${crypto.randomBytes(6).toString('hex')}.pdf`);
+    const tmp = path.join(os.tmpdir(), `myclass-wb-${crypto.randomBytes(6).toString('hex')}.pdf`);
     try {
       await fs.promises.writeFile(tmp, outBytes);
       const item = await publish({ path: tmp }, `${cleanTitle}.pdf`, userId);
