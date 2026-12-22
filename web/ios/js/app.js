@@ -14,7 +14,7 @@ import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './che
 import { createHomeNavigation } from './homeNav.mjs?v=20261217-home';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261221-fs1';
-import { createDocumentPreview } from './documentPreview.mjs?v=20261222-prep2';
+import { createDocumentPreview } from './documentPreview.mjs?v=20261222-prep5';
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261222-prep4';
 import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
@@ -45,7 +45,7 @@ import { MediaPipeline } from './pipeline.js?v=20261222-neutral1';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261221-cwpin1';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261222-prep2';
+import { AnnotationBoard, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261222-prep5';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261221-share1';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261217-home';
@@ -238,8 +238,8 @@ const state = {
   // 画笔标注：图片投屏与课件投屏各一块画板
   mediaBoard: null,
   cwBoard: null,
-  // 课件标注按页缓存笔迹（与 Android coursewarePdfStrokes 一致）
-  cwStrokes: { store: new Map(), page: 0 },
+  // 课件标注按页缓存笔迹与插图（与 Android coursewarePdfStrokes 一致）
+  cwStrokes: { store: new Map(), images: new Map(), page: 0 },
   cwPdf: { doc: null, url: '', pageCount: 0, rendering: false, pendingPage: 0, renderedPage: 0, ignoreRemotePageUntil: 0 },
   // 课件预览视口（与安卓端 ZoomableImageView 的 userScale / translateX / translateY 同构）
   cwView: {
@@ -2652,9 +2652,9 @@ function syncAnnotationCanvas(bar) {
   const board = boardOfBar(bar);
   const canvas = $(bar === MEDIA_BAR ? 'mediaAnnotationCanvas' : 'cwAnnotationCanvas');
   if (!board || !canvas) return;
-  // 手势模式也保留透明画布（pointer-events:none），用于显示定位圆点
-  canvas.hidden = !(board.enabled || board.count > 0);
-  canvas.classList.toggle('is-pen', board.penMode);
+  // 手势模式也保留透明画布（pointer-events:none），用于显示定位圆点与课件插图
+  canvas.hidden = !(board.enabled || board.count > 0 || (board.images?.length || 0) > 0);
+  canvas.classList.toggle('is-pen', board.penMode || board.editImages);
   if (bar === CW_BAR) coursewareLinkControls?.setInteractive(!board.penMode);
 }
 
@@ -2733,15 +2733,25 @@ function restoreFileAnnotations(message) {
   }));
   if (state.screen === 'MediaCast' && matches(state.media.queue[state.media.index]?.url)) {
     state.mediaBoard?.replaceStrokes(strokes);
+    state.mediaBoard?.setImages(Array.isArray(message.images) ? message.images.filter(i => (Number(i.page) || 1) === 1) : []);
   } else if (matches(state.courseware?.url) && !state.coursewareSuspended) {
     state.cwStrokes.store.clear();
+    state.cwStrokes.images.clear();
     for (const stroke of strokes) {
       const pageStrokes = state.cwStrokes.store.get(stroke.page) || [];
       pageStrokes.push(stroke); state.cwStrokes.store.set(stroke.page, pageStrokes);
     }
+    for (const img of (Array.isArray(message.images) ? message.images : [])) {
+      const pg = Number(img.page) || 1;
+      const list = state.cwStrokes.images.get(pg) || [];
+      list.push(img);
+      state.cwStrokes.images.set(pg, list);
+    }
     const page = state.courseware.page || 1;
     state.cwStrokes.page = page;
     state.cwBoard?.replaceStrokes(state.cwStrokes.store.get(page) || []);
+    state.cwBoard?.setImages(state.cwStrokes.images.get(page) || []);
+    syncAnnotationCanvas(CW_BAR);
   }
 }
 
@@ -2856,6 +2866,7 @@ async function prepareCoursewarePreview() {
   if (!cw) return;
 
   state.cwStrokes.store.clear();
+  state.cwStrokes.images.clear();
   state.cwStrokes.page = cw.page || 1;
   state.cwBoard?.reset();
   setCoursewarePenMode(false);
@@ -2984,6 +2995,8 @@ function applyCoursewarePageAnnotations(page) {
   }
   state.cwStrokes.page = page;
   board.replaceStrokes(store.get(page) || []);
+  board.setImages(state.cwStrokes.images.get(page) || []);
+  syncAnnotationCanvas(CW_BAR);
 }
 
 function releaseCoursewarePreview() {
@@ -2994,6 +3007,7 @@ function releaseCoursewarePreview() {
   state.cwPdf.pendingPage = 0;
   state.cwPdf.renderedPage = 0;
   state.cwStrokes.store.clear();
+  state.cwStrokes.images.clear();
   state.cwStrokes.page = 0;
   setCoursewarePenMode(false);
   state.cwBoard?.setEnabled(false);
@@ -4420,6 +4434,7 @@ const recordSession = {
   // 每张图片各自的旋转角度（学生发来的照片经常有横躺的）
   rotate: new Map(),
   strokes: new Map(),
+  pageImages: new Map(),
   board: null,
   recorder: null,
   compose: null,
@@ -4433,6 +4448,8 @@ const recordSession = {
   toolsCollapsed: false,
   pendingActions: [],
   failedBatches: [],
+  pendingPageImages: new Map(),
+  pageImagesSaveTimer: 0,
   saveChain: Promise.resolve(),
   prepBoardLoaded: false,
   prepBoardDirty: false,
@@ -4471,18 +4488,19 @@ function currentAnnotateTarget() {
 }
 
 async function fetchCoursewareAnnotationsMap(itemId) {
-  const map = new Map();
-  if (!itemId || !state.apiBase || !state.token) return map;
+  const strokes = new Map();
+  const images = new Map();
+  if (!itemId || !state.apiBase || !state.token) return { strokes, images };
   try {
     const res = await fetch(`${state.apiBase}/courseware/${encodeURIComponent(itemId)}/annotations`, {
       headers: { Authorization: `Bearer ${state.token}` },
       cache: 'no-store'
     });
-    if (!res.ok) return map;
+    if (!res.ok) return { strokes, images };
     const data = await res.json();
     for (const raw of [...(data.strokes || []), ...(data.active || [])]) {
       const page = Number(raw.page) || 1;
-      const list = map.get(page) || [];
+      const list = strokes.get(page) || [];
       list.push({
         ...raw,
         id: raw.key || raw.strokeId,
@@ -4491,10 +4509,84 @@ async function fetchCoursewareAnnotationsMap(itemId) {
         points: raw.points || [],
         page
       });
-      map.set(page, list);
+      strokes.set(page, list);
+    }
+    for (const img of (Array.isArray(data.images) ? data.images : [])) {
+      const page = Number(img.page) || 1;
+      const list = images.get(page) || [];
+      list.push(img);
+      images.set(page, list);
     }
   } catch { /* 离线或旧服务端忽略 */ }
-  return map;
+  return { strokes, images };
+}
+
+function scheduleCoursewareImagesSave() {
+  const s = recordSession;
+  if (s.whiteboardActive || !s.pageBoard) return;
+  const currentList = s.pageBoard.currentImages();
+  if (currentList.length) s.pageImages.set(s.page, currentList);
+  else s.pageImages.delete(s.page);
+  if (s.mode !== 'annotate') return;
+  const target = currentAnnotateTarget();
+  if (!target) return;
+  const key = `${target.id}:${target.page}`;
+  s.pendingPageImages.set(key, {
+    itemId: target.id,
+    page: target.page,
+    localPage: s.page,
+    images: s.pageBoard.exportImages()
+  });
+  setAnnotateSaveStatus('saving', '正在保存…');
+  clearTimeout(s.pageImagesSaveTimer);
+  s.pageImagesSaveTimer = window.setTimeout(() => {
+    void flushCoursewareImagesSave();
+  }, 450);
+}
+
+function flushCoursewareImagesSave() {
+  const s = recordSession;
+  clearTimeout(s.pageImagesSaveTimer);
+  s.pageImagesSaveTimer = 0;
+  if (s.mode !== 'annotate' || !s.pendingPageImages.size || !state.apiBase || !state.token) {
+    return s.saveChain;
+  }
+  const entries = [...s.pendingPageImages.entries()];
+  s.pendingPageImages.clear();
+  const token = state.token;
+  const apiBase = state.apiBase;
+  s.saveChain = s.saveChain.then(async () => {
+    for (const [key, entry] of entries) {
+      try {
+        const res = await fetch(`${apiBase}/courseware/${encodeURIComponent(entry.itemId)}/images`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({ page: entry.page, images: entry.images })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json().catch(() => null);
+        if (Array.isArray(data?.images)) {
+          if (data.images.length) s.pageImages.set(entry.localPage, data.images);
+          else s.pageImages.delete(entry.localPage);
+          const cur = currentAnnotateTarget();
+          if (cur && cur.id === entry.itemId && cur.page === entry.page && s.pageBoard) {
+            s.pageBoard.applySavedImages(data.images);
+          }
+        }
+      } catch {
+        s.pendingPageImages.set(key, entry);
+        setAnnotateSaveStatus('save-error', '保存失败 · 点此重试');
+        return;
+      }
+    }
+    if (!s.pendingActions.length && !s.failedBatches.length && !s.prepBoardDirty && !s.pendingPageImages.size) {
+      setAnnotateSaveStatus('saved', '已自动保存');
+    }
+  });
+  return s.saveChain;
 }
 
 function queueCoursewareAnnotation(payload) {
@@ -4543,7 +4635,7 @@ function flushCoursewareAnnotations() {
         return;
       }
     }
-    if (!s.pendingActions.length && !s.failedBatches.length && !s.prepBoardDirty) {
+    if (!s.pendingActions.length && !s.failedBatches.length && !s.prepBoardDirty && !s.pendingPageImages.size) {
       setAnnotateSaveStatus('saved', '已自动保存');
     }
   });
@@ -4561,6 +4653,7 @@ async function retryFailedAnnotateSaves() {
     setAnnotateSaveStatus('saving', '正在重试…');
     await flushCoursewareAnnotations();
   }
+  if (s.pendingPageImages.size) await flushCoursewareImagesSave();
   if (s.prepBoardDirty) await flushPrepBoardSave();
 }
 
@@ -4794,12 +4887,16 @@ async function startMicroLesson(item) {
   session.images.clear();
   session.rotate.clear();
   session.strokes.clear();
+  session.pageImages.clear();
   session.busy = false;
   session.savedFile = null;
   session.annotateSessionId = newAnnotateSessionId();
   session.mapping = null;
   session.pendingActions = [];
   session.failedBatches = [];
+  session.pendingPageImages.clear();
+  clearTimeout(session.pageImagesSaveTimer);
+  session.pageImagesSaveTimer = 0;
   session.prepBoardLoaded = false;
   session.prepBoardDirty = false;
   setRecordToolsCollapsed(false);
@@ -4868,9 +4965,9 @@ async function startMicroLesson(item) {
 
   $('recordTitle').textContent = item.title || item.fileName || '课件';
   try {
-    const [doc, savedMap] = await Promise.all([
+    const [doc, savedData] = await Promise.all([
       openPdfDocument(item.url),
-      isAnnotate && item.id ? fetchCoursewareAnnotationsMap(item.id) : Promise.resolve(new Map())
+      isAnnotate && item.id ? fetchCoursewareAnnotationsMap(item.id) : Promise.resolve({ strokes: new Map(), images: new Map() })
     ]);
     if (state.screen !== 'Record' || session.item !== item) {
       destroyPdfDocument(doc);
@@ -4881,7 +4978,8 @@ async function startMicroLesson(item) {
     session.mapping = await loadPageMapping(item.url, session.pageCount).catch(() => null);
     if (state.screen !== 'Record' || session.item !== item) return;
     if (isAnnotate) {
-      for (const [pg, list] of savedMap) session.strokes.set(pg, list);
+      for (const [pg, list] of savedData.strokes) session.strokes.set(pg, list);
+      for (const [pg, list] of savedData.images) session.pageImages.set(pg, list);
     }
     const remembered = isAnnotate && item.id ? Number(storage.get(`prepPage.${item.id}`)) || 1 : 1;
     const startPage = clamp(remembered, 1, session.pageCount);
@@ -4912,7 +5010,8 @@ function ensureRecordBoard() {
     getZoom: () => recordSession.view?.zoom || 1,
     emit: (payload) => queueCoursewareAnnotation(payload),
     onHover: markRecordDirty,
-    onChange: () => refreshRecordBar()
+    onChange: () => refreshRecordBar(),
+    onImagesChange: () => { markRecordDirty(); scheduleCoursewareImagesSave(); refreshRecordBar(); }
   });
   board.setPenWidth(state.penWidth);
   board.setPenType(state.penType);
@@ -4963,15 +5062,17 @@ async function renderRecordPage(page) {
     if (session.kind === 'image') {
       const imageId = session.imageIds[page - 1];
       const needAnnotations = session.mode === 'annotate' && imageId && !session.loadedImagePages.has(page);
-      const [image, savedMap] = await Promise.all([
+      const [image, savedData] = await Promise.all([
         loadRecordImage(page),
         needAnnotations ? fetchCoursewareAnnotationsMap(imageId) : Promise.resolve(null)
       ]);
       if (state.screen !== 'Record' || session.page !== page) return;
-      if (needAnnotations && savedMap) {
+      if (needAnnotations && savedData) {
         session.loadedImagePages.add(page);
-        const list = savedMap.get(1) || [];
+        const list = savedData.strokes.get(1) || [];
         if (list.length) session.strokes.set(page, list);
+        const imgList = savedData.images.get(1) || [];
+        if (imgList.length) session.pageImages.set(page, imgList);
       }
       $('recordPageCanvas').hidden = true;
       $('recordBoard').hidden = true;
@@ -4980,6 +5081,7 @@ async function renderRecordPage(page) {
       renderRecordImageCanvas(image);
       session.board.setEnabled(true);
       session.board.replaceStrokes(session.strokes.get(page) || []);
+      session.board.setImages(session.pageImages.get(page) || []);
       session.board.render();
       markRecordBaseDirty();
       return;
@@ -4994,6 +5096,7 @@ async function renderRecordPage(page) {
     $('recordHint').hidden = true;
     session.board.setEnabled(true);
     session.board.replaceStrokes(session.strokes.get(page) || []);
+    session.board.setImages(session.pageImages.get(page) || []);
     session.board.render();
     if (session.mode === 'annotate' && session.item?.id) {
       storage.set(`prepPage.${session.item.id}`, String(page));
@@ -5117,9 +5220,13 @@ function recordJumpToPage(targetPage) {
   if (target === session.page) return;
   session.board?.endActiveStroke(true);
   flushCoursewareAnnotations();
+  flushCoursewareImagesSave();
   const saved = session.board.currentStrokes();
   if (saved.length > 0) session.strokes.set(session.page, saved);
   else session.strokes.delete(session.page);
+  const savedImgs = session.board.currentImages ? session.board.currentImages() : [];
+  if (savedImgs.length > 0) session.pageImages.set(session.page, savedImgs);
+  else session.pageImages.delete(session.page);
   session.page = target;
   renderRecordPage(target);
 }
@@ -5148,7 +5255,7 @@ async function switchPrepToMicroLesson() {
     return;
   }
   session.board?.endActiveStroke(true);
-  await Promise.all([flushCoursewareAnnotations(), flushPrepBoardSave()]);
+  await Promise.all([flushCoursewareAnnotations(), flushCoursewareImagesSave(), flushPrepBoardSave()]);
   const hasCurrentInk = (session.board?.count || 0) > 0;
   let keepInk = true;
   if (hasCurrentInk) {
@@ -5410,13 +5517,13 @@ function refreshRecordBar() {
   $('recordWhiteboardButton').hidden = !session.item;
   $('recordWhiteboardButton').textContent = whiteboard ? '返回课件' : '白板';
   $('recordWhiteboardButton').disabled = session.rendering || session.busy;
-  $('recordInsertImage').hidden = !whiteboard;
-  $('recordEditImage').hidden = !whiteboard || !session.infiniteBoard?.images.length;
+  $('recordInsertImage').hidden = false;
+  $('recordEditImage').hidden = !(board?.images?.length > 0);
   $('recordResetBoard').hidden = !whiteboard;
-  const editingImg = whiteboard && !!session.infiniteBoard?.editImages;
+  const editingImg = !!board?.editImages;
   $('recordImageTools').hidden = !editingImg;
   if (editingImg) {
-    const hasSel = !!session.infiniteBoard?.selected;
+    const hasSel = !!board?.selected;
     for (const id of ['recordImageSmaller', 'recordImageLarger', 'recordImageRotate', 'recordImageCrop', 'recordImageDelete']) {
       if ($(id)) $(id).disabled = !hasSel;
     }
@@ -5446,9 +5553,9 @@ function syncRecordCanvas() {
   const board = recordSession.board;
   const canvas = $('recordAnnotationCanvas');
   if (!board || !canvas) return;
-  canvas.hidden = recordSession.whiteboardActive || !(board.enabled || board.count > 0);
+  canvas.hidden = recordSession.whiteboardActive || !(board.enabled || board.count > 0 || (board.images?.length || 0) > 0);
   $('recordInfiniteCanvas').hidden = !recordSession.whiteboardActive;
-  canvas.classList.toggle('is-pen', board.penMode);
+  canvas.classList.toggle('is-pen', board.penMode || board.editImages);
 }
 
 async function finishRecord() {
@@ -5799,6 +5906,7 @@ function exitRecord() {
   const session = recordSession;
   session.board?.endActiveStroke(true);
   flushCoursewareAnnotations();
+  flushCoursewareImagesSave();
   flushPrepBoardSave();
   hideRecordSavedDialog();
   session.recorder?.cancel();
@@ -5811,6 +5919,7 @@ function exitRecord() {
   if (session.pdf) destroyPdfDocument(session.pdf);
   session.pdf = null;
   session.strokes.clear();
+  session.pageImages.clear();
   session.loadedImagePages.clear();
   session.images.clear();
   session.rotate.clear();
@@ -5868,7 +5977,7 @@ function setRecordWhiteboard(active, picture = null) {
   const s = recordSession;
   s.board?.endActiveStroke(true);
   if (s.mode === 'annotate') {
-    if (active) flushCoursewareAnnotations();
+    if (active) { flushCoursewareAnnotations(); flushCoursewareImagesSave(); }
     else flushPrepBoardSave();
   }
   if (active && !s.whiteboardActive) s.sourcePenMode = s.pageBoard.penMode;
@@ -5896,8 +6005,9 @@ function bindRecordTools() {
     if (session.whiteboardActive) setRecordWhiteboard(false);
     else setRecordWhiteboard(true, session.mode === 'record' ? captureRecordPicture() : null);
   });
+  const currentImageBoard = () => (session.whiteboardActive ? session.infiniteBoard : session.pageBoard);
   $('recordInsertImage').addEventListener('click', () => {
-    if (!session.whiteboardActive || !session.infiniteBoard) return;
+    if (!currentImageBoard()) return;
     $('recordInsertDialog').hidden = false;
   });
   $('recordInsertClose')?.addEventListener('click', () => { $('recordInsertDialog').hidden = true; });
@@ -5912,8 +6022,10 @@ function bindRecordTools() {
   });
   $('recordInsertCourseware')?.addEventListener('click', async () => {
     $('recordInsertDialog').hidden = true;
-    const board = session.infiniteBoard;
-    if (!board || !session.whiteboardActive) return;
+    const board = currentImageBoard();
+    const wasWhiteboard = session.whiteboardActive;
+    const openedPage = session.page;
+    if (!board) return;
     try {
       let items = recordListItems;
       if ((!items || !items.length) && state.coursewareClient) {
@@ -5927,7 +6039,7 @@ function bindRecordTools() {
         currentPage: session.page || 1
       });
       if (!cropped) return;
-      if (board !== session.infiniteBoard || !session.whiteboardActive || state.screen !== 'Record') return;
+      if (board !== currentImageBoard() || session.whiteboardActive !== wasWhiteboard || (!wasWhiteboard && session.page !== openedPage) || state.screen !== 'Record') return;
       board.addImage(cropped);
       markRecordDirty();
       refreshRecordBar();
@@ -5937,13 +6049,17 @@ function bindRecordTools() {
     }
   });
   $('recordImageInput').addEventListener('change', async event => {
-    const board = session.infiniteBoard, files = [...(event.target.files || [])]; event.target.value = '';
-    if (!files.length) return;
+    const board = currentImageBoard();
+    const wasWhiteboard = session.whiteboardActive;
+    const openedPage = session.page;
+    const files = [...(event.target.files || [])];
+    event.target.value = '';
+    if (!board || !files.length) return;
     for (const file of files) {
       const url = URL.createObjectURL(file);
       try {
         const image = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = () => reject(new Error('图片无法打开')); i.src = url; });
-        if (board !== session.infiniteBoard || !session.whiteboardActive || state.screen !== 'Record') return;
+        if (board !== currentImageBoard() || session.whiteboardActive !== wasWhiteboard || (!wasWhiteboard && session.page !== openedPage) || state.screen !== 'Record') return;
         const cropped = await openImageCropper({
           root: $('displayContent'),
           source: image,
@@ -5951,7 +6067,7 @@ function bindRecordTools() {
           confirmText: '确认插入'
         });
         if (!cropped) continue;
-        if (board !== session.infiniteBoard || !session.whiteboardActive || state.screen !== 'Record') return;
+        if (board !== currentImageBoard() || session.whiteboardActive !== wasWhiteboard || (!wasWhiteboard && session.page !== openedPage) || state.screen !== 'Record') return;
         board.addImage(cropped);
         markRecordDirty();
         toast('已插入图片，可拖动/双指缩放调整，点「完成」开始书写');
@@ -5961,24 +6077,26 @@ function bindRecordTools() {
     refreshRecordBar();
   });
   $('recordEditImage').addEventListener('click', () => {
-    session.board.endActiveStroke();
-    if (!session.infiniteBoard.selected && session.infiniteBoard.images.length) {
-      session.infiniteBoard.selected = session.infiniteBoard.images.at(-1);
-    }
-    session.infiniteBoard.editImages = true;
-    session.infiniteBoard.draw();
+    const board = currentImageBoard();
+    if (!board || !board.images?.length) return;
+    board.endActiveStroke();
+    if (!board.selected) board.selected = board.images.at(-1);
+    board.editImages = true;
+    board.render();
     refreshRecordBar();
   });
   $('recordImageDone').addEventListener('click', () => {
-    session.infiniteBoard.editImages = false;
-    session.infiniteBoard.draw();
+    const board = currentImageBoard();
+    if (!board) return;
+    board.editImages = false;
+    board.render();
     refreshRecordBar();
   });
-  $('recordImageSmaller').addEventListener('click', () => { session.infiniteBoard.resizeImage(1 / 1.2); markRecordDirty(); });
-  $('recordImageLarger').addEventListener('click', () => { session.infiniteBoard.resizeImage(1.2); markRecordDirty(); });
-  $('recordImageRotate')?.addEventListener('click', () => { session.infiniteBoard.rotateImage(); markRecordDirty(); });
+  $('recordImageSmaller').addEventListener('click', () => { currentImageBoard()?.resizeImage(1 / 1.2); markRecordDirty(); });
+  $('recordImageLarger').addEventListener('click', () => { currentImageBoard()?.resizeImage(1.2); markRecordDirty(); });
+  $('recordImageRotate')?.addEventListener('click', () => { currentImageBoard()?.rotateImage(); markRecordDirty(); });
   $('recordImageCrop')?.addEventListener('click', async () => {
-    const board = session.infiniteBoard;
+    const board = currentImageBoard();
     const sel = board?.selected;
     if (!sel?.image) return;
     const cropped = await openImageCropper({
@@ -5987,25 +6105,25 @@ function bindRecordTools() {
       title: '重新裁剪图片',
       confirmText: '确认裁剪'
     });
-    if (!cropped || board !== session.infiniteBoard || board.selected !== sel) return;
+    if (!cropped || board !== currentImageBoard() || board.selected !== sel) return;
     board.replaceSelectedImage(cropped);
     markRecordDirty();
     refreshRecordBar();
   });
-  $('recordImageDelete').addEventListener('click', () => { session.infiniteBoard.removeImage(); markRecordDirty(); refreshRecordBar(); });
+  $('recordImageDelete').addEventListener('click', () => { currentImageBoard()?.removeImage(); markRecordDirty(); refreshRecordBar(); });
   $('recordResetBoard').addEventListener('click', () => session.infiniteBoard.resetViewport());
   // 任何落笔/拖动都算画面变了：录制时按这个标记重画合成帧，
   // 没在写的时候不再每 67ms 合成一次，主线程专心处理笔迹。
   const stage = $('recordStage');
   let recordTouches=[];
   stage.addEventListener('touchstart',event=>{
-    if(session.whiteboardActive)return;
+    if(session.whiteboardActive || session.board?.editImages)return;
     if(stylusBusy())return;
     recordTouches=fingerTouches(event).map(layoutPoint);
     if(recordTouches.length>1)session.board?.endActiveStroke(true);
   },{passive:true});
   stage.addEventListener('touchmove',event=>{
-    if(session.whiteboardActive)return;
+    if(session.whiteboardActive || session.board?.editImages)return;
     if(stylusBusy()){recordTouches=[];return;}
     const points=fingerTouches(event).map(layoutPoint),surface=recordSurface();
     if(!surface || !points.length || points.length!==recordTouches.length){recordTouches=points;return;}
@@ -6470,8 +6588,8 @@ function bindStaticEvents() {
     getPdf: () => recordSession.pdf,
     isConnected: () => state.screen === 'Record' && recordSession.kind === 'pdf' && !recordSession.whiteboardActive,
     hasAnnotations: (page) => (page === recordSession.page
-      ? (recordSession.board?.count || 0) > 0
-      : (recordSession.strokes.get(page)?.length || 0) > 0),
+      ? ((recordSession.board?.count || 0) > 0 || (recordSession.board?.images?.length || 0) > 0)
+      : ((recordSession.strokes.get(page)?.length || 0) > 0 || (recordSession.pageImages.get(page)?.length || 0) > 0)),
     onSelect: page => recordJumpToPage(page),
     onUnavailable: () => toast('课件加载完成后可快速跳页')
   });

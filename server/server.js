@@ -281,6 +281,7 @@ app.disable('x-powered-by');
 app.use(`${PATH_PREFIX}/api/courseware/:id/adjustments`, requireAuth, express.json({ limit: '16mb' }));
 app.use(`${PATH_PREFIX}/api/chenji/courseware`, express.json({ limit: '80mb' }));
 app.use(`${PATH_PREFIX}/api/courseware/:id/annotations`, express.json({ limit: '4mb' }));
+app.use(`${PATH_PREFIX}/api/courseware/:id/images`, express.json({ limit: '16mb' }));
 app.use(`${PATH_PREFIX}/api/prep-board/annotations`, express.json({ limit: '16mb' }));
 const parseDefaultJson = express.json({ limit: '256kb' });
 app.use((req, res, next) => req.path.startsWith(`${PATH_PREFIX}/api/research/`) ? next() : parseDefaultJson(req, res, next));
@@ -873,6 +874,18 @@ app.post(`${PATH_PREFIX}/api/courseware/:id/annotations`, requireAuth, async (re
   } catch (error) { next(error); }
 });
 
+app.put(`${PATH_PREFIX}/api/courseware/:id/images`, requireAuth, async (req, res, next) => {
+  try {
+    const item = await findVisibleCourseware(req.user, req.params.id);
+    if (!item) return res.status(404).json({ error: '课件不存在或无权编辑' });
+    if (guestAccounts.isTemporaryId(req.user.id) && item.userId !== req.user.id) {
+      return res.status(403).json({ error: '临时账号不能修改公共课件' });
+    }
+    const result = await coursewareStore.saveCoursewareImages(item, req.body?.page, req.body?.images);
+    res.json({ ok: true, ...result });
+  } catch (error) { next(error); }
+});
+
 app.get(`${PATH_PREFIX}/api/prep-board/annotations`, requireAuth, async (req, res, next) => {
   try {
     res.set('Cache-Control', 'no-store');
@@ -1200,6 +1213,20 @@ app.get(`${PATH_PREFIX}/public/courseware/:file.metadata`, async (req, res, next
     } else res.json({ conversion: item.conversion || null });
   } catch (error) { next(error); }
 });
+app.get(`${PATH_PREFIX}/public/courseware/:file.img/:image`, async (req, res, next) => {
+  try {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(req.params.file)) return res.sendStatus(404);
+    const filePath = coursewareStore.coursewareImageFile(req.params.file, req.params.image);
+    if (!filePath) return res.sendStatus(404);
+    const item = (await readCoursewareIndex()).find(entry => entry.id === req.params.file);
+    if (!item) return res.sendStatus(404);
+    res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    res.sendFile(filePath, { dotfiles: 'allow' }, (err) => {
+      if (err && !res.headersSent) res.sendStatus(404);
+    });
+  } catch (error) { next(error); }
+});
+
 app.get(`${PATH_PREFIX}/public/courseware/:file.video/:index`, async (req, res, next) => {
   try {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(req.params.file) || !/^\d{1,3}$/.test(req.params.index)) return res.sendStatus(404);

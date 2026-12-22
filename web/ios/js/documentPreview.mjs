@@ -3,39 +3,49 @@ import { loadPageMapping, slideEntries } from './coursewarePages.mjs?v=20261022-
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261221-fs1';
 import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261122-dialog';
 import { showAppDialog } from './dialogs.mjs?v=20261122-dialog';
-import { drawAnnotationStroke } from './annotation.js?v=20261222-prep2';
+import { drawAnnotationStroke } from './annotation.js?v=20261222-prep5';
 
 async function loadSavedAnnotations(item, session, signal) {
-  if (!item?.id || !session?.apiBase || !session?.token) return new Map();
+  const empty = { strokes: new Map(), images: new Map() };
+  if (!item?.id || !session?.apiBase || !session?.token) return empty;
   try {
     const res = await fetch(`${session.apiBase}/courseware/${encodeURIComponent(item.id)}/annotations`, {
       headers: { Authorization: `Bearer ${session.token}` },
       cache: 'no-store',
       signal
     });
-    if (!res.ok) return new Map();
+    if (!res.ok) return empty;
     const data = await res.json();
-    const byPage = new Map();
+    const strokes = new Map();
     for (const raw of [...(data.strokes || []), ...(data.active || [])]) {
       const page = Number(raw.page) || 1;
-      const list = byPage.get(page) || [];
+      const list = strokes.get(page) || [];
       list.push({
         ...raw,
         colorHex: raw.color || raw.colorHex || '#D00000',
         width: Number(raw.width) || 4,
         points: raw.points || []
       });
-      byPage.set(page, list);
+      strokes.set(page, list);
     }
-    return byPage;
+    const images = new Map();
+    for (const img of (Array.isArray(data.images) ? data.images : [])) {
+      const page = Number(img.page) || 1;
+      const list = images.get(page) || [];
+      list.push(img);
+      images.set(page, list);
+    }
+    return { strokes, images };
   } catch {
-    return new Map();
+    return empty;
   }
 }
 
-function drawOverlayAnnotations(overlayCanvas, strokes, width, height) {
+async function drawOverlayAnnotations(overlayCanvas, strokes, pageImages, width, height) {
   if (!overlayCanvas) return;
-  if (!strokes?.length || width <= 0 || height <= 0) {
+  const hasStrokes = Boolean(strokes?.length);
+  const hasImages = Boolean(pageImages?.length);
+  if ((!hasStrokes && !hasImages) || width <= 0 || height <= 0) {
     overlayCanvas.width = 0;
     overlayCanvas.height = 0;
     overlayCanvas.hidden = true;
@@ -47,7 +57,24 @@ function drawOverlayAnnotations(overlayCanvas, strokes, width, height) {
   const ctx = overlayCanvas.getContext('2d');
   ctx.clearRect(0, 0, width, height);
   const rect = { left: 0, top: 0, width, height };
-  for (const stroke of strokes) drawAnnotationStroke(ctx, stroke, rect);
+  for (const stroke of (strokes || [])) drawAnnotationStroke(ctx, stroke, rect);
+  if (hasImages) {
+    const loaded = await Promise.all(pageImages.map((img) => new Promise((resolve) => {
+      if (!img?.url) { resolve(null); return; }
+      const el = new Image();
+      el.crossOrigin = 'anonymous';
+      el.onload = () => resolve({ meta: img, el });
+      el.onerror = () => resolve(null);
+      el.src = img.url;
+    })));
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-over';
+    for (const entry of loaded) {
+      if (!entry) continue;
+      ctx.drawImage(entry.el, entry.meta.x * width, entry.meta.y * height, entry.meta.w * width, entry.meta.h * height);
+    }
+    ctx.restore();
+  }
 }
 
 export function createDocumentPreview(root, {getSession, onSaved} = {}) {
@@ -71,20 +98,23 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
     let pdf = null, observer = null, closed = false, busy = false, adjustment = null, openingAdjustment = false, generation = 0;
     let rows = [], cachedBytes = 0;
     let annotationsByPage = new Map();
+    let imagesByPage = new Map();
     const cache = new Map();
     const local = item.preparedFile || item.file;
     let url = local ? URL.createObjectURL(local) : item.url;
-    function strokesForEntry(page) {
-      const exact = annotationsByPage.get(page.last);
+    function lookupEntry(map, page) {
+      const exact = map.get(page.last);
       if (exact?.length) return exact;
       if (Array.isArray(page.pages)) {
         for (let i = page.pages.length - 1; i >= 0; i--) {
-          const hit = annotationsByPage.get(page.pages[i]);
+          const hit = map.get(page.pages[i]);
           if (hit?.length) return hit;
         }
       }
       return [];
     }
+    const strokesForEntry = (page) => lookupEntry(annotationsByPage, page);
+    const imagesForEntry = (page) => lookupEntry(imagesByPage, page);
     function close() {
       if (closed) return;
       closed = true; controller.abort(); observer?.disconnect();
@@ -130,7 +160,7 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
       try {
         await renderPdfPage(pdf, row.page.last, row.canvas, 2048);
         if (closed || renderGeneration !== generation) { row.canvas.width = row.canvas.height = 0; return; }
-        drawOverlayAnnotations(row.ink, strokesForEntry(row.page), row.canvas.width, row.canvas.height);
+        await drawOverlayAnnotations(row.ink, strokesForEntry(row.page), imagesForEntry(row.page), row.canvas.width, row.canvas.height);
         row.node.style.aspectRatio = `${row.canvas.width} / ${row.canvas.height}`;
         row.canvas.setAttribute('aria-label', `第 ${row.page.slide} 页预览`);
         row.ready = true; row.retry.hidden = true;
@@ -158,12 +188,15 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
       try {
         const annotPromise = (!local && item.id && getSession)
           ? loadSavedAnnotations(item, getSession(), controller.signal)
-          : Promise.resolve(new Map());
+          : Promise.resolve({ strokes: new Map(), images: new Map() });
         if (/\.pdf(?:[?#]|$)/i.test(url) || local?.type === 'application/pdf' || /\.pdf$/i.test(local?.name || '')) {
-          [pdf, annotationsByPage] = await Promise.all([
+          let loadedAnnot;
+          [pdf, loadedAnnot] = await Promise.all([
             openPdfDocument(url, { signal: controller.signal }),
             annotPromise
           ]);
+          annotationsByPage = loadedAnnot.strokes;
+          imagesByPage = loadedAnnot.images;
           if (closed) return void destroyPdfDocument(pdf);
           const mapping = await loadPageMapping(url, pdf.numPages);
           if (closed) return;
@@ -200,7 +233,9 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
           observer = new IntersectionObserver(updateVisible, { root: list });
           rows.forEach(row => observer.observe(row.node)); updateVisible();
         } else {
-          annotationsByPage = await annotPromise;
+          const loadedAnnot = await annotPromise;
+          annotationsByPage = loadedAnnot.strokes;
+          imagesByPage = loadedAnnot.images;
           if (closed) return;
           const video = /\.(mp4|mov|m4v|webm)(?:[?#]|$)/i.test(url) || local?.type?.startsWith('video/');
           const media = document.createElement(video ? 'video' : 'img');
@@ -221,10 +256,11 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
             media.onload = () => {
               if (closed) return;
               const pageStrokes = annotationsByPage.get(1) || [];
-              if (pageStrokes.length && media.naturalWidth > 0 && media.naturalHeight > 0) {
+              const pageImgs = imagesByPage.get(1) || [];
+              if ((pageStrokes.length || pageImgs.length) && media.naturalWidth > 0 && media.naturalHeight > 0) {
                 const maxEdge = 2048;
                 const scale = Math.min(1, maxEdge / Math.max(media.naturalWidth, media.naturalHeight));
-                drawOverlayAnnotations(ink, pageStrokes, Math.round(media.naturalWidth * scale), Math.round(media.naturalHeight * scale));
+                void drawOverlayAnnotations(ink, pageStrokes, pageImgs, Math.round(media.naturalWidth * scale), Math.round(media.naturalHeight * scale));
               }
             };
             media.onerror = () => { status.textContent = '点击重试'; status.onclick = load; };
