@@ -15,6 +15,7 @@ const { createCoursewareStore } = require('./coursewareStore');
 const { createChenjiSession } = require('./chenjiSession');
 const { createChenjiCredentialStore } = require('./chenjiCredentials');
 const { createChenjiCoursewareGenerator } = require('./chenjiCourseware');
+const { decodeCoursewareFileName, resolveFriendlyUploadFileName } = require('./coursewareFilename');
 const { createCoursewareAdjustments } = require('./coursewareAdjustments');
 const { expandAnimations, PROFILE: ANIMATION_PROFILE, STATIC_PROFILE } = require('./expandAnimations');
 const { createClassStore } = require('./classStore');
@@ -926,7 +927,9 @@ app.post(`${PATH_PREFIX}/api/prep-board/to-pdf`, requireAuth, async (req, res, n
   try {
     const result = await coursewareStore.createPdfFromWhiteboard(req.user.id, {
       title: req.body?.title,
-      firstPageDataUrl: req.body?.firstPageDataUrl
+      firstPageDataUrl: req.body?.firstPageDataUrl,
+      pageCount: req.body?.pageCount,
+      coursewareId: req.body?.coursewareId
     });
     res.json({ ok: true, ...result });
   } catch (error) { next(error); }
@@ -1011,7 +1014,7 @@ app.post(`${PATH_PREFIX}/api/courseware`, requireAuth, upload.single('file'), as
     const ownerId = req.body.share === 'true' && !req.user.temporary ? 'admin' : req.user.id;
     const uploadId = req.get('X-Upload-Id') || '';
     let uploadFile = req.file;
-    let uploadName = preferredCoursewareName(req.file, req.body);
+    let uploadName = await resolveFriendlyUploadFileName(req.file.path, preferredCoursewareName(req.file, req.body));
     const originalExt = path.extname(uploadName);
     if (VIDEO_EXTENSIONS.has(originalExt.toLowerCase()) && VIDEO_TRANSCODE_ENABLED) {
       convertedPath = path.join(tempRoot, `${req.file.filename}.transcoded.mp4`);
@@ -1616,8 +1619,8 @@ function withUploadExtension(name, mimetype) {
 }
 
 function preferredCoursewareName(file, fields) {
-  const fromApp = decodeBase64Utf8(fields?.displayNameBase64);
-  const fromMultipart = decodeMultipartFileName(file.originalname);
+  const fromApp = decodeCoursewareFileName(decodeBase64Utf8(fields?.displayNameBase64));
+  const fromMultipart = decodeCoursewareFileName(file.originalname);
   return withUploadExtension(sanitizeCoursewareName(fromApp || fromMultipart || 'courseware'), file.mimetype);
 }
 
@@ -1632,25 +1635,6 @@ function decodeBase64Utf8(value) {
   } catch (error) {
     return '';
   }
-}
-
-function decodeMultipartFileName(value) {
-  const original = String(value || '').trim();
-  if (!original) {
-    return '';
-  }
-
-  const decodedAsUtf8 = Buffer.from(original, 'latin1').toString('utf8');
-  if (
-    decodedAsUtf8 &&
-    decodedAsUtf8 !== original &&
-    !decodedAsUtf8.includes('\uFFFD') &&
-    /[\u4e00-\u9fff]/.test(decodedAsUtf8)
-  ) {
-    return decodedAsUtf8;
-  }
-
-  return original;
 }
 
 function sanitizeCoursewareName(value) {
