@@ -6,13 +6,14 @@ import { layoutPoint } from './orientation.mjs?v=20261221-fs1';
 export class RecordingBoard extends TeachingBoard {
   constructor(canvas, changed) {
     super({ canvas, emit: () => {}, onChange: changed, onHover: changed });
-    this.ready = true; this.light = true; this.images = []; this.editImages = false;
+    this.ready = true; this.light = true; this.images = []; this.editImages = false; this.redoStack = [];
     this.emit = () => { this.pendingLocal.clear(); };
     this.onRender = changed;
   }
   get enabled() { return this.ready; }
   get penMode() { return !this.panMode && !this.editImages; }
   get count() { return this.strokes.length + (this.active ? 1 : 0); }
+  get canRedo() { return this.redoStack.length > 0; }
   setEnabled(value) { this.ready = value; if (!value) { this.finish(); this.clearHover(); this.pointers.clear(); this.stylusPointers.clear(); this.touchPen = null; this.penContact = null; } }
   setPenMode(value) { this.finish(); this.panMode = !value; this.editImages = false; }
   setColor(color) { this.finish(); this.color = color; this.eraser = false; this.editImages = false; }
@@ -21,10 +22,11 @@ export class RecordingBoard extends TeachingBoard {
   setPenWidth(width) { this.width = width; }
   endActiveStroke() { this.finish(); this.pointers.clear(); }
   currentStrokes() { this.finish(); return structuredClone(this.strokes); }
-  replaceStrokes(strokes) { this.strokes = structuredClone(strokes); this.draw(); }
-  undo() { this.finish(); if (!this.strokes.length) return false; this.strokes.pop(); this.emit({ action: 'undo' }); this.draw(); this.onChange?.(); return true; }
-  clear() { this.finish(); const any = !!this.strokes.length; this.strokes = []; this.emit({ action: 'clear' }); this.draw(); this.onChange?.(); return any; }
-  reset() { this.finish(); this.touchPen = null; this.penContact = null; this.strokes = []; this.images = []; this.selected = null; this.resetViewport(); }
+  replaceStrokes(strokes) { this.strokes = structuredClone(strokes); this.redoStack = []; this.draw(); }
+  undo() { this.finish(); if (!this.strokes.length) return false; const removed = this.strokes.pop(); if (removed) this.redoStack.push(removed); this.emit({ action: 'undo' }); this.draw(); this.onChange?.(); return true; }
+  redo() { this.finish(); if (!this.redoStack.length) return false; this.strokes.push(this.redoStack.pop()); this.emit({ action: 'redo' }); this.draw(); this.onChange?.(); return true; }
+  clear() { this.finish(); const any = !!this.strokes.length; this.strokes = []; this.redoStack = []; this.emit({ action: 'clear' }); this.draw(); this.onChange?.(); return any; }
+  reset() { this.finish(); this.touchPen = null; this.penContact = null; this.strokes = []; this.redoStack = []; this.images = []; this.selected = null; this.resetViewport(); }
   render() { this.draw(); }
   invalidate() { this.draw(); }
   requestFullRedraw() {}
@@ -53,7 +55,11 @@ export class RecordingBoard extends TeachingBoard {
   }
   input(e) {
     if (!this.ready) return;
-    if (!this.editImages) { super.input(e); return; }
+    if (!this.editImages) {
+      if (e.type === 'pointerdown' && !this.panMode && this.redoStack.length) this.redoStack = [];
+      super.input(e);
+      return;
+    }
     e.preventDefault();
     const p = layoutPoint(e), { r, scale, x, y } = this.geometry();
     if (e.type === 'pointerdown') {

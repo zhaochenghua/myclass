@@ -355,6 +355,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
         return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
       });
     const visible = [];
+    const annotatedIds = await annotations.existingIds();
     for (const item of items) {
       if (!item.linkUrl) {
         checkId(item.id);
@@ -376,7 +377,10 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
         ? classProgress
         : (own(playbackByUser, ownerKey) ? playbackByUser[ownerKey] : null);
       const pinnedAt = userId ? pinnedAtFor(item, userId) : '';
-      visible.push({ ...publicItem, playbackProgress: progress || null, pinned: Boolean(pinnedAt), pinnedAt: pinnedAt || null });
+      const annotatedPages = (!item.linkUrl && annotatedIds.has(item.id))
+        ? await annotations.annotatedPageCount(item.id).catch(() => 0)
+        : 0;
+      visible.push({ ...publicItem, playbackProgress: progress || null, pinned: Boolean(pinnedAt), pinnedAt: pinnedAt || null, annotatedPages });
       if (listLimit > 0 && visible.length >= listLimit) break;
     }
     return visible;
@@ -750,7 +754,9 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
   }
 
   function notesSupported(item) {
-    return typeof item?.originalUrl === 'string' && item.originalUrl.endsWith('.pptx');
+    if (!item || item.linkUrl) return false;
+    return (typeof item.originalUrl === 'string' && item.originalUrl.endsWith('.pptx'))
+      || (typeof item.url === 'string' && /\.pdf(?:[?#]|$)/i.test(item.url));
   }
 
   function normalizeNotes(value) {
@@ -787,7 +793,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
   }
 
   async function baseNotes(item) {
-    if (!notesSupported(item)) return [];
+    if (typeof item?.originalUrl !== 'string' || !item.originalUrl.endsWith('.pptx')) return [];
     checkId(item.id);
     const bundle = item.storageKey ? objectDirectory(item.storageKey) : null;
     const bundleFile = bundle ? path.join(bundle, 'notes.json') : '';

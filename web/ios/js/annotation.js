@@ -17,7 +17,7 @@ import { bindStrokePointerInput, stylusBusy } from './strokeInput.mjs?v=20261124
 
 export { stylusBusy };
 
-export const ANNOTATION_COLORS = ['#E87500', '#D00000', '#0057B8', '#00843D', '#FFFFFF'];
+export const ANNOTATION_COLORS = ['#222222', '#E87500', '#D00000', '#0057B8', '#00843D', '#FFFFFF'];
 export const DEFAULT_COLOR = '#D00000';
 export const PEN_WIDTH = 4;
 export const ERASER_WIDTH = 40;
@@ -244,6 +244,7 @@ export class AnnotationBoard {
     this.lastPressure = 0.5;
 
     this.strokes = [];
+    this.redoStack = [];
     this.remoteStrokes = new Map();
     this.activeStroke = null;
     // 录制合成用：待更新区域、当前整笔范围（逻辑屏幕坐标）及整屏更新标记。
@@ -286,6 +287,10 @@ export class AnnotationBoard {
 
   get count() {
     return this.strokes.length + this.remoteStrokes.size + (this.activeStroke ? 1 : 0);
+  }
+
+  get canRedo() {
+    return this.redoStack.length > 0;
   }
 
   setEnabled(enabled) {
@@ -331,6 +336,7 @@ export class AnnotationBoard {
     this.#clearHover();
     this.endActiveStroke(false);
     this.strokes = [];
+    this.redoStack = [];
     this.remoteStrokes.clear();
     this.pendingPoints = [];
     this.lastSyncedPoint = null;
@@ -344,6 +350,7 @@ export class AnnotationBoard {
     this.#clearHover();
     this.endActiveStroke(false);
     this.strokes = Array.isArray(list) ? list.map((stroke) => ({ ...stroke, points: stroke.points.slice() })) : [];
+    this.redoStack = [];
     this.remoteStrokes.clear();
     this.dirty = true;
     this.requestFullRedraw();
@@ -364,7 +371,8 @@ export class AnnotationBoard {
     this.endActiveStroke(false);
     this.#flushRemoteStrokes();
     if (this.strokes.length === 0) return false;
-    this.strokes.pop();
+    const removed = this.strokes.pop();
+    if (removed) this.redoStack.push(removed);
     this.dirty = true;
     this.requestFullRedraw();
     this.invalidate();
@@ -373,11 +381,43 @@ export class AnnotationBoard {
     return true;
   }
 
+  redo() {
+    this.endActiveStroke(false);
+    this.#flushRemoteStrokes();
+    if (this.redoStack.length === 0) return false;
+    const source = this.redoStack.pop();
+    const id = `i${(this.strokeSeq += 1)}`;
+    const stroke = {
+      ...source,
+      id,
+      points: (source.points || []).map((p) => ({ ...p }))
+    };
+    this.strokes.push(stroke);
+    this.dirty = true;
+    this.requestFullRedraw();
+    this.invalidate();
+    this.onChange();
+    const serialized = stroke.points.map(serializePoint);
+    this.emit({
+      action: 'begin',
+      strokeId: id,
+      colorHex: stroke.colorHex || stroke.color || DEFAULT_COLOR,
+      width: stroke.width || PEN_WIDTH,
+      isEraser: stroke.isEraser === true,
+      mode: stroke.mode || 'solid',
+      lineMode: stroke.lineMode === true,
+      points: serialized.length ? serialized : [{ x: 0, y: 0, t: 0, p: 0.5 }]
+    });
+    this.emit({ action: 'end', strokeId: id });
+    return true;
+  }
+
   clear() {
     this.endActiveStroke(false);
     this.#flushRemoteStrokes();
     if (this.strokes.length === 0) return false;
     this.strokes = [];
+    this.redoStack = [];
     this.dirty = true;
     this.requestFullRedraw();
     this.invalidate();
@@ -987,6 +1027,7 @@ export class AnnotationBoard {
   }
 
   #beginStroke(point) {
+    this.redoStack = [];
     const id = `i${(this.strokeSeq += 1)}`;
     // 时间基准用"落指那一刻"，不是真正起笔的这一帧：
     // 起笔要等移动超过 6px 才发生，若以此刻为基准，第二个点的 dt≈0，

@@ -5,8 +5,32 @@ const { PresentationState } = require('./presentationState');
 // Append-only journal: a stroke update writes only its new points. Each append
 // is synced before acknowledgement; closing a lesson never removes its journal.
 class AnnotationStore {
-  constructor(root) { this.root = root; this.cache = new Map(); }
+  constructor(root) { this.root = root; this.cache = new Map(); this.pageCountCache = new Map(); }
   file(id) { return path.join(this.root, `${id}.jsonl`); }
+  async existingIds() {
+    try {
+      const names = await fs.readdir(this.root);
+      const ids = new Set();
+      for (const name of names) {
+        if (name.endsWith('.jsonl')) ids.add(name.slice(0, -6));
+      }
+      return ids;
+    } catch (error) {
+      if (error.code === 'ENOENT') return new Set();
+      throw error;
+    }
+  }
+  async annotatedPageCount(id) {
+    if (this.pageCountCache.has(id)) return this.pageCountCache.get(id);
+    const notes = await this.load(id);
+    const pages = new Set();
+    for (const stroke of notes.strokes) pages.add(Number(stroke.page) || 1);
+    for (const stroke of notes.active.values()) pages.add(Number(stroke.page) || 1);
+    const count = pages.size;
+    this.pageCountCache.set(id, count);
+    if (this.pageCountCache.size > 256) this.pageCountCache.delete(this.pageCountCache.keys().next().value);
+    return count;
+  }
   async load(id) {
     if (this.cache.has(id)) return this.cache.get(id);
     const notes = new PresentationState({ maxPoints: Infinity });
@@ -36,9 +60,10 @@ class AnnotationStore {
     catch (error) { this.cache.delete(id); throw error; }
     finally { await file.close(); }
     notes.apply(message, role);
+    this.pageCountCache.delete(id);
     return notes;
   }
-  async remove(id) { this.cache.delete(id); await fs.rm(this.file(id), { force: true }); }
+  async remove(id) { this.cache.delete(id); this.pageCountCache.delete(id); await fs.rm(this.file(id), { force: true }); }
 }
 
 function normalizeAnnotation(message, page) {

@@ -12,9 +12,12 @@
 import { renderPdfPage } from './pdfview.js?v=20261107-legacyworker';
 
 export function createPresenter({ container, getContext, getSession, getDocument, slideFor, navigate,
-  hasVideo, openVideo, getMainPreview, root = document.body }) {
-  const style = document.createElement('style');
-  style.textContent = `
+  hasVideo, openVideo, getMainPreview, root = document.body, allowEmpty = false, buttonText = '演讲', buttonClass = 'presenter-launch' }) {
+  let style = null;
+  if (!document.getElementById('presenter-style')) {
+    style = document.createElement('style');
+    style.id = 'presenter-style';
+    style.textContent = `
     .presenter-launch {padding:8px 12px;border:1px solid #64748b;border-radius:8px;background:#1f3a5f;color:white;cursor:pointer;font:inherit;white-space:nowrap}
     .presenter-launch[hidden] {display:none!important}
     .presenter-overlay {position:fixed;left:0;right:0;top:0;height:100%;z-index:1300;background:#060b10;color:#e8edf3;
@@ -72,12 +75,13 @@ export function createPresenter({ container, getContext, getSession, getDocument
       .presenter-next {flex:0 0 34%}
     }
   `;
-  document.head.append(style);
+    document.head.append(style);
+  }
 
   const launch = document.createElement('button');
   launch.type = 'button';
-  launch.className = 'presenter-launch';
-  launch.textContent = '演讲';
+  launch.className = buttonClass;
+  launch.textContent = buttonText;
   launch.hidden = true;
   container.append(launch);
 
@@ -236,6 +240,11 @@ export function createPresenter({ container, getContext, getSession, getDocument
       if (queriedId !== id) return;
       deck = '';
       notes = new Map();
+    } finally {
+      if (queriedId === id) {
+        updateButton();
+        if (open) refreshOpen();
+      }
     }
   }
 
@@ -604,8 +613,14 @@ export function createPresenter({ container, getContext, getSession, getDocument
   // ---------------------------------------------------------------- 主循环
 
   function updateButton() {
-    const visible = notes.size > 0;
+    const visible = allowEmpty ? Boolean(deck) : notes.size > 0;
     if (launch.hidden === visible) launch.hidden = !visible;
+    if (allowEmpty && deck) {
+      const hasCurrent = notes.has(slideOf());
+      const nextText = hasCurrent ? `${buttonText}·有` : buttonText;
+      if (launch.textContent !== nextText) launch.textContent = nextText;
+      launch.classList.toggle('is-active', hasCurrent);
+    }
   }
 
   function update() {
@@ -638,13 +653,14 @@ export function createPresenter({ container, getContext, getSession, getDocument
   update();
 
   return {
+    close,
     destroy() {
       clearInterval(ticker);
       drawToken++;
       close();
       overlay.remove();
       launch.remove();
-      style.remove();
+      style?.remove();
       window.visualViewport?.removeEventListener('resize', syncViewport);
       window.visualViewport?.removeEventListener('scroll', syncViewport);
       window.removeEventListener('resize', syncViewport);
