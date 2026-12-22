@@ -1166,13 +1166,21 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
         await remapNoteOverrides(id, mapper);
       }
 
+      const nextInserted = (Array.isArray(item.insertedPages) ? item.insertedPages : [])
+        .map((p) => mapper(Number(p)))
+        .filter((p) => Number.isInteger(p) && p >= 1);
+      if (action === 'insert') nextInserted.push(targetPage);
+      const insertedPages = [...new Set(nextInserted)].sort((a, b) => a - b);
+
       const revision = Date.now();
       const updated = {
         ...item,
         size: outBytes.length,
         pageRevision: revision,
+        ...(insertedPages.length ? { insertedPages } : {}),
         ...(nextConversion ? { conversion: nextConversion } : {})
       };
+      if (!insertedPages.length) delete updated.insertedPages;
       items[index] = updated;
       await saveIndex(items);
       const { playbackByUser, playbackByClass, pinnedByUser, ...publicItem } = updated;
@@ -1217,6 +1225,158 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     } finally {
       await fs.promises.rm(tmp, { force: true });
     }
+  }
+
+  function selectExportPages(totalPages, statePages, keepPagesSet) {
+    if (!Array.isArray(statePages) || statePages.length !== totalPages) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    const groups = [];
+    for (let i = 0; i < statePages.length; i += 1) {
+      const slide = Number(statePages[i]) || i + 1;
+      const page = i + 1;
+      const last = groups[groups.length - 1];
+      if (last && last.slide === slide) last.pages.push(page);
+      else groups.push({ slide, pages: [page] });
+    }
+    const selected = [];
+    for (const group of groups) {
+      const finalPage = group.pages[group.pages.length - 1];
+      for (const page of group.pages) {
+        if (page === finalPage || keepPagesSet.has(page)) {
+          selected.push(page);
+        }
+      }
+    }
+    return selected.length ? selected : [1];
+  }
+
+  function drawNormalizedOnPdfPage(pdfPage, embedded, normX, normY, normW, normH, degrees) {
+    const box = pdfPage.getCropBox() || pdfPage.getMediaBox();
+    const rot = ((pdfPage.getRotation()?.angle || 0) % 360 + 360) % 360;
+    if (rot === 90) {
+      pdfPage.drawImage(embedded, {
+        x: box.x + (1 - normY) * box.width,
+        y: box.y + (1 - normX - normW) * box.height,
+        width: normW * box.height,
+        height: normH * box.width,
+        rotate: degrees(90)
+      });
+      return;
+    }
+    if (rot === 180) {
+      pdfPage.drawImage(embedded, {
+        x: box.x + (1 - normX) * box.width,
+        y: box.y + (normY + normH) * box.height,
+        width: normW * box.width,
+        height: normH * box.height,
+        rotate: degrees(180)
+      });
+      return;
+    }
+    if (rot === 270) {
+      pdfPage.drawImage(embedded, {
+        x: box.x + normY * box.width,
+        y: box.y + (normX + normW) * box.height,
+        width: normW * box.height,
+        height: normH * box.width,
+        rotate: degrees(270)
+      });
+      return;
+    }
+    pdfPage.drawImage(embedded, {
+      x: box.x + normX * box.width,
+      y: box.y + box.height - (normY + normH) * box.height,
+      width: normW * box.width,
+      height: normH * box.height
+    });
+  }
+
+  /**
+   * 合成导出带手写批注与页内插图的 PDF：
+   * - PPT 动画拆分课件自动精简，仅保留：有批注/插图的页 + 插入的空白页 + 每张幻灯片最后一个动画页；
+   * - 未批注页面保持原始矢量清晰度，插图与前端渲染的透明笔迹 PNG 按归一化坐标叠加。
+   */
+  async function exportAnnotatedPdf(item, { overlays = {} } = {}) {
+    if (!item || item.linkUrl) throw storageError(400, '该课件不支持合成导出');
+    const pathname = new URL(item.url, 'http://localhost').pathname;
+    if (!pathname.toLowerCase().endsWith('.pdf')) throw storageError(400, '仅 PDF 课件支持合成导出');
+    checkId(item.id);
+
+    const { PDFDocument, degrees } = require('pdf-lib');
+    const srcBytes = await fs.promises.readFile(path.join(root, `${item.id}.pdf`));
+    const srcPdf = await PDFDocument.load(srcBytes);
+    const totalPages = srcPdf.getPageCount();
+
+    const [notes, pageImages] = await Promise.all([
+      annotations.load(item.id),
+      readCoursewareImages(item.id)
+    ]);
+
+    const keepPages = new Set();
+    for (const s of [...notes.strokes, ...notes.active.values()]) {
+      const p = Number(s.page) || 1;
+      if (p >= 1 && p <= totalPages) keepPages.add(p);
+    }
+    const imagesByPage = new Map();
+    for (const img of pageImages) {
+      const p = Number(img.page) || 1;
+      if (p >= 1 && p <= totalPages) {
+        keepPages.add(p);
+        const list = imagesByPage.get(p) || [];
+        list.push(img);
+        imagesByPage.set(p, list);
+      }
+    }
+    for (const p of (Array.isArray(item.insertedPages) ? item.insertedPages : [])) {
+      const num = Number(p);
+      if (num >= 1 && num <= totalPages) keepPages.add(num);
+    }
+    if (overlays && typeof overlays === 'object') {
+      for (const key of Object.keys(overlays)) {
+        const p = Number(key);
+        if (Number.isInteger(p) && p >= 1 && p <= totalPages && overlays[key]) keepPages.add(p);
+      }
+    }
+
+    const selectedPages = selectExportPages(totalPages, item.conversion?.statePages, keepPages);
+    const outPdf = await PDFDocument.create();
+    const copied = await outPdf.copyPages(srcPdf, selectedPages.map(p => p - 1));
+
+    for (let i = 0; i < selectedPages.length; i += 1) {
+      const origPage = selectedPages[i];
+      const pdfPage = outPdf.addPage(copied[i]);
+
+      // 1. 先绘制该页插入的图片（位于手写笔迹下方）
+      const imgs = imagesByPage.get(origPage) || [];
+      for (const img of imgs) {
+        const filePath = coursewareImageFile(item.id, img.file);
+        if (!filePath) continue;
+        try {
+          const raw = await fs.promises.readFile(filePath);
+          const embedded = await embedImageIntoPdf(outPdf, raw);
+          drawNormalizedOnPdfPage(pdfPage, embedded, img.x, img.y, img.w, img.h, degrees);
+        } catch { /* 忽略已损坏的单张插图 */ }
+      }
+
+      // 2. 再叠加该页的透明手写笔迹层 PNG
+      const overlayDataUrl = overlays && typeof overlays === 'object' ? overlays[String(origPage)] : '';
+      if (typeof overlayDataUrl === 'string' && overlayDataUrl) {
+        const decoded = decodeDataUrlImage(overlayDataUrl);
+        if (decoded) {
+          const embeddedInk = await embedImageIntoPdf(outPdf, decoded);
+          drawNormalizedOnPdfPage(pdfPage, embeddedInk, 0, 0, 1, 1, degrees);
+        }
+      }
+    }
+
+    const bytes = await outPdf.save();
+    return {
+      bytes: Buffer.from(bytes),
+      pageCount: selectedPages.length,
+      totalPages,
+      selectedPages
+    };
   }
 
   // 备课白板（按教师隔离保存无限画布笔迹，课前演算不丢失）
@@ -1296,7 +1456,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
   }
 
   return { publish, list, remember, remove, rename, setPinned, readIndex, savePlayback, removeClassPlayback, removeOwner, hasLink, fileNotes,
-    saveCoursewareImages, coursewareImageFile, readCoursewareImages, modifyPages, createPdfFromWhiteboard,
+    saveCoursewareImages, coursewareImageFile, readCoursewareImages, modifyPages, createPdfFromWhiteboard, exportAnnotatedPdf,
     prepBoard, savePrepBoard, embeddedVideos, notes, saveNote, notesSupported, scanMissingFonts, regenerate };
 }
 

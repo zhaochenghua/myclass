@@ -283,6 +283,7 @@ app.use(`${PATH_PREFIX}/api/chenji/courseware`, express.json({ limit: '80mb' }))
 app.use(`${PATH_PREFIX}/api/courseware/:id/annotations`, express.json({ limit: '4mb' }));
 app.use(`${PATH_PREFIX}/api/courseware/:id/images`, express.json({ limit: '16mb' }));
 app.use(`${PATH_PREFIX}/api/courseware/:id/pages`, express.json({ limit: '16mb' }));
+app.use(`${PATH_PREFIX}/api/courseware/:id/export`, express.json({ limit: '48mb' }));
 app.use(`${PATH_PREFIX}/api/prep-board/annotations`, express.json({ limit: '16mb' }));
 app.use(`${PATH_PREFIX}/api/prep-board/to-pdf`, express.json({ limit: '16mb' }));
 const parseDefaultJson = express.json({ limit: '256kb' });
@@ -901,6 +902,23 @@ app.post(`${PATH_PREFIX}/api/courseware/:id/pages`, requireAuth, async (req, res
       }
     );
     res.json({ ok: true, ...result });
+  } catch (error) { next(error); }
+});
+
+app.post(`${PATH_PREFIX}/api/courseware/:id/export`, requireAuth, async (req, res, next) => {
+  try {
+    const item = await findVisibleCourseware(req.user, req.params.id);
+    if (!item) return res.status(404).json({ error: '课件不存在或无权导出' });
+    const result = await coursewareStore.exportAnnotatedPdf(item, {
+      overlays: req.body?.overlays || {}
+    });
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Cache-Control': 'no-store',
+      'X-Export-Pages': String(result.pageCount),
+      'X-Source-Pages': String(result.totalPages)
+    });
+    res.send(result.bytes);
   } catch (error) { next(error); }
 });
 
