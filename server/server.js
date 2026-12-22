@@ -282,7 +282,9 @@ app.use(`${PATH_PREFIX}/api/courseware/:id/adjustments`, requireAuth, express.js
 app.use(`${PATH_PREFIX}/api/chenji/courseware`, express.json({ limit: '80mb' }));
 app.use(`${PATH_PREFIX}/api/courseware/:id/annotations`, express.json({ limit: '4mb' }));
 app.use(`${PATH_PREFIX}/api/courseware/:id/images`, express.json({ limit: '16mb' }));
+app.use(`${PATH_PREFIX}/api/courseware/:id/pages`, express.json({ limit: '16mb' }));
 app.use(`${PATH_PREFIX}/api/prep-board/annotations`, express.json({ limit: '16mb' }));
+app.use(`${PATH_PREFIX}/api/prep-board/to-pdf`, express.json({ limit: '16mb' }));
 const parseDefaultJson = express.json({ limit: '256kb' });
 app.use((req, res, next) => req.path.startsWith(`${PATH_PREFIX}/api/research/`) ? next() : parseDefaultJson(req, res, next));
 
@@ -882,6 +884,32 @@ app.put(`${PATH_PREFIX}/api/courseware/:id/images`, requireAuth, async (req, res
       return res.status(403).json({ error: '临时账号不能修改公共课件' });
     }
     const result = await coursewareStore.saveCoursewareImages(item, req.body?.page, req.body?.images);
+    res.json({ ok: true, ...result });
+  } catch (error) { next(error); }
+});
+
+app.post(`${PATH_PREFIX}/api/courseware/:id/pages`, requireAuth, async (req, res, next) => {
+  try {
+    const isAdmin = req.user.role === 'admin';
+    const result = await coursewareStore.modifyPages(
+      req.params.id,
+      isAdmin ? null : req.user.id,
+      {
+        action: req.body?.action,
+        page: req.body?.page,
+        firstPageDataUrl: req.body?.firstPageDataUrl
+      }
+    );
+    res.json({ ok: true, ...result });
+  } catch (error) { next(error); }
+});
+
+app.post(`${PATH_PREFIX}/api/prep-board/to-pdf`, requireAuth, async (req, res, next) => {
+  try {
+    const result = await coursewareStore.createPdfFromWhiteboard(req.user.id, {
+      title: req.body?.title,
+      firstPageDataUrl: req.body?.firstPageDataUrl
+    });
     res.json({ ok: true, ...result });
   } catch (error) { next(error); }
 });
