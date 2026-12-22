@@ -52,6 +52,34 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
   const preparations = new Map();
   const embeddedJobs = new Map();
   const baseNoteJobs = new Map();
+  const pdfPageCountCache = new Map();
+
+  async function readPdfPageCount(filePath) {
+    try {
+      const bytes = await fs.promises.readFile(filePath);
+      const { PDFDocument } = require('pdf-lib');
+      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+      return doc.getPageCount() || 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  async function cachedPdfPageCount(item) {
+    if (!item || item.linkUrl) return 0;
+    const pathname = new URL(item.url || '', 'http://localhost').pathname;
+    if (!pathname.toLowerCase().endsWith('.pdf')) return 0;
+    const stored = Number(item.pageCount);
+    if (Number.isInteger(stored) && stored > 0) return stored;
+    const cacheKey = `${item.id}:${item.pageRevision || item.size || 0}`;
+    if (pdfPageCountCache.has(cacheKey)) return pdfPageCountCache.get(cacheKey);
+    const count = await readPdfPageCount(path.join(root, `${item.id}.pdf`));
+    if (count > 0) {
+      pdfPageCountCache.set(cacheKey, count);
+      if (pdfPageCountCache.size > 512) pdfPageCountCache.delete(pdfPageCountCache.keys().next().value);
+    }
+    return count;
+  }
 
   // Only identical objects wait for each other. Conversion must never occupy
   // the global metadata transaction queue (and block unrelated tiny uploads).
@@ -313,6 +341,8 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
         } else if (ext === '.pdf') {
           result.originalUrl = result.url;
           result.originalSize = originalStat.size;
+          const count = await readPdfPageCount(output);
+          if (count > 0) result.pageCount = count;
         } else {
           result.downloadOnly = ext === '.zip';
           if (HTML.has(ext)) {
@@ -380,7 +410,15 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
       const annotatedPages = (!item.linkUrl && annotatedIds.has(item.id))
         ? await annotations.annotatedPageCount(item.id).catch(() => 0)
         : 0;
-      visible.push({ ...publicItem, playbackProgress: progress || null, pinned: Boolean(pinnedAt), pinnedAt: pinnedAt || null, annotatedPages });
+      const pageCount = await cachedPdfPageCount(item);
+      visible.push({
+        ...publicItem,
+        ...(pageCount > 0 ? { pageCount } : {}),
+        playbackProgress: progress || null,
+        pinned: Boolean(pinnedAt),
+        pinnedAt: pinnedAt || null,
+        annotatedPages
+      });
       if (listLimit > 0 && visible.length >= listLimit) break;
     }
     return visible;
@@ -1105,6 +1143,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
           fileName: `${path.basename(item.fileName || item.title || id, path.extname(item.fileName || ''))}.pdf`,
           size: outBytes.length,
           originalSize: outBytes.length,
+          pageCount: 2,
           pageRevision: revision
         };
         delete updated.imageUrl;
@@ -1176,6 +1215,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
       const updated = {
         ...item,
         size: outBytes.length,
+        pageCount: pdf.getPageCount(),
         pageRevision: revision,
         ...(insertedPages.length ? { insertedPages } : {}),
         ...(nextConversion ? { conversion: nextConversion } : {})
