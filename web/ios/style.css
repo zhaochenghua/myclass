@@ -1197,7 +1197,10 @@ button.file-thumbnail { cursor: pointer; }
 
   #viewRecord .record-pen-bar .annotation-actions {
     flex: 1 1 auto;
+    display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
+    gap: 0.35rem;
   }
 
   #viewRecord #recordPageRow {
@@ -1376,6 +1379,11 @@ button.file-thumbnail { cursor: pointer; }
   background: var(--annotation-color, transparent);
   cursor: pointer;
   transition: transform 0.1s ease;
+}
+
+.annotation-color[data-color="#222222"] {
+  --annotation-color: #222222;
+  border-color: rgba(255, 255, 255, 0.55);
 }
 
 .annotation-color[data-color="#E87500"] {
@@ -2812,8 +2820,9 @@ button[data-tool-icon]::before {
 }
 
 /* Short landscape recording: stage spans the full height, controls stay beside it. */
-#recordImageTools { position:absolute;left:6px;right:6px;bottom:6px;z-index:6;display:flex;gap:4px;justify-content:center; }
-#recordImageTools button { min-width:0;min-height:32px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;background:#142c32;color:var(--text);font:inherit;font-size:12px; }
+#recordImageTools { position:absolute;left:6px;right:6px;bottom:6px;z-index:6;display:flex;flex-wrap:wrap;gap:5px;justify-content:center; }
+#recordImageTools button { min-width:0;min-height:32px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;background:rgba(15, 34, 42, 0.92);color:var(--text);font:inherit;font-size:12px; }
+#recordImageTools button:disabled { opacity: 0.4; }
 #recordInfiniteCanvas { touch-action:none; }
 @media (orientation: landscape) and (max-height: 500px) {
   #viewRecord {
@@ -2827,7 +2836,7 @@ button[data-tool-icon]::before {
   #viewRecord #recordBack,#viewRecord #recordTimer { min-height:24px;padding:2px 8px;font-size:12px;line-height:20px; }
   #viewRecord #recordTimer { font-variant-numeric:tabular-nums; }
   #viewRecord > .record-stage { grid-area:stage;min-width:0;margin:0;border-radius:6px; }
-  #viewRecord > .record-tools { display:flex;flex-direction:column;grid-area:side;min-width:0;min-height:0;overflow:visible;gap:4px;padding:0; }
+  #viewRecord > .record-tools { display:flex;flex-direction:column;grid-area:side;min-width:0;min-height:0;overflow-y:auto;gap:4px;padding:0; }
   #orientationRoot[data-record-focus='true'] #displayHint { display:none; }
   #viewRecord .display-bar { flex:0 0 28px;display:flex;gap:4px;min-width:0;padding:0;border:0;background:transparent;z-index:5; }
   #viewRecord .display-bar > button { flex:1;min-width:0;min-height:28px;padding:2px;font-size:11px; }
@@ -4478,4 +4487,282 @@ input::placeholder {
   background: rgba(251, 191, 36, 0.16);
   border: 1px solid rgba(251, 191, 36, 0.4);
   color: #fde68a;
+}
+
+/* =====================================================================
+ * 竖屏手机 / 竖屏平板：手写备课 & 录制微课底部工具栏规范化网格排版
+ * （避免 10+ 个按钮挤在单行 flex 里文字竖排错乱或溢出屏幕）
+ * ===================================================================== */
+@media (orientation: portrait), (max-width: 59.99rem) and (min-height: 501px) {
+  #viewRecord .record-tools {
+    gap: 0.42rem;
+    padding-top: 0.25rem;
+  }
+
+  #viewRecord .record-pen-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 0.42rem;
+    padding: 0;
+  }
+
+  #viewRecord .record-pen-bar .annotation-colors {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 0.65rem;
+  }
+
+  #viewRecord .record-pen-bar .annotation-color {
+    width: 1.75rem;
+    height: 1.75rem;
+    flex: 0 0 auto;
+  }
+
+  #viewRecord .record-pen-bar .annotation-actions {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.34rem;
+    width: 100%;
+  }
+
+  #viewRecord .record-pen-bar .annotation-actions > button {
+    min-width: 0;
+    width: 100%;
+    min-height: 2.15rem;
+    height: 2.15rem;
+    padding: 0.2rem 0.24rem;
+    margin: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.78rem;
+    line-height: 1.1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-radius: 10px;
+  }
+
+  #viewRecord .record-pen-bar .annotation-actions [data-tool-icon]::before {
+    width: 13px;
+    height: 13px;
+    margin-right: 3px;
+    flex-shrink: 0;
+  }
+
+  #viewRecord .record-pen-bar .annotation-actions .width-tool svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  #viewRecord #recordPageRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0;
+  }
+
+  #viewRecord #recordPageRow > .btn,
+  #viewRecord #recordPageRow > #recordPageLabel {
+    min-height: 2.25rem;
+    padding: 0.3rem 0.65rem;
+    font-size: 0.86rem;
+    white-space: nowrap;
+  }
+
+  #viewRecord #recordActions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.4rem;
+    margin: 0;
+  }
+
+  #viewRecord #recordActions > .tool {
+    min-width: 0;
+    min-height: 2.3rem;
+    padding: 0.3rem 0.35rem;
+    font-size: 0.86rem;
+    white-space: nowrap;
+  }
+}
+
+@media (orientation: portrait) and (min-width: 34rem) {
+  #viewRecord .record-pen-bar .annotation-actions {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+/* =====================================================================
+ * 图片/课件局部裁剪器 & 服务器课件选择弹窗
+ * ===================================================================== */
+.cropper-modal {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--safe-top) + 8px) calc(var(--safe-right) + 8px) calc(var(--safe-bottom) + 8px) calc(var(--safe-left) + 8px);
+  background: rgba(4, 10, 16, 0.88);
+}
+
+.cropper-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  max-width: 960px;
+  gap: 0.45rem;
+  padding: 0.65rem;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: #0b1620;
+  color: #edf4f7;
+  box-sizing: border-box;
+}
+
+.cropper-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 0 0 auto;
+}
+
+.cropper-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.96rem;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cropper-confirm {
+  background: var(--accent, #5eead4);
+  border-color: var(--accent, #5eead4);
+  color: #04140f;
+  font-weight: 700;
+}
+
+.cropper-confirm:disabled {
+  opacity: 0.45;
+}
+
+.cropper-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: #9fb0c4;
+  text-align: center;
+  flex: 0 0 auto;
+}
+
+.cropper-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #060b10;
+}
+
+.cropper-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.cropper-status {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #cbd5e1;
+  font-size: 0.9rem;
+  pointer-events: none;
+}
+
+.cropper-status[hidden] {
+  display: none;
+}
+
+.cropper-pages {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.5rem;
+  flex: 0 0 auto;
+}
+
+.cropper-pages[hidden] {
+  display: none;
+}
+
+.cropper-page-label {
+  font-size: 0.86rem;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.cropper-foot {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  flex: 0 0 auto;
+}
+
+.cropper-picker-card {
+  display: flex;
+  flex-direction: column;
+  width: min(520px, 100%);
+  max-height: 82%;
+  gap: 0.55rem;
+  padding: 0.9rem;
+  border-radius: 16px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: #0d1a26;
+  color: #edf4f7;
+  box-sizing: border-box;
+}
+
+.cropper-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.cropper-picker-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  width: 100%;
+  padding: 0.7rem 0.85rem;
+  border-radius: 11px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cropper-picker-item strong {
+  font-size: 0.94rem;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.cropper-picker-item small {
+  font-size: 0.78rem;
+  color: #94a3b8;
 }

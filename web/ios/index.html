@@ -22,7 +22,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261222-prep2" />
+    <link rel="stylesheet" href="./style.css?v=20261222-prep3" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -676,8 +676,10 @@
           <div id="recordImageTools" hidden>
             <button type="button" id="recordImageSmaller">缩小</button>
             <button type="button" id="recordImageLarger">放大</button>
-            <button type="button" id="recordImageDelete">删除图片</button>
-            <button type="button" id="recordImageDone">完成调整</button>
+            <button type="button" id="recordImageRotate">旋转</button>
+            <button type="button" id="recordImageCrop">裁剪</button>
+            <button type="button" id="recordImageDelete">删除</button>
+            <button type="button" id="recordImageDone">完成</button>
           </div>
           <p class="cw-stage-hint" id="recordHint">正在打开课件...</p>
         </div>
@@ -729,9 +731,36 @@
           </div>
         </footer>
         <button class="pill record-expand-tools" id="recordExpandTools" type="button" hidden>展开工具</button>
-        <input type="file" id="recordImageInput" accept="image/*" multiple hidden />
+        <input type="file" id="recordImageInput" accept="image/*" hidden />
       </section>
     </main>
+
+    <!-- 白板插入图片方式选择：手机相册裁剪 / 服务器课件局部截取 -->
+    <div class="classroom-modal" id="recordInsertDialog" hidden>
+      <section class="classroom-card cw-upload-card" role="dialog" aria-modal="true" aria-labelledby="recordInsertTitle">
+        <header class="user-menu-header">
+          <h2 id="recordInsertTitle">插入图片</h2>
+          <button class="user-menu-close" id="recordInsertClose" type="button" aria-label="关闭">×</button>
+        </header>
+        <p class="cw-upload-hint">支持框选裁剪只插入需要的题目或局部：</p>
+        <div class="cw-upload-options">
+          <button class="btn menu-tile" id="recordInsertLocal" type="button">
+            <span class="menu-tile-icon tone-emerald" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>
+            </span>
+            <span class="menu-tile-text"><strong>手机图片 / 拍照</strong><small>选择相册照片或拍照，可框选裁剪局部</small></span>
+            <span class="menu-tile-arrow" aria-hidden="true">›</span>
+          </button>
+          <button class="btn menu-tile" id="recordInsertCourseware" type="button">
+            <span class="menu-tile-icon tone-sky" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 9h8M8 13h5M8 17h3"/></svg>
+            </span>
+            <span class="menu-tile-text"><strong>从服务器课件截取</strong><small>任选课件某一页，框选其中一道题或局部画面</small></span>
+            <span class="menu-tile-arrow" aria-hidden="true">›</span>
+          </button>
+        </div>
+      </section>
+    </div>
 
     <!-- 微课成片：已保存，可直接分享到其他软件 -->
     <div class="classroom-modal" id="recordSavedDialog" hidden>
@@ -910,7 +939,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261122-display"></script>
-    <script type="module" src="./js/app.js?v=20261222-prep2"></script>
+    <script type="module" src="./js/app.js?v=20261222-prep3"></script>
   </body>
 </html>
 

@@ -281,7 +281,7 @@ app.disable('x-powered-by');
 app.use(`${PATH_PREFIX}/api/courseware/:id/adjustments`, requireAuth, express.json({ limit: '16mb' }));
 app.use(`${PATH_PREFIX}/api/chenji/courseware`, express.json({ limit: '80mb' }));
 app.use(`${PATH_PREFIX}/api/courseware/:id/annotations`, express.json({ limit: '4mb' }));
-app.use(`${PATH_PREFIX}/api/prep-board/annotations`, express.json({ limit: '4mb' }));
+app.use(`${PATH_PREFIX}/api/prep-board/annotations`, express.json({ limit: '16mb' }));
 const parseDefaultJson = express.json({ limit: '256kb' });
 app.use((req, res, next) => req.path.startsWith(`${PATH_PREFIX}/api/research/`) ? next() : parseDefaultJson(req, res, next));
 
@@ -876,14 +876,14 @@ app.post(`${PATH_PREFIX}/api/courseware/:id/annotations`, requireAuth, async (re
 app.get(`${PATH_PREFIX}/api/prep-board/annotations`, requireAuth, async (req, res, next) => {
   try {
     res.set('Cache-Control', 'no-store');
-    const strokes = await coursewareStore.prepBoard(req.user.id);
-    res.json({ strokes });
+    const board = await coursewareStore.prepBoard(req.user.id);
+    res.json({ strokes: board.strokes, images: board.images });
   } catch (error) { next(error); }
 });
 
 app.put(`${PATH_PREFIX}/api/prep-board/annotations`, requireAuth, async (req, res, next) => {
   try {
-    const result = await coursewareStore.savePrepBoard(req.user.id, req.body?.strokes);
+    const result = await coursewareStore.savePrepBoard(req.user.id, req.body?.strokes, req.body?.images);
     res.json({ ok: true, ...result });
   } catch (error) { next(error); }
 });

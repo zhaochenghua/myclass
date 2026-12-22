@@ -64,7 +64,8 @@ test('prep annotations persist per courseware and prep whiteboard isolates per t
   const afterUndo = await (await fetch(`${server.base}/api/courseware/${pdfId}/annotations`, { headers: headers('alice') })).json();
   assert.equal(afterUndo.strokes.length, 0);
 
-  // Prep whiteboard saves and isolates per teacher
+  // Prep whiteboard saves strokes + images and isolates per teacher
+  const sampleDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   const putBoard = await fetch(`${server.base}/api/prep-board/annotations`, {
     method: 'PUT',
     headers: headers('alice'),
@@ -75,6 +76,14 @@ test('prep annotations persist per courseware and prep whiteboard isolates per t
         width: 4,
         mode: 'solid',
         points: [{ x: -0.25, y: 1.35, t: 0, p: 0.5 }, { x: 0.8, y: 0.9, t: 40, p: 0.7 }]
+      }],
+      images: [{
+        id: 'img-1',
+        x: 120,
+        y: 80,
+        w: 400,
+        h: 300,
+        dataUrl: sampleDataUrl
       }]
     })
   });
@@ -82,7 +91,11 @@ test('prep annotations persist per courseware and prep whiteboard isolates per t
   const aliceBoard = await (await fetch(`${server.base}/api/prep-board/annotations`, { headers: headers('alice') })).json();
   assert.equal(aliceBoard.strokes.length, 1);
   assert.equal(aliceBoard.strokes[0].points[0].x, -0.25);
+  assert.equal(aliceBoard.images.length, 1);
+  assert.equal(aliceBoard.images[0].id, 'img-1');
+  assert.equal(aliceBoard.images[0].dataUrl, sampleDataUrl);
 
   const bobBoard = await (await fetch(`${server.base}/api/prep-board/annotations`, { headers: headers('bob') })).json();
   assert.equal(bobBoard.strokes.length, 0);
+  assert.equal(bobBoard.images.length, 0);
 });

@@ -99,8 +99,15 @@ class MainActivity : ComponentActivity() {
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            val uris = android.webkit.WebChromeClient.FileChooserParams
-                .parseResult(result.resultCode, result.data)
+            val data = result.data
+            val uris = if (result.resultCode == RESULT_OK && data != null) {
+                val clip = data.clipData
+                if (clip != null && clip.itemCount > 0) {
+                    Array(clip.itemCount) { i -> clip.getItemAt(i).uri }
+                } else {
+                    android.webkit.WebChromeClient.FileChooserParams.parseResult(result.resultCode, data)
+                }
+            } else null
             fileChooserCallback?.onReceiveValue(uris)
             fileChooserCallback = null
         }

@@ -14,16 +14,17 @@
 
 // 每次发版请同时提升 CACHE_NAME 与下方资源上的 ?v= 版本号（与 ios/index.html 保持一致），
 // 否则旧设备会继续命中旧缓存；页面内的"清除缓存并更新"是用户的兜底手段。
-const CACHE_NAME = 'myclass-ios-v154-20261222-prep2-public';
+const CACHE_NAME = 'myclass-ios-v155-20261222-prep3-public';
 // 注意：带 ?v= 的条目必须与源码里的引用完全一致（ios/index.html 的 link/script、
 // ios/js/*.js 里的 import）。漏一个带版本号的模块，设备首次离线打开时该 import 会失败，
 // 整个应用起不来、页面只剩初始的“连接投屏服务”屏（且不会有任何网络请求）。
 // 路径相对本脚本（<前缀>/sw.js），所以 iOS 网页版一律带 ios/ 前缀。
 const SHELL_FILES = [
-  './ios/style.css?v=20261222-prep2',
+  './ios/style.css?v=20261222-prep3',
   './ios/art/hero-cast.jpg?v=20261220-oled1',
   './ios/art/hero-prep.jpg?v=20261220-oled1',
-  './ios/js/app.js?v=20261222-prep2',
+  './ios/js/app.js?v=20261222-prep3',
+  './ios/js/imageCropper.mjs?v=20261222-prep3',
   './ios/js/pipeline.js?v=20261222-neutral1',
   './ios/js/presenter.mjs?v=20261222-prep2',
   './ios/js/microLesson.js?v=20261221-share1',
@@ -37,7 +38,7 @@ const SHELL_FILES = [
   './ios/js/orientation.mjs?v=20261221-fs1',
   './ios/js/annotation.js?v=20261222-prep2',
   './ios/js/teachingBoard.mjs?v=20261217-home',
-  './ios/js/recordingBoard.mjs?v=20261222-prep2',
+  './ios/js/recordingBoard.mjs?v=20261222-prep3',
   './ios/js/documentPreview.mjs?v=20261222-prep2',
   './ios/js/listPreviews.mjs?v=20261217-home',
   './ios/js/quickPage.mjs?v=20261222-prep2',
