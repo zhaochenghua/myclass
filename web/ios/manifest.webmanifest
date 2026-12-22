@@ -1,7 +1,7 @@
 {
   "name": "上课投屏平台",
   "short_name": "MyClass",
-  "description": "上课投屏平台 iPhone 网页版",
+  "description": "上课投屏平台移动端",
   "lang": "zh-CN",
   "start_url": "./index.html",
   "scope": "./",
