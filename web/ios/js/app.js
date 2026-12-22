@@ -5115,6 +5115,10 @@ function closePrepRenameDialog() {
 function guessCoursewareMime(url, fallback = 'application/octet-stream') {
   const clean = String(url || '').split('?')[0].toLowerCase();
   if (clean.endsWith('.pdf')) return 'application/pdf';
+  if (clean.endsWith('.pptx')) return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  if (clean.endsWith('.ppt')) return 'application/vnd.ms-powerpoint';
+  if (clean.endsWith('.docx')) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  if (clean.endsWith('.doc')) return 'application/msword';
   if (clean.endsWith('.png')) return 'image/png';
   if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg';
   if (clean.endsWith('.webp')) return 'image/webp';
@@ -5326,12 +5330,14 @@ async function sharePrepCourseware(item) {
       return;
     }
 
-    const fileName = coursewareDownloadName(item, item.url || source)
+    const originalSource = item.originalUrl || source;
+    const originalFetchUrl = originalSource === item.url ? source : originalSource;
+    const fileName = coursewareDownloadName(item, originalSource)
       .replace(/[\\/:*?"<>|\r\n]/g, '-');
-    const response = await fetch(new URL(source, window.location.href).href, { cache: 'no-store' });
+    const response = await fetch(new URL(originalFetchUrl, window.location.href).href, { cache: 'no-store' });
     if (!response.ok) throw new Error(`读取课件失败（HTTP ${response.status}）`);
     const blob = await response.blob();
-    const mime = guessCoursewareMime(item.url || source, (blob.type || '').split(';')[0].trim() || 'application/octet-stream');
+    const mime = guessCoursewareMime(originalSource, (blob.type || '').split(';')[0].trim() || 'application/octet-stream');
     const file = new File([blob], fileName, { type: mime });
     hideOverlay();
     await deliverShareFile(file, item.title || file.name);
