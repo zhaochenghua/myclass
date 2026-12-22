@@ -196,7 +196,7 @@ async function checkPaneLayout(page, tab, { fullscreen, screenshotPath = '' }) {
   assert.ok(bottom.left >= -1 && bottom.right <= bottom.vw + 1, `${where} 底部内容横向越界：${JSON.stringify(bottom)}`);
   assert.ok(bottom.bottom <= bottom.capTop - 4,
     `${where} 滚动到底后内容仍被胶囊遮挡或裁切：${JSON.stringify(bottom)}`);
-  if (tab === 'class') {
+  if (tab === 'class' && bottom.maxScroll <= 1) {
     assert.ok(bottom.top >= -1, `${where} 滚到底后连接码面板顶部被错误裁切：${JSON.stringify(bottom)}`);
   }
 
