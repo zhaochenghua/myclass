@@ -97,7 +97,9 @@ export function createQuickPagePicker({ root, getCourseware, getPdf, isConnected
     function commit() {
       if (closed) return;
       const page = pages[Number(slider.value)]; close();
-      if (isConnected() && getCourseware() === cw && getPdf() === pdf) onSelect(page.first);
+      const current = getCourseware();
+      const sameCourseware = current === cw || Boolean(current?.url && cw?.url && current.url === cw.url);
+      if (isConnected() && sameCourseware && getPdf() === pdf) onSelect(page.first);
     }
     slider.addEventListener('change', () => { if (dragPointer === null) commit(); });
     cancel.onclick = close; modal.onclick = event => { if (event.target === modal) close(); };
