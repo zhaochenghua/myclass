@@ -22,7 +22,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261221-cwpin1" />
+    <link rel="stylesheet" href="./style.css?v=20261222-prep2" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -644,6 +644,10 @@
           <h2 class="list-title" id="recordListTitle">录制微课</h2>
           <button class="pill" id="recordListRefresh" type="button">刷新</button>
         </header>
+        <div class="record-list-filter" id="recordListFilter" role="tablist" aria-label="筛选课件" hidden>
+          <button class="record-filter-chip is-active" type="button" data-record-filter="all" aria-pressed="true">全部课件</button>
+          <button class="record-filter-chip" type="button" data-record-filter="annotated" aria-pressed="false">仅看已批注</button>
+        </div>
         <div class="list-body" id="recordListBody"></div>
         <footer class="list-footer">
           <button class="btn btn-primary" id="recordListUpload" type="button">上传课件</button>
@@ -681,6 +685,7 @@
         <footer class="record-tools">
           <div class="annotation-bar record-pen-bar" id="recordPenBar">
             <div class="annotation-colors" id="recordColors">
+              <button class="annotation-color" data-color="#222222" type="button" aria-label="深灰色"></button>
               <button class="annotation-color" data-color="#E87500" type="button" aria-label="橙色"></button>
               <button class="annotation-color is-active" data-color="#D00000" type="button" aria-label="深红色"></button>
               <button class="annotation-color" data-color="#0057B8" type="button" aria-label="深蓝色"></button>
@@ -702,16 +707,19 @@
               <button class="tool" id="recordEraserButton" data-tool-icon="eraser" type="button">板擦</button>
               <button class="tool" id="recordRotateButton" type="button" hidden>旋转</button>
               <button class="tool" id="recordUndoButton" data-tool-icon="undo" type="button">撤销</button>
+              <button class="tool" id="recordRedoButton" type="button" disabled>重做</button>
               <button class="tool" id="recordClearButton" data-tool-icon="clear" type="button">清空</button>
               <button class="tool" id="recordWhiteboardButton" type="button" hidden>白板</button>
               <button class="tool" id="recordInsertImage" type="button" hidden>插入图片</button>
               <button class="tool" id="recordEditImage" type="button" hidden>调整图片</button>
               <button class="tool" id="recordResetBoard" type="button" hidden>回到中心</button>
+              <button class="tool" id="recordToMicroLesson" type="button" hidden>录微课</button>
+              <button class="tool" id="recordCollapseTools" type="button">收起工具</button>
             </div>
           </div>
           <div class="page-row page-row-3" id="recordPageRow">
             <button class="btn btn-nav" id="recordPrevPage" type="button">上一页</button>
-            <span class="pill pill-flat" id="recordPageLabel">第 1 / 1 页</span>
+            <button class="pill pill-flat" id="recordPageLabel" type="button" aria-label="快速跳页">第 1 / 1 页</button>
             <button class="btn btn-nav" id="recordNextPage" type="button">下一页</button>
           </div>
           <div class="tool-row" id="recordActions">
@@ -720,6 +728,7 @@
             <button class="tool" id="recordFinish" type="button">完成</button>
           </div>
         </footer>
+        <button class="pill record-expand-tools" id="recordExpandTools" type="button" hidden>展开工具</button>
         <input type="file" id="recordImageInput" accept="image/*" multiple hidden />
       </section>
     </main>
@@ -901,7 +910,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261122-display"></script>
-    <script type="module" src="./js/app.js?v=20261222-neutral1"></script>
+    <script type="module" src="./js/app.js?v=20261222-prep2"></script>
   </body>
 </html>
 

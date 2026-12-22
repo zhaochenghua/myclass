@@ -4385,3 +4385,97 @@ input::placeholder {
     margin-bottom: 0;
   }
 }
+
+/* =====================================================================
+ * 手写备课第一阶段：快速跳页按钮、工具栏折叠、列表筛选与已批注标识
+ * ===================================================================== */
+
+#recordPageLabel.is-jumpable {
+  cursor: pointer;
+  border-color: rgba(125, 211, 252, 0.35);
+}
+
+#recordPageLabel.is-jumpable:active {
+  transform: scale(0.97);
+}
+
+#viewRecord .annotation-actions .presenter-launch {
+  padding: 0.36rem 0.65rem;
+  border-radius: 10px;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+#viewRecord .annotation-actions .presenter-launch.is-active {
+  border-color: rgba(94, 234, 212, 0.55);
+  background: rgba(20, 184, 166, 0.22);
+  color: #ccfbf1;
+}
+
+#viewRecord.is-tools-collapsed .record-tools {
+  display: none !important;
+}
+
+#viewRecord.is-tools-collapsed {
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-areas: 'head' 'stage' !important;
+}
+
+.record-expand-tools {
+  position: absolute;
+  right: calc(var(--safe-right) + 0.85rem);
+  bottom: calc(var(--safe-bottom) + 0.85rem);
+  z-index: 30;
+  background: rgba(15, 23, 36, 0.88);
+  border-color: rgba(125, 211, 252, 0.45);
+  color: #e2f1ff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+}
+
+.record-list-filter {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0 0.55rem;
+}
+
+.record-filter-chip {
+  padding: 0.34rem 0.85rem;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink-muted, #9fb0c4);
+  font: inherit;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.record-filter-chip.is-active {
+  border-color: rgba(94, 234, 212, 0.55);
+  background: rgba(20, 184, 166, 0.18);
+  color: #ccfbf1;
+  font-weight: 600;
+}
+
+.cw-prep-badge {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0.05rem 0.42rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  vertical-align: middle;
+}
+
+.cw-prep-badge.is-annotated {
+  background: rgba(20, 184, 166, 0.18);
+  border: 1px solid rgba(94, 234, 212, 0.42);
+  color: #99f6e4;
+}
+
+.cw-prep-badge.is-pinned {
+  background: rgba(251, 191, 36, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  color: #fde68a;
+}

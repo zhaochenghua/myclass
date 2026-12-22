@@ -71,13 +71,17 @@ test('legacy courseware without a bundle extracts notes on first request', async
   assert.equal((await f.store.notes(item, 'alice'))[0].text, '旧课件改过');
 });
 
-test('PDF courseware has no notes and deletion removes stored edits', async t => {
+test('PDF courseware supports teacher notes while images do not, and deletion removes stored edits', async t => {
   const f = await fixture(t);
   const pdfInput = path.join(path.dirname(f.input), 'plain.pdf');
   await fs.writeFile(pdfInput, '%PDF-1.4');
   const pdf = await f.store.publish({ path: pdfInput }, 'plain.pdf', 'alice');
-  assert.equal(await f.store.notesSupported(pdf), false);
+  assert.equal(await f.store.notesSupported(pdf), true);
   assert.deepEqual(await f.store.notes(pdf, 'alice'), []);
+  await f.store.saveNote(pdf, 'alice', 1, 'PDF 备课备注');
+  assert.deepEqual(await f.store.notes(pdf, 'alice'), [{ slide: 1, text: 'PDF 备课备注' }]);
+  assert.deepEqual(await f.store.notes(pdf, 'bob'), []);
+  assert.equal(await f.store.notesSupported({ id: 'img01', url: '/myclass/public/courseware/img01.png' }), false);
 
   const item = await f.upload();
   await f.store.saveNote(item, 'alice', 2, '备注');

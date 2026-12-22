@@ -2,7 +2,7 @@ import { renderPdfPage } from './pdfview.js?v=20261107-legacyworker';
 import { slideEntries, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261221-fs1';
 
-export function createQuickPagePicker({ root, getCourseware, getPdf, isConnected, onSelect, onUnavailable }) {
+export function createQuickPagePicker({ root, getCourseware, getPdf, isConnected, onSelect, onUnavailable, actionLabel = '松手投屏', hasAnnotations = null }) {
   let closeCurrent = null;
   function open() {
     closeCurrent?.();
@@ -50,8 +50,11 @@ export function createQuickPagePicker({ root, getCourseware, getPdf, isConnected
     function refresh() {
       revision++;
       const page = pages[Number(slider.value)];
-      label.textContent = `第 ${page.slide} / ${slideCount(cw)} 页 · 松手投屏`;
-      slider.setAttribute('aria-valuetext', `第 ${page.slide} 页`);
+      const annotated = typeof hasAnnotations === 'function' && (
+        hasAnnotations(page.last) || (Array.isArray(page.pages) && page.pages.some(p => hasAnnotations(p)))
+      );
+      label.textContent = `第 ${page.slide} / ${slideCount(cw)} 页${annotated ? ' · 已批注' : ''} · ${actionLabel}`;
+      slider.setAttribute('aria-valuetext', `第 ${page.slide} 页${annotated ? '，已批注' : ''}`);
       preview.replaceChildren(); render();
     }
     let dragPointer = null;

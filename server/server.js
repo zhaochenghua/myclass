@@ -825,7 +825,7 @@ app.put(`${PATH_PREFIX}/api/courseware/:id/notes`, requireAuth, async (req, res,
   try {
     const item = await findVisibleCourseware(req.user, req.params.id);
     if (!item) return res.status(404).json({ error: '课件不存在或无权修改备注' });
-    if (!coursewareStore.notesSupported(item)) return res.status(400).json({ error: '仅 PPTX 课件支持备注' });
+    if (!coursewareStore.notesSupported(item)) return res.status(400).json({ error: '仅 PPT/PDF 课件支持备注' });
     const { slide, text } = req.body || {};
     const slideCount = Number(item.conversion?.slideCount) || 0;
     if (!Number.isInteger(slide) || slide < 1 || (slideCount > 0 ? slide > slideCount : slide > 10000)) {

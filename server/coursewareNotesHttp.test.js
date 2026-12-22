@@ -17,6 +17,7 @@ test('speaker notes are readable, editable per teacher and removed with the cour
   const shared = 'sharednotes01';
   const privateLesson = 'privatenotes02';
   const pdfOnly = 'pdffile003';
+  const imageOnly = 'imgfile004';
   const server = await startTestServer({
     seed: async ({ coursewareRoot }) => {
       await fs.mkdir(coursewareRoot, { recursive: true });
@@ -25,10 +26,12 @@ test('speaker notes are readable, editable per teacher and removed with the cour
         await fs.writeFile(path.join(coursewareRoot, `${id}.pptx`), notesPptx());
       }
       await fs.writeFile(path.join(coursewareRoot, `${pdfOnly}.pdf`), '%PDF-1.4\n%%EOF\n');
+      await fs.writeFile(path.join(coursewareRoot, `${imageOnly}.png`), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
       await fs.writeFile(path.join(coursewareRoot, 'index.json'), JSON.stringify([
         record(shared, 'admin'),
         record(privateLesson, 'alice'),
-        { ...record(pdfOnly, 'alice'), fileName: 'plain.pdf', originalUrl: `/myclass/public/courseware/${pdfOnly}.pdf` }
+        { ...record(pdfOnly, 'alice'), fileName: 'plain.pdf', originalUrl: `/myclass/public/courseware/${pdfOnly}.pdf` },
+        { ...record(imageOnly, 'alice'), fileName: 'pic.png', url: `/myclass/public/courseware/${imageOnly}.png`, originalUrl: `/myclass/public/courseware/${imageOnly}.png` }
       ]));
     }
   });
@@ -75,9 +78,12 @@ test('speaker notes are readable, editable per teacher and removed with the cour
     assert.equal((await call('alice', shared, 'PUT', body)).status, 400, JSON.stringify(body).slice(0, 60));
   }
 
-  // 普通 PDF 没有备注，也不能写入
-  assert.deepEqual(await (await call('alice', pdfOnly)).json(), { supported: false, slides: [] });
-  assert.equal((await call('alice', pdfOnly, 'PUT', { slide: 1, text: 'x' })).status, 400);
+  // 普通 PDF 支持按教师保存备课备注；图片课件不支持备注
+  assert.deepEqual(await (await call('alice', pdfOnly)).json(), { supported: true, slides: [] });
+  assert.equal((await call('alice', pdfOnly, 'PUT', { slide: 1, text: 'PDF 讲稿' })).status, 200);
+  assert.deepEqual(await slidesOf('alice', pdfOnly), [{ slide: 1, text: 'PDF 讲稿' }]);
+  assert.deepEqual(await (await call('alice', imageOnly)).json(), { supported: false, slides: [] });
+  assert.equal((await call('alice', imageOnly, 'PUT', { slide: 1, text: 'x' })).status, 400);
 
   // 删除课件后，已保存的备注也一起删除
   const notesDirectory = path.join(server.directory, 'courseware', '.notes', privateLesson);

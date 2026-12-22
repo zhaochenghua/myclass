@@ -3,7 +3,7 @@ import { loadPageMapping, slideEntries } from './coursewarePages.mjs?v=20261022-
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261221-fs1';
 import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261122-dialog';
 import { showAppDialog } from './dialogs.mjs?v=20261122-dialog';
-import { drawAnnotationStroke } from './annotation.js?v=20261220-prep1';
+import { drawAnnotationStroke } from './annotation.js?v=20261222-prep2';
 
 async function loadSavedAnnotations(item, session, signal) {
   if (!item?.id || !session?.apiBase || !session?.token) return new Map();
