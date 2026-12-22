@@ -2053,6 +2053,12 @@ function renderMediaQueue() {
     body.innerHTML = `<p class="list-empty">${state.media.serverList ? '服务器暂无图片视频' : '还没有选择图片或视频'}</p>`;
     return;
   }
+  if (state.media.queue.some((item) => item.id)) {
+    const hint = document.createElement('p');
+    hint.className = 'list-scope';
+    hint.textContent = '长按条目可转发、重命名或删除';
+    body.appendChild(hint);
+  }
 
   state.media.queue.forEach((item, index) => {
     const row = document.createElement('div');
@@ -2084,19 +2090,12 @@ function renderMediaQueue() {
 
     text.append(title, meta);
     main.append(mediaListPreviews.add(item, typeText), text);
-    main.addEventListener('click', () => castMediaItem(index));
+    const press = item.id ? attachCoursewareLongPress(row, item) : null;
+    main.addEventListener('click', () => {
+      if (press?.consumeLongPress()) return;
+      castMediaItem(index);
+    });
     row.appendChild(main);
-
-    // 服务器上已有文件的（已上传 / 服务器列表）才给删除按钮：
-    // 还在本地待上传的条目没有 id，删了也删不到服务器上的东西
-    if (item.id) {
-      const del = document.createElement('button');
-      del.type = 'button';
-      del.className = 'cw-item-del';
-      del.textContent = '删除';
-      del.addEventListener('click', () => confirmDeleteMedia(item));
-      row.appendChild(del);
-    }
     body.appendChild(row);
   });
 }
@@ -2141,6 +2140,8 @@ async function loadServerMedia() {
       kind: mediaKindOf(item.url || item.originalUrl),
       status: 'ready',
       url: item.url,
+      originalUrl: item.originalUrl || '',
+      fileName: item.fileName || '',
       title: item.title || item.fileName || 'media',
       id: item.id || null,
       rotation: 0,
@@ -2313,35 +2314,6 @@ function stopMediaCast() {
   endMediaCastSignals();
   resetMediaCastState();
   showMenu();
-}
-
-/**
- * 删除服务器上的一个图片/视频，并把它从当前队列里摘掉。
- * 如果删的正好是正在投屏的那一个，先把大屏的投屏结束掉，
- * 避免大屏停在一个已经不存在的地址上。
- */
-async function confirmDeleteMedia(item) {
-  if (!item?.id) return;
-  const token = state.token;
-  if (await showAppDialog({ title: '删除图片或视频', message: `确定删除《${item.title || item.name}》？删除后不能恢复。`, confirmText: '删除', danger: true }) !== true || state.token !== token) return;
-  const index = state.media.queue.indexOf(item);
-  const casting = index >= 0 && index === state.media.index;
-  try {
-    await state.coursewareClient.remove(item.id);
-  } catch (error) {
-    toast(error.message || '删除失败', { warn: true });
-    return;
-  }
-  if (casting) {
-    endMediaCastSignals();
-    state.media.index = -1;
-  } else if (state.media.index > index) {
-    state.media.index -= 1;
-  }
-  if (index >= 0) state.media.queue.splice(index, 1);
-  toast('已删除');
-  if (state.screen === 'MediaQueue') renderMediaQueue();
-  else if (state.media.index >= 0) updateMediaCastUI();
 }
 
 function resetMediaCastState() {
@@ -4051,6 +4023,12 @@ async function loadServerCourseware({ forManage = false, classId = null } = {}) 
   }
 }
 
+const coursewareListState = {
+  items: [],
+  forManage: false,
+  className: ''
+};
+
 function sortCoursewareItems(items) {
   return [...items].sort((a, b) => {
     const aPinned = a?.pinned ? String(a.pinnedAt || '') : '';
@@ -4061,43 +4039,129 @@ function sortCoursewareItems(items) {
   });
 }
 
-async function toggleCoursewarePin(item, items, forManage, className, button) {
-  if (!state.coursewareClient || !item?.id || button.disabled) return;
+/** 统一的长按 / 右键手势绑定：各处课件列表与备课标题共用，弹出转发 / 重命名 / 删除菜单 */
+function attachCoursewareLongPress(element, itemOrGetter) {
+  let pressTimer = 0;
+  let startX = 0;
+  let startY = 0;
+  let longPressTriggered = false;
+  const resolveItem = () => (typeof itemOrGetter === 'function' ? itemOrGetter() : itemOrGetter);
+  const cancelPress = () => {
+    if (pressTimer) {
+      clearTimeout(pressTimer);
+      pressTimer = 0;
+    }
+  };
+  element.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (event.target?.closest?.('.cw-item-pin')) return;
+    const target = resolveItem();
+    if (!target?.id) return;
+    longPressTriggered = false;
+    startX = event.clientX;
+    startY = event.clientY;
+    cancelPress();
+    pressTimer = window.setTimeout(() => {
+      pressTimer = 0;
+      longPressTriggered = true;
+      try { navigator.vibrate?.(18); } catch { /* ignore */ }
+      openPrepActionDialog(target);
+    }, 450);
+  });
+  element.addEventListener('pointermove', (event) => {
+    if (!pressTimer) return;
+    if (Math.hypot(event.clientX - startX, event.clientY - startY) > 10) cancelPress();
+  });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+    element.addEventListener(type, cancelPress);
+  }
+  element.addEventListener('contextmenu', (event) => {
+    if (event.target?.closest?.('.cw-item-pin')) return;
+    const target = resolveItem();
+    if (!target?.id) return;
+    event.preventDefault();
+    cancelPress();
+    longPressTriggered = true;
+    openPrepActionDialog(target);
+  });
+  return {
+    consumeLongPress() {
+      if (!longPressTriggered) return false;
+      longPressTriggered = false;
+      return true;
+    }
+  };
+}
+
+/** 统一的缩略图 + 置顶按钮列：课件列表、手写备课、录制微课共用 */
+function buildCoursewareThumbCol(item, thumbnail) {
+  const thumbCol = document.createElement('div');
+  thumbCol.className = 'cw-item-thumb-col';
+  if (thumbnail) thumbCol.appendChild(thumbnail);
+  const pinBtn = document.createElement('button');
+  pinBtn.type = 'button';
+  pinBtn.className = `cw-item-pin${item.pinned ? ' is-pinned' : ''}`;
+  pinBtn.setAttribute('aria-pressed', String(Boolean(item.pinned)));
+  pinBtn.textContent = item.pinned ? '已置顶' : '置顶';
+  pinBtn.title = item.pinned ? '取消置顶' : '置顶到列表顶部';
+  pinBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    void toggleCoursewarePin(item, pinBtn);
+  });
+  thumbCol.appendChild(pinBtn);
+  return thumbCol;
+}
+
+async function toggleCoursewarePin(item, button) {
+  if (!state.coursewareClient || !item?.id || button?.disabled) return;
   const nextPinned = !item.pinned;
-  button.disabled = true;
+  if (button) button.disabled = true;
   try {
     const result = await state.coursewareClient.setPinned(item.id, nextPinned);
-    item.pinned = result?.pinned === true;
-    item.pinnedAt = result?.pinnedAt || null;
-    const sorted = sortCoursewareItems(items);
-    renderCoursewareList(sorted, forManage, className);
-    if (item.pinned) $('cwListBody')?.scrollTo?.({ top: 0, behavior: 'smooth' });
-    toast(item.pinned ? `已置顶《${item.title || item.fileName || '课件'}》` : '已取消置顶');
+    const pinned = result?.pinned === true;
+    const pinnedAt = result?.pinnedAt || null;
+    const patch = (list) => sortCoursewareItems(list.map((it) => (it.id === item.id ? { ...it, pinned, pinnedAt } : it)));
+    if (coursewareListState.items.length) coursewareListState.items = patch(coursewareListState.items);
+    if (recordListItems.length) recordListItems = patch(recordListItems);
+    if (state.screen === 'CoursewareList') {
+      renderCoursewareList(coursewareListState.items, coursewareListState.forManage, coursewareListState.className);
+      if (pinned) $('cwListBody')?.scrollTo?.({ top: 0, behavior: 'smooth' });
+    } else if (state.screen === 'RecordList') {
+      renderRecordList(recordListItems, '');
+      if (pinned) $('recordListBody')?.scrollTo?.({ top: 0, behavior: 'smooth' });
+    }
+    toast(pinned ? `已置顶《${item.title || item.fileName || '课件'}》` : '已取消置顶');
   } catch (error) {
-    button.disabled = false;
+    if (button) button.disabled = false;
     toast(error.message || '置顶操作失败', { warn: true });
   }
 }
 
 function renderCoursewareList(items, forManage, className = '') {
+  const sorted = sortCoursewareItems(Array.isArray(items) ? items : []);
+  coursewareListState.items = sorted;
+  coursewareListState.forManage = Boolean(forManage);
+  coursewareListState.className = className || '';
+
   const body = $('cwListBody');
   coursewareListPreviews?.destroy();
   coursewareListPreviews = new ListPreviews(body);
   body.innerHTML = '';
-  if (className) {
-    const hint = document.createElement('p');
-    hint.className = 'list-scope';
-    hint.textContent = forManage
-      ? `查看班级：${className} · 仅显示该班课件进度`
-      : `当前班级：${className} · 课件进度按班级分别保存`;
-    body.appendChild(hint);
-  }
-  if (items.length === 0) {
+  const hint = document.createElement('p');
+  hint.className = 'list-scope';
+  hint.textContent = className
+    ? (forManage
+      ? `查看班级：${className} · 长按课件可转发、重命名或删除`
+      : `当前班级：${className} · 长按课件可转发、重命名或删除`)
+    : '长按课件可转发、重命名或删除';
+  body.appendChild(hint);
+
+  if (sorted.length === 0) {
     body.insertAdjacentHTML('beforeend', '<p class="list-empty">暂无课件</p>');
     return;
   }
 
-  for (const item of items) {
+  for (const item of sorted) {
     const row = document.createElement('div');
     row.className = `cw-item${item.pinned ? ' is-pinned' : ''}`;
 
@@ -4111,7 +4175,6 @@ function renderCoursewareList(items, forManage, className = '') {
         <span class="cw-item-progress-label"></span>
       </span>
     `;
-    // 文件类型做成独立标签（原来混在 meta 文字里，一眼扫不出来）；链接、无扩展名的文件分别显示「链接」「文件」
     const cwTypeText = coursewareFormatLabel(item);
     const cwType = main.querySelector('.cw-item-type');
     cwType.textContent = cwTypeText;
@@ -4133,7 +4196,9 @@ function renderCoursewareList(items, forManage, className = '') {
       main.querySelector('.cw-item-progress-label').textContent = `上次第 ${progress.page} / ${progress.pageCount} 页 · ${Math.round(progress.ratio * 100)}%`;
     } else main.querySelector('.cw-item-progress-label').hidden = true;
 
+    const press = attachCoursewareLongPress(row, item);
     main.addEventListener('click', () => {
+      if (press.consumeLongPress()) return;
       if (forManage) {
         documentPreview.open(item);
         return;
@@ -4141,39 +4206,8 @@ function renderCoursewareList(items, forManage, className = '') {
       openCourseware(item);
     });
 
-    const actions = document.createElement('div');
-    actions.className = 'cw-item-actions';
-
-    const dl = document.createElement('button');
-    dl.type = 'button';
-    dl.className = 'cw-item-dl';
-    dl.textContent = '下载';
-    dl.disabled = Boolean(item.linkUrl);
-    dl.title = dl.disabled ? '链接课件没有可下载的文件' : '下载到本机';
-    dl.addEventListener('click', () => downloadCourseware(item));
-
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.className = 'cw-item-del';
-    del.textContent = '删除';
-    del.addEventListener('click', () => confirmDeleteCourseware(item));
-
-    const thumbCol = document.createElement('div');
-    thumbCol.className = 'cw-item-thumb-col';
-    if (thumbnail) thumbCol.appendChild(thumbnail);
-    const pinBtn = document.createElement('button');
-    pinBtn.type = 'button';
-    pinBtn.className = `cw-item-pin${item.pinned ? ' is-pinned' : ''}`;
-    pinBtn.setAttribute('aria-pressed', String(Boolean(item.pinned)));
-    pinBtn.textContent = item.pinned ? '已置顶' : '置顶';
-    pinBtn.title = item.pinned ? '取消置顶' : '置顶到列表顶部';
-    pinBtn.addEventListener('click', () => toggleCoursewarePin(item, items, forManage, className, pinBtn));
-    thumbCol.appendChild(pinBtn);
-
-    actions.append(dl, del);
-    row.appendChild(thumbCol);
+    row.appendChild(buildCoursewareThumbCol(item, thumbnail));
     row.appendChild(main);
-    row.appendChild(actions);
     body.appendChild(row);
   }
 }
@@ -4184,41 +4218,6 @@ function formatDate(value) {
   if (Number.isNaN(date.getTime())) return '';
   const pad = (n) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-async function confirmDeleteCourseware(item) {
-  const token = state.token;
-  if (await showAppDialog({ title: '删除课件', message: `确定删除《${item.title || item.fileName}》？删除后不能恢复。`, confirmText: '删除', danger: true }) !== true || state.token !== token) return;
-  try {
-    await state.coursewareClient.remove(item.id);
-    toast('课件已删除');
-    // 备课里的课件管理删完仍留在管理列表；课堂内的播放列表保持原行为。
-    await loadServerCourseware({ forManage: coursewareManageMode });
-  } catch (error) {
-    toast(error.message || '删除失败', { warn: true });
-  }
-}
-
-/** 下载课件原文件；iOS 会落到「文件」的下载项，链接课件没有实体文件。 */
-function downloadCourseware(item) {
-  if (!item || item.linkUrl) {
-    toast('链接课件没有可下载的文件', { warn: true });
-    return;
-  }
-  const source = item.originalUrl || item.url || '';
-  if (!source) {
-    toast('下载地址无效', { warn: true });
-    return;
-  }
-  const link = document.createElement('a');
-  link.href = new URL(source, window.location.href).href;
-  link.download = coursewareDownloadName(item, source);
-  link.rel = 'noopener';
-  link.style.display = 'none';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  toast('已开始下载');
 }
 
 function coursewareDownloadName(item, source) {
@@ -4924,7 +4923,7 @@ async function openMicroLessonList(mode = recordSession.mode || 'record') {
   }
   $('recordListFootnote').textContent = isAnnotate
     ? '选择课件开始手写备课，长按课件可转发、重命名或删除；选「白板」可随时演算画图。'
-    : '选一个课件开始录制。没有课件时选「白板」，全屏空白背景可以直接写；笔迹会和麦克风声音一起录进视频。';
+    : '选一个课件开始录制，长按课件可转发、重命名或删除；没有课件时选「白板」直接边写边讲。';
   $('recordListBody').innerHTML = '<p class="list-empty">正在加载服务器课件...</p>';
   let items = [];
   let message = '';
@@ -4954,7 +4953,7 @@ function recordableCourseware(item) {
 
 function renderRecordList(items, message) {
   const body = $('recordListBody');
-  recordListItems = Array.isArray(items) ? items : [];
+  recordListItems = sortCoursewareItems(Array.isArray(items) ? items : []);
   // 和课件列表一样用懒加载缩略图：PDF 渲染首页、图片直接出图
   recordListPreviews?.destroy();
   recordListPreviews = new ListPreviews(body);
@@ -4993,7 +4992,7 @@ function renderRecordList(items, message) {
 
 function recordListRow(item, title, subtitle) {
   const row = document.createElement('div');
-  row.className = 'cw-item';
+  row.className = `cw-item${item?.pinned ? ' is-pinned' : ''}`;
   const kind = item ? recordCoursewareKind(item) : '';
   const format = item ? coursewareFormatLabel(item) : '白板';
   let thumb = null;
@@ -5018,12 +5017,6 @@ function recordListRow(item, title, subtitle) {
   main.querySelector('.cw-item-name').textContent = title;
   const meta = main.querySelector('.cw-item-meta');
   meta.textContent = subtitle;
-  if (item?.pinned) {
-    const pinBadge = document.createElement('span');
-    pinBadge.className = 'cw-prep-badge is-pinned';
-    pinBadge.textContent = '置顶';
-    meta.appendChild(pinBadge);
-  }
   const annotatedPages = Number(item?.annotatedPages) || 0;
   if (annotatedPages > 0) {
     const noteBadge = document.createElement('span');
@@ -5031,52 +5024,12 @@ function recordListRow(item, title, subtitle) {
     noteBadge.textContent = kind === 'image' ? '已批注' : `已批注 ${annotatedPages} 页`;
     meta.appendChild(noteBadge);
   }
-  let longPressTriggered = false;
-  if (item) {
-    let pressTimer = 0;
-    let startX = 0;
-    let startY = 0;
-    const cancelPress = () => {
-      if (pressTimer) {
-        clearTimeout(pressTimer);
-        pressTimer = 0;
-      }
-    };
-    row.addEventListener('pointerdown', (event) => {
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-      longPressTriggered = false;
-      startX = event.clientX;
-      startY = event.clientY;
-      cancelPress();
-      pressTimer = window.setTimeout(() => {
-        pressTimer = 0;
-        longPressTriggered = true;
-        try { navigator.vibrate?.(18); } catch { /* ignore */ }
-        openPrepActionDialog(item);
-      }, 450);
-    });
-    row.addEventListener('pointermove', (event) => {
-      if (!pressTimer) return;
-      if (Math.hypot(event.clientX - startX, event.clientY - startY) > 10) cancelPress();
-    });
-    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
-      row.addEventListener(type, cancelPress);
-    }
-    row.addEventListener('contextmenu', (event) => {
-      event.preventDefault();
-      cancelPress();
-      longPressTriggered = true;
-      openPrepActionDialog(item);
-    });
-  }
+  const press = item ? attachCoursewareLongPress(row, item) : null;
   main.addEventListener('click', () => {
-    if (longPressTriggered) {
-      longPressTriggered = false;
-      return;
-    }
+    if (press?.consumeLongPress()) return;
     startMicroLesson(item).catch((error) => toast(error.message || '课件打开失败', { warn: true }));
   });
-  row.appendChild(thumb);
+  row.appendChild(item ? buildCoursewareThumbCol(item, thumb) : thumb);
   row.appendChild(main);
   return row;
 }
@@ -5087,7 +5040,9 @@ let prepRenameItem = null;
 function openPrepActionDialog(item) {
   if (!item?.id) return;
   prepActionItem = item;
-  $('prepActionTitle').textContent = item.title || item.fileName || '课件操作';
+  $('prepActionTitle').textContent = item.title || item.fileName || item.name || '课件操作';
+  const shareBtn = $('prepActionShare');
+  if (shareBtn) shareBtn.hidden = Boolean(item.linkUrl);
   $('prepActionDialog').hidden = false;
 }
 
@@ -5125,6 +5080,10 @@ function guessCoursewareMime(url, fallback = 'application/octet-stream') {
   if (clean.endsWith('.webp')) return 'image/webp';
   if (clean.endsWith('.gif')) return 'image/gif';
   if (clean.endsWith('.bmp')) return 'image/bmp';
+  if (clean.endsWith('.mp4')) return 'video/mp4';
+  if (clean.endsWith('.mov')) return 'video/quicktime';
+  if (clean.endsWith('.webm')) return 'video/webm';
+  if (clean.endsWith('.html') || clean.endsWith('.htm')) return 'text/html';
   return fallback;
 }
 
@@ -5350,25 +5309,47 @@ async function sharePrepCourseware(item) {
   }
 }
 
-async function deletePrepCourseware(item) {
+/** 统一的课件删除逻辑：同步清理课件列表、手写备课列表与图片视频投屏队列 */
+async function deleteCoursewareItem(item) {
   if (!item?.id || !state.coursewareClient) return;
   const token = state.token;
   if (await showAppDialog({
     title: '删除课件',
-    message: `确定删除《${item.title || item.fileName || '未命名课件'}》？删除后不能恢复。`,
+    message: `确定删除《${item.title || item.fileName || item.name || '未命名课件'}》？删除后不能恢复。`,
     confirmText: '删除',
     danger: true
   }) !== true || state.token !== token) return;
   try {
     await state.coursewareClient.remove(item.id);
+    coursewareListState.items = coursewareListState.items.filter((it) => it.id !== item.id);
     recordListItems = recordListItems.filter((it) => it.id !== item.id);
+
+    const mediaIdx = state.media.queue.findIndex((it) => it.id === item.id);
+    if (mediaIdx >= 0) {
+      if (mediaIdx === state.media.index) {
+        endMediaCastSignals();
+        state.media.index = -1;
+      } else if (state.media.index > mediaIdx) {
+        state.media.index -= 1;
+      }
+      state.media.queue.splice(mediaIdx, 1);
+    }
+
     if (state.screen === 'Record' && recordSession.item?.id === item.id) {
-      toast('课件已删除');
+      toast('已删除');
       exitRecord();
       return;
     }
-    renderRecordList(recordListItems, '');
-    toast('课件已删除');
+    if (state.screen === 'CoursewareList') {
+      renderCoursewareList(coursewareListState.items, coursewareListState.forManage, coursewareListState.className);
+    } else if (state.screen === 'RecordList') {
+      renderRecordList(recordListItems, '');
+    } else if (state.screen === 'MediaQueue') {
+      renderMediaQueue();
+    } else if (state.screen === 'MediaCast' && state.media.index >= 0) {
+      updateMediaCastUI();
+    }
+    toast('已删除');
   } catch (error) {
     toast(error?.message || '删除失败', { warn: true });
   }
@@ -6690,34 +6671,13 @@ function bindRecordTools() {
   // 在备课画板顶部标题上同样支持长按调出转发 / 重命名 / 删除菜单
   const recordTitleEl = $('recordTitle');
   if (recordTitleEl) {
-    let titlePressTimer = 0;
-    const cancelTitlePress = () => { if (titlePressTimer) { clearTimeout(titlePressTimer); titlePressTimer = 0; } };
-    const currentTitleItem = () => {
+    attachCoursewareLongPress(recordTitleEl, () => {
       if (session.mode !== 'annotate' || session.whiteboardActive) return null;
       if (session.kind === 'image') {
         const id = session.imageIds[(session.page || 1) - 1];
         return recordListItems.find((it) => it.id === id) || null;
       }
       return session.item || null;
-    };
-    recordTitleEl.addEventListener('pointerdown', (event) => {
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-      const target = currentTitleItem();
-      if (!target) return;
-      cancelTitlePress();
-      titlePressTimer = window.setTimeout(() => {
-        titlePressTimer = 0;
-        try { navigator.vibrate?.(18); } catch { /* ignore */ }
-        openPrepActionDialog(target);
-      }, 450);
-    });
-    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) recordTitleEl.addEventListener(type, cancelTitlePress);
-    recordTitleEl.addEventListener('contextmenu', (event) => {
-      const target = currentTitleItem();
-      if (!target) return;
-      event.preventDefault();
-      cancelTitlePress();
-      openPrepActionDialog(target);
     });
   }
   $('recordResetBoard').addEventListener('click', () => session.infiniteBoard.resetViewport());
@@ -6866,7 +6826,7 @@ function bindRecordTools() {
   $('prepActionDelete')?.addEventListener('click', () => {
     const item = prepActionItem;
     closePrepActionDialog();
-    if (item) void deletePrepCourseware(item);
+    if (item) void deleteCoursewareItem(item);
   });
   $('prepRenameClose')?.addEventListener('click', closePrepRenameDialog);
   $('prepRenameCancel')?.addEventListener('click', closePrepRenameDialog);
@@ -6888,7 +6848,9 @@ function bindRecordTools() {
     try {
       const updated = await state.coursewareClient.rename(item.id, nextTitle);
       const finalTitle = updated?.title || nextTitle;
+      coursewareListState.items = coursewareListState.items.map((it) => (it.id === item.id ? { ...it, title: finalTitle } : it));
       recordListItems = recordListItems.map((it) => (it.id === item.id ? { ...it, title: finalTitle } : it));
+      state.media.queue = state.media.queue.map((it) => (it.id === item.id ? { ...it, title: finalTitle, name: finalTitle } : it));
       if (recordSession.item?.id === item.id) {
         recordSession.item = { ...recordSession.item, title: finalTitle };
         if (state.screen === 'Record' && !recordSession.whiteboardActive) {
@@ -6896,7 +6858,15 @@ function bindRecordTools() {
         }
       }
       closePrepRenameDialog();
-      if (state.screen === 'RecordList') renderRecordList(recordListItems, '');
+      if (state.screen === 'CoursewareList') {
+        renderCoursewareList(coursewareListState.items, coursewareListState.forManage, coursewareListState.className);
+      } else if (state.screen === 'RecordList') {
+        renderRecordList(recordListItems, '');
+      } else if (state.screen === 'MediaQueue') {
+        renderMediaQueue();
+      } else if (state.screen === 'MediaCast') {
+        updateMediaCastUI();
+      }
       toast('已重命名');
     } catch (error) {
       toast(error?.message || '重命名失败', { warn: true });
