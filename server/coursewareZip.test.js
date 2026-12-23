@@ -72,7 +72,9 @@ test('extractCoursewareZip extracts valid courseware, skips junk & unsupported f
     const zipPath = path.join(dir, 'batch.zip');
     const zipBuf = makeZip([
       { name: '第一单元/子文件夹/数学课件.html', data: '<h1>Hello</h1>' },
+      { name: './相对路径/讲义.pdf', data: '%PDF-1.4\n' },
       { name: '第一单元/~$临时锁文件.pptx', data: 'lock' },
+      { name: '.git/index.html', data: 'hidden' },
       { name: '__MACOSX/._数学课件.html', data: 'junk' },
       { name: '.DS_Store', data: 'junk' },
       { name: '说明.txt', data: 'readme' },
@@ -84,15 +86,15 @@ test('extractCoursewareZip extracts valid courseware, skips junk & unsupported f
 
     const extracted = await extractCoursewareZip(zipPath, { tempRoot: dir });
     try {
-      assert.equal(extracted.entries.length, 2);
+      assert.equal(extracted.entries.length, 3);
       assert.deepEqual(
         extracted.entries.map((e) => e.fileName),
-        ['数学课件.html', '穿越测试.png']
+        ['数学课件.html', '讲义.pdf', '穿越测试.png']
       );
-      // Verify skipped includes 说明.txt, 不支持.exe, 空文件.pdf (macOS junk & ~$ lock file silently ignored)
+      // Verify skipped includes 说明.txt, 不支持.exe, 空文件.pdf (macOS junk, .git & ~$ lock file silently ignored)
       assert.equal(extracted.skippedCount, 3);
       assert.equal(await fs.readFile(extracted.entries[0].filePath, 'utf8'), '<h1>Hello</h1>');
-      assert.ok(extracted.entries[1].filePath.startsWith(dir));
+      assert.ok(extracted.entries[2].filePath.startsWith(dir));
     } finally {
       await extracted.cleanup();
     }
