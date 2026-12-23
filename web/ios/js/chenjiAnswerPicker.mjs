@@ -3,7 +3,7 @@ import {
   loadChenjiClasses,
   loadChenjiSubjectiveAnswers,
   fetchChenjiAnswerImageCanvas
-} from './chenji.mjs?v=20261223-cjimg1';
+} from './chenji.mjs?v=20261223-cjclass1';
 import { openImageCropper } from './imageCropper.mjs?v=20261222-prep3';
 
 const CACHE_TTL_MS = 15 * 60 * 1000;

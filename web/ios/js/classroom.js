@@ -1,4 +1,5 @@
 import { $, toast } from './util.js?v=20260919f';
+import { openChenjiClassImporter } from './chenjiClassImporter.mjs?v=20261223-cjclass1';
 
 export function createClassroom(state, { onChange } = {}) {
   let classes = [], selected = { classId: '', mode: 'name', count: 50, confirmed: false };
@@ -26,6 +27,11 @@ export function createClassroom(state, { onChange } = {}) {
     $('classroomApply').textContent = selectionRequest ? '正在确认…' : draft ? '确认班级' : '不选班级，继续';
     $('classroomApply').disabled = busy || loadFailed || !!(draft && !draft.students.length);
     $('classroomRetry').disabled = busy;
+    const importBtn = $('classroomImportChenji');
+    if (importBtn) {
+      importBtn.hidden = !!state.temporary;
+      importBtn.disabled = busy;
+    }
     for (const field of ['classroomClass', 'classroomMode', 'classroomCount', 'classroomMinus', 'classroomPlus', 'classroomSearch']) $(field).disabled = busy || loadFailed;
     for (const button of ['classroomClose', 'classroomCancel']) $(button).disabled = !!selectionRequest;
     $('classroomChoices').querySelectorAll('input').forEach(input => {
@@ -66,7 +72,7 @@ export function createClassroom(state, { onChange } = {}) {
       : '没有找到这个班级，请换个名称搜索。';
     render();
   }
-  async function open(automatic = false, trigger = null) {
+  async function open(automatic = false, trigger = null, preferClassId = '') {
     if (selectionRequest) return;
     if (automatic && !dialog.hidden) return;
     const token = state.token, code = state.roomCode, current = generation;
@@ -89,7 +95,10 @@ export function createClassroom(state, { onChange } = {}) {
       if (automatic && (!classes.length || selected.confirmed)) { render(); return; }
       $('classroomClass').replaceChildren(new Option('不选择班级（按人数抽学号）', ''),
         ...classes.map(item => new Option(`${item.name}（${item.students.length} 人）`, item.id)));
-      $('classroomClass').value = classes.some(item => item.id === selected.classId) ? selected.classId : '';
+      const targetId = preferClassId && classes.some(item => item.id === preferClassId)
+        ? preferClassId
+        : (classes.some(item => item.id === selected.classId) ? selected.classId : '');
+      $('classroomClass').value = targetId;
       $('classroomMode').value = selected.mode;
       $('classroomCount').value = selected.count;
       $('classroomSearch').value = '';
@@ -194,6 +203,21 @@ export function createClassroom(state, { onChange } = {}) {
     }
   });
   $('classroomRetry').addEventListener('click', () => open());
+  $('classroomImportChenji')?.addEventListener('click', async () => {
+    if (loading || selectionRequest || !state.token || state.temporary) return;
+    const result = await openChenjiClassImporter({
+      apiBase: state.apiBase,
+      token: state.token,
+      existingClasses: classes,
+      ownerKey: state.user?.id || state.user?.username || state.token,
+      theme: 'dark'
+    });
+    if (!result?.item) return;
+    toast(result.updated
+      ? `已更新班级「${result.item.name}」（${result.studentCount} 人）`
+      : `已导入班级「${result.item.name}」（${result.studentCount} 人）`);
+    await open(false, null, result.item.id);
+  });
   return {
     reset, receive,
     currentClassId() { return selected.confirmed ? (selected.classId || '') : ''; },

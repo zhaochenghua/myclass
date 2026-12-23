@@ -223,7 +223,10 @@
       <div class="tab-panel" id="tab-classes" hidden>
         <div class="panel-header">
           <h2>任教班级与学生</h2>
-          <button class="btn-secondary" id="refreshClassesButton" type="button">刷新班级</button>
+          <div style="display:flex;gap:0.6rem;flex-wrap:wrap">
+            <button class="btn-primary" id="importChenjiClassButton" type="button">从晨计导入班级</button>
+            <button class="btn-secondary" id="refreshClassesButton" type="button">刷新班级</button>
+          </div>
         </div>
         <p class="class-help">名单仅对当前教师可见。上课时可选班级，按姓名或学号抽取；不选班级仍按原来的班级人数抽学号。</p>
         <div class="class-management">
@@ -430,6 +433,6 @@
 
   <script src="./studentRoster.js?v=20260919a"></script>
   <script src="./research.js?v=20261124-https-entry"></script>
-  <script src="./admin.js?v=20261123-research"></script>
+  <script src="./admin.js?v=20261223-cjclass1"></script>
 </body>
 </html>

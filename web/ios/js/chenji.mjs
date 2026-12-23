@@ -301,9 +301,20 @@ export async function loginChenjiDirectly(account, password, { signal } = {}) {
   const schoolId = String(data.school_info?.school_id || data.school_info?.id || '');
   const campusId = String(data.tenant_info?.tenant_id || tenantId);
   if (!schoolId) throw new Error('晨计账号缺少学校信息，无法读取考试列表');
-  const subjectNames = [...new Set((Array.isArray(data.relation_info) ? data.relation_info : [])
+  const relationList = Array.isArray(data.relation_info) ? data.relation_info : [];
+  const subjectNames = [...new Set(relationList
     .map(item => String(item?.base_subject_name || item?.subject_name || '').trim())
     .filter(Boolean))];
+  const relations = relationList
+    .filter(item => item && String(item.class_id || '0') !== '0' && String(item.class_name || '').trim())
+    .map(item => ({
+      classId: String(item.class_id),
+      className: String(item.class_name || '').trim(),
+      gradeId: String(item.grade_id || '0'),
+      gradeName: String(item.grade_name || item.base_grade_name || '').trim(),
+      roleName: String(item.role_name || '').trim(),
+      subjectName: String(item.base_subject_name || item.subject_name || '').trim()
+    }));
   return {
     token,
     tenantId,
@@ -311,7 +322,8 @@ export async function loginChenjiDirectly(account, password, { signal } = {}) {
     campusId,
     userName: String(data.institution_user_info?.name || auth.data.account_info?.name || ''),
     account,
-    subjectNames
+    subjectNames,
+    relations
   };
 }
 
@@ -1128,4 +1140,255 @@ export async function fetchChenjiAnswerImageCanvas(url, { signal, timeoutMs = 20
     guard.cleanup();
     if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
+}
+
+// ---- 晨计班级与学生名单读取（纯前端直连晨计，不经过后端外网） ----
+
+function formatChenjiClassLabel(gradeName, className) {
+  const grade = String(gradeName || '').trim();
+  const name = String(className || '').trim();
+  if (!grade) return name;
+  if (!name) return grade;
+  if (name.includes(grade)) return name;
+  return `${grade}${name}`;
+}
+
+export async function loadChenjiRosterClasses({ apiBase, token, session: existingSession, signal, account, password }) {
+  const session = existingSession?.token && !account && !password
+    ? existingSession
+    : await requestChenjiSession({ apiBase, token, signal, account, password });
+
+  // 1. 读取当前学年（school_year 为整数，如 2026）
+  const yearData = await chenjiPost(session, '/api/organization/school/school_years_by_login_state', {
+    statuses: [1, 2]
+  }, { signal, timeoutMs: 20000 }).catch(error => {
+    if (error?.name === 'AbortError') throw error;
+    return null;
+  });
+  const currentYearObj = yearData?.current_school_year;
+  const firstYearObj = Array.isArray(yearData?.school_years) ? yearData.school_years[0] : null;
+  const schoolYear = Number(
+    (currentYearObj && typeof currentYearObj === 'object' ? currentYearObj.school_year : currentYearObj)
+    || firstYearObj?.school_year
+  ) || new Date().getFullYear();
+  const schoolYearName = String(
+    (currentYearObj && typeof currentYearObj === 'object' ? currentYearObj.name : '')
+    || firstYearObj?.name
+    || `${schoolYear}学年`
+  ).trim();
+
+  // 2. 整理教师本人的任教/班主任班级（来自登录时 get_tenant_user_info 的 relation_info）
+  const byId = new Map();
+  const relationList = Array.isArray(session.relations) ? session.relations : [];
+  for (const rel of relationList) {
+    if (!rel?.classId || !rel.className) continue;
+    let entry = byId.get(rel.classId);
+    if (!entry) {
+      entry = {
+        id: rel.classId,
+        name: rel.className,
+        gradeId: rel.gradeId || '',
+        gradeName: rel.gradeName || '',
+        displayName: formatChenjiClassLabel(rel.gradeName, rel.className),
+        classType: 0,
+        isMine: true,
+        tags: []
+      };
+      byId.set(rel.classId, entry);
+    } else {
+      entry.isMine = true;
+      if (!entry.gradeId && rel.gradeId) entry.gradeId = rel.gradeId;
+      if (!entry.gradeName && rel.gradeName) {
+        entry.gradeName = rel.gradeName;
+        entry.displayName = formatChenjiClassLabel(entry.gradeName, entry.name);
+      }
+    }
+    const tag = rel.roleName === '班主任'
+      ? '班主任'
+      : (rel.subjectName ? `任教·${rel.subjectName}` : (rel.roleName || '任教'));
+    if (tag && !entry.tags.includes(tag)) entry.tags.push(tag);
+  }
+
+  // 3. 拉取学校年级-班级树（若当前角色无全校树权限，平滑退回仅展示本人任教班级）
+  const gradeOrder = [];
+  const treeData = await chenjiPost(session, '/api/organization/school/grade_class_tree_get', {
+    option: { school_year: schoolYear, with_grade_extra: true, with_class_extra: true }
+  }, { signal, timeoutMs: 25000 }).catch(error => {
+    if (error?.name === 'AbortError') throw error;
+    return null;
+  });
+
+  if (treeData?.node) {
+    const walk = (node, grade = null) => {
+      if (!node || typeof node !== 'object') return;
+      let nextGrade = grade;
+      if (Number(node.node_type) === 4) {
+        nextGrade = { id: String(node.id || ''), name: String(node.name || '').trim() };
+        if (nextGrade.name && !gradeOrder.includes(nextGrade.name)) gradeOrder.push(nextGrade.name);
+      }
+      const nodeType = Number(node.node_type);
+      if (nodeType === 6 || nodeType === 7) {
+        const id = String(node.id || '').trim();
+        const name = String(node.name || '').trim();
+        if (id && name) {
+          const existing = byId.get(id);
+          if (existing) {
+            existing.classType = nodeType;
+            if (!existing.gradeId && nextGrade?.id) existing.gradeId = nextGrade.id;
+            if (!existing.gradeName && nextGrade?.name) {
+              existing.gradeName = nextGrade.name;
+              existing.displayName = formatChenjiClassLabel(existing.gradeName, existing.name);
+            }
+          } else {
+            byId.set(id, {
+              id,
+              name,
+              gradeId: nextGrade?.id || '',
+              gradeName: nextGrade?.name || '',
+              displayName: formatChenjiClassLabel(nextGrade?.name, name),
+              classType: nodeType,
+              isMine: false,
+              tags: []
+            });
+          }
+        }
+      }
+      if (Array.isArray(node.children)) {
+        for (const child of node.children) walk(child, nextGrade);
+      }
+    };
+    walk(treeData.node);
+  }
+
+  const classes = [...byId.values()];
+  for (const item of classes) {
+    if (item.gradeName && !gradeOrder.includes(item.gradeName)) gradeOrder.push(item.gradeName);
+  }
+  const gradeRank = name => {
+    const idx = gradeOrder.indexOf(name);
+    return idx === -1 ? 999 : idx;
+  };
+  classes.sort((a, b) => {
+    if (a.isMine !== b.isMine) return a.isMine ? -1 : 1;
+    const ga = gradeRank(a.gradeName);
+    const gb = gradeRank(b.gradeName);
+    if (ga !== gb) return ga - gb;
+    if (a.classType !== b.classType) {
+      // 行政班(6)和教学班(7)各自归类，便于查找
+      return (a.classType || 9) - (b.classType || 9);
+    }
+    return a.name.localeCompare(b.name, 'zh-CN', { numeric: true });
+  });
+
+  return {
+    session,
+    schoolYear,
+    schoolYearName,
+    grades: gradeOrder,
+    classes
+  };
+}
+
+function sanitizeStudentNumber(raw, fallbackIndex, used) {
+  const cleaned = String(raw ?? '').trim().replace(/[^\p{L}\p{N}_-]/gu, '').slice(0, 24);
+  let base = cleaned || String(fallbackIndex).padStart(2, '0');
+  if (!used.has(base)) {
+    used.add(base);
+    return base;
+  }
+  for (let suffix = 2; suffix < 999; suffix++) {
+    const candidate = `${base.slice(0, 20)}_${suffix}`;
+    if (!used.has(candidate)) {
+      used.add(candidate);
+      return candidate;
+    }
+  }
+  const fallback = `s${fallbackIndex}`;
+  used.add(fallback);
+  return fallback;
+}
+
+export async function loadChenjiClassStudents({ session, schoolYear, classItem, signal }) {
+  if (!session?.token || !classItem?.id) throw new Error('请先选择有效的晨计班级');
+  const rawStudents = [];
+  const limit = 200;
+  let offset = 0;
+  let total = 0;
+  for (let page = 0; page < 3; page++) {
+    const cond = {
+      school_year: Number(schoolYear) || new Date().getFullYear(),
+      // 1 = 在读正常，6 = 复读
+      statuses: [1, 6],
+      class_id: String(classItem.id)
+    };
+    if (classItem.gradeId && String(classItem.gradeId) !== '0') {
+      cond.grade_id = String(classItem.gradeId);
+    }
+    const data = await chenjiPost(session, '/api/organization/school/student_fetch', {
+      cond,
+      option: { with_class: true },
+      offset,
+      limit
+    }, { signal, timeoutMs: 25000 });
+    const batch = Array.isArray(data?.students) ? data.students : [];
+    total = Number(data?.total) || (offset + batch.length);
+    rawStudents.push(...batch);
+    offset += batch.length;
+    if (batch.length < limit || rawStudents.length >= total || rawStudents.length >= 500) break;
+  }
+
+  const sorted = rawStudents
+    .map(item => ({
+      rawNumber: String(item?.student_no || item?.short_exam_code || item?.student_card_no || '').trim(),
+      name: String(item?.name || item?.student_name || '').trim().replace(/[\x00-\x1f\x7f]/g, '').slice(0, 40)
+    }))
+    .filter(item => item.name);
+
+  sorted.sort((a, b) => {
+    if (a.rawNumber && b.rawNumber) {
+      const cmp = a.rawNumber.localeCompare(b.rawNumber, 'zh-CN', { numeric: true });
+      if (cmp !== 0) return cmp;
+    } else if (a.rawNumber || b.rawNumber) {
+      return a.rawNumber ? -1 : 1;
+    }
+    return a.name.localeCompare(b.name, 'zh-CN');
+  });
+
+  const usedNumbers = new Set();
+  const students = sorted.slice(0, 500).map((item, idx) => ({
+    number: sanitizeStudentNumber(item.rawNumber, idx + 1, usedNumbers),
+    name: item.name
+  }));
+
+  return { students, total: Math.max(total, students.length) };
+}
+
+export async function saveImportedClassToMyClass({ apiBase, token, className, students, existingClass = null, signal }) {
+  const cleanName = String(className || '').trim().replace(/[\x00-\x1f\x7f]/g, '').slice(0, 40);
+  if (!cleanName) throw new Error('请输入班级名称');
+  if (!Array.isArray(students) || !students.length) throw new Error('该班级暂无学生名单，无法导入');
+
+  if (existingClass?.id) {
+    const result = await requestJson(`${apiBase}/classes/${encodeURIComponent(existingClass.id)}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: cleanName, students, revision: existingClass.revision })
+    }, {
+      parent: signal,
+      timeoutMs: 20000,
+      timeoutMessage: '保存班级名单超时，请重试'
+    });
+    return { item: result.item, updated: true };
+  }
+
+  const result = await requestJson(`${apiBase}/classes`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: cleanName, students })
+  }, {
+    parent: signal,
+    timeoutMs: 20000,
+    timeoutMessage: '创建班级超时，请重试'
+  });
+  return { item: result.item, updated: false };
 }
