@@ -34,7 +34,7 @@ async function startTestServer({ port = 0, withWeb = false, env = {}, seed } = {
     await fs.symlink(path.join(__dirname, 'node_modules'), path.join(serverRoot, 'node_modules'), 'junction');
     await fs.cp(path.join(__dirname, '..', 'web', 'ios'), path.join(directory, 'web', 'ios'), { recursive: true });
     await fs.mkdir(path.join(directory, 'web'), { recursive: true });
-    for (const name of ['index.html', 'app.js', 'board-sync.js', 'sw.js', 'style.css', 'studentRoster.js', 'touchCalibration.js', 'inkRenderer.js', 'admin.html', 'admin.js', 'admin.css', 'certificate-help.js', 'certificate.css', 'certificate.html', 'certificate-qr.svg']) {
+    for (const name of ['index.html', 'download.html', 'app.js', 'board-sync.js', 'sw.js', 'style.css', 'studentRoster.js', 'touchCalibration.js', 'inkRenderer.js', 'admin.html', 'admin.js', 'admin.css', 'certificate-help.js', 'certificate.css', 'certificate.html', 'certificate-qr.svg']) {
       await fs.copyFile(path.join(__dirname, '..', 'web', name), path.join(directory, 'web', name));
     }
   }

@@ -106,6 +106,27 @@ function getLegacyApkUrl(req) {
   return `${getDownloadBaseUrl(req)}/myclass-legacy.apk${suffix}`;
 }
 
+function getDownloadQrUrl(req, platform) {
+  if (platform === 'android') {
+    const { appVersion } = readVersions();
+    const suffix = appVersion ? `&v=${encodeURIComponent(appVersion)}` : '';
+    return `${getDownloadBaseUrl(req)}/download.html?platform=android${suffix}`;
+  }
+  if (platform === 'android-legacy') {
+    const { legacyAppVersion } = readVersions();
+    const suffix = legacyAppVersion ? `&v=${encodeURIComponent(legacyAppVersion)}` : '';
+    return `${getDownloadBaseUrl(req)}/download.html?platform=android-legacy${suffix}`;
+  }
+  return getPackageUrl(req, platform);
+}
+
+function isInAppBlockedBrowser(req) {
+  const ua = String(req.get('user-agent') || '');
+  if (/MicroMessenger|DingTalk/i.test(ua)) return true;
+  if (/\bQQ\//i.test(ua) && !/MQQBrowser/i.test(ua)) return true;
+  return false;
+}
+
 function getPackageUrl(req, platform) {
   if (platform === 'android') return getApkUrl(req);
   if (platform === 'android-legacy') return getLegacyApkUrl(req);
@@ -363,7 +384,7 @@ app.get(`${PATH_PREFIX}/api/config`, (req, res) => {
 app.get([`${PATH_PREFIX}/api/apk-qrcode.svg`, `${PATH_PREFIX}/api/download-qrcode.svg`], async (req, res, next) => {
   try {
     const platform = req.path.endsWith('/apk-qrcode.svg') ? 'android' : req.query.platform;
-    const url = getPackageUrl(req, platform);
+    const url = getDownloadQrUrl(req, platform);
     if (!url) return res.status(400).json({ error: '请选择安卓、Windows、Linux 或安卓 TV' });
     const svg = await QRCode.toString(url, {
       type: 'svg',
@@ -1178,6 +1199,10 @@ app.post(`${PATH_PREFIX}/api/courseware/link`, requireAuth, express.json(), asyn
 });
 
 app.get(`${PATH_PREFIX}/myclass.apk`, (req, res) => {
+  if (isInAppBlockedBrowser(req) && req.query.direct !== '1') {
+    res.redirect(302, `${PATH_PREFIX}/download.html?platform=android`);
+    return;
+  }
   if (!fs.existsSync(apkPath)) {
     res
       .status(404)
@@ -1189,6 +1214,10 @@ app.get(`${PATH_PREFIX}/myclass.apk`, (req, res) => {
 });
 
 app.get(`${PATH_PREFIX}/myclass-legacy.apk`, (req, res) => {
+  if (isInAppBlockedBrowser(req) && req.query.direct !== '1') {
+    res.redirect(302, `${PATH_PREFIX}/download.html?platform=android-legacy`);
+    return;
+  }
   if (!fs.existsSync(legacyApkPath)) {
     res
       .status(404)
