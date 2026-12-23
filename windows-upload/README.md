@@ -21,4 +21,4 @@
 .\windows-upload\build.ps1
 ```
 
-产物自动输出到 `windows-upload\dist\myclass-upload.exe` 并同步到 `web\public\myclass-upload.exe`。
+产物自动输出到 `windows-upload\dist\myclass-upload.exe` 并打包为 `web\public\myclass-upload-win.zip`（含 `myclass-upload.exe` 与 `使用说明.txt`，避免浏览器拦截直接 `.exe` 下载）。
