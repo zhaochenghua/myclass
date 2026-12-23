@@ -24,8 +24,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // 必须大于原生版（2.0.0 / 2026120701），否则系统拒绝覆盖安装。
-        versionCode = 2026122202
-        versionName = "2.1.3-2026122202"
+        versionCode = 2026122301
+        versionName = "2.1.4-2026122301"
 
         // 服务端 /api/config 的 apkVersion 与这里比较；SERVER_BASE_URL 同时也是网页入口。
         buildConfigField("String", "SERVER_BASE_URL", internalServerUrl.asBuildConfigString())
