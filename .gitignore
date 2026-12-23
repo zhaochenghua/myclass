@@ -15,6 +15,7 @@ web/public/*.msi
 web/public/*.dmg
 web/public/*.ipa
 web/public/*.deb
+!web/public/myclass-upload.deb
 web/public/courseware/
 
 # UOS 插件 deb 构建产物（由 uos/build-deb.sh 生成，单独部署）

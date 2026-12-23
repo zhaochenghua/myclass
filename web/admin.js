@@ -1097,8 +1097,15 @@ async function uploadCourseware(file) {
 
   try {
     const formData = new FormData();
-    formData.append('file', file);
+    const bytes = new TextEncoder().encode(file.name || '');
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    formData.append('displayNameBase64', btoa(binary));
     formData.append('share', share ? 'true' : 'false');
+    formData.append('file', file);
+    if (/\.zip$/i.test(file.name || '')) {
+      text.textContent = '上传并解压批量导入中...';
+    }
     const res = await fetch(`${API_BASE}/courseware`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
@@ -1111,7 +1118,14 @@ async function uploadCourseware(file) {
     const data = await res.json().catch(() => ({}));
     fill.style.width = '100%';
     text.textContent = '上传完成';
-    toast('课件上传成功', 'success');
+    if (data?.batch && Number(data.importedCount) > 0) {
+      const notes = [];
+      if (Number(data.skippedCount) > 0) notes.push(`跳过 ${data.skippedCount} 个非课件`);
+      if (Number(data.failedCount) > 0) notes.push(`${data.failedCount} 份失败`);
+      toast(`已从压缩包批量导入 ${data.importedCount} 份课件${notes.length ? `（${notes.join('，')}）` : ''}`, Number(data.failedCount) > 0 ? 'error' : 'success');
+    } else {
+      toast('课件上传成功', 'success');
+    }
     if (Array.isArray(data.missingFonts) && data.missingFonts.length) {
       toast(`课件缺少字体：${data.missingFonts.join('、')}。请在“字体管理”上传，系统会自动重新生成课件。`, 'info');
     }

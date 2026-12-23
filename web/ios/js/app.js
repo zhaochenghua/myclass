@@ -4481,8 +4481,9 @@ async function uploadCourseware(file) {
         setOverlayProgress(ratio);
         if (ratio >= 1) setOverlayCancelVisible(false);
         const type = mediaKind(file.name, file.type);
+        const isZip = /\.zip$/i.test(file.name || '');
         setOverlayText(ratio >= 1
-          ? `已上传：${file.name}\n${type === 'video' ? '服务器正在转码压缩视频（最高 1080p）…' : '服务器正在处理…'}`
+          ? `已上传：${file.name}\n${isZip ? '服务器正在解压并批量导入课件…' : (type === 'video' ? '服务器正在转码压缩视频（最高 1080p）…' : '服务器正在处理…')}`
           : `正在上传：${file.name}\n${Math.round(ratio * 100)}%（${formatBytes(file.size)}）`);
       },
       controller.signal
@@ -4492,6 +4493,17 @@ async function uploadCourseware(file) {
     setOverlayProgress(1);
     await new Promise((resolve) => setTimeout(resolve, 300));
     hideOverlay();
+    if (result?.batch && Number(result.importedCount) > 0) {
+      const notes = [];
+      if (Number(result.skippedCount) > 0) notes.push(`跳过 ${result.skippedCount} 个非课件`);
+      if (Number(result.failedCount) > 0) notes.push(`${result.failedCount} 份失败`);
+      toast(`已从压缩包批量导入 ${result.importedCount} 份课件${notes.length ? `（${notes.join('，')}）` : ''}`, {
+        warn: Number(result.failedCount) > 0,
+        duration: 4000
+      });
+      await loadServerCourseware({ forManage: coursewareManageMode });
+      return;
+    }
     toast('课件已上传');
 
     // 从备课的课件管理上传：留在管理列表并刷新，不把未上课的老师带去播放页。
