@@ -2905,28 +2905,40 @@ function removeStrokesForCurrentPage(all, page = currentCoursewarePage()) {
 
 let teacherHoverPointer = null;
 let teacherHoverTimer = null;
+let teacherHoverFadeTimer = null;
 let teacherHoverElement = null;
 let teacherHoverDiameter = 0;
 
-function clearTeacherHoverPointer() {
+function clearTeacherHoverPointer(immediate = true) {
   teacherHoverPointer = null;
   clearTimeout(teacherHoverTimer);
-  if (teacherHoverElement) teacherHoverElement.hidden = true;
+  clearTimeout(teacherHoverFadeTimer);
+  if (!teacherHoverElement) return;
+  if (immediate || teacherHoverElement.hidden) {
+    teacherHoverElement.style.opacity = '0';
+    teacherHoverElement.hidden = true;
+    return;
+  }
+  teacherHoverElement.style.opacity = '0';
+  teacherHoverFadeTimer = setTimeout(() => {
+    if (!teacherHoverPointer && teacherHoverElement) teacherHoverElement.hidden = true;
+  }, 290);
 }
 
 function handleTeacherHoverPointer(message) {
   // 手机端约每 16ms 刷新一次位置。这里不能每来一条就先把光点藏起来再显示：
   // 那样每条消息都要经历一次 hidden 切换和样式重算，快速移动时会看出抖动。
   clearTimeout(teacherHoverTimer);
+  clearTimeout(teacherHoverFadeTimer);
   if (!message.visible || !['courseware', 'board'].includes(message.target) ||
       ![message.x, message.y, message.radius].every(Number.isFinite)) {
-    clearTeacherHoverPointer();
+    clearTeacherHoverPointer(false);
     return;
   }
   teacherHoverPointer = message;
   updateTeacherHoverPointer();
-  // The sender refreshes stationary hovers; a lost connection cannot leave a stuck dot.
-  teacherHoverTimer = setTimeout(clearTeacherHoverPointer, 1800);
+  // 抬笔或离开感应区若丢失取消消息，短时间无更新即自动淡出，避免红点一直残留在大屏上。
+  teacherHoverTimer = setTimeout(() => clearTeacherHoverPointer(false), 900);
 }
 
 function updateTeacherHoverPointer() {
@@ -2960,9 +2972,9 @@ function updateTeacherHoverPointer() {
     teacherHoverElement = document.createElement('div');
     teacherHoverElement.id = 'teacherHoverPointer';
     teacherHoverElement.setAttribute('aria-hidden', 'true');
-    // 用 transform 移动（合成层）而不是每条消息改 left/top/宽高，避免逐帧重排重绘。
+    // 用 transform 移动（合成层）而不是每条消息改 left/top/宽高，避免逐帧重排重绘；抬笔时平滑淡出。
     teacherHoverElement.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;border-radius:50%;' +
-      'background:rgba(239,35,60,0.25);will-change:transform;z-index:1000';
+      'background:rgba(239,35,60,0.25);opacity:0;transition:opacity 260ms ease-out;will-change:transform,opacity;z-index:1000';
     document.body.appendChild(teacherHoverElement);
     teacherHoverDiameter = 0;
   }
@@ -2973,6 +2985,7 @@ function updateTeacherHoverPointer() {
   }
   teacherHoverElement.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
   teacherHoverElement.hidden = false;
+  teacherHoverElement.style.opacity = '1';
 }
 
 function handleTeacherAnnotation(message) {

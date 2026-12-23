@@ -1,4 +1,4 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261217-home';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261223-hoverfade1';
 import { layoutPoint } from './orientation.mjs?v=20261221-fs1';
 
 function canvasToDataUrl(source) {
@@ -150,9 +150,27 @@ export class RecordingBoard extends TeachingBoard {
   flushPendingRender() { this.draw(); }
 
   setHover(e) {
+    const touching = (e.buttons || 0) > 0 || Boolean(this.active);
+    if (!touching && this.hoverBlockPoint) {
+      const moved = Math.hypot(e.clientX - this.hoverBlockPoint.x, e.clientY - this.hoverBlockPoint.y);
+      const inGuard = performance.now() < (this.hoverBlockUntil || 0);
+      if ((inGuard && moved < 28) || moved < 14) return;
+      this.hoverBlockPoint = null;
+      this.hoverBlockUntil = 0;
+    }
+    this.cancelHoverFade();
     const { r, scale, x, y } = this.geometry(), p = layoutPoint(e);
     this.hoverPoint = { x: (p.x - r.left - x) / (1600 * scale), y: (p.y - r.top - y) / (900 * scale), radius: 10 / (1600 * scale) };
+    this.hoverAlpha = 1;
     this.queueHover(this.hoverPoint);
+    if (this.hoverIdleTimer) clearTimeout(this.hoverIdleTimer);
+    this.hoverIdleTimer = 0;
+    if (!touching) {
+      this.hoverIdleTimer = setTimeout(() => {
+        this.hoverIdleTimer = 0;
+        this.fadeOutHover(280);
+      }, 650);
+    }
     this.draw();
   }
 

@@ -340,27 +340,79 @@ export class TeachingBoard {
       e.clientY >= rect.top && e.clientY <= rect.bottom;
   }
   hideHoverAfterPen(e) {
-    this.clearHover();
     if (e && Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
       this.hoverBlockPoint = { x: e.clientX, y: e.clientY };
-    } else this.hoverBlockPoint = null;
+      this.hoverBlockUntil = performance.now() + 360;
+    } else {
+      this.hoverBlockPoint = null;
+      this.hoverBlockUntil = 0;
+    }
+    this.fadeOutHover(280);
+  }
+  cancelHoverFade() {
+    if (this.hoverFadeFrame) cancelAnimationFrame(this.hoverFadeFrame);
+    this.hoverFadeFrame = 0;
+  }
+  fadeOutHover(durationMs = 280) {
+    if (this.hoverFrame) cancelAnimationFrame(this.hoverFrame);
+    this.hoverFrame = 0; this.pendingHover = null;
+    if (this.hoverIdleTimer) clearTimeout(this.hoverIdleTimer);
+    this.hoverIdleTimer = 0;
+    if (this.hoverAnnounced) {
+      this.hoverAnnounced = false;
+      this.onHover(null);
+    }
+    if (!this.hoverPoint || (this.hoverAlpha ?? 1) <= 0.01) {
+      this.cancelHoverFade();
+      this.hoverPoint = null;
+      this.hoverAlpha = 0;
+      this.draw();
+      return;
+    }
+    this.cancelHoverFade();
+    const startAlpha = this.hoverAlpha ?? 1;
+    const startedAt = performance.now();
+    const step = (now) => {
+      const progress = Math.min(1, (now - startedAt) / durationMs);
+      if (progress >= 1 || !this.hoverPoint) {
+        this.hoverFadeFrame = 0;
+        this.hoverPoint = null;
+        this.hoverAlpha = 0;
+        this.draw();
+        return;
+      }
+      this.hoverAlpha = startAlpha * (1 - progress);
+      this.draw();
+      this.hoverFadeFrame = requestAnimationFrame(step);
+    };
+    this.hoverFadeFrame = requestAnimationFrame(step);
   }
   setHover(e) {
-    if (this.hoverBlockPoint) {
+    const touching = (e.buttons || 0) > 0 || Boolean(this.active);
+    if (!touching && this.hoverBlockPoint) {
       const moved = Math.hypot(e.clientX - this.hoverBlockPoint.x, e.clientY - this.hoverBlockPoint.y);
-      if (e.buttons === 0 && moved < 12) return;
+      const inGuard = performance.now() < (this.hoverBlockUntil || 0);
+      if ((inGuard && moved < 28) || moved < 14) return;
       this.hoverBlockPoint = null;
+      this.hoverBlockUntil = 0;
     }
     const { r, scale, x, y } = this.geometry();
     const point = layoutPoint(e);
     const px = point.x - r.left, py = point.y - r.top;
     const nx = (px - x) / (scale * 1600), ny = (py - y) / (scale * 900);
-    if (nx < 0 || nx > 1 || ny < 0 || ny > 1) { this.clearHover(); return; }
+    if (nx < 0 || nx > 1 || ny < 0 || ny > 1) { this.fadeOutHover(220); return; }
+    this.cancelHoverFade();
     this.hoverPoint = { x: nx, y: ny, radius: 10 / (scale * 1600) };
+    this.hoverAlpha = 1;
     this.queueHover(this.hoverPoint);
-    if (!this.hoverHeartbeat) this.hoverHeartbeat = setInterval(() => {
-      if (this.hoverPoint) this.onHover(this.hoverPoint);
-    }, 400);
+    if (this.hoverIdleTimer) clearTimeout(this.hoverIdleTimer);
+    this.hoverIdleTimer = 0;
+    if (!touching) {
+      this.hoverIdleTimer = setTimeout(() => {
+        this.hoverIdleTimer = 0;
+        this.fadeOutHover(280);
+      }, 650);
+    }
     this.draw();
   }
   queueHover(position) {
@@ -376,12 +428,14 @@ export class TeachingBoard {
     });
   }
   clearHover() {
+    this.cancelHoverFade();
     if (this.hoverFrame) cancelAnimationFrame(this.hoverFrame);
     this.hoverFrame = 0; this.pendingHover = null;
-    if (this.hoverHeartbeat) clearInterval(this.hoverHeartbeat);
-    this.hoverHeartbeat = 0;
+    if (this.hoverIdleTimer) clearTimeout(this.hoverIdleTimer);
+    this.hoverIdleTimer = 0;
     const hadHover = Boolean(this.hoverPoint) || this.hoverAnnounced;
     this.hoverPoint = null;
+    this.hoverAlpha = 0;
     this.hoverAnnounced = false;
     if (!hadHover) return;
     this.onHover(null); this.draw();
@@ -514,9 +568,9 @@ export class TeachingBoard {
       if (stroke.points.length === 1) { const p = stroke.points[0]; ink.arc(p.x*1600,p.y*900,ink.lineWidth/2,0,Math.PI*2); ink.fill(); } else ink.stroke();
     }
     ctx.setTransform(1,0,0,1,0,0); ctx.drawImage(this.ink,0,0);
-    if (this.hoverPoint) {
+    if (this.hoverPoint && (this.hoverAlpha ?? 1) > 0.01) {
       ctx.setTransform(dpr,0,0,dpr,0,0);
-      ctx.fillStyle = 'rgba(239,35,60,0.25)';
+      ctx.fillStyle = `rgba(239,35,60,${(0.25 * (this.hoverAlpha ?? 1)).toFixed(3)})`;
       ctx.beginPath();
       ctx.arc(x + this.hoverPoint.x * 1600 * scale, y + this.hoverPoint.y * 900 * scale,
         this.hoverPoint.radius * 1600 * scale, 0, Math.PI * 2);

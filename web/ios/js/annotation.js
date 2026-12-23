@@ -284,10 +284,13 @@ export class AnnotationBoard {
     this.dirty = true;
     this.lastContentKey = '';
     this.hoverPoint = null;
+    this.hoverAlpha = 0;
     this.hoverFrame = 0;
-    this.hoverHeartbeat = 0;
+    this.hoverFadeFrame = 0;
+    this.hoverIdleTimer = 0;
     this.hoverAnnounced = false;
     this.hoverBlockPoint = null;
+    this.hoverBlockUntil = 0;
 
     this.#bindPointerEvents();
   }
@@ -943,8 +946,8 @@ export class AnnotationBoard {
         ctx.restore();
       }
     }
-    if (this.hoverPoint && content) {
-      ctx.fillStyle = 'rgba(239,35,60,0.25)';
+    if (this.hoverPoint && this.hoverAlpha > 0.01 && content) {
+      ctx.fillStyle = `rgba(239,35,60,${(0.25 * this.hoverAlpha).toFixed(3)})`;
       ctx.beginPath();
       ctx.arc(content.left + this.hoverPoint.x * content.width,
         content.top + this.hoverPoint.y * content.height, this.hoverPoint.radius * content.width, 0, Math.PI * 2);
@@ -954,23 +957,32 @@ export class AnnotationBoard {
 
   #setHover(event) {
     if (!this.enabled || event.pointerType !== 'pen') return false;
-    if (this.hoverBlockPoint) {
+    const touching = (event.buttons || 0) > 0 || this.activePointerId !== null;
+    if (!touching && this.hoverBlockPoint) {
       const moved = Math.hypot(event.clientX - this.hoverBlockPoint.x, event.clientY - this.hoverBlockPoint.y);
-      if (event.buttons === 0 && moved < 12) return false;
+      const inGuard = performance.now() < this.hoverBlockUntil;
+      if ((inGuard && moved < 28) || moved < 14) return false;
       this.hoverBlockPoint = null;
+      this.hoverBlockUntil = 0;
     }
     const point = this.#toNormalized(event.clientX, event.clientY);
-    if (!point) { this.#clearHover(); return true; }
+    if (!point) { this.#fadeOutHover(); return true; }
     const content = this.#contentRect();
     if (!content || content.width <= 0) { this.#clearHover(); return true; }
+    this.#cancelHoverFade();
     this.#markHoverDirty(this.hoverPoint);
     this.hoverPoint = { ...point, radius: 10 / content.width };
+    this.hoverAlpha = 1;
     this.#markHoverDirty(this.hoverPoint);
     this.#queueHover(this.hoverPoint);
-    if (!this.hoverHeartbeat) {
-      this.hoverHeartbeat = window.setInterval(() => {
-        if (this.hoverPoint) this.onHover(this.hoverPoint);
-      }, 400);
+    if (this.hoverIdleTimer) clearTimeout(this.hoverIdleTimer);
+    this.hoverIdleTimer = 0;
+    if (!touching) {
+      // 悬停静止或部分安卓设备移出感应区未触发 pointerleave 时，自动淡出红点，避免一直残留。
+      this.hoverIdleTimer = window.setTimeout(() => {
+        this.hoverIdleTimer = 0;
+        this.#fadeOutHover();
+      }, 650);
     }
     this.invalidate();
     return true;
@@ -1007,26 +1019,75 @@ export class AnnotationBoard {
     });
   }
 
-  #hideHoverAfterPen(event) {
-    this.#clearHover();
-    if (event && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
-      this.hoverBlockPoint = { x: event.clientX, y: event.clientY };
-    } else {
-      this.hoverBlockPoint = null;
-    }
+  #cancelHoverFade() {
+    if (this.hoverFadeFrame) cancelAnimationFrame(this.hoverFadeFrame);
+    this.hoverFadeFrame = 0;
   }
 
-  #clearHover() {
+  #fadeOutHover(durationMs = 280) {
     if (this.hoverFrame) cancelAnimationFrame(this.hoverFrame);
     this.hoverFrame = 0;
     this.pendingHover = null;
-    if (this.hoverHeartbeat) clearInterval(this.hoverHeartbeat);
-    this.hoverHeartbeat = 0;
+    if (this.hoverIdleTimer) clearTimeout(this.hoverIdleTimer);
+    this.hoverIdleTimer = 0;
+    if (this.hoverAnnounced) {
+      this.hoverAnnounced = false;
+      this.onHover(null);
+    }
+    if (!this.hoverPoint || this.hoverAlpha <= 0.01) {
+      this.#cancelHoverFade();
+      if (this.hoverPoint) {
+        this.#markHoverDirty(this.hoverPoint);
+        this.hoverPoint = null;
+      }
+      this.hoverAlpha = 0;
+      this.invalidate();
+      return;
+    }
+    this.#cancelHoverFade();
+    const startAlpha = this.hoverAlpha;
+    const startedAt = performance.now();
+    const step = (now) => {
+      const progress = Math.min(1, (now - startedAt) / durationMs);
+      this.#markHoverDirty(this.hoverPoint);
+      if (progress >= 1 || !this.hoverPoint) {
+        this.hoverFadeFrame = 0;
+        this.hoverPoint = null;
+        this.hoverAlpha = 0;
+        this.invalidate();
+        return;
+      }
+      this.hoverAlpha = startAlpha * (1 - progress);
+      this.invalidate();
+      this.hoverFadeFrame = requestAnimationFrame(step);
+    };
+    this.hoverFadeFrame = requestAnimationFrame(step);
+  }
+
+  #hideHoverAfterPen(event) {
+    if (event && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+      this.hoverBlockPoint = { x: event.clientX, y: event.clientY };
+      this.hoverBlockUntil = performance.now() + 360;
+    } else {
+      this.hoverBlockPoint = null;
+      this.hoverBlockUntil = 0;
+    }
+    this.#fadeOutHover(280);
+  }
+
+  #clearHover() {
+    this.#cancelHoverFade();
+    if (this.hoverFrame) cancelAnimationFrame(this.hoverFrame);
+    this.hoverFrame = 0;
+    this.pendingHover = null;
+    if (this.hoverIdleTimer) clearTimeout(this.hoverIdleTimer);
+    this.hoverIdleTimer = 0;
     const hadHover = Boolean(this.hoverPoint) || this.hoverAnnounced;
     if (this.hoverPoint) {
       this.#markHoverDirty(this.hoverPoint);
       this.hoverPoint = null;
     }
+    this.hoverAlpha = 0;
     this.hoverAnnounced = false;
     if (!hadHover) return;
     this.onHover(null);
@@ -1124,7 +1185,8 @@ export class AnnotationBoard {
       onLeave: (event) => {
         if (event.pointerType === 'touch') return;
         this.hoverBlockPoint = null;
-        this.#clearHover();
+        this.hoverBlockUntil = 0;
+        this.#fadeOutHover(220);
       },
       onPenUp: (event) => this.#hideHoverAfterPen(event)
     });
@@ -1147,6 +1209,7 @@ export class AnnotationBoard {
       this.pendingStart = null;
       this.pendingPoints = [];
       this.hoverBlockPoint = null;
+      this.hoverBlockUntil = 0;
       this.#setHover(event);
       this.#beginStroke(point);
       return true;
