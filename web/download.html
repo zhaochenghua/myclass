@@ -17,6 +17,10 @@
         --amber: #fbbf24;
       }
       * { box-sizing: border-box; }
+      html, body {
+        overflow-x: hidden;
+        max-width: 100%;
+      }
       body {
         margin: 0;
         min-height: 100vh;
@@ -27,13 +31,17 @@
         line-height: 1.55;
       }
       .wrap {
+        width: 100%;
         max-width: 520px;
+        min-width: 0;
         margin: 0 auto;
         display: flex;
         flex-direction: column;
         gap: 14px;
       }
       .card {
+        width: 100%;
+        min-width: 0;
         background: var(--card);
         border: 1px solid var(--card-border);
         border-radius: 18px;
@@ -151,11 +159,13 @@
       }
       .copy-row {
         display: flex;
+        width: 100%;
+        min-width: 0;
         gap: 8px;
         margin-top: 10px;
       }
       .copy-url {
-        flex: 1 1 auto;
+        flex: 1 1 0;
         min-width: 0;
         padding: 10px 12px;
         border-radius: 10px;
@@ -186,20 +196,23 @@
         inset: 0;
         z-index: 99;
         background: rgba(5, 10, 18, 0.94);
-        padding: max(16px, env(safe-area-inset-top)) 20px 24px;
+        padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
         display: flex;
         flex-direction: column;
+        overflow-y: auto;
+        overflow-x: hidden;
       }
       .inapp-mask[hidden] { display: none; }
       .inapp-arrow-row {
         display: flex;
         justify-content: flex-end;
-        padding-right: 10px;
+        padding-right: 6px;
         margin-bottom: 6px;
+        flex: 0 0 auto;
       }
       .inapp-arrow {
-        width: 78px;
-        height: 78px;
+        width: 72px;
+        height: 72px;
         color: #38bdf8;
         animation: bounce 1.3s ease-in-out infinite;
       }
@@ -208,16 +221,18 @@
         50% { transform: translate(6px, -8px); }
       }
       .inapp-box {
-        max-width: 440px;
+        width: 100%;
+        max-width: min(440px, 100%);
+        min-width: 0;
         margin: 0 auto;
         background: #132035;
         border: 1.5px solid rgba(56, 189, 248, 0.45);
         border-radius: 20px;
-        padding: 20px 18px;
+        padding: 18px 16px;
       }
       .inapp-title {
         margin: 0 0 12px;
-        font-size: 21px;
+        font-size: 20px;
         color: #ffffff;
         line-height: 1.35;
       }
@@ -235,6 +250,12 @@
         gap: 10px;
         font-size: 16px;
         color: #e2e8f0;
+        min-width: 0;
+      }
+      .inapp-steps li > span:last-child {
+        flex: 1 1 0;
+        min-width: 0;
+        overflow-wrap: break-word;
       }
       .inapp-num {
         flex: 0 0 28px;
@@ -265,6 +286,7 @@
         display: flex;
         flex-direction: column;
         gap: 8px;
+        min-width: 0;
       }
       .inapp-extra-note {
         margin: 0;
