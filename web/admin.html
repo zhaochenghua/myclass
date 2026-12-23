@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>管理后台 - 上课投屏平台</title>
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./admin.css?v=20261106-fontdelete">
+  <link rel="stylesheet" href="./admin.css?v=20261223-batchdel1">
   <link rel="stylesheet" href="./research.css?v=20261123a">
 </head>
 <body>
@@ -132,6 +132,7 @@
         <div class="panel-header">
           <h2 id="coursewareTitle">课件列表</h2>
           <div class="panel-actions">
+            <button class="btn-danger" id="batchDeleteCoursewareButton" type="button" hidden>批量删除 (0)</button>
             <label class="upload-share-label" id="shareLabel">
               <input type="checkbox" id="uploadShareCheckbox">
               所有人可见
@@ -151,6 +152,7 @@
         <div class="table-scroll">
           <table class="data-table courseware-table" id="coursewareTable" aria-label="课件列表">
             <colgroup>
+              <col data-col="select">
               <col data-col="title">
               <col data-col="fileName">
               <col data-col="owner" id="ownerCol">
@@ -160,6 +162,7 @@
             </colgroup>
             <thead>
               <tr>
+                <th data-col="select" class="cw-select-col"><input type="checkbox" id="coursewareSelectAll" aria-label="全选课件"></th>
                 <th data-col="title" data-sort-key="title" aria-sort="none"><button type="button" class="sort-button">标题</button><span class="column-resizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="调整标题列宽" title="拖动调整列宽，双击恢复默认"></span></th>
                 <th data-col="fileName" data-sort-key="fileName" aria-sort="none"><button type="button" class="sort-button">文件名</button><span class="column-resizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="调整文件名列宽" title="拖动调整列宽，双击恢复默认"></span></th>
                 <th data-col="owner" data-sort-key="owner" aria-sort="none" id="ownerTh"><button type="button" class="sort-button">所有者</button><span class="column-resizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="调整所有者列宽" title="拖动调整列宽，双击恢复默认"></span></th>
@@ -433,6 +436,6 @@
 
   <script src="./studentRoster.js?v=20260919a"></script>
   <script src="./research.js?v=20261124-https-entry"></script>
-  <script src="./admin.js?v=20261223-cjclass1"></script>
+  <script src="./admin.js?v=20261223-batchdel1"></script>
 </body>
 </html>

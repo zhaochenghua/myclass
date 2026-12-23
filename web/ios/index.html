@@ -24,7 +24,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261223-prepjump1" />
+    <link rel="stylesheet" href="./style.css?v=20261223-batchdel1" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -534,6 +534,7 @@
         <header class="list-header">
           <button class="pill" id="cwListBack" type="button">返回</button>
           <h2 class="list-title">服务器课件</h2>
+          <button class="pill" id="cwListBatch" type="button" hidden>批量删除</button>
           <button class="pill" id="cwListRefresh" type="button">刷新</button>
         </header>
         <div class="list-filter" id="cwManageClassFilter" hidden>
@@ -541,9 +542,13 @@
           <select id="cwManageClass" aria-label="查看班级进度"></select>
         </div>
         <div class="list-body" id="cwListBody"></div>
-        <footer class="list-footer">
+        <footer class="list-footer" id="cwNormalFooter">
           <button class="btn btn-primary" id="cwChenjiButton" type="button" hidden>从晨计生成课件</button>
           <button class="btn btn-primary" id="cwListUpload" type="button">本地上传</button>
+        </footer>
+        <footer class="list-footer cw-batch-footer" id="cwBatchFooter" hidden>
+          <button class="btn btn-ghost" id="cwBatchSelectAll" type="button">全选</button>
+          <button class="btn cw-batch-delete-btn" id="cwBatchDelete" type="button" disabled>删除所选 (0)</button>
         </footer>
         <input id="cwListFileInput" type="file" hidden />
       </section>
@@ -997,7 +1002,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261122-display"></script>
-    <script type="module" src="./js/app.js?v=20261223-thumbann1"></script>
+    <script type="module" src="./js/app.js?v=20261223-batchdel1"></script>
   </body>
 </html>
 

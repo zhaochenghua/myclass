@@ -187,7 +187,14 @@ function showView(name) {
     if (active && $('viewHome')?.contains(active)) active.blur?.();
   }
   if (name !== 'MediaQueue') { mediaListPreviews?.destroy(); mediaListPreviews = null; }
-  if (name !== 'CoursewareList') { coursewareListPreviews?.destroy(); coursewareListPreviews = null; }
+  if (name !== 'CoursewareList') {
+    coursewareListPreviews?.destroy();
+    coursewareListPreviews = null;
+    if (coursewareListState.batchMode) {
+      coursewareListState.batchMode = false;
+      coursewareListState.selectedIds.clear();
+    }
+  }
   if (name !== 'RecordList') { recordListPreviews?.destroy(); recordListPreviews = null; }
   // 兜底：切走录制页时如果还在录（断线、被跳回别的页），直接丢弃这一段，避免后台空转
   if (name !== 'Record' && recordSession.recorder) stopRecordForNavigation();
@@ -3992,10 +3999,13 @@ async function generateChenjiCoursewareFromDialog() {
 
 async function loadServerCourseware({ forManage = false, classId = null } = {}) {
   coursewareManageMode = forManage;
+  coursewareListState.batchMode = false;
+  coursewareListState.selectedIds.clear();
   if (!state.coursewareClient) return;
   const requestId = ++coursewareListRequest;
   state.screen = 'CoursewareList';
   showView('CoursewareList');
+  syncCoursewareBatchUi();
   const manageFilter = $('cwManageClassFilter');
   if (manageFilter) manageFilter.hidden = !forManage;
   const chenjiButton = $('cwChenjiButton');
@@ -4027,8 +4037,113 @@ async function loadServerCourseware({ forManage = false, classId = null } = {}) 
 const coursewareListState = {
   items: [],
   forManage: false,
-  className: ''
+  className: '',
+  batchMode: false,
+  selectedIds: new Set(),
+  batchDeleting: false
 };
+
+function syncCoursewareBatchUi() {
+  const { items, forManage, batchMode, selectedIds, batchDeleting } = coursewareListState;
+  const batchBtn = $('cwListBatch');
+  const refreshBtn = $('cwListRefresh');
+  const normalFooter = $('cwNormalFooter');
+  const batchFooter = $('cwBatchFooter');
+  const selectAllBtn = $('cwBatchSelectAll');
+  const deleteBtn = $('cwBatchDelete');
+  const canBatch = Boolean(forManage && items.length > 0);
+  if (batchBtn) {
+    batchBtn.hidden = !canBatch;
+    batchBtn.textContent = batchMode ? '取消' : '批量删除';
+    batchBtn.disabled = batchDeleting;
+  }
+  if (refreshBtn) refreshBtn.hidden = batchMode;
+  if (normalFooter) normalFooter.hidden = batchMode;
+  if (batchFooter) batchFooter.hidden = !batchMode;
+  const validIds = new Set(items.map((it) => it.id));
+  for (const id of [...selectedIds]) {
+    if (!validIds.has(id)) selectedIds.delete(id);
+  }
+  const selectedCount = selectedIds.size;
+  const allSelected = items.length > 0 && selectedCount === items.length;
+  if (selectAllBtn) {
+    selectAllBtn.textContent = allSelected ? '取消全选' : '全选';
+    selectAllBtn.disabled = batchDeleting || items.length === 0;
+  }
+  if (deleteBtn) {
+    deleteBtn.textContent = batchDeleting ? '正在删除…' : `删除所选 (${selectedCount})`;
+    deleteBtn.disabled = batchDeleting || selectedCount === 0;
+  }
+}
+
+function setCoursewareBatchMode(enabled) {
+  const next = Boolean(enabled && coursewareListState.forManage && coursewareListState.items.length > 0);
+  coursewareListState.batchMode = next;
+  coursewareListState.selectedIds.clear();
+  renderCoursewareList(coursewareListState.items, coursewareListState.forManage, coursewareListState.className);
+}
+
+async function batchDeleteSelectedCourseware() {
+  if (coursewareListState.batchDeleting || !state.coursewareClient) return;
+  const ids = [...coursewareListState.selectedIds];
+  if (!ids.length) return;
+  const tokenSnapshot = state.token;
+  const ok = await showAppDialog({
+    title: '批量删除课件',
+    message: `确定删除已选的 ${ids.length} 份课件？删除后不能恢复。`,
+    confirmText: '确认删除',
+    cancelText: '取消',
+    danger: true
+  });
+  if (ok !== true || state.token !== tokenSnapshot) return;
+
+  coursewareListState.batchDeleting = true;
+  syncCoursewareBatchUi();
+  const deletedIds = new Set();
+  const failures = [];
+  for (const id of ids) {
+    if (state.token !== tokenSnapshot) break;
+    try {
+      await state.coursewareClient.remove(id);
+      deletedIds.add(id);
+    } catch (error) {
+      failures.push(error?.message || '删除失败');
+    }
+  }
+  coursewareListState.batchDeleting = false;
+  if (deletedIds.size > 0) {
+    coursewareListState.items = coursewareListState.items.filter((it) => !deletedIds.has(it.id));
+    recordListItems = recordListItems.filter((it) => !deletedIds.has(it.id));
+    for (const id of deletedIds) {
+      coursewareListState.selectedIds.delete(id);
+      const mediaIdx = state.media.queue.findIndex((it) => it.id === id);
+      if (mediaIdx >= 0) {
+        if (mediaIdx === state.media.index) {
+          endMediaCastSignals();
+          state.media.index = -1;
+        } else if (state.media.index > mediaIdx) {
+          state.media.index -= 1;
+        }
+        state.media.queue.splice(mediaIdx, 1);
+      }
+      if (state.courseware?.id === id) state.courseware = null;
+      if (state.lastCourseware?.id === id) state.lastCourseware = null;
+    }
+    syncHomeQuickCards();
+  }
+  if (!failures.length || coursewareListState.items.length === 0) {
+    coursewareListState.batchMode = false;
+    coursewareListState.selectedIds.clear();
+  }
+  renderCoursewareList(coursewareListState.items, coursewareListState.forManage, coursewareListState.className);
+  if (failures.length && deletedIds.size) {
+    toast(`已删除 ${deletedIds.size} 份，${failures.length} 份删除失败（${failures[0]}）`, { warn: true });
+  } else if (failures.length) {
+    toast(`批量删除失败：${failures[0]}`, { warn: true });
+  } else {
+    toast(`已删除 ${deletedIds.size} 份课件`);
+  }
+}
 
 function sortCoursewareItems(items) {
   return [...items].sort((a, b) => {
@@ -4143,6 +4258,12 @@ function renderCoursewareList(items, forManage, className = '') {
   coursewareListState.items = sorted;
   coursewareListState.forManage = Boolean(forManage);
   coursewareListState.className = className || '';
+  if (!forManage || sorted.length === 0) {
+    coursewareListState.batchMode = false;
+    coursewareListState.selectedIds.clear();
+  }
+  const inBatch = Boolean(coursewareListState.batchMode && forManage);
+  syncCoursewareBatchUi();
 
   const body = $('cwListBody');
   coursewareListPreviews?.destroy();
@@ -4150,11 +4271,13 @@ function renderCoursewareList(items, forManage, className = '') {
   body.innerHTML = '';
   const hint = document.createElement('p');
   hint.className = 'list-scope';
-  hint.textContent = className
-    ? (forManage
-      ? `查看班级：${className} · 长按课件可转发、重命名或删除`
-      : `当前班级：${className} · 长按课件可转发、重命名或删除`)
-    : '长按课件可转发、重命名或删除';
+  hint.textContent = inBatch
+    ? '点击课件即可勾选或取消勾选，选好后点底部「删除所选」'
+    : (className
+      ? (forManage
+        ? `查看班级：${className} · 长按课件可转发、重命名或删除`
+        : `当前班级：${className} · 长按课件可转发、重命名或删除`)
+      : '长按课件可转发、重命名或删除');
   body.appendChild(hint);
 
   if (sorted.length === 0) {
@@ -4163,8 +4286,9 @@ function renderCoursewareList(items, forManage, className = '') {
   }
 
   for (const item of sorted) {
+    const isSelected = inBatch && coursewareListState.selectedIds.has(item.id);
     const row = document.createElement('div');
-    row.className = `cw-item${item.pinned ? ' is-pinned' : ''}`;
+    row.className = `cw-item${item.pinned ? ' is-pinned' : ''}${isSelected ? ' is-batch-selected' : ''}`;
 
     const main = document.createElement('button');
     main.type = 'button';
@@ -4185,7 +4309,9 @@ function renderCoursewareList(items, forManage, className = '') {
     main.querySelector('.cw-item-meta').textContent =
       `${formatBytes(item.size)} · ${formatDate(item.createdAt)}`;
     const thumbnail = coursewareListPreviews.add(item, cwTypeText,
-      item.linkUrl || item.kind === 'html' ? null : () => documentPreview.open(item, { showPrep: forManage && recordableCourseware(item) }));
+      (inBatch || item.linkUrl || item.kind === 'html')
+        ? null
+        : () => documentPreview.open(item, { showPrep: forManage && recordableCourseware(item) }));
     if (thumbnail) {
       if (item.linkUrl) thumbnail.classList.add('is-link');
       else if (item.kind === 'html' || /\.html?(\?|$)/i.test(item.url || '')) thumbnail.classList.add('is-html');
@@ -4197,18 +4323,41 @@ function renderCoursewareList(items, forManage, className = '') {
       main.querySelector('.cw-item-progress-label').textContent = `上次第 ${progress.page} / ${progress.pageCount} 页 · ${Math.round(progress.ratio * 100)}%`;
     } else main.querySelector('.cw-item-progress-label').hidden = true;
 
-    const press = attachCoursewareLongPress(row, item);
-    main.addEventListener('click', () => {
-      if (press.consumeLongPress()) return;
-      if (forManage) {
-        documentPreview.open(item, { showPrep: recordableCourseware(item) });
-        return;
-      }
-      openCourseware(item);
-    });
-
-    row.appendChild(buildCoursewareThumbCol(item, thumbnail));
-    row.appendChild(main);
+    if (inBatch) {
+      const checkWrap = document.createElement('label');
+      checkWrap.className = 'cw-item-check';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = isSelected;
+      checkbox.setAttribute('aria-label', `选择 ${item.title || item.fileName || '课件'}`);
+      checkWrap.appendChild(checkbox);
+      const toggleItem = (checked) => {
+        if (coursewareListState.batchDeleting) return;
+        if (checked) coursewareListState.selectedIds.add(item.id);
+        else coursewareListState.selectedIds.delete(item.id);
+        checkbox.checked = checked;
+        row.classList.toggle('is-batch-selected', checked);
+        syncCoursewareBatchUi();
+      };
+      checkbox.addEventListener('change', () => toggleItem(checkbox.checked));
+      main.addEventListener('click', () => toggleItem(!checkbox.checked));
+      thumbnail?.addEventListener('click', () => toggleItem(!checkbox.checked));
+      row.appendChild(checkWrap);
+      row.appendChild(thumbnail);
+      row.appendChild(main);
+    } else {
+      const press = attachCoursewareLongPress(row, item);
+      main.addEventListener('click', () => {
+        if (press.consumeLongPress()) return;
+        if (forManage) {
+          documentPreview.open(item, { showPrep: recordableCourseware(item) });
+          return;
+        }
+        openCourseware(item);
+      });
+      row.appendChild(buildCoursewareThumbCol(item, thumbnail));
+      row.appendChild(main);
+    }
     body.appendChild(row);
   }
 }
@@ -7595,9 +7744,29 @@ function bindStaticEvents() {
   $('cwFileInput').addEventListener('change', (event) => uploadCourseware(event.target.files?.[0]));
 
   $('cwListBack').addEventListener('click', () => {
+    if (coursewareListState.batchMode) {
+      setCoursewareBatchMode(false);
+      return;
+    }
     // 备课里的课件管理返回备课；课堂里打开的列表仍回功能菜单。
     if (coursewareManageMode) showHome('prepare');
     else showMenu();
+  });
+  $('cwListBatch')?.addEventListener('click', () => {
+    setCoursewareBatchMode(!coursewareListState.batchMode);
+  });
+  $('cwBatchSelectAll')?.addEventListener('click', () => {
+    if (coursewareListState.batchDeleting) return;
+    const allSelected = coursewareListState.items.length > 0
+      && coursewareListState.selectedIds.size === coursewareListState.items.length;
+    coursewareListState.selectedIds.clear();
+    if (!allSelected) {
+      for (const item of coursewareListState.items) coursewareListState.selectedIds.add(item.id);
+    }
+    renderCoursewareList(coursewareListState.items, coursewareListState.forManage, coursewareListState.className);
+  });
+  $('cwBatchDelete')?.addEventListener('click', () => {
+    void batchDeleteSelectedCourseware();
   });
   $('cwListRefresh').addEventListener('click', () => {
     if (coursewareManageMode) manageClassesLoaded = false;

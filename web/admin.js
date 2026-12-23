@@ -55,9 +55,11 @@ let homeworkCreating = false;
 let homeworkSaveToken = 0;
 let classSelectionToken = 0;
 
-const COURSEWARE_DEFAULT_WIDTHS = { title: 230, fileName: 180, owner: 100, size: 90, createdAt: 160, actions: 240 };
+const COURSEWARE_DEFAULT_WIDTHS = { select: 42, title: 230, fileName: 180, owner: 100, size: 90, createdAt: 160, actions: 240 };
 const COURSEWARE_MIN_WIDTH = 64;
 const COURSEWARE_WIDTHS_KEY = 'myclass.admin.courseware.widths.v1';
+const selectedCoursewareIds = new Set();
+let batchDeletingCourseware = false;
 const COURSEWARE_SORT_KEY = 'myclass.admin.courseware.sort.v1';
 let coursewareItems = [];
 let coursewareSort = readCoursewareSort();
@@ -866,15 +868,38 @@ function setupCoursewareTable() {
   window.addEventListener('resize', applyCoursewareWidths);
 }
 
+function syncCoursewareBatchSelection() {
+  const validIds = new Set(coursewareItems.map((c) => c.id));
+  for (const id of [...selectedCoursewareIds]) {
+    if (!validIds.has(id)) selectedCoursewareIds.delete(id);
+  }
+  const total = coursewareItems.length;
+  const selected = selectedCoursewareIds.size;
+  const selectAll = $('#coursewareSelectAll');
+  if (selectAll) {
+    selectAll.disabled = total === 0 || batchDeletingCourseware;
+    selectAll.checked = total > 0 && selected === total;
+    selectAll.indeterminate = selected > 0 && selected < total;
+  }
+  const batchBtn = $('#batchDeleteCoursewareButton');
+  if (batchBtn) {
+    batchBtn.hidden = selected === 0;
+    batchBtn.disabled = batchDeletingCourseware || selected === 0;
+    batchBtn.textContent = batchDeletingCourseware ? '正在删除…' : `批量删除 (${selected})`;
+  }
+}
+
 function renderCoursewareRows() {
   const isAdmin = currentUser?.role === 'admin';
   const tbody = $('#coursewareTableBody');
+  syncCoursewareBatchSelection();
   if (!coursewareItems.length) {
-    tbody.innerHTML = `<tr class="empty-row"><td colspan="${isAdmin ? 6 : 5}">暂无课件</td></tr>`;
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="${isAdmin ? 7 : 6}">暂无课件</td></tr>`;
     return;
   }
   tbody.innerHTML = sortedCoursewareItems().map((c) => `
     <tr>
+      <td class="cw-select-col"><input type="checkbox" class="cw-row-select" data-select-cw="${c.id}" ${selectedCoursewareIds.has(c.id) ? 'checked' : ''} aria-label="选择 ${escapeHtml(c.title)}"></td>
       <td>${escapeHtml(c.title)}${c.playbackProgress ? `<div class="muted">上次播放（未选班级）：第 ${Number(c.playbackProgress.page)} / ${Number(c.playbackProgress.pageCount)} 页</div><progress max="${Number(c.playbackProgress.pageCount)}" value="${Number(c.playbackProgress.page)}"></progress>` : ''}</td>
       <td>${escapeHtml(c.fileName).substring(0, 30)}</td>
       ${isAdmin ? `<td><span class="tag ${c.userId === 'admin' ? 'tag-public' : 'tag-private'}">${escapeHtml(c.owner || '未知')}</span></td>` : ''}
@@ -887,6 +912,15 @@ function renderCoursewareRows() {
       </td>
     </tr>
   `).join('');
+  tbody.querySelectorAll('.cw-row-select').forEach((box) => {
+    box.addEventListener('change', () => {
+      const id = box.dataset.selectCw;
+      if (!id) return;
+      if (box.checked) selectedCoursewareIds.add(id);
+      else selectedCoursewareIds.delete(id);
+      syncCoursewareBatchSelection();
+    });
+  });
   tbody.querySelectorAll('.btn-danger').forEach((btn) => {
     btn.addEventListener('click', () => deleteCourseware(btn.dataset.deleteCw, btn));
   });
@@ -925,10 +959,56 @@ async function loadCourseware() {
 async function deleteCourseware(id, btn) {
   if (!confirm('确定删除该课件？')) return;
   btn.disabled = true;
-  try { await apiDelete(`/courseware/${id}`); loadCourseware(); toast('课件已删除', 'success'); }
-  catch (err) { toast(err.message, 'error'); }
+  try {
+    await apiDelete(`/courseware/${id}`);
+    selectedCoursewareIds.delete(id);
+    loadCourseware();
+    toast('课件已删除', 'success');
+  } catch (err) { toast(err.message, 'error'); }
   btn.disabled = false;
 }
+
+async function batchDeleteCourseware() {
+  if (batchDeletingCourseware) return;
+  const ids = [...selectedCoursewareIds];
+  if (!ids.length) return;
+  if (!confirm(`确定批量删除选中的 ${ids.length} 份课件？删除后不能恢复。`)) return;
+  batchDeletingCourseware = true;
+  syncCoursewareBatchSelection();
+  let deleted = 0;
+  let lastError = '';
+  for (const id of ids) {
+    try {
+      await apiDelete(`/courseware/${id}`);
+      selectedCoursewareIds.delete(id);
+      deleted += 1;
+    } catch (err) {
+      lastError = err?.message || '删除失败';
+    }
+  }
+  batchDeletingCourseware = false;
+  await loadCourseware();
+  const failed = ids.length - deleted;
+  if (failed > 0 && deleted > 0) {
+    toast(`已删除 ${deleted} 份，${failed} 份失败（${lastError}）`, 'error');
+  } else if (failed > 0) {
+    toast(`批量删除失败：${lastError}`, 'error');
+  } else {
+    toast(`已批量删除 ${deleted} 份课件`, 'success');
+  }
+}
+
+$('#coursewareSelectAll')?.addEventListener('change', (event) => {
+  if (batchDeletingCourseware) return;
+  selectedCoursewareIds.clear();
+  if (event.target.checked) {
+    for (const c of coursewareItems) selectedCoursewareIds.add(c.id);
+  }
+  renderCoursewareRows();
+});
+$('#batchDeleteCoursewareButton')?.addEventListener('click', () => {
+  void batchDeleteCourseware();
+});
 
 // 原文件挂在 /public/courseware 静态目录（与播放同一地址，无需令牌）；
 // 链接课件没有原文件，返回空串以便不渲染下载按钮。
