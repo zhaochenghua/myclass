@@ -8,15 +8,42 @@ class AnnotationStore {
   constructor(root) { this.root = root; this.cache = new Map(); this.pageCountCache = new Map(); }
   file(id) { return path.join(this.root, `${id}.jsonl`); }
   async existingIds() {
+    const meta = await this.existingMeta();
+    return meta.strokeIds;
+  }
+  async existingMeta() {
     try {
       const names = await fs.readdir(this.root);
-      const ids = new Set();
-      for (const name of names) {
-        if (name.endsWith('.jsonl')) ids.add(name.slice(0, -6));
-      }
-      return ids;
+      const strokeIds = new Set();
+      const imageIds = new Set();
+      const strokeMtime = new Map();
+      const imageMtime = new Map();
+      await Promise.all(names.map(async name => {
+        const isStroke = name.endsWith('.jsonl');
+        const isImages = name.endsWith('.images.json');
+        if (!isStroke && !isImages) return;
+        const id = isStroke ? name.slice(0, -6) : name.slice(0, -12);
+        if (!id) return;
+        let mtime = 0;
+        try {
+          const stat = await fs.stat(path.join(this.root, name));
+          mtime = Math.round(stat.mtimeMs || 0);
+        } catch {
+          return;
+        }
+        if (isStroke) {
+          strokeIds.add(id);
+          strokeMtime.set(id, mtime);
+        } else {
+          imageIds.add(id);
+          imageMtime.set(id, mtime);
+        }
+      }));
+      return { strokeIds, imageIds, strokeMtime, imageMtime };
     } catch (error) {
-      if (error.code === 'ENOENT') return new Set();
+      if (error.code === 'ENOENT') {
+        return { strokeIds: new Set(), imageIds: new Set(), strokeMtime: new Map(), imageMtime: new Map() };
+      }
       throw error;
     }
   }

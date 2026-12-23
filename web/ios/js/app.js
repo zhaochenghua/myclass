@@ -48,7 +48,7 @@ import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.m
 import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261223-hoverfade1';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261221-share1';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
-import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261217-home';
+import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261223-thumbann1';
 import { createCoursewareLinks } from './coursewareLinks.mjs?v=20261022-reader';
 
 let mediaListPreviews = null;
@@ -2048,7 +2048,7 @@ function showMediaQueue() {
 function renderMediaQueue() {
   const body = $('mediaQueueBody');
   mediaListPreviews?.destroy();
-  mediaListPreviews = new ListPreviews(body);
+  mediaListPreviews = new ListPreviews(body, { getSession: () => ({ apiBase: state.apiBase, token: state.token }) });
   body.innerHTML = '';
   if (state.media.queue.length === 0) {
     body.innerHTML = `<p class="list-empty">${state.media.serverList ? '服务器暂无图片视频' : '还没有选择图片或视频'}</p>`;
@@ -4146,7 +4146,7 @@ function renderCoursewareList(items, forManage, className = '') {
 
   const body = $('cwListBody');
   coursewareListPreviews?.destroy();
-  coursewareListPreviews = new ListPreviews(body);
+  coursewareListPreviews = new ListPreviews(body, { getSession: () => ({ apiBase: state.apiBase, token: state.token }) });
   body.innerHTML = '';
   const hint = document.createElement('p');
   hint.className = 'list-scope';
@@ -4959,7 +4959,7 @@ function renderRecordList(items, message) {
   recordListItems = sortCoursewareItems(Array.isArray(items) ? items : []);
   // 和课件列表一样用懒加载缩略图：PDF 渲染首页、图片直接出图
   recordListPreviews?.destroy();
-  recordListPreviews = new ListPreviews(body);
+  recordListPreviews = new ListPreviews(body, { getSession: () => ({ apiBase: state.apiBase, token: state.token }) });
   body.innerHTML = '';
   if (message) body.insertAdjacentHTML('beforeend', `<p class="list-scope">${message}</p>`);
   body.appendChild(recordListRow(

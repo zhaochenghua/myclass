@@ -386,7 +386,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
         return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
       });
     const visible = [];
-    const annotatedIds = await annotations.existingIds();
+    const { strokeIds: annotatedIds, imageIds: imagedIds, strokeMtime, imageMtime } = await annotations.existingMeta();
     for (const item of items) {
       if (!item.linkUrl) {
         checkId(item.id);
@@ -408,9 +408,17 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
         ? classProgress
         : (own(playbackByUser, ownerKey) ? playbackByUser[ownerKey] : null);
       const pinnedAt = userId ? pinnedAtFor(item, userId) : '';
-      const annotatedPages = (!item.linkUrl && annotatedIds.has(item.id))
+      let annotatedPages = (!item.linkUrl && annotatedIds.has(item.id))
         ? await annotations.annotatedPageCount(item.id).catch(() => 0)
         : 0;
+      const hasImages = !item.linkUrl && imagedIds.has(item.id);
+      if (annotatedPages === 0 && hasImages) {
+        const imgs = await readCoursewareImages(item.id).catch(() => []);
+        if (imgs.length) annotatedPages = new Set(imgs.map(img => Number(img.page) || 1)).size;
+      }
+      const sMtime = !item.linkUrl ? (strokeMtime.get(item.id) || 0) : 0;
+      const iMtime = !item.linkUrl ? (imageMtime.get(item.id) || 0) : 0;
+      const annotationVersion = (sMtime || iMtime) ? `${sMtime}:${iMtime}` : '';
       const pageCount = await cachedPdfPageCount(item);
       visible.push({
         ...publicItem,
@@ -418,7 +426,8 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
         playbackProgress: progress || null,
         pinned: Boolean(pinnedAt),
         pinnedAt: pinnedAt || null,
-        annotatedPages
+        annotatedPages,
+        ...(annotationVersion ? { annotationVersion } : {})
       });
       if (listLimit > 0 && visible.length >= listLimit) break;
     }

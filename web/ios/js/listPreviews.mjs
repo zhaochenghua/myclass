@@ -2,6 +2,7 @@ import { mediaKind } from './mediaFiles.mjs?v=20261012-ios3';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
 import { loadPageMapping, slideEntries } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutRect } from './orientation.mjs?v=20261221-fs1';
+import { drawAnnotationStroke } from './annotation.js?v=20261223-hoverfade1';
 
 export function playbackProgress(item) {
   const saved = item?.playbackProgress;
@@ -102,7 +103,7 @@ function pruneThumbs(db) {
 }
 
 /** 取缩略图：内存 → IndexedDB → 现渲染。objectURL 跟着内存缓存一起复用，重开列表不用重新解码 */
-async function resolveThumb(item, key, signal) {
+async function resolveThumb(item, key, signal, getSession) {
   const hit = cache.get(key);
   if (hit) {
     cache.delete(key);
@@ -111,7 +112,7 @@ async function resolveThumb(item, key, signal) {
   }
   let blob = await readThumb(key);
   if (!blob) {
-    blob = await thumbnail(item, signal);
+    blob = await thumbnail(item, signal, getSession);
     if (blob) writeThumb(key, blob);
   }
   if (!blob || signal.aborted) return null;
@@ -130,7 +131,8 @@ let fileSequence = 0;
 function keyFor(item) {
   const file = item.preparedFile || item.file;
   if (file && !fileKeys.has(file)) fileKeys.set(file, ++fileSequence);
-  return `${file ? `file:${fileKeys.get(file)}` : item.url}:page=${playbackProgress(item)?.physicalPage || 1}`;
+  const ann = item.annotationVersion || (Number(item.annotatedPages) > 0 ? `p${item.annotatedPages}` : '');
+  return `${file ? `file:${fileKeys.get(file)}` : item.url}:page=${playbackProgress(item)?.physicalPage || 1}${ann ? `:ann=${ann}` : ''}`;
 }
 function waitForMedia(media, event, signal, begin) {
   return new Promise((resolve, reject) => {
@@ -149,7 +151,75 @@ function waitForMedia(media, event, signal, begin) {
     try { begin(); } catch (error) { finish(error); }
   });
 }
-async function thumbnail(item, signal) {
+async function compositeThumbAnnotations(canvas, item, pageNumbers, getSession, signal) {
+  const session = typeof getSession === 'function' ? getSession() : null;
+  if (!item?.id || !session?.apiBase || !session?.token) return;
+  if (!item.annotationVersion && !(Number(item.annotatedPages) > 0)) return;
+  let data = null;
+  try {
+    const res = await fetch(`${session.apiBase}/courseware/${encodeURIComponent(item.id)}/annotations`, {
+      headers: { Authorization: `Bearer ${session.token}` },
+      cache: 'no-store',
+      signal
+    });
+    if (!res.ok) return;
+    data = await res.json();
+  } catch {
+    return;
+  }
+  if (!data || signal.aborted) return;
+  const pages = Array.isArray(pageNumbers) && pageNumbers.length ? pageNumbers : [1];
+  const pickByPages = (entries) => {
+    for (let i = pages.length - 1; i >= 0; i--) {
+      const p = Number(pages[i]) || 1;
+      const matched = entries.filter(e => (Number(e?.page) || 1) === p);
+      if (matched.length) return matched;
+    }
+    return [];
+  };
+  const pageImages = pickByPages(Array.isArray(data.images) ? data.images : []);
+  const pageStrokes = pickByPages([...(data.strokes || []), ...(data.active || [])]).map(raw => ({
+    ...raw,
+    colorHex: raw.color || raw.colorHex || '#D00000',
+    width: Number(raw.width) || 4,
+    points: raw.points || []
+  }));
+  if (!pageImages.length && !pageStrokes.length) return;
+
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  if (w <= 0 || h <= 0) return;
+
+  if (pageImages.length) {
+    const loaded = await Promise.all(pageImages.map(img => new Promise(resolve => {
+      if (!img?.url) { resolve(null); return; }
+      const el = new Image();
+      el.crossOrigin = 'anonymous';
+      el.onload = () => resolve({ meta: img, el });
+      el.onerror = () => resolve(null);
+      el.src = img.url;
+    })));
+    if (signal.aborted) return;
+    for (const entry of loaded) {
+      if (!entry) continue;
+      ctx.drawImage(entry.el, entry.meta.x * w, entry.meta.y * h, entry.meta.w * w, entry.meta.h * h);
+    }
+  }
+
+  if (pageStrokes.length) {
+    // 笔迹先画到独立离屏画布，避免橡皮擦 destination-out 擦穿白色背景。
+    const ink = document.createElement('canvas');
+    ink.width = w;
+    ink.height = h;
+    const inkCtx = ink.getContext('2d');
+    const rect = { left: 0, top: 0, width: w, height: h };
+    for (const stroke of pageStrokes) drawAnnotationStroke(inkCtx, stroke, rect);
+    ctx.drawImage(ink, 0, 0);
+    ink.width = ink.height = 0;
+  }
+}
+
+async function thumbnail(item, signal, getSession) {
   const file = item.preparedFile || item.file;
   const kind = mediaKind(file?.name || item.url, file?.type);
   if (item.linkUrl) return null;
@@ -159,6 +229,7 @@ async function thumbnail(item, signal) {
   const local = file ? URL.createObjectURL(file) : null;
   const url = local || item.url;
   let media, pdf;
+  let renderedPages = [1];
   const abortPdf = () => destroyPdfDocument(pdf);
   signal.addEventListener('abort', abortPdf, { once: true });
   try {
@@ -168,7 +239,9 @@ async function thumbnail(item, signal) {
       const mapping = await loadPageMapping(url, pdf.numPages);
       const savedPage = playbackProgress(item)?.physicalPage || 1;
       const page = slideEntries(mapping, pdf.numPages).find(page => page.last >= savedPage);
+      renderedPages = Array.isArray(page?.pages) && page.pages.length ? page.pages : [page?.last || 1];
       await renderPdfPage(pdf, page?.last || 1, canvas, 240);
+      if (!local) await compositeThumbAnnotations(canvas, item, renderedPages, getSession, signal);
     } else {
       media = kind === 'image' ? new Image() : document.createElement('video');
       if (kind === 'video') {
@@ -185,6 +258,7 @@ async function thumbnail(item, signal) {
       canvas.width = Math.max(1, Math.round(width * scale)); canvas.height = Math.max(1, Math.round(height * scale));
       const ctx = canvas.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(media, 0, 0, canvas.width, canvas.height);
+      if (kind === 'image' && !local) await compositeThumbAnnotations(canvas, item, [1], getSession, signal);
     }
     if (signal.aborted) throw new Error('cancelled');
     return await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.8));
@@ -199,8 +273,8 @@ async function thumbnail(item, signal) {
 
 /** Observe the scroll container, not draw events; bounded work and cached small blobs. */
 export class ListPreviews {
-  constructor(root) {
-    this.root = root; this.entries = new Map(); this.running = 0; this.closed = false;
+  constructor(root, { getSession } = {}) {
+    this.root = root; this.getSession = getSession || null; this.entries = new Map(); this.running = 0; this.closed = false;
     this.observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
       for (const entry of entries) {
         const state = this.entries.get(entry.target);
@@ -240,7 +314,7 @@ export class ListPreviews {
       const key = keyFor(state.item);
       (async () => {
         try {
-          const entry = await resolveThumb(state.item, key, signal);
+          const entry = await resolveThumb(state.item, key, signal, this.getSession);
           if (this.closed || signal.aborted || !entry) return;
           // objectURL 由模块级缓存管理，这里只引用，不再单独 revoke
           state.url = entry.url;
