@@ -542,7 +542,7 @@ async function bootstrap() {
         document.removeEventListener('click', autoFullscreen);
         return;
       }
-      if (e.target.closest('#downloadAppButton, #downloadModal, #homeFullscreenButton, #action-btn-admin, #loginModal, #directTeachButton, #teacherLoginForm, #coursewarePicker, #coursewareDropdownMenu, #studentRollControls, #classPickerModal, #studentCountModal, .action-btn-exam, .action-btn-exit')) return;
+      if (e.target.closest('#downloadAppButton, #downloadModal, #homeFullscreenButton, #action-btn-admin, #loginModal, #directTeachButton, #teacherLoginForm, #coursewarePicker, #coursewareDropdownMenu, #studentRollControls, #classPickerModal, #studentCountModal, .cj-cls-overlay, .action-btn-exam, .action-btn-exit')) return;
       document.documentElement.requestFullscreen().catch(() => {});
       document.removeEventListener('click', autoFullscreen);
     };
@@ -963,6 +963,31 @@ function setupStudentRoller() {
   };
   document.getElementById('classPickerConfirm').addEventListener('click', () => applySelection(true));
   document.getElementById('classPickerCancel').addEventListener('click', () => applySelection(false));
+  document.getElementById('classPickerImportChenji')?.addEventListener('click', async () => {
+    if (!token || rolling || preparing) return;
+    try {
+      const { openChenjiClassImporter } = await import('./ios/js/chenjiClassImporter.mjs?v=20261223-cjclass1');
+      const result = await openChenjiClassImporter({
+        apiBase: './api',
+        token,
+        existingClasses: classes,
+        theme: 'dark'
+      });
+      if (!result?.item) return;
+      const data = await classRequest();
+      classes = data.items;
+      selectedClassId = classes.some(item => item.id === result.item.id) ? result.item.id : selectedClassId;
+      renderClassOptions();
+      classError.hidden = true;
+      document.getElementById('classPickerConfirm').disabled = false;
+      feedback(result.updated
+        ? `已更新班级「${result.item.name}」（${result.studentCount} 人）`
+        : `已导入班级「${result.item.name}」（${result.studentCount} 人）`, 'ok', null);
+    } catch (error) {
+      classError.textContent = error?.message || '打开晨计导入失败，请重试';
+      classError.hidden = false;
+    }
+  });
 
   async function setTeacher(nextToken, offerPicker = true) {
     if (nextToken === token) return;

@@ -2034,7 +2034,8 @@ button.file-thumbnail { cursor: pointer; }
 .lesson-class-header p { margin: 0; color: var(--muted); font-size: .8rem; line-height: 1.5; }
 .lesson-class-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 18px 12px; }
 .lesson-class-current { margin: 0 0 10px; color: var(--accent); font-size: .8rem; overflow-wrap: anywhere; }
-.lesson-class-label { display: flex; align-items: center; justify-content: space-between; font-size: .85rem; color: var(--muted); }
+.lesson-class-label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: .85rem; color: var(--muted); }
+.lesson-class-label-actions { display: inline-flex; align-items: center; gap: 12px; flex-shrink: 0; }
 .lesson-class-label .auth-link { font-size: .8rem; }
 .lesson-class-search { margin-bottom: 10px; }
 .lesson-class-search input { margin-top: 4px; }

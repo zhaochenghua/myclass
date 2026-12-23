@@ -9,7 +9,7 @@ let embeddedVideoControls = null;
 import { createPresenter } from './presenter.mjs?v=20261222-prep2';
 let presenterControls = null;
 import { setupClipboardLink } from './clipboardLink.mjs?v=20261223-clip1';
-import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './chenji.mjs?v=20261223-cjimg1';
+import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './chenji.mjs?v=20261223-cjclass1';
 import { createHomeNavigation } from './homeNav.mjs?v=20261217-home';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261221-fs1';
@@ -18,7 +18,7 @@ import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog
 import { createQuickPagePicker } from './quickPage.mjs?v=20261222-prep4';
 import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
 import { openImageCropper, openCoursewareSnipDialog } from './imageCropper.mjs?v=20261222-prep3';
-import { openChenjiAnswerPicker } from './chenjiAnswerPicker.mjs?v=20261223-cjimg1';
+import { openChenjiAnswerPicker } from './chenjiAnswerPicker.mjs?v=20261223-cjclass1';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：
 //   auth -> home(备课 / 上课 / 设置) -> 课堂菜单 -> (live | courseware | record)
@@ -39,7 +39,7 @@ import {
   isIos
 } from './util.js?v=20260919f';
 import { SignalingClient, resolveWebSocketUrl } from './signaling.js?v=20261221-imgfit1';
-import { createClassroom } from './classroom.js?v=20261122-class';
+import { createClassroom } from './classroom.js?v=20261223-cjclass1';
 import { LivePublisher } from './publisher.js';
 import { MediaPipeline } from './pipeline.js?v=20261222-neutral1';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';

@@ -2623,6 +2623,26 @@ $('#refreshClassesButton').addEventListener('click', () => {
   if (classBusy || (rosterDirty && !confirm('刷新将放弃未保存的名单修改，是否继续？'))) return;
   loadTeachingClasses();
 });
+$('#importChenjiClassButton')?.addEventListener('click', async () => {
+  if (!token || classBusy || (rosterDirty && !confirm('当前班级名单尚未保存，导入晨计班级将放弃未保存的修改，是否继续？'))) return;
+  try {
+    const { openChenjiClassImporter } = await import('./ios/js/chenjiClassImporter.mjs?v=20261223-cjclass1');
+    const result = await openChenjiClassImporter({
+      apiBase: API_BASE,
+      token,
+      existingClasses: teachingClasses,
+      ownerKey: currentUser?.id || currentUser?.username || token,
+      theme: 'dark'
+    });
+    if (!result?.item) return;
+    await loadTeachingClasses(result.item.id);
+    toast(result.updated
+      ? `已从晨计更新班级「${result.item.name}」（${result.studentCount} 人）`
+      : `已从晨计导入班级「${result.item.name}」（${result.studentCount} 人）`, 'success');
+  } catch (error) {
+    toast(error?.message || '从晨计导入班级失败', 'error');
+  }
+});
 $('#createClassForm').addEventListener('submit', async event => {
   event.preventDefault();
   if (classBusy || (rosterDirty && !confirm('名单尚未保存，确定添加班级并放弃修改吗？'))) return;

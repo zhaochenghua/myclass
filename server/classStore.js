@@ -473,10 +473,11 @@ function createClassStore(filename) {
     },
     create(ownerId, body) {
       const name = textField(body?.name, '班级名称', 40);
+      const students = body?.students === undefined ? [] : validateStudents(body.students);
       return change(items => {
         if (items.filter(item => item.ownerId === ownerId).length >= 100) throw fail(400, '最多创建 100 个任教班级');
         if (items.some(item => item.ownerId === ownerId && item.name === name)) throw fail(409, '已存在同名班级');
-        const item = { id: randomUUID(), ownerId, name, students: [], revision: 1, updatedAt: new Date().toISOString() };
+        const item = { id: randomUUID(), ownerId, name, students, revision: 1, updatedAt: new Date().toISOString() };
         items.push(item);
         return item;
       });
