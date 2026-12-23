@@ -4809,7 +4809,10 @@ async function insertRecordPage() {
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.error || `生成失败（HTTP ${res.status}）`);
-      session.whiteboardDraft = null;
+      if (session.whiteboardDraft) {
+        session.whiteboardDraft.itemId = data.item.id;
+        session.whiteboardDraft.item = data.item;
+      }
       recordListItems = sortCoursewareItems([data.item, ...recordListItems.filter((it) => it.id !== data.item.id)]);
       await reloadRecordPdfAfterPageChange(data.item, data.targetPage || 2, data.revision);
       toast('已生成 2 页空白 PDF 课件并跳至第 2 页');
@@ -6406,14 +6409,53 @@ function discardRecord() {
   exitRecord();
 }
 
+function hasAnyPrepContent(session) {
+  if ((session.board?.count || 0) > 0) return true;
+  if (Array.isArray(session.board?.images) && session.board.images.length > 0) return true;
+  for (const [page, list] of session.strokes.entries()) {
+    if (page === session.page) continue;
+    if (Array.isArray(list) && list.length > 0) return true;
+  }
+  for (const [page, list] of session.pageImages.entries()) {
+    if (page === session.page) continue;
+    if (Array.isArray(list) && list.length > 0) return true;
+  }
+  return false;
+}
+
 function exitRecord() {
   const session = recordSession;
   const wasAnnotate = session.mode === 'annotate';
   session.board?.endActiveStroke(true);
-  const savePromise = Promise.all([
-    flushCoursewareAnnotations(),
-    flushCoursewareImagesSave()
-  ]);
+  const draft = wasAnnotate ? session.whiteboardDraft : null;
+  const discardEmptyDraft = Boolean(draft) && !hasAnyPrepContent(session);
+  let finalizePromise = Promise.resolve();
+  if (discardEmptyDraft) {
+    // 空白白板（含写后全部清空/撤销且无插图）：取消待提交定时保存，等在途创建/保存结束后直接删除该空白课件。
+    clearTimeout(session.annotationsSaveTimer);
+    session.annotationsSaveTimer = 0;
+    clearTimeout(session.pageImagesSaveTimer);
+    session.pageImagesSaveTimer = 0;
+    const pending = [session.saveChain, draft.promise].filter(Boolean);
+    const client = state.coursewareClient;
+    finalizePromise = Promise.allSettled(pending).then(async () => {
+      const emptyId = draft.itemId;
+      if (!emptyId || !client) return;
+      try {
+        await client.remove(emptyId);
+        recordListItems = recordListItems.filter((it) => it.id !== emptyId);
+        coursewareListState.items = coursewareListState.items.filter((it) => it.id !== emptyId);
+        try { storage.remove(`prepPage.${emptyId}`); } catch { /* ignore */ }
+      } catch {
+        /* 删除失败时不阻塞返回 */
+      }
+    });
+  } else {
+    finalizePromise = Promise.all([
+      flushCoursewareAnnotations(),
+      flushCoursewareImagesSave()
+    ]);
+  }
   hideRecordSavedDialog();
   session.recorder?.cancel();
   session.recorder = null;
@@ -6453,7 +6495,7 @@ function exitRecord() {
   $('recordTimer').textContent = '00:00';
   $('recordTimer').classList.remove('is-recording', 'is-saved', 'is-saving', 'is-save-error');
   if (wasAnnotate) {
-    void savePromise.finally(() => {
+    void finalizePromise.finally(() => {
       openMicroLessonList();
     });
   } else {
