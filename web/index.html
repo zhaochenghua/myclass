@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>上课投屏平台</title>
-    <link rel="stylesheet" href="./style.css?v=20261223-uploadplugin1">
+    <link rel="stylesheet" href="./style.css?v=20261223-uploadplugin3">
     <link rel="stylesheet" href="./certificate.css?v=20261124-http">
     <script defer src="./certificate-help.js?v=20261124-httpsauth"></script>
   </head>
@@ -56,8 +56,7 @@
         <div class="modal-card download-modal-card">
           <h3 id="downloadModalTitle">客户端下载</h3>
           <div class="download-platforms" role="group" aria-label="选择设备平台">
-            <button type="button" data-download-platform="android" aria-pressed="true">安卓/鸿蒙（新版）</button>
-            <button type="button" data-download-platform="android-legacy" aria-pressed="false">安卓旧版</button>
+            <button type="button" data-download-platform="android" aria-pressed="true">安卓/鸿蒙</button>
             <button type="button" data-download-platform="windows" aria-pressed="false">Windows</button>
             <button type="button" data-download-platform="upload-plugin" aria-pressed="false">课件上传插件</button>
             <button type="button" data-download-platform="ios" aria-pressed="false">iOS</button>
@@ -70,6 +69,7 @@
             <p class="download-version" id="downloadVersion"></p>
             <a class="download-link" id="downloadPackageLink">下载安装包</a>
             <p class="download-url" id="downloadUrlText"></p>
+            <p class="download-legacy-note" id="downloadLegacyNote" hidden>如需旧版原生界面：<a id="downloadLegacyLink" download="">下载经典旧版 APK</a></p>
           </section>
           <section id="uploadPluginPanel" aria-label="课件上传插件" hidden>
             <p class="ios-subtitle">安装后在电脑上右击课件即可一键上传。</p>
@@ -438,7 +438,7 @@
     <script defer src="./touchCalibrationMath.js?v=20261014-calibration"></script>
     <script defer src="./touchCalibration.js?v=20261120-same-button"></script>
     <script defer src="./inkRenderer.js?v=20261124-artpen2"></script>
-    <script defer src="./board-sync.js?v=20261118-board"></script><script defer src="./app.js?v=20261223-uploadplugin2"></script>
+    <script defer src="./board-sync.js?v=20261118-board"></script><script defer src="./app.js?v=20261223-uploadplugin3"></script>
   </body>
 </html>
 
