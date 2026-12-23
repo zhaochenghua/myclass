@@ -8,7 +8,7 @@ import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261122-display';
 let embeddedVideoControls = null;
 import { createPresenter } from './presenter.mjs?v=20261222-prep2';
 let presenterControls = null;
-import { setupClipboardLink } from './clipboardLink.mjs?v=20261014-clipboard';
+import { setupClipboardLink } from './clipboardLink.mjs?v=20261223-clip1';
 import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './chenji.mjs?v=20261223-cjimg1';
 import { createHomeNavigation } from './homeNav.mjs?v=20261217-home';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
@@ -710,6 +710,9 @@ function showHome(tab = 'class') {
   showView('Home');
   homeNav?.select(target, { animate: false });
   syncSettingsUI();
+  if (state.token) {
+    setTimeout(() => { clipboardLinkControls?.checkAuto?.(); }, 250);
+  }
 }
 
 function openAdminConsole(returnTab = 'class') {
@@ -7267,8 +7270,18 @@ function bindStaticEvents() {
       canvas: $('cwPageCanvas')
     })
   });
-  setupClipboardLink({
-    getSession: () => ({ token: state.token, apiBase: state.apiBase }),
+  clipboardLinkControls = setupClipboardLink({
+    getSession: () => ({
+      token: state.token,
+      apiBase: state.apiBase,
+      ownerKey: state.user?.id || state.user?.username || ''
+    }),
+    canAutoPrompt: () => {
+      if (!state.token || state.uploadAbort) return false;
+      const overlay = $('overlay');
+      if (overlay && !overlay.hidden) return false;
+      return ['Home', 'Menu', 'CoursewareList', 'CoursewareSource', 'RecordList'].includes(state.screen);
+    },
     onSaved: () => { if (state.screen === 'CoursewareList') return loadServerCourseware({ forManage: coursewareManageMode }); }
   });
   // 蓝牙翻页笔 / 外接键盘翻页（视图隐藏时下面这些按钮不存在，所以挂在 document 上）
@@ -7997,15 +8010,17 @@ async function applyUpdate({ clearCache = false } = {}) {
 // ---------------------------------------------------------------- 安卓壳（WebView）
 
 /** 安卓壳注入了 window.MyClassNative 才加载桥接模块；iPhone / 浏览器不受任何影响。 */
+let clipboardLinkControls = null;
 let nativeShell = null;
 function setupAndroidShell() {
   if (!window.MyClassNative) return;
-  import('./nativeShell.mjs?v=20261221-cwupload1').then(({ setupNativeShell }) => {
+  import('./nativeShell.mjs?v=20261223-clip1').then(({ setupNativeShell }) => {
     nativeShell = setupNativeShell({
       state: () => state,
       toast,
       uploadFile: (file) => uploadCourseware(file),
       isRecording: () => Boolean(recordSession.recorder),
+      checkClipboardLink: (payload) => clipboardLinkControls?.checkAuto?.(payload),
       // 屏幕共享前先让出大屏：结束摄像头直播和图片视频投屏
       prepareScreenShare: () => {
         if (state.media.index >= 0) stopMediaCast();
