@@ -9,8 +9,6 @@ Thumbs.db
 web/public/myclass.apk
 web/public/myclass-windows.exe
 web/public/*.exe
-# Windows 课件上传插件仅约 200KB，纳入 git 便于校内服务器 pull 自动更新
-!web/public/myclass-upload.exe
 web/public/*.apk
 web/public/*.apk.bak
 web/public/*.msi
