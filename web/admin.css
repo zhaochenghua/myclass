@@ -1,4 +1,6 @@
 .admin-document, .admin-document body { height: auto; min-height: 100%; overflow: auto; }
+.cw-select-col { text-align: center !important; padding: 0.4rem !important; width: 42px; }
+.cw-select-col input[type="checkbox"] { width: 17px; height: 17px; margin: 0; vertical-align: middle; accent-color: #ef4444; cursor: pointer; }
 
 .admin-page {
   min-height: 100vh;
