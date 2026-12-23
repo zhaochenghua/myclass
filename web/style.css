@@ -354,8 +354,8 @@ h1 {
 }
 
 .upload-plugin-card .download-description {
-  margin: 0 0 1.1rem;
-  text-align: left;
+  margin: 0 0 1rem;
+  text-align: center;
 }
 
 .upload-plugin-footer {

@@ -318,9 +318,7 @@ const elements = {
   iosDownloadPanel: document.getElementById('iosDownloadPanel'),
   uploadPluginPanel: document.getElementById('uploadPluginPanel'),
   uploadPluginUosLink: document.getElementById('uploadPluginUosLink'),
-  uploadPluginUosUrl: document.getElementById('uploadPluginUosUrl'),
   uploadPluginWinLink: document.getElementById('uploadPluginWinLink'),
-  uploadPluginWinUrl: document.getElementById('uploadPluginWinUrl'),
   iosQr: document.getElementById('iosQr'),
   iosUrlText: document.getElementById('iosUrlText'),
   iosCaQr: document.getElementById('iosCaQr'),
@@ -350,14 +348,8 @@ function setupDownloadEntry() {
     tv: '下载 APK 安装包',
     windows: '下载 Windows 安装程序'
   };
-  if (elements.uploadPluginUosLink) {
-    elements.uploadPluginUosLink.href = linuxUrl;
-    elements.uploadPluginUosUrl.textContent = linuxUrl;
-  }
-  if (elements.uploadPluginWinLink) {
-    elements.uploadPluginWinLink.href = windowsUploadUrl;
-    elements.uploadPluginWinUrl.textContent = windowsUploadUrl;
-  }
+  if (elements.uploadPluginUosLink) elements.uploadPluginUosLink.href = linuxUrl;
+  if (elements.uploadPluginWinLink) elements.uploadPluginWinLink.href = windowsUploadUrl;
   const selectPlatform = (platform) => {
     elements.downloadPlatforms.forEach(button => {
       button.setAttribute('aria-pressed', String(button.dataset.downloadPlatform === platform));
