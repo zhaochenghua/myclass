@@ -2528,9 +2528,10 @@ button[data-tool-icon]::before {
 .preview-status { font-size: 13px; }
 .preview-prep-btn { flex: 0 0 auto; padding: 6px 12px; border: 0; border-radius: 999px; background: #1d4ed8; color: #fff; font: inherit; font-size: 13px; font-weight: 700; min-height: 34px; white-space: nowrap; cursor: pointer; }
 .preview-prep-btn:active { opacity: .85; }
-.cw-item.is-batch-selected { border-color: rgba(248, 113, 113, .75); background: rgba(239, 68, 68, .12); }
+.cw-item.is-batch-selected { border-color: rgba(101, 240, 200, .75); background: rgba(101, 240, 200, .12); }
 .cw-item-check { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; padding-left: 4px; cursor: pointer; }
-.cw-item-check input { width: 22px; height: 22px; margin: 0; accent-color: #ef4444; cursor: pointer; }
+.cw-item-check input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.cw-batch-footer > .btn { white-space: nowrap; padding-inline: 0.65rem; }
 .cw-batch-delete-btn { background: #dc2626 !important; border-color: transparent !important; color: #fff !important; }
 .cw-batch-delete-btn:disabled { opacity: .45; }
 #viewCoursewareList > .list-footer[hidden],

@@ -13,6 +13,7 @@ import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './che
 import { createHomeNavigation } from './homeNav.mjs?v=20261217-home';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261221-fs1';
+import { buildStoreZipBlob } from './simpleZip.mjs?v=20261223-batchops1';
 import { createDocumentPreview } from './documentPreview.mjs?v=20261223-prepjump1';
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261222-prep4';
@@ -4040,22 +4041,23 @@ const coursewareListState = {
   className: '',
   batchMode: false,
   selectedIds: new Set(),
-  batchDeleting: false
+  batchBusy: false
 };
 
 function syncCoursewareBatchUi() {
-  const { items, forManage, batchMode, selectedIds, batchDeleting } = coursewareListState;
+  const { items, forManage, batchMode, selectedIds, batchBusy } = coursewareListState;
   const batchBtn = $('cwListBatch');
   const refreshBtn = $('cwListRefresh');
   const normalFooter = $('cwNormalFooter');
   const batchFooter = $('cwBatchFooter');
   const selectAllBtn = $('cwBatchSelectAll');
+  const shareBtn = $('cwBatchShare');
   const deleteBtn = $('cwBatchDelete');
   const canBatch = Boolean(forManage && items.length > 0);
   if (batchBtn) {
     batchBtn.hidden = !canBatch;
-    batchBtn.textContent = batchMode ? '取消' : '批量删除';
-    batchBtn.disabled = batchDeleting;
+    batchBtn.textContent = batchMode ? '完成' : '批量操作';
+    batchBtn.disabled = batchBusy;
   }
   if (refreshBtn) refreshBtn.hidden = batchMode;
   if (normalFooter) normalFooter.hidden = batchMode;
@@ -4065,14 +4067,19 @@ function syncCoursewareBatchUi() {
     if (!validIds.has(id)) selectedIds.delete(id);
   }
   const selectedCount = selectedIds.size;
+  const shareableCount = items.filter((it) => selectedIds.has(it.id) && !it.linkUrl).length;
   const allSelected = items.length > 0 && selectedCount === items.length;
   if (selectAllBtn) {
     selectAllBtn.textContent = allSelected ? '取消全选' : '全选';
-    selectAllBtn.disabled = batchDeleting || items.length === 0;
+    selectAllBtn.disabled = batchBusy || items.length === 0;
+  }
+  if (shareBtn) {
+    shareBtn.textContent = batchBusy ? '处理中…' : `转发 (${shareableCount})`;
+    shareBtn.disabled = batchBusy || shareableCount === 0;
   }
   if (deleteBtn) {
-    deleteBtn.textContent = batchDeleting ? '正在删除…' : `删除所选 (${selectedCount})`;
-    deleteBtn.disabled = batchDeleting || selectedCount === 0;
+    deleteBtn.textContent = batchBusy ? '处理中…' : `删除 (${selectedCount})`;
+    deleteBtn.disabled = batchBusy || selectedCount === 0;
   }
 }
 
@@ -4084,7 +4091,7 @@ function setCoursewareBatchMode(enabled) {
 }
 
 async function batchDeleteSelectedCourseware() {
-  if (coursewareListState.batchDeleting || !state.coursewareClient) return;
+  if (coursewareListState.batchBusy || !state.coursewareClient) return;
   const ids = [...coursewareListState.selectedIds];
   if (!ids.length) return;
   const tokenSnapshot = state.token;
@@ -4097,7 +4104,7 @@ async function batchDeleteSelectedCourseware() {
   });
   if (ok !== true || state.token !== tokenSnapshot) return;
 
-  coursewareListState.batchDeleting = true;
+  coursewareListState.batchBusy = true;
   syncCoursewareBatchUi();
   const deletedIds = new Set();
   const failures = [];
@@ -4110,7 +4117,7 @@ async function batchDeleteSelectedCourseware() {
       failures.push(error?.message || '删除失败');
     }
   }
-  coursewareListState.batchDeleting = false;
+  coursewareListState.batchBusy = false;
   if (deletedIds.size > 0) {
     coursewareListState.items = coursewareListState.items.filter((it) => !deletedIds.has(it.id));
     recordListItems = recordListItems.filter((it) => !deletedIds.has(it.id));
@@ -4142,6 +4149,74 @@ async function batchDeleteSelectedCourseware() {
     toast(`批量删除失败：${failures[0]}`, { warn: true });
   } else {
     toast(`已删除 ${deletedIds.size} 份课件`);
+  }
+}
+
+async function batchShareSelectedCourseware() {
+  if (coursewareListState.batchBusy) return;
+  const selected = coursewareListState.items.filter((it) => coursewareListState.selectedIds.has(it.id));
+  const shareable = selected.filter((it) => !it.linkUrl);
+  if (!shareable.length) {
+    toast('已选项目中没有可转发的文件（网页链接不支持文件转发）', { warn: true });
+    return;
+  }
+  if (shareable.length === 1) {
+    await sharePrepCourseware(shareable[0]);
+    return;
+  }
+
+  let annotatedMode = false;
+  const hasAnnotatable = shareable.some((it) => Number(it.annotatedPages) > 0 || recordCoursewareKind(it) === 'pdf');
+  if (hasAnnotatable) {
+    const choice = await showAppDialog({
+      title: `批量转发 ${shareable.length} 份课件`,
+      message: '请选择转发版本：「带批注精简转发」会为含批注的课件合成手写批注与页内插图；「转发原文件」直接发送原始课件。',
+      confirmText: '带批注精简转发',
+      cancelText: '转发原文件'
+    });
+    if (choice === null) return;
+    annotatedMode = choice === true;
+  }
+
+  coursewareListState.batchBusy = true;
+  syncCoursewareBatchUi();
+  showOverlay(`正在准备转发 (1 / ${shareable.length})…`);
+  const files = [];
+  const failures = [];
+  try {
+    for (let i = 0; i < shareable.length; i++) {
+      const item = shareable[i];
+      setOverlayText(`正在准备转发 (${i + 1} / ${shareable.length})：${item.title || item.fileName || '课件'}`);
+      try {
+        const useAnnot = annotatedMode && (Number(item.annotatedPages) > 0 || recordCoursewareKind(item) === 'pdf');
+        const { file } = await prepareShareCoursewareFile(item, { annotatedMode: useAnnot });
+        if (file) files.push(file);
+      } catch (error) {
+        failures.push(item.title || item.fileName || '课件');
+      }
+    }
+    if (!files.length) {
+      hideOverlay();
+      toast('未能准备可转发的文件，请重试', { warn: true });
+      return;
+    }
+    if (files.length === 1) {
+      hideOverlay();
+      await deliverShareFile(files[0], files[0].name);
+    } else {
+      await deliverShareFiles(files, `MyClass课件(${files.length}份)`);
+    }
+    if (failures.length) {
+      toast(`已准备 ${files.length} 份，另有 ${failures.length} 份失败`, { warn: true });
+    }
+    setCoursewareBatchMode(false);
+  } catch (error) {
+    hideOverlay();
+    toast(error?.message || '批量转发失败，请重试', { warn: true });
+  } finally {
+    hideOverlay();
+    coursewareListState.batchBusy = false;
+    syncCoursewareBatchUi();
   }
 }
 
@@ -4272,7 +4347,7 @@ function renderCoursewareList(items, forManage, className = '') {
   const hint = document.createElement('p');
   hint.className = 'list-scope';
   hint.textContent = inBatch
-    ? '点击课件即可勾选或取消勾选，选好后点底部「删除所选」'
+    ? '点击课件即可勾选或取消勾选，支持批量转发或删除'
     : (className
       ? (forManage
         ? `查看班级：${className} · 长按课件可转发、重命名或删除`
@@ -4332,7 +4407,7 @@ function renderCoursewareList(items, forManage, className = '') {
       checkbox.setAttribute('aria-label', `选择 ${item.title || item.fileName || '课件'}`);
       checkWrap.appendChild(checkbox);
       const toggleItem = (checked) => {
-        if (coursewareListState.batchDeleting) return;
+        if (coursewareListState.batchBusy) return;
         if (checked) coursewareListState.selectedIds.add(item.id);
         else coursewareListState.selectedIds.delete(item.id);
         checkbox.checked = checked;
@@ -5332,55 +5407,49 @@ async function exportAnnotatedImageBlob(item, strokes, pageImages) {
   });
 }
 
-async function sharePrepCourseware(item) {
-  if (!item || item.linkUrl) {
-    toast('该课件不支持转发文件', { warn: true });
+async function deliverShareFiles(files, bundleLabel = 'MyClass课件') {
+  if (!Array.isArray(files) || !files.length) return;
+  if (files.length === 1) {
+    hideOverlay();
+    await deliverShareFile(files[0], files[0].name);
     return;
   }
-  const source = recordPdfUrl(item) || item.url || '';
-  if (!source) {
-    toast('课件地址无效', { warn: true });
-    return;
-  }
-  // 若正在画板里转发当前课件，先落盘待保存的笔迹和插图
-  if (state.screen === 'Record' && recordSession.mode === 'annotate' && !recordSession.whiteboardActive) {
-    recordSession.board?.endActiveStroke(true);
-    await Promise.all([flushCoursewareAnnotations(), flushCoursewareImagesSave()]);
-  }
-
-  const kind = recordCoursewareKind(item);
-  let annotatedMode = false;
-  if (kind === 'pdf') {
-    const choice = await showAppDialog({
-      title: '转发课件',
-      message: '「带批注精简转发」会合成手写批注与页内插图，并自动略过无批注的动画过程页（保留每张幻灯片最终页、有批注页和插入页）。',
-      confirmText: '带批注精简转发',
-      cancelText: '转发原文件'
-    });
-    if (choice === null) return;
-    annotatedMode = choice === true;
-  } else if (kind === 'image') {
-    const savedPreview = item.id ? await fetchCoursewareAnnotationsMap(item.id) : { strokes: new Map(), images: new Map() };
-    const hasOverlay = (savedPreview.strokes.get(1)?.length || 0) > 0 || (savedPreview.images.get(1)?.length || 0) > 0;
-    if (hasOverlay) {
-      const choice = await showAppDialog({
-        title: '转发图片',
-        message: '这张图片包含手写批注或页内插图，请选择要转发的版本：',
-        confirmText: '带批注转发',
-        cancelText: '转发原图'
-      });
-      if (choice === null) return;
-      annotatedMode = choice === true;
+  // 手机浏览器（如 iOS Safari / Chrome）优先用系统多文件分享面板直接一次转发多个文件
+  if (!hasNativeFileShare() && typeof navigator.share === 'function') {
+    let canMulti = true;
+    try {
+      canMulti = typeof navigator.canShare !== 'function' || navigator.canShare({ files });
+    } catch { canMulti = false; }
+    if (canMulti) {
+      hideOverlay();
+      try {
+        await navigator.share({ files, title: bundleLabel });
+        return;
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+      }
     }
   }
+  // Android 壳单文件通道及桌面浏览器：自动打包为一个 ZIP 压缩包再转发/下载，避免多次弹窗或被拦截
+  setOverlayText(`正在打包 ${files.length} 份课件为压缩包…`);
+  const zipBlob = await buildStoreZipBlob(files);
+  const stamp = formatDate(new Date().toISOString()).replace(/-/g, '');
+  const zipName = `MyClass课件打包_${stamp}_${files.length}份.zip`;
+  const zipFile = new File([zipBlob], zipName, { type: 'application/zip' });
+  hideOverlay();
+  await deliverShareFile(zipFile, bundleLabel);
+}
 
+async function prepareShareCoursewareFile(item, { annotatedMode = false } = {}) {
+  const source = recordPdfUrl(item) || item.url || '';
+  if (!source) throw new Error('课件地址无效');
+  const kind = recordCoursewareKind(item);
   const cleanStem = String(item.title || item.fileName || '课件')
     .replace(/\.[^.]{1,8}$/, '')
     .replace(/[\\/:*?"<>|\r\n]/g, '-')
     .trim()
     .slice(0, 72) || '课件';
 
-  showOverlay(annotatedMode ? '正在合成带批注文件…' : '正在准备转发文件…');
   let tempPdf = null;
   try {
     if (annotatedMode && kind === 'pdf') {
@@ -5423,23 +5492,19 @@ async function sharePrepCourseware(item) {
       const sourcePages = Number(res.headers.get('X-Source-Pages')) || 0;
       const blob = await res.blob();
       const file = new File([blob], `${cleanStem}-含批注.pdf`, { type: 'application/pdf' });
-      hideOverlay();
-      if (exportedPages > 0 && sourcePages > exportedPages) {
-        toast(`已精简合成 ${exportedPages} 页（原 ${sourcePages} 页）`);
-      }
-      await deliverShareFile(file, item.title || file.name);
-      return;
+      return { file, exportedPages, sourcePages };
     }
 
     if (annotatedMode && kind === 'image') {
       const savedData = item.id
         ? await fetchCoursewareAnnotationsMap(item.id)
         : { strokes: new Map(), images: new Map() };
-      const blob = await exportAnnotatedImageBlob(item, savedData.strokes.get(1) || [], savedData.images.get(1) || []);
-      const file = new File([blob], `${cleanStem}-含批注.jpg`, { type: 'image/jpeg' });
-      hideOverlay();
-      await deliverShareFile(file, item.title || file.name);
-      return;
+      const hasOverlay = (savedData.strokes.get(1)?.length || 0) > 0 || (savedData.images.get(1)?.length || 0) > 0;
+      if (hasOverlay) {
+        const blob = await exportAnnotatedImageBlob(item, savedData.strokes.get(1) || [], savedData.images.get(1) || []);
+        const file = new File([blob], `${cleanStem}-含批注.jpg`, { type: 'image/jpeg' });
+        return { file, exportedPages: 0, sourcePages: 0 };
+      }
     }
 
     const originalSource = item.originalUrl || source;
@@ -5451,13 +5516,65 @@ async function sharePrepCourseware(item) {
     const blob = await response.blob();
     const mime = guessCoursewareMime(originalSource, (blob.type || '').split(';')[0].trim() || 'application/octet-stream');
     const file = new File([blob], fileName, { type: mime });
+    return { file, exportedPages: 0, sourcePages: 0 };
+  } finally {
+    if (tempPdf) destroyPdfDocument(tempPdf);
+  }
+}
+
+async function sharePrepCourseware(item) {
+  if (!item || item.linkUrl) {
+    toast('该课件不支持转发文件', { warn: true });
+    return;
+  }
+  const source = recordPdfUrl(item) || item.url || '';
+  if (!source) {
+    toast('课件地址无效', { warn: true });
+    return;
+  }
+  // 若正在画板里转发当前课件，先落盘待保存的笔迹和插图
+  if (state.screen === 'Record' && recordSession.mode === 'annotate' && !recordSession.whiteboardActive) {
+    recordSession.board?.endActiveStroke(true);
+    await Promise.all([flushCoursewareAnnotations(), flushCoursewareImagesSave()]);
+  }
+
+  const kind = recordCoursewareKind(item);
+  let annotatedMode = false;
+  if (kind === 'pdf') {
+    const choice = await showAppDialog({
+      title: '转发课件',
+      message: '「带批注精简转发」会合成手写批注与页内插图，并自动略过无批注的动画过程页（保留每张幻灯片最终页、有批注页和插入页）。',
+      confirmText: '带批注精简转发',
+      cancelText: '转发原文件'
+    });
+    if (choice === null) return;
+    annotatedMode = choice === true;
+  } else if (kind === 'image') {
+    const savedPreview = item.id ? await fetchCoursewareAnnotationsMap(item.id) : { strokes: new Map(), images: new Map() };
+    const hasOverlay = (savedPreview.strokes.get(1)?.length || 0) > 0 || (savedPreview.images.get(1)?.length || 0) > 0;
+    if (hasOverlay) {
+      const choice = await showAppDialog({
+        title: '转发图片',
+        message: '这张图片包含手写批注或页内插图，请选择要转发的版本：',
+        confirmText: '带批注转发',
+        cancelText: '转发原图'
+      });
+      if (choice === null) return;
+      annotatedMode = choice === true;
+    }
+  }
+
+  showOverlay(annotatedMode ? '正在合成带批注文件…' : '正在准备转发文件…');
+  try {
+    const { file, exportedPages, sourcePages } = await prepareShareCoursewareFile(item, { annotatedMode });
     hideOverlay();
+    if (exportedPages > 0 && sourcePages > exportedPages) {
+      toast(`已精简合成 ${exportedPages} 页（原 ${sourcePages} 页）`);
+    }
     await deliverShareFile(file, item.title || file.name);
   } catch (error) {
     hideOverlay();
     toast(error?.message || '转发失败，请重试', { warn: true });
-  } finally {
-    if (tempPdf) destroyPdfDocument(tempPdf);
   }
 }
 
@@ -7756,7 +7873,7 @@ function bindStaticEvents() {
     setCoursewareBatchMode(!coursewareListState.batchMode);
   });
   $('cwBatchSelectAll')?.addEventListener('click', () => {
-    if (coursewareListState.batchDeleting) return;
+    if (coursewareListState.batchBusy) return;
     const allSelected = coursewareListState.items.length > 0
       && coursewareListState.selectedIds.size === coursewareListState.items.length;
     coursewareListState.selectedIds.clear();
@@ -7764,6 +7881,9 @@ function bindStaticEvents() {
       for (const item of coursewareListState.items) coursewareListState.selectedIds.add(item.id);
     }
     renderCoursewareList(coursewareListState.items, coursewareListState.forManage, coursewareListState.className);
+  });
+  $('cwBatchShare')?.addEventListener('click', () => {
+    void batchShareSelectedCourseware();
   });
   $('cwBatchDelete')?.addEventListener('click', () => {
     void batchDeleteSelectedCourseware();
