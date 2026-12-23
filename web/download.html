@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1320" />
+    <title>下载 MyClass 投屏 App</title>
+    <style>
+      :root {
+        --bg: #0b1320;
+        --card: #131e30;
+        --card-border: rgba(148, 163, 184, 0.2);
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --accent: #38bdf8;
+        --emerald: #34d399;
+        --amber: #fbbf24;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        background: radial-gradient(circle at top, #13233b 0%, var(--bg) 58%);
+        color: var(--text);
+        padding: max(18px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom));
+        line-height: 1.55;
+      }
+      .wrap {
+        max-width: 520px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--card-border);
+        border-radius: 18px;
+        padding: 18px 16px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+      }
+      .hero {
+        text-align: center;
+        padding-top: 22px;
+      }
+      .badge {
+        display: inline-block;
+        padding: 4px 12px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 700;
+        color: #7dd3fc;
+        background: rgba(56, 189, 248, 0.14);
+        border: 1px solid rgba(56, 189, 248, 0.32);
+        margin-bottom: 10px;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 24px;
+        line-height: 1.25;
+      }
+      .ver {
+        margin: 0 0 16px;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        width: 100%;
+        min-height: 52px;
+        padding: 12px 18px;
+        border-radius: 14px;
+        border: 0;
+        font: inherit;
+        font-size: 18px;
+        font-weight: 700;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      .btn-primary {
+        background: linear-gradient(135deg, #38bdf8, #2dd4bf);
+        color: #04151c;
+        box-shadow: 0 8px 22px rgba(56, 189, 248, 0.28);
+      }
+      .btn-primary:active { opacity: 0.85; }
+      .btn-secondary {
+        margin-top: 10px;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        color: #e2e8f0;
+        font-size: 15px;
+        min-height: 46px;
+      }
+      .status-note {
+        margin: 12px 0 0;
+        font-size: 14px;
+        color: #a7f3d0;
+      }
+      .status-note[hidden] { display: none; }
+      h2 {
+        margin: 0 0 10px;
+        font-size: 17px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .brand-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 12px;
+      }
+      .brand-tab {
+        padding: 6px 12px;
+        border-radius: 999px;
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        background: rgba(255, 255, 255, 0.04);
+        color: #cbd5e1;
+        font: inherit;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .brand-tab.is-active {
+        background: rgba(56, 189, 248, 0.2);
+        border-color: var(--accent);
+        color: #ffffff;
+      }
+      .steps {
+        margin: 0;
+        padding-left: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        font-size: 15px;
+        color: #e2e8f0;
+      }
+      .steps li strong { color: #fde68a; }
+      .tip-box {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: rgba(251, 191, 36, 0.1);
+        border: 1px solid rgba(251, 191, 36, 0.3);
+        font-size: 14px;
+        color: #fde68a;
+      }
+      .copy-row {
+        display: flex;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .copy-url {
+        flex: 1 1 auto;
+        min-width: 0;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(15, 23, 42, 0.85);
+        border: 1px solid rgba(148, 163, 184, 0.24);
+        color: #cbd5e1;
+        font-size: 13px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .copy-btn {
+        flex: 0 0 auto;
+        padding: 0 14px;
+        border-radius: 10px;
+        border: 1px solid rgba(56, 189, 248, 0.45);
+        background: rgba(56, 189, 248, 0.16);
+        color: #bae6fd;
+        font: inherit;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      /* 微信 / QQ / 钉钉内置浏览器全屏引导遮罩 */
+      .inapp-mask {
+        position: fixed;
+        inset: 0;
+        z-index: 99;
+        background: rgba(5, 10, 18, 0.94);
+        padding: max(16px, env(safe-area-inset-top)) 20px 24px;
+        display: flex;
+        flex-direction: column;
+      }
+      .inapp-mask[hidden] { display: none; }
+      .inapp-arrow-row {
+        display: flex;
+        justify-content: flex-end;
+        padding-right: 10px;
+        margin-bottom: 6px;
+      }
+      .inapp-arrow {
+        width: 78px;
+        height: 78px;
+        color: #38bdf8;
+        animation: bounce 1.3s ease-in-out infinite;
+      }
+      @keyframes bounce {
+        0%, 100% { transform: translate(0, 0); }
+        50% { transform: translate(6px, -8px); }
+      }
+      .inapp-box {
+        max-width: 440px;
+        margin: 0 auto;
+        background: #132035;
+        border: 1.5px solid rgba(56, 189, 248, 0.45);
+        border-radius: 20px;
+        padding: 20px 18px;
+      }
+      .inapp-title {
+        margin: 0 0 12px;
+        font-size: 21px;
+        color: #ffffff;
+        line-height: 1.35;
+      }
+      .inapp-steps {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .inapp-steps li {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        font-size: 16px;
+        color: #e2e8f0;
+      }
+      .inapp-num {
+        flex: 0 0 28px;
+        height: 28px;
+        border-radius: 999px;
+        background: var(--accent);
+        color: #04151c;
+        font-weight: 800;
+        font-size: 15px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .inapp-dots {
+        display: inline-block;
+        padding: 1px 8px;
+        margin: 0 3px;
+        border-radius: 6px;
+        background: rgba(255, 255, 255, 0.14);
+        font-weight: 800;
+        letter-spacing: 2px;
+        color: #ffffff;
+      }
+      .inapp-extra {
+        margin-top: 16px;
+        padding-top: 14px;
+        border-top: 1px solid rgba(148, 163, 184, 0.18);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .inapp-extra-note {
+        margin: 0;
+        font-size: 13px;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <!-- 微信 / QQ / 钉钉内打开时的强提示遮罩 -->
+    <div class="inapp-mask" id="inAppMask" hidden role="dialog" aria-modal="true" aria-labelledby="inAppTitle">
+      <div class="inapp-arrow-row" aria-hidden="true">
+        <svg class="inapp-arrow" viewBox="0 0 80 80" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M16 66 C 34 56, 52 38, 62 14" />
+          <path d="M46 16 L 63 12 L 66 29" />
+        </svg>
+      </div>
+      <div class="inapp-box">
+        <h2 class="inapp-title" id="inAppTitle">请用系统浏览器打开下载</h2>
+        <ol class="inapp-steps">
+          <li>
+            <span class="inapp-num">1</span>
+            <span>点击页面右上角的 <span class="inapp-dots">···</span> 按钮</span>
+          </li>
+          <li>
+            <span class="inapp-num">2</span>
+            <span>选择 <strong>「在浏览器打开」</strong>（或「在默认浏览器中打开」）</span>
+          </li>
+          <li>
+            <span class="inapp-num">3</span>
+            <span>打开浏览器后会自动开始下载，按页面指引安装即可</span>
+          </li>
+        </ol>
+        <div class="inapp-extra">
+          <p class="inapp-extra-note" id="inAppReason">微信内置浏览器会拦截安卓安装包（APK）下载，切换到手机浏览器即可正常下载。</p>
+          <a class="btn btn-secondary" id="inAppWebLink" href="./ios/">不想安装？点此直接用网页版</a>
+          <div class="copy-row">
+            <span class="copy-url" id="inAppUrlText"></span>
+            <button type="button" class="copy-btn" id="inAppCopyBtn">复制链接</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <main class="wrap">
+      <section class="card hero">
+        <span class="badge" id="pkgBadge">安卓 / 鸿蒙客户端</span>
+        <h1 id="pkgTitle">MyClass 课堂投屏</h1>
+        <p class="ver" id="pkgVersion">正在读取版本信息…</p>
+        <a class="btn btn-primary" id="downloadBtn" href="./myclass.apk">立即下载安装包（APK）</a>
+        <p class="status-note" id="autoNote" hidden>已自动开始下载，请在浏览器「下载管理」或顶部通知栏查看进度</p>
+        <a class="btn btn-secondary" href="./ios/">免安装 · 直接使用网页版（推荐普通老师）</a>
+      </section>
+
+      <section class="card">
+        <h2>安装受阻？按手机品牌放行</h2>
+        <div class="brand-tabs" id="brandTabs" role="tablist">
+          <button type="button" class="brand-tab" data-brand="huawei">华为 / 鸿蒙</button>
+          <button type="button" class="brand-tab" data-brand="xiaomi">小米 / 红米</button>
+          <button type="button" class="brand-tab" data-brand="oppo">OPPO / 一加</button>
+          <button type="button" class="brand-tab" data-brand="vivo">vivo / iQOO</button>
+          <button type="button" class="brand-tab" data-brand="other">其他安卓</button>
+        </div>
+        <ol class="steps" id="brandSteps"></ol>
+        <div class="tip-box" id="brandTip"></div>
+      </section>
+
+      <section class="card">
+        <h2>下载遇到问题？</h2>
+        <p style="margin:0;font-size:14px;color:#cbd5e1;">
+          若当前浏览器下载失败，可复制下方链接粘贴到手机自带浏览器打开：
+        </p>
+        <div class="copy-row">
+          <span class="copy-url" id="pageUrlText"></span>
+          <button type="button" class="copy-btn" id="copyBtn">复制链接</button>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        var platform = params.get('platform') || 'android';
+        var isLegacy = platform === 'android-legacy';
+        var ua = navigator.userAgent || '';
+
+        var isWeChat = /MicroMessenger/i.test(ua);
+        var isQQ = /\bQQ\//i.test(ua) && !/MQQBrowser/i.test(ua);
+        var isDingTalk = /DingTalk/i.test(ua);
+        var isInApp = isWeChat || isQQ || isDingTalk;
+
+        var pkgTitle = document.getElementById('pkgTitle');
+        var pkgBadge = document.getElementById('pkgBadge');
+        var pkgVersion = document.getElementById('pkgVersion');
+        var downloadBtn = document.getElementById('downloadBtn');
+        var autoNote = document.getElementById('autoNote');
+        var pageUrlText = document.getElementById('pageUrlText');
+        var inAppUrlText = document.getElementById('inAppUrlText');
+
+        if (isLegacy) {
+          pkgBadge.textContent = '安卓经典旧版';
+          pkgTitle.textContent = 'MyClass 投屏（经典旧版）';
+          downloadBtn.href = './myclass-legacy.apk';
+        }
+
+        var shareUrl = window.location.href;
+        pageUrlText.textContent = shareUrl;
+        inAppUrlText.textContent = shareUrl;
+
+        function copyText(btn) {
+          var done = function () {
+            var old = btn.textContent;
+            btn.textContent = '已复制';
+            setTimeout(function () { btn.textContent = old; }, 1800);
+          };
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(shareUrl).then(done).catch(function () { fallbackCopy(done); });
+          } else {
+            fallbackCopy(done);
+          }
+        }
+        function fallbackCopy(onDone) {
+          var ta = document.createElement('textarea');
+          ta.value = shareUrl;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); onDone(); } catch (e) {}
+          ta.remove();
+        }
+        document.getElementById('copyBtn').addEventListener('click', function () { copyText(this); });
+        document.getElementById('inAppCopyBtn').addEventListener('click', function () { copyText(this); });
+
+        // 分品牌安装放行指引
+        var GUIDES = {
+          huawei: {
+            steps: [
+              '下载完成后点击安装包；若弹出风险提示，点底部 <strong>「了解风险」</strong> → 勾选 <strong>「已了解此应用未经检测」</strong> → 点 <strong>「继续安装」</strong>。',
+              '若提示「纯净模式增强防护，禁止外部来源应用安装」，进入手机 <strong>设置 → 系统和更新 → 纯净模式</strong>，临时关闭 <strong>「增强防护」</strong> 后再点击安装。',
+              '安装完成后，以后功能更新都会自动生效，无需反复重装。'
+            ],
+            tip: '小提示：如果只是投课件、手写备课或拍照投屏，也可以直接点上方「直接使用网页版」并在华为浏览器中「添加到桌面」，免安装无拦截。'
+          },
+          xiaomi: {
+            steps: [
+              '下载完成后点击安装包，按提示允许浏览器「安装未知应用」。',
+              '若小米安全守护弹出风险拦截，点 <strong>「继续安装」</strong> 或 <strong>「单次安装授权」</strong> 并验证锁屏密码。',
+              '如果仍被云端拦截无法点击继续，请 <strong>临时开启飞行模式（断网）</strong>，再打开文件管理点击刚下载的 APK 安装，装完关闭飞行模式即可。'
+            ],
+            tip: '断网（飞行模式）安装可有效绕过澎湃 OS / MIUI 的云端安全拦截，学校自研软件可放心安装。'
+          },
+          oppo: {
+            steps: [
+              '下载完成后点击安装包，首次需在提示中开启「允许来自此来源的应用」。',
+              '弹出安全提示时，点击 <strong>「继续安装」 / 「仍要安装」</strong>，输入锁屏密码确认即可。',
+              '若系统持续拦截，可 <strong>临时断开 Wi-Fi 与流量（或开启飞行模式）</strong> 后再点击安装包安装。'
+            ],
+            tip: 'OPPO / 一加 / 真我手机安装完成后，可在系统设置中保持正常网络使用，不影响后续校内校外连接。'
+          },
+          vivo: {
+            steps: [
+              '下载完成后点击安装包，允许浏览器「安装未知应用」。',
+              '若提示「高风险/未上架应用」，点击 <strong>「继续安装」</strong> 并输入锁屏密码确认。',
+              '若按钮置灰无法继续，请 <strong>临时开启飞行模式</strong> 后进入「文件管理 → 安装包」点击安装，装好再恢复网络。'
+            ],
+            tip: 'vivo / iQOO 手机开启飞行模式安装本地 APK 非常稳定，装完恢复联网即可正常登录。'
+          },
+          other: {
+            steps: [
+              '点击上方「立即下载安装包」，等待浏览器下载完成。',
+              '点击下载完成的 APK 文件，如系统提示「禁止安装未知来源应用」，点击「设置」允许当前浏览器安装后返回即可。',
+              '若遇系统安全管家拦截，选择「仍要安装 / 继续安装」，或临时断网后再点击本地安装包安装。'
+            ],
+            tip: '如果只是日常播放课件、手写备课、拍照投屏，也可以直接使用上方「免安装网页版」。'
+          }
+        };
+
+        function detectBrand() {
+          if (/HarmonyOS|HUAWEI|HONOR|HMSCore/i.test(ua)) return 'huawei';
+          if (/Xiaomi|Redmi|MI\s|MIX\s|POCO|MIUI|HyperOS/i.test(ua)) return 'xiaomi';
+          if (/OPPO|OnePlus|realme|ColorOS|PBEM|PBCM|CPH/i.test(ua)) return 'oppo';
+          if (/vivo|iQOO|OriginOS|Funtouch/i.test(ua)) return 'vivo';
+          return 'other';
+        }
+
+        var brandTabs = document.getElementById('brandTabs');
+        var brandSteps = document.getElementById('brandSteps');
+        var brandTip = document.getElementById('brandTip');
+
+        function selectBrand(brand) {
+          var guide = GUIDES[brand] || GUIDES.other;
+          brandTabs.querySelectorAll('.brand-tab').forEach(function (btn) {
+            btn.classList.toggle('is-active', btn.dataset.brand === brand);
+          });
+          brandSteps.innerHTML = guide.steps.map(function (s) { return '<li>' + s + '</li>'; }).join('');
+          brandTip.textContent = guide.tip;
+        }
+        brandTabs.addEventListener('click', function (e) {
+          var btn = e.target.closest('.brand-tab');
+          if (btn) selectBrand(btn.dataset.brand);
+        });
+        selectBrand(detectBrand());
+
+        // 微信 / QQ / 钉钉内置浏览器：直接展示右上角引导遮罩，不触发会被拦截的下载
+        if (isInApp) {
+          var appName = isWeChat ? '微信' : (isQQ ? 'QQ' : '钉钉');
+          document.getElementById('inAppReason').textContent =
+            appName + '内置浏览器会拦截安卓安装包（APK）下载，切换到手机浏览器即可正常下载安装。';
+          document.getElementById('inAppMask').hidden = false;
+        }
+
+        // 读取服务端真实版本号与下载地址
+        fetch('./api/config', { cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (cfg) {
+            if (!cfg) return;
+            var ver = isLegacy ? (cfg.legacyApkVersion || '') : (cfg.apkVersion || '');
+            var directUrl = isLegacy ? (cfg.legacyApkUrl || './myclass-legacy.apk') : (cfg.apkUrl || './myclass.apk');
+            pkgVersion.textContent = ver ? ('最新版本：v' + ver + ' · 学校正式签名') : '学校正式签名安装包';
+            downloadBtn.href = directUrl;
+            if (!isInApp && /Android|HarmonyOS/i.test(ua)) {
+              autoNote.hidden = false;
+              setTimeout(function () {
+                window.location.href = directUrl;
+              }, 450);
+            }
+          })
+          .catch(function () {
+            pkgVersion.textContent = '学校正式签名安装包';
+          });
+      })();
+    </script>
+  </body>
+</html>
