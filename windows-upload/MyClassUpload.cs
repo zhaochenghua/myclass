@@ -18,14 +18,14 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("MyClass 课件上传插件")]
 [assembly: AssemblyDescription("Windows 资源管理器右键一键上传课件到 MyClass 投屏平台")]
 [assembly: AssemblyProduct("MyClass 课件上传")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyFileVersion("1.0.2.0")]
 
 namespace MyClassUpload
 {
     static class Program
     {
-        public const string Version = "1.0.1";
+        public const string Version = "1.0.2";
         public const string AppTitle = "MyClass 课件上传";
         public const string DefaultInternalServer = "http://10.30.13.1/myclass";
         public const string DefaultExternalServer = "https://myclass.imst.xyz/myclass";
@@ -1213,10 +1213,29 @@ namespace MyClassUpload
             return ok;
         }
 
+        private static bool ReadBool(Dictionary<string, object> dict, string key)
+        {
+            object val;
+            if (dict == null || !dict.TryGetValue(key, out val) || val == null) return false;
+            if (val is bool) return (bool)val;
+            bool parsed;
+            return bool.TryParse(val.ToString(), out parsed) && parsed;
+        }
+
+        private static int ReadInt(Dictionary<string, object> dict, string key, int fallback)
+        {
+            object val;
+            if (dict == null || !dict.TryGetValue(key, out val) || val == null) return fallback;
+            try { return Convert.ToInt32(val); }
+            catch { return fallback; }
+        }
+
         private void RunUploads()
         {
             List<string> succeeded = new List<string>();
             List<string> failed = new List<string>();
+            int totalImported = 0;
+            bool hasBatch = false;
 
             // 每次上传前探测网络：只要校内通畅一律优先走校内，仅校内不通时临时切校外
             UpdateUi(delegate { detailLabel.Text = "正在探测校内 / 校外服务器…"; });
@@ -1246,6 +1265,7 @@ namespace MyClassUpload
                 if (cancelled) break;
                 string filePath = files[i];
                 string fileName = Path.GetFileName(filePath);
+                bool isZip = string.Equals(Path.GetExtension(fileName), ".zip", StringComparison.OrdinalIgnoreCase);
                 long fileSize = 0;
                 try { fileSize = new FileInfo(filePath).Length; } catch { }
                 int currentIdx = i + 1;
@@ -1264,7 +1284,7 @@ namespace MyClassUpload
                     attempt++;
                     try
                     {
-                        MyClassApi.UploadFile(
+                        Dictionary<string, object> res = MyClassApi.UploadFile(
                             activeServer,
                             activeToken,
                             filePath,
@@ -1277,7 +1297,9 @@ namespace MyClassUpload
                                     bar.Value = pct;
                                     if (sent >= total)
                                     {
-                                        detailLabel.Text = routeTag + "文件已传输完成，服务器正在转换处理课件…";
+                                        detailLabel.Text = routeTag + (isZip
+                                            ? "文件已传输完成，服务器正在解压并批量导入课件…"
+                                            : "文件已传输完成，服务器正在转换处理课件…");
                                     }
                                     else
                                     {
@@ -1289,8 +1311,27 @@ namespace MyClassUpload
                             delegate(HttpWebRequest r) { activeRequest = r; }
                         );
                         activeRequest = null;
-                        succeeded.Add(fileName);
-                        Program.Log("上传成功(" + activeServer + "): " + fileName);
+                        if (ReadBool(res, "batch"))
+                        {
+                            hasBatch = true;
+                            int importedCount = Math.Max(1, ReadInt(res, "importedCount", 1));
+                            int skippedCount = Math.Max(0, ReadInt(res, "skippedCount", 0));
+                            int failedCount = Math.Max(0, ReadInt(res, "failedCount", 0));
+                            totalImported += importedCount;
+                            List<string> notes = new List<string>();
+                            notes.Add("已解压导入 " + importedCount + " 份课件");
+                            if (skippedCount > 0) notes.Add("跳过 " + skippedCount + " 个");
+                            if (failedCount > 0) notes.Add("失败 " + failedCount + " 个");
+                            string summaryLabel = fileName + "（" + string.Join("，", notes.ToArray()) + "）";
+                            succeeded.Add(summaryLabel);
+                            Program.Log("批量上传成功(" + activeServer + "): " + summaryLabel);
+                        }
+                        else
+                        {
+                            totalImported += 1;
+                            succeeded.Add(fileName);
+                            Program.Log("上传成功(" + activeServer + "): " + fileName);
+                        }
                         break;
                     }
                     catch (OperationCanceledException)
@@ -1340,9 +1381,18 @@ namespace MyClassUpload
                 {
                     bar.Value = 100;
                     titleLabel.ForeColor = Color.FromArgb(15, 118, 110);
-                    titleLabel.Text = succeeded.Count == 1
-                        ? "上传成功：" + succeeded[0]
-                        : string.Format("全部 {0} 个课件上传成功！", succeeded.Count);
+                    if (hasBatch)
+                    {
+                        titleLabel.Text = succeeded.Count == 1
+                            ? "上传成功：" + succeeded[0]
+                            : string.Format("上传成功：共导入 {0} 份课件！", totalImported);
+                    }
+                    else
+                    {
+                        titleLabel.Text = succeeded.Count == 1
+                            ? "上传成功：" + succeeded[0]
+                            : string.Format("全部 {0} 个课件上传成功！", succeeded.Count);
+                    }
                     detailLabel.Text = "已同步到当前账号课件库，窗口将在 2 秒后自动关闭。";
                     cancelBtn.Text = "完成";
                     cancelBtn.Enabled = true;
@@ -1419,7 +1469,7 @@ namespace MyClassUpload
                 TextAlign = ContentAlignment.MiddleCenter,
                 ForeColor = Color.FromArgb(3, 105, 161),
                 Font = new Font("Microsoft YaHei UI", 10f),
-                Text = "把课件文件拖到这里，或点击这里选择文件立即上传\n（支持 PPT / PDF / Word / HTML / 图片 / 视频，也可右键文件一键上传）",
+                Text = "把课件文件或 ZIP 压缩包拖到这里，或点击选择文件上传\n（支持 PPT/PDF/Word/HTML/图片/视频，ZIP 自动解压批量导入）",
                 Cursor = Cursors.Hand
             };
             dropText.Click += delegate { PickFilesAndUpload(); };

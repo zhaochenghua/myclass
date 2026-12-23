@@ -32,7 +32,7 @@ import uuid
 from http.client import HTTPConnection, HTTPSConnection
 from urllib.parse import unquote, urlparse
 
-VERSION = '1.1.0'
+VERSION = '1.1.1'
 
 # 与 server/PUBLIC_BASE_URL 的默认值保持一致，可在登录窗口里改成实际地址。
 DEFAULT_SERVER = 'http://10.30.13.1/myclass'
@@ -49,7 +49,7 @@ SUPPORTED_EXT = (
     '.mp4', '.mov', '.avi', '.webm', '.mkv', '.3gp',
     '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp',
 )
-SUPPORTED_TEXT = 'PDF、PPT/PPTX、DOC/DOCX、ZIP、HTML、图片、视频'
+SUPPORTED_TEXT = 'PDF、PPT/PPTX、DOC/DOCX、ZIP（自动解压批量导入）、HTML、图片、视频'
 
 APP_NAME = 'MyClass 课件上传'
 NOTIFY_ICON = 'document-send'
@@ -357,7 +357,8 @@ class ZenityReporter(object):
             raise Cancelled()
 
     def begin_file(self, path, index, count):
-        self._write('# [%d/%d] %s\n' % (index, count, os.path.basename(path)))
+        suffix = '（ZIP 自动解压批量导入）' if path.lower().endswith('.zip') else ''
+        self._write('# [%d/%d] %s%s\n' % (index, count, os.path.basename(path), suffix))
 
     def progress(self, overall):
         if self.process is not None and self.process.poll() is not None:
@@ -424,7 +425,8 @@ class TkReporter(object):
         self.title_label.config(text='正在上传 %d 个文件（%s）…' % (len(files), format_size(total)))
 
     def begin_file(self, path, index, count):
-        self.state['file'] = '[%d/%d] %s' % (index, count, os.path.basename(path))
+        suffix = '（ZIP 自动解压批量导入）' if path.lower().endswith('.zip') else ''
+        self.state['file'] = '[%d/%d] %s%s' % (index, count, os.path.basename(path), suffix)
 
     def progress(self, overall):
         self.state['overall'] = overall
@@ -731,7 +733,10 @@ def make_job(server, token, files, share):
                     log('上传失败 %s: %s' % (path, error))
                     results.append({'path': path, 'ok': False, 'message': str(error)})
                 else:
-                    log('上传成功 %s -> %s' % (path, data.get('url')))
+                    if data.get('batch'):
+                        log('批量上传成功 %s -> 已导入 %s 份课件' % (path, data.get('importedCount')))
+                    else:
+                        log('上传成功 %s -> %s' % (path, data.get('url')))
                     results.append({'path': path, 'ok': True, 'data': data})
                 done += size
                 if reporter.cancelled:
@@ -790,14 +795,39 @@ def ensure_token(ui, config):
     return do_login(ui, config, force=True)
 
 
+def _format_ok_entry(item):
+    name = os.path.basename(item['path'])
+    data = item.get('data') or {}
+    if not data.get('batch'):
+        return name
+    imported = int(data.get('importedCount') or 1)
+    skipped = int(data.get('skippedCount') or 0)
+    failed = int(data.get('failedCount') or 0)
+    notes = ['已解压导入 %d 份课件' % imported]
+    if skipped > 0:
+        notes.append('跳过 %d 个' % skipped)
+    if failed > 0:
+        notes.append('失败 %d 个' % failed)
+    return '%s（%s）' % (name, '，'.join(notes))
+
+
 def summarize(ui, results, skipped):
     ok = [item for item in results if item['ok']]
     failed = [item for item in results if not item['ok']]
+    has_batch = any((item.get('data') or {}).get('batch') for item in ok)
+    total_imported = sum(
+        int((item.get('data') or {}).get('importedCount') or 1)
+        if (item.get('data') or {}).get('batch') else 1
+        for item in ok
+    )
     lines = []
     if ok:
-        lines.append('已上传 %d 个课件到 MyClass：' % len(ok))
+        if has_batch:
+            lines.append('已批量导入 %d 份课件到 MyClass：' % total_imported)
+        else:
+            lines.append('已上传 %d 个课件到 MyClass：' % len(ok))
         for item in ok:
-            lines.append('  • %s' % os.path.basename(item['path']))
+            lines.append('  • %s' % _format_ok_entry(item))
     if failed:
         if lines:
             lines.append('')
@@ -822,8 +852,11 @@ def summarize(ui, results, skipped):
     if failed:
         ui.error('上传未全部成功' if ok else '上传失败', message)
     else:
-        names = '、'.join(os.path.basename(item['path']) for item in ok)
-        notice = '已上传 %d 个课件：%s' % (len(ok), names)
+        names = '、'.join(_format_ok_entry(item) for item in ok)
+        if has_batch:
+            notice = '已导入 %d 份课件：%s' % (total_imported, names)
+        else:
+            notice = '已上传 %d 个课件：%s' % (len(ok), names)
         if not ui.notify(notice):
             ui.info('上传成功', message)
     if missing:

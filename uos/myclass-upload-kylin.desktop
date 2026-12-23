@@ -18,12 +18,12 @@ Tooltip=把选中的课件上传到 MyClass 上课投屏平台
 Tooltip[zh_CN]=把选中的课件上传到 MyClass 上课投屏平台
 Icon=@ICON@
 Profiles=myclass-upload;
-MimeType=application/pdf;application/vnd.ms-powerpoint;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/msword;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/zip;text/html;image/jpeg;image/png;image/gif;image/webp;image/bmp;video/mp4;video/quicktime;video/x-msvideo;video/webm;video/x-matroska;video/3gpp;
+MimeType=application/pdf;application/vnd.ms-powerpoint;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/msword;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/zip;application/x-zip-compressed;text/html;image/jpeg;image/png;image/gif;image/webp;image/bmp;video/mp4;video/quicktime;video/x-msvideo;video/webm;video/x-matroska;video/3gpp;
 Exec=@EXEC@ %F
 
 [X-Action-Profile myclass-upload]
 Name=上传到 MyClass 课件库
 Tooltip=把选中的课件上传到 MyClass 上课投屏平台
 Exec=@EXEC@ %F
-MimeTypes=application/pdf;application/vnd.ms-powerpoint;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/msword;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/zip;text/html;image/jpeg;image/png;image/gif;image/webp;image/bmp;video/mp4;video/quicktime;video/x-msvideo;video/webm;video/x-matroska;video/3gpp;
+MimeTypes=application/pdf;application/vnd.ms-powerpoint;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/msword;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/zip;application/x-zip-compressed;text/html;image/jpeg;image/png;image/gif;image/webp;image/bmp;video/mp4;video/quicktime;video/x-msvideo;video/webm;video/x-matroska;video/3gpp;
 SelectionCount=*

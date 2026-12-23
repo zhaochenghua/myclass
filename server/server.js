@@ -16,6 +16,7 @@ const { createChenjiSession } = require('./chenjiSession');
 const { createChenjiCredentialStore } = require('./chenjiCredentials');
 const { createChenjiCoursewareGenerator } = require('./chenjiCourseware');
 const { decodeCoursewareFileName, resolveFriendlyUploadFileName } = require('./coursewareFilename');
+const { extractCoursewareZip } = require('./coursewareZip');
 const { createCoursewareAdjustments } = require('./coursewareAdjustments');
 const { expandAnimations, PROFILE: ANIMATION_PROFILE, STATIC_PROFILE } = require('./expandAnimations');
 const { createClassStore } = require('./classStore');
@@ -1036,39 +1037,102 @@ app.post(`${PATH_PREFIX}/api/courseware`, requireAuth, upload.single('file'), as
     // share=true → 所有人可见(owner=admin)；否则仅上传者可见(owner=userId)
     const ownerId = req.body.share === 'true' && !req.user.temporary ? 'admin' : req.user.id;
     const uploadId = req.get('X-Upload-Id') || '';
-    let uploadFile = req.file;
-    let uploadName = await resolveFriendlyUploadFileName(req.file.path, preferredCoursewareName(req.file, req.body));
-    const originalExt = path.extname(uploadName);
-    if (VIDEO_EXTENSIONS.has(originalExt.toLowerCase()) && VIDEO_TRANSCODE_ENABLED) {
-      convertedPath = path.join(tempRoot, `${req.file.filename}.transcoded.mp4`);
+    const uploadName = await resolveFriendlyUploadFileName(req.file.path, preferredCoursewareName(req.file, req.body));
+    const originalExt = path.extname(uploadName).toLowerCase();
+
+    async function publishSingleUploadedFile(fileObj, rawName, itemUploadId) {
+      let currentFile = fileObj;
+      let currentName = await resolveFriendlyUploadFileName(fileObj.path, rawName);
+      const ext = path.extname(currentName);
+      let itemConvertedPath = '';
       try {
-        const converted = await transcodeVideoToMp4(req.file.path, convertedPath);
-        const uploadStem = path.basename(uploadName, originalExt);
-        uploadName = `${uploadStem}.mp4`;
-        uploadFile = {
-          ...req.file,
-          path: convertedPath,
-          originalname: uploadName,
-          mimetype: 'video/mp4',
-          size: converted.size
-        };
-        // 转码成功后立刻丢弃源视频，避免 4K/HEVC 原文件继续占用临时盘。
-        await fs.promises.rm(req.file.path, { force: true }).catch(error => {
-          console.warn('清理视频源文件失败:', error.message);
-        });
-      } catch (error) {
-        console.warn('视频转码失败:', error.message);
-        if (error.code === 'FFMPEG_NOT_FOUND') {
-          throw publicError(503, '服务器未安装视频转码组件（ffmpeg），请联系管理员');
+        if (VIDEO_EXTENSIONS.has(ext.toLowerCase()) && VIDEO_TRANSCODE_ENABLED) {
+          itemConvertedPath = path.join(tempRoot, `${crypto.randomUUID()}.transcoded.mp4`);
+          try {
+            const converted = await transcodeVideoToMp4(currentFile.path, itemConvertedPath);
+            const uploadStem = path.basename(currentName, ext);
+            currentName = `${uploadStem}.mp4`;
+            currentFile = {
+              ...currentFile,
+              path: itemConvertedPath,
+              originalname: currentName,
+              mimetype: 'video/mp4',
+              size: converted.size
+            };
+            await fs.promises.rm(fileObj.path, { force: true }).catch(error => {
+              console.warn('清理视频源文件失败:', error.message);
+            });
+          } catch (error) {
+            console.warn('视频转码失败:', error.message);
+            if (error.code === 'FFMPEG_NOT_FOUND') {
+              throw publicError(503, '服务器未安装视频转码组件（ffmpeg），请联系管理员');
+            }
+            if (error.code === 'FFMPEG_TIMEOUT') {
+              throw publicError(422, '视频转码超时，请缩短或裁剪视频后重试');
+            }
+            throw publicError(422, '视频转码失败，请确认视频没有损坏后重试');
+          }
         }
-        if (error.code === 'FFMPEG_TIMEOUT') {
-          throw publicError(422, '视频转码超时，请缩短或裁剪视频后重试');
+        const item = await publishCourseware(currentFile, req.body, ownerId, itemUploadId, currentName);
+        recordUsage(req.user, 'uploads', { bytes: item.size, uniqueId: item.id });
+        return item;
+      } finally {
+        if (itemConvertedPath) {
+          await fs.promises.rm(itemConvertedPath, { force: true }).catch(() => {});
         }
-        throw publicError(422, '视频转码失败，请确认视频没有损坏后重试');
       }
     }
-    const result = await publishCourseware(uploadFile, req.body, ownerId, uploadId, uploadName);
-    recordUsage(req.user, 'uploads', { bytes: result.size, uniqueId: result.id });
+
+    // ZIP 压缩包：自动解压并批量导入其中所有支持的课件文件
+    if (originalExt === '.zip') {
+      const extracted = await extractCoursewareZip(req.file.path, {
+        tempRoot,
+        maxTotalBytes: Math.max(COURSEWARE_MAX_BYTES * 2, 2 * 1024 * 1024 * 1024)
+      });
+      try {
+        if (!extracted.entries.length) {
+          throw publicError(400, '压缩包内没有可导入的课件文件（支持 PDF、PPT、Word、HTML、图片、视频）');
+        }
+        const importedItems = [];
+        const errors = [];
+        const missingFonts = [];
+        for (let i = 0; i < extracted.entries.length; i++) {
+          const entry = extracted.entries[i];
+          const entryUploadId = uploadId ? `${uploadId}-${i + 1}`.slice(0, 80) : '';
+          try {
+            const item = await publishSingleUploadedFile(
+              { path: entry.filePath, originalname: entry.fileName, size: entry.size, mimetype: 'application/octet-stream' },
+              entry.fileName,
+              entryUploadId
+            );
+            importedItems.push(item);
+            for (const family of (item.missingFonts || [])) {
+              if (!missingFonts.includes(family)) missingFonts.push(family);
+            }
+          } catch (error) {
+            errors.push(`${entry.fileName}：${error?.publicMessage || error?.message || '导入失败'}`);
+          }
+        }
+        if (!importedItems.length) {
+          throw publicError(422, errors[0] || '压缩包内课件全部导入失败');
+        }
+        res.json({
+          ...importedItems[0],
+          batch: true,
+          importedCount: importedItems.length,
+          skippedCount: extracted.skippedCount,
+          failedCount: errors.length,
+          items: importedItems,
+          errors,
+          ...(missingFonts.length ? { missingFonts } : {})
+        });
+        return;
+      } finally {
+        await extracted.cleanup();
+      }
+    }
+
+    const result = await publishSingleUploadedFile(req.file, uploadName, uploadId);
     res.json(result);
   } catch (error) {
     next(error);
