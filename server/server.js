@@ -133,6 +133,7 @@ function getPackageUrl(req, platform) {
   if (platform === 'windows') {
     return `${getDownloadBaseUrl(req)}/myclass-windows.exe?v=${encodeURIComponent(readVersions().windowsVersion)}`;
   }
+  if (platform === 'windows-upload') return `${getDownloadBaseUrl(req)}/public/myclass-upload.exe`;
   if (platform === 'tv') return `${getDownloadBaseUrl(req)}/public/myclass-tv.apk`;
   // Linux 课件上传插件：dpkg 安装包由 uos/build-deb.sh 生成，部署在 web/public 下。
   // 统信 UOS / Deepin 已适配；银河麒麟（peony）为待实测分支，见 uos/myclass-upload-kylin.desktop。
@@ -362,6 +363,7 @@ app.get(`${PATH_PREFIX}/api/config`, (req, res) => {
     legacyApkUrl: getLegacyApkUrl(req),
     windowsVersion,
     windowsUrl: getPackageUrl(req, 'windows'),
+    windowsUploadUrl: getPackageUrl(req, 'windows-upload'),
     tvUrl: getPackageUrl(req, 'tv'),
     linuxUrl: getPackageUrl(req, 'linux'),
     iosVersion,
