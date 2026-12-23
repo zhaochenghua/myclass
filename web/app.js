@@ -315,6 +315,8 @@ const elements = {
   downloadVersion: document.getElementById('downloadVersion'),
   downloadPackageLink: document.getElementById('downloadPackageLink'),
   downloadUrlText: document.getElementById('downloadUrlText'),
+  downloadLegacyNote: document.getElementById('downloadLegacyNote'),
+  downloadLegacyLink: document.getElementById('downloadLegacyLink'),
   iosDownloadPanel: document.getElementById('iosDownloadPanel'),
   uploadPluginPanel: document.getElementById('uploadPluginPanel'),
   uploadPluginUosLink: document.getElementById('uploadPluginUosLink'),
@@ -337,17 +339,19 @@ bootstrap();
 function setupDownloadEntry() {
   const { apkUrl, apkVersion, legacyApkUrl, legacyApkVersion, windowsUrl, windowsVersion, windowsUploadUrl, tvUrl, iosUrl, iosVersion, linuxUrl } = state.config;
   const packages = {
-    android: { title: '安卓/鸿蒙投屏 App（新版·推荐）', description: '全新曜黑大字界面，与 iOS 端实时同步，内置校内证书、扫码连接、屏幕共享、分享上传课件与音量键翻页。', url: apkUrl, version: apkVersion },
-    'android-legacy': { title: '安卓/鸿蒙投屏 App（经典旧版）', description: '原有原生界面旧版，供习惯旧版操作的老师选用（若已装新版需先卸载再安装旧版；启动时提示更新点“稍后”即可）。', url: legacyApkUrl, version: legacyApkVersion },
+    android: { title: '安卓/鸿蒙投屏 App', description: '全新曜黑大字界面，与 iOS 端实时同步，内置校内证书、扫码连接、屏幕共享、分享上传课件与音量键翻页。', url: apkUrl, version: apkVersion },
     windows: { title: 'Windows 投屏程序', description: '在 Windows 电脑上下载安装，也可用手机扫码获取下载地址。', url: windowsUrl, version: windowsVersion },
     tv: { title: '安卓 TV 大屏接收端', description: '安装在安卓电视或大屏上接收投屏，可下载安装包后通过 U 盘安装。', url: tvUrl }
   };
   const packageLinkLabels = {
-    android: '下载新版 APK 安装包',
-    'android-legacy': '下载旧版 APK 安装包',
+    android: '下载 APK 安装包',
     tv: '下载 APK 安装包',
     windows: '下载 Windows 安装程序'
   };
+  if (elements.downloadLegacyLink && legacyApkUrl) {
+    elements.downloadLegacyLink.href = legacyApkUrl;
+    elements.downloadLegacyLink.textContent = legacyApkVersion ? `下载经典旧版 APK（${legacyApkVersion}）` : '下载经典旧版 APK';
+  }
   if (elements.uploadPluginUosLink) elements.uploadPluginUosLink.href = linuxUrl;
   if (elements.uploadPluginWinLink) elements.uploadPluginWinLink.href = windowsUploadUrl;
   const selectPlatform = (platform) => {
@@ -368,6 +372,9 @@ function setupDownloadEntry() {
     elements.downloadPackageLink.download = '';
     elements.downloadPackageLink.textContent = packageLinkLabels[platform] || '下载安装包';
     elements.downloadUrlText.textContent = item.url;
+    if (elements.downloadLegacyNote) {
+      elements.downloadLegacyNote.hidden = platform !== 'android' || !legacyApkUrl;
+    }
     elements.downloadQr.hidden = false;
     elements.downloadQr.alt = `${item.title}下载二维码`;
     elements.downloadQr.src = `./api/download-qrcode.svg?platform=${encodeURIComponent(platform)}&v=${encodeURIComponent(item.version || 'latest')}`;

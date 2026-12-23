@@ -311,6 +311,24 @@ h1 {
   overflow-wrap: anywhere;
 }
 
+.download-legacy-note {
+  margin: 0.9rem 0 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+  opacity: 0.72;
+}
+
+.download-legacy-note a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.download-legacy-note a:hover {
+  color: var(--text);
+  opacity: 1;
+}
+
 .upload-plugin-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
