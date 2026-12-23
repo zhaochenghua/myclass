@@ -821,11 +821,12 @@ export async function buildChenjiCourseware({ apiBase, token, session, exam, exa
     indeed: Number(classRow?.indeed_student_count) || 0
   };
   const rawStudents = Array.isArray(statsSheet?.student_score?.student_reports) ? statsSheet.student_score.student_reports : [];
-  const students = rawStudents.map(item => {
+  const studentsWithId = rawStudents.map(item => {
     const rows = Array.isArray(item?.subject_data_list) ? item.subject_data_list : [];
     const data = rows.find(row => Number(row.subject_id) === Number(subject.id)) || rows[0] || {};
     const absent = Number(data.status) === 2 || data.score === '' || data.score === null || data.score === undefined;
     return {
+      studentId: clean(item?.student_id),
       name: clean(item?.student_name),
       code: clean(item?.student_code),
       score: absent ? '' : clean(data.score),
@@ -834,7 +835,7 @@ export async function buildChenjiCourseware({ apiBase, token, session, exam, exa
       absent
     };
   }).filter(item => item.name);
-  students.sort((a, b) => {
+  studentsWithId.sort((a, b) => {
     if (a.absent !== b.absent) return a.absent ? 1 : -1;
     if (!a.absent) {
       const ar = Number(a.classRank) || 99999;
@@ -846,6 +847,35 @@ export async function buildChenjiCourseware({ apiBase, token, session, exam, exa
     }
     return a.code.localeCompare(b.code, 'zh-CN', { numeric: true }) || a.name.localeCompare(b.name, 'zh-CN');
   });
+
+  // 逐题作答明细矩阵：按阅卷点（含合并选择题拆出的单题与大题小题）补齐本班分布，供成绩页渲染红/绿/黄矩阵。
+  const markingPoints = collectMarkingPointNodes(tree);
+  const matrixDistMap = { ...map };
+  const missingMpIds = markingPoints.map(mp => mp.questionId).filter(id => id && !matrixDistMap[id]);
+  if (missingMpIds.length && studentsWithId.length) {
+    try {
+      const extraDist = await chenjiPost(session, '/api/edu/halo/get_question_student_answer_distribute', {
+        ...distributeBase,
+        question_ids: missingMpIds,
+        class_ids: [classInfo.id]
+      }, { signal, timeoutMs: 45000 });
+      Object.assign(matrixDistMap, extraDist?.question_distribute_map || {});
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error;
+    }
+  }
+  const { scoreColumns, students } = buildChenjiScoreMatrix({
+    markingPoints: markingPoints.length ? markingPoints : questions.map(q => ({
+      questionId: q.questionId,
+      title: q.payload.no,
+      questionType: q.payload.options.length ? 1 : 3,
+      fullScore: q.payload.score,
+      classRate: q.payload.classRate
+    })),
+    distMap: matrixDistMap,
+    studentsWithId
+  });
+
   const questionPayloads = questions.map(item => item.payload);
   const imageResult = await prefetchChenjiImages(questionPayloads, { signal, onProgress });
   onProgress?.({
@@ -859,6 +889,7 @@ export async function buildChenjiCourseware({ apiBase, token, session, exam, exa
     subjectName: subject.name,
     className: classInfo.name,
     summary,
+    scoreColumns,
     students,
     questions: questionPayloads,
     images: imageResult.images
@@ -1391,4 +1422,155 @@ export async function saveImportedClassToMyClass({ apiBase, token, className, st
     timeoutMessage: '创建班级超时，请重试'
   });
   return { item: result.item, updated: false };
+}
+
+const SCORE_MATRIX_TAG_BUCKETS = new Set(['优秀作答', '典型错误']);
+
+function isScoreBucketName(name) {
+  const text = String(name ?? '').trim();
+  if (!text) return false;
+  if (text === '满分' || text === '0分') return true;
+  if (/^[(\[]\s*\d/.test(text) || /分$/.test(text)) return true;
+  return false;
+}
+
+function formatCompactScore(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+  const num = Number.parseFloat(text);
+  if (!Number.isFinite(num)) return text.slice(0, 10);
+  return String(Number(num.toFixed(2)));
+}
+
+export function buildChenjiScoreMatrix({ markingPoints = [], distMap = {}, studentsWithId = [] } = {}) {
+  const cleanStudents = (Array.isArray(studentsWithId) ? studentsWithId : []).map(student => ({
+    name: student.name,
+    code: student.code,
+    score: student.score,
+    classRank: student.classRank,
+    campusRank: student.campusRank,
+    absent: Boolean(student.absent)
+  }));
+  if (!cleanStudents.length || !Array.isArray(markingPoints) || !markingPoints.length) {
+    return { scoreColumns: [], students: cleanStudents };
+  }
+
+  const columns = [];
+  const columnLookups = [];
+
+  for (const mp of markingPoints) {
+    const qid = String(mp?.questionId || '').trim();
+    if (!qid) continue;
+    const entry = distMap?.[qid];
+    const distributes = Array.isArray(entry?.distributes) ? entry.distributes : [];
+    const primaryBuckets = distributes.filter(d => !SCORE_MATRIX_TAG_BUCKETS.has(String(d?.name ?? '').trim()));
+    const hasScoreBuckets = primaryBuckets.some(d => isScoreBucketName(d?.name));
+    const hasChoiceBuckets = primaryBuckets.some(d => {
+      const n = String(d?.name ?? '').trim();
+      return n && n !== '未作答' && !isScoreBucketName(n);
+    });
+    const kind = hasScoreBuckets ? 'score' : (hasChoiceBuckets ? 'choice' : (Number(mp?.questionType) === 1 ? 'choice' : 'score'));
+    const fullScore = formatCompactScore(mp?.fullScore);
+    const fullScoreNum = Number.parseFloat(fullScore);
+
+    let answer = '';
+    if (kind === 'choice') {
+      answer = primaryBuckets
+        .filter(d => d?.right_or_full === true)
+        .map(d => String(d?.name ?? '').trim())
+        .filter(Boolean)
+        .join('/');
+    } else {
+      answer = fullScore;
+    }
+
+    const byId = new Map();
+    const byNo = new Map();
+    const byName = new Map();
+
+    const recordStudent = (raw, cell, overwrite = false) => {
+      const st = raw?.student && typeof raw.student === 'object' ? raw.student : {};
+      const sid = String(st.student_id || raw?.student_id || '').trim();
+      const sno = String(st.student_no || raw?.student_no || '').trim();
+      const sname = String(st.student_name || st.name || raw?.student_name || '').trim();
+      if (sid && (overwrite || !byId.has(sid))) byId.set(sid, cell);
+      if (sno && (overwrite || !byNo.has(sno))) byNo.set(sno, cell);
+      if (sname && (overwrite || !byName.has(sname))) byName.set(sname, cell);
+    };
+
+    const orderedBuckets = [
+      ...primaryBuckets,
+      ...distributes.filter(d => SCORE_MATRIX_TAG_BUCKETS.has(String(d?.name ?? '').trim()))
+    ];
+
+    for (const bucket of orderedBuckets) {
+      const bucketName = String(bucket?.name ?? '').trim();
+      const isTag = SCORE_MATRIX_TAG_BUCKETS.has(bucketName);
+      const isUnanswered = bucketName === '未作答';
+      const isRightBucket = bucket?.right_or_full === true || bucketName === '满分';
+      for (const raw of Array.isArray(bucket?.student_answers) ? bucket.student_answers : []) {
+        const scoreText = formatCompactScore(raw?.student_score);
+        const scoreNum = Number.parseFloat(scoreText);
+        let cell;
+        if (kind === 'choice') {
+          if (isUnanswered) {
+            cell = { t: '—', s: 'b' };
+          } else if (isTag) {
+            // 仅在主分布桶缺失时的兜底
+            cell = { t: scoreText || '—', s: Number.isFinite(scoreNum) && scoreNum > 0 ? 'r' : 'w' };
+          } else {
+            const state = isRightBucket ? 'r' : (Number.isFinite(scoreNum) && scoreNum > 0 ? 'p' : 'w');
+            cell = { t: bucketName.slice(0, 12), s: state };
+          }
+        } else {
+          if (isUnanswered) {
+            cell = { t: '—', s: 'b' };
+          } else {
+            const hasNum = Number.isFinite(scoreNum);
+            const isFull = isRightBucket || (hasNum && Number.isFinite(fullScoreNum) && fullScoreNum > 0 && scoreNum >= fullScoreNum);
+            const state = isFull ? 'r' : (hasNum && scoreNum > 0 ? 'p' : 'w');
+            const label = scoreText || (isFull && fullScore ? fullScore : (bucketName === '0分' ? '0' : '—'));
+            cell = { t: label.slice(0, 12), s: label === '—' ? 'b' : state };
+          }
+        }
+        recordStudent(raw, cell, false);
+      }
+    }
+
+    columns.push({
+      no: String(mp?.title || columns.length + 1).trim().slice(0, 16),
+      kind,
+      answer: answer.slice(0, 16),
+      fullScore: fullScore.slice(0, 12),
+      classRate: String(mp?.classRate ?? '').trim().slice(0, 16)
+    });
+    columnLookups.push({ byId, byNo, byName });
+  }
+
+  if (!columns.length) {
+    return { scoreColumns: [], students: cleanStudents };
+  }
+
+  let anyMatched = false;
+  const enrichedStudents = studentsWithId.map((student, idx) => {
+    const base = cleanStudents[idx];
+    if (base.absent) return { ...base, cells: [] };
+    const cells = columnLookups.map(lookup => {
+      const hit = (student.studentId && lookup.byId.get(student.studentId))
+        || (student.code && lookup.byNo.get(student.code))
+        || (student.name && lookup.byName.get(student.name));
+      if (hit) {
+        anyMatched = true;
+        return hit;
+      }
+      return { t: '—', s: 'b' };
+    });
+    return { ...base, cells };
+  });
+
+  if (!anyMatched) {
+    return { scoreColumns: [], students: cleanStudents };
+  }
+
+  return { scoreColumns: columns.slice(0, 200), students: enrichedStudents };
 }

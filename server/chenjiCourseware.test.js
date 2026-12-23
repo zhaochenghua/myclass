@@ -571,7 +571,8 @@ test('frontend chenji.mjs encrypts passwords with RSA-PKCS1-v1.5 and logs in / p
     campusId: 'c-100',
     userName: '张老师',
     account: '13900001111',
-    subjectNames: ['物理']
+    subjectNames: ['物理'],
+    relations: []
   });
   assert.equal(seenUrls.some(item => item.href.includes('/api/chenji/session')), false);
 
@@ -591,4 +592,59 @@ test('frontend chenji.mjs encrypts passwords with RSA-PKCS1-v1.5 and logs in / p
   assert.equal(prefetched.failed, 1);
   assert.match(prefetched.images['https://amp-prod.tos-cn-beijing.volces.com/q1.png'], /^data:image\/png;base64,/);
   assert.ok(progressEvents.length >= 2);
+});
+
+test('score matrix renders choice options with right/wrong colors and subjective scores', async () => {
+  const { buildChenjiScoreMatrix } = await import(pathToFileURL(path.join(__dirname, '..', 'web', 'ios', 'js', 'chenji.mjs')).href);
+  const { scoreColumns, students } = buildChenjiScoreMatrix({
+    markingPoints: [
+      { questionId: 'q1', title: '16', questionType: 1, fullScore: '2', classRate: '50' },
+      { questionId: 'q2', title: '28(1)', questionType: 3, fullScore: '8', classRate: '37.5' }
+    ],
+    distMap: {
+      q1: {
+        distributes: [
+          { name: 'A', right_or_full: true, student_answers: [{ student: { student_id: 's1', student_no: '01', student_name: '张三' }, student_score: '2' }] },
+          { name: 'C', right_or_full: false, student_answers: [{ student: { student_id: 's2', student_no: '02', student_name: '李四' }, student_score: '0' }] }
+        ]
+      },
+      q2: {
+        distributes: [
+          { name: '优秀作答', right_or_full: false, student_answers: [{ student: { student_id: 's1', student_no: '01', student_name: '张三' }, student_score: '8' }] },
+          { name: '满分', right_or_full: true, student_answers: [{ student: { student_id: 's1', student_no: '01', student_name: '张三' }, student_score: '8' }] },
+          { name: '(0-8)分', right_or_full: false, student_answers: [{ student: { student_id: 's2', student_no: '02', student_name: '李四' }, student_score: '4' }] }
+        ]
+      }
+    },
+    studentsWithId: [
+      { studentId: 's1', name: '张三', code: '01', score: '10', classRank: '1', campusRank: '1', absent: false },
+      { studentId: 's2', name: '李四', code: '02', score: '4', classRank: '2', campusRank: '10', absent: false },
+      { studentId: 's3', name: '王五', code: '03', score: '', classRank: '', campusRank: '', absent: true }
+    ]
+  });
+  assert.equal(scoreColumns.length, 2);
+  assert.equal(scoreColumns[0].kind, 'choice');
+  assert.equal(scoreColumns[0].answer, 'A');
+  assert.equal(scoreColumns[1].kind, 'score');
+  assert.deepEqual(students[0].cells, [{ t: 'A', s: 'r' }, { t: '8', s: 'r' }]);
+  assert.deepEqual(students[1].cells, [{ t: 'C', s: 'w' }, { t: '4', s: 'p' }]);
+  assert.deepEqual(students[2].cells, []);
+
+  const payload = normalizePayload({
+    examName: '周练矩阵测试',
+    subjectName: '通用技术',
+    className: '高三通选1',
+    summary: { fullScore: '10', should: 3, indeed: 2 },
+    scoreColumns,
+    students,
+    questions: [{ no: '16', stemHtml: '<p>题</p>', answer: 'A', stats: [] }]
+  });
+  const html = buildCoursewareHtml(payload, new Map());
+  assert.match(html, /template class="score-matrix-template"/);
+  assert.match(html, /<td class="m-cell is-right">A<\/td>/);
+  assert.match(html, /<td class="m-cell is-wrong">C<\/td>/);
+  assert.match(html, /<td class="m-cell is-right">8<\/td>/);
+  assert.match(html, /<td class="m-cell is-partial">4<\/td>/);
+  assert.match(html, /<td class="m-absent-span" colspan="2">缺考<\/td>/);
+  assert.match(html, /错题 \/ 失分人数/);
 });

@@ -132,19 +132,39 @@ function normalizePayload(body) {
     should: optionalCount(summaryRaw.should, '应考人数'),
     indeed: optionalCount(summaryRaw.indeed, '实考人数')
   };
+  if (Array.isArray(body.scoreColumns) && body.scoreColumns.length > 200) throw fail(400, '成绩明细题目列数过多');
+  const scoreColumns = (Array.isArray(body.scoreColumns) ? body.scoreColumns : []).map((raw, index) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw fail(400, `第 ${index + 1} 列成绩明细格式无效`);
+    return {
+      no: optionalText(raw.no, `第 ${index + 1} 列题号`, 16) || String(index + 1),
+      kind: raw.kind === 'choice' ? 'choice' : 'score',
+      answer: optionalText(raw.answer, `第 ${index + 1} 列答案`, 16),
+      fullScore: optionalText(raw.fullScore, `第 ${index + 1} 列满分`, 12),
+      classRate: optionalText(raw.classRate, `第 ${index + 1} 列得分率`, 16)
+    };
+  });
   if (Array.isArray(body.students) && body.students.length > 2000) throw fail(400, '学生成绩列表过长');
   const students = (Array.isArray(body.students) ? body.students : []).map((raw, index) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw fail(400, `第 ${index + 1} 名学生成绩格式无效`);
+    if (Array.isArray(raw.cells) && raw.cells.length > 200) throw fail(400, `第 ${index + 1} 名学生逐题明细过长`);
+    const cells = Array.isArray(raw.cells) ? raw.cells.map(cell => {
+      if (!cell || typeof cell !== 'object') return { t: '—', s: 'b' };
+      const t = optionalText(cell.t ?? cell.text, '作答内容', 16) || '—';
+      const rawS = String(cell.s ?? cell.state ?? 'b');
+      const s = ['r', 'w', 'p', 'b'].includes(rawS) ? rawS : 'b';
+      return { t, s };
+    }) : [];
     return {
       name: textField(raw.name, `第 ${index + 1} 名学生姓名`, 40),
       code: optionalText(raw.code, `第 ${index + 1} 名学生学号`, 40),
       score: optionalText(raw.score, `第 ${index + 1} 名学生成绩`, 20),
       classRank: optionalText(raw.classRank, `第 ${index + 1} 名学生班级排名`, 12),
       campusRank: optionalText(raw.campusRank, `第 ${index + 1} 名学生年级排名`, 12),
-      absent: raw.absent === true
+      absent: raw.absent === true,
+      cells
     };
   });
-  return { examName, subjectName, className, questions, summary, students };
+  return { examName, subjectName, className, questions, summary, scoreColumns, students };
 }
 
 function allowedImageUrl(raw) {
@@ -464,6 +484,9 @@ function buildCoursewareHtml(data, imageMap) {
 
   const summary = data.summary || {};
   const students = Array.isArray(data.students) ? data.students : [];
+  const scoreColumns = Array.isArray(data.scoreColumns) ? data.scoreColumns : [];
+  const hasScoreMatrix = students.length > 0 && scoreColumns.length > 0
+    && students.some(student => !student.absent && Array.isArray(student.cells) && student.cells.length > 0);
   const scoredCount = students.filter(student => !student.absent && student.score !== '').length;
   const absentCount = students.filter(student => student.absent || student.score === '').length;
   const shouldCount = Number(summary.should) || students.length;
@@ -473,19 +496,130 @@ function buildCoursewareHtml(data, imageMap) {
   if (indeedCount > 0) scoreMetaChips.push(`实考 ${indeedCount} 人`);
   if (absentCount > 0) scoreMetaChips.push(`缺考 ${absentCount} 人`);
   if (summary.fullScore) scoreMetaChips.push(`满分 ${summary.fullScore} 分`);
-  const scoreRows = students.map((student, index) => {
-    const absent = student.absent || student.score === '';
-    return `<div class="score-row${absent ? ' is-absent' : ''}">
-      <span class="score-no">${index + 1}</span>
-      <span class="score-name">${escapeHtml(student.name)}</span>
-      <span class="score-code">${escapeHtml(student.code || '—')}</span>
-      <span class="score-value">${absent ? '缺考' : escapeHtml(student.score)}</span>
-      <span class="score-rank">${absent || !student.classRank ? '—' : escapeHtml(student.classRank)}</span>
-      <span class="score-rank">${absent || !student.campusRank ? '—' : escapeHtml(student.campusRank)}</span>
-    </div>`;
-  }).join('\n');
   const scoreSection = [data.subjectName, data.className].filter(Boolean).join(' · ');
-  const scoreTemplate = students.length ? `<template class="score-template">
+
+  let scoreTemplate = '';
+  if (hasScoreMatrix) {
+    // 超过 24 题时均衡拆成多组（每组最多 22 题），确保大屏投影下每个选项/得分清晰可辨。
+    const totalCols = scoreColumns.length;
+    const groupCount = totalCols <= 24 ? 1 : Math.ceil(totalCols / 22);
+    const colsPerGroup = Math.ceil(totalCols / groupCount);
+    const colGroups = [];
+    for (let start = 0; start < totalCols; start += colsPerGroup) {
+      colGroups.push({
+        start,
+        end: Math.min(totalCols, start + colsPerGroup),
+        cols: scoreColumns.slice(start, start + colsPerGroup)
+      });
+    }
+    const compactRows = students.length > 18;
+    const legendHtml = `<span class="matrix-legend">
+      <span class="legend-item"><i class="lg-dot is-right"></i>对/满分</span>
+      <span class="legend-item"><i class="lg-dot is-partial"></i>部分得分</span>
+      <span class="legend-item"><i class="lg-dot is-wrong"></i>错/0分</span>
+    </span>`;
+    const matrixMetaChips = [];
+    if (shouldCount > 0) matrixMetaChips.push(`实考 ${indeedCount}/${shouldCount} 人`);
+    if (summary.fullScore) matrixMetaChips.push(`满分 ${summary.fullScore}`);
+
+    scoreTemplate = colGroups.map((group) => {
+      const rangeLabel = colGroups.length > 1
+        ? `（第 ${group.cols[0].no}–${group.cols[group.cols.length - 1].no} 题）`
+        : '';
+      const denseClass = group.cols.length >= 16 ? ' is-dense' : '';
+      const compactClass = compactRows ? ' is-compact' : '';
+      const colTags = `<col class="col-rank"><col class="col-name"><col class="col-total">${group.cols.map(() => '<col class="col-q">').join('')}`;
+
+      const headNos = group.cols.map(col => {
+        const rateNum = metricNumber(col.classRate);
+        const hardClass = rateNum !== null && rateNum < 50 ? ' is-hard' : (rateNum !== null && rateNum < 70 ? ' is-mid' : '');
+        return `<th class="m-th-q${hardClass}">${escapeHtml(col.no)}</th>`;
+      }).join('');
+      const headAns = group.cols.map(col => {
+        const label = col.kind === 'choice'
+          ? (col.answer || '—')
+          : (col.fullScore ? `${col.fullScore}分` : '得分');
+        return `<th class="m-th-ans${col.kind === 'choice' ? ' is-choice' : ' is-score'}">${escapeHtml(label)}</th>`;
+      }).join('');
+      const headRates = group.cols.map(col => {
+        const rateNum = metricNumber(col.classRate);
+        const rateText = rateNum !== null ? `${Math.round(rateNum)}%` : '—';
+        const tone = rateNum === null ? '' : (rateNum < 50 ? ' is-rate-low' : (rateNum < 70 ? ' is-rate-mid' : ' is-rate-high'));
+        return `<th class="m-th-rate${tone}">${escapeHtml(rateText)}</th>`;
+      }).join('');
+
+      const footCells = group.cols.map((col, offset) => {
+        const colIdx = group.start + offset;
+        let miss = 0;
+        let valid = 0;
+        for (const student of students) {
+          if (student.absent || student.score === '') continue;
+          valid += 1;
+          const cell = student.cells?.[colIdx];
+          if (!cell || cell.s !== 'r') miss += 1;
+        }
+        const ratio = valid > 0 ? miss / valid : 0;
+        const tone = miss === 0 ? ' is-zero' : (ratio >= 0.4 ? ' is-high' : (ratio >= 0.2 ? ' is-mid' : ''));
+        return `<td class="m-foot-cell${tone}">${miss}</td>`;
+      }).join('');
+
+      const bodyRows = students.map((student, index) => {
+        const absent = student.absent || student.score === '';
+        const rankText = absent ? '—' : (student.classRank || String(index + 1));
+        if (absent) {
+          return `<tr class="m-row is-absent">
+            <td class="m-rank">—</td>
+            <td class="m-name">${escapeHtml(student.name)}</td>
+            <td class="m-total">缺考</td>
+            <td class="m-absent-span" colspan="${group.cols.length}">缺考</td>
+          </tr>`;
+        }
+        const tds = group.cols.map((col, offset) => {
+          const cell = student.cells?.[group.start + offset] || { t: '—', s: 'b' };
+          const cls = cell.s === 'r' ? 'is-right' : (cell.s === 'w' ? 'is-wrong' : (cell.s === 'p' ? 'is-partial' : 'is-blank'));
+          return `<td class="m-cell ${cls}">${escapeHtml(cell.t)}</td>`;
+        }).join('');
+        return `<tr class="m-row${index % 2 === 1 ? ' is-alt' : ''}">
+          <td class="m-rank">${escapeHtml(rankText)}</td>
+          <td class="m-name">${escapeHtml(student.name)}</td>
+          <td class="m-total">${escapeHtml(student.score)}</td>
+          ${tds}
+        </tr>`;
+      }).join('\n');
+
+      return `<template class="score-matrix-template">
+        <header class="q-head source-head">
+          <div class="q-title"><span class="q-badge">逐题明细${escapeHtml(rangeLabel)}</span>${scoreSection ? `<span class="q-section">${escapeHtml(scoreSection)}</span>` : ''}</div>
+          <div class="q-meta">${legendHtml}${matrixMetaChips.map(text => `<span class="meta-chip">${escapeHtml(text)}</span>`).join('')}</div>
+        </header>
+        <span class="source-foot">${escapeHtml(title)}</span>
+        <table class="matrix-table${denseClass}${compactClass}">
+          <colgroup>${colTags}</colgroup>
+          <thead>
+            <tr class="m-head-q"><th rowspan="3" class="m-th-fixed">名次</th><th rowspan="3" class="m-th-fixed">姓名</th><th rowspan="3" class="m-th-fixed">总分</th>${headNos}</tr>
+            <tr class="m-head-ans">${headAns}</tr>
+            <tr class="m-head-rate">${headRates}</tr>
+          </thead>
+          <tbody>${bodyRows}</tbody>
+          <tfoot>
+            <tr class="m-foot-row"><td colspan="3" class="m-foot-label">错题 / 失分人数</td>${footCells}</tr>
+          </tfoot>
+        </table>
+      </template>`;
+    }).join('\n');
+  } else if (students.length) {
+    const scoreRows = students.map((student, index) => {
+      const absent = student.absent || student.score === '';
+      return `<div class="score-row${absent ? ' is-absent' : ''}">
+        <span class="score-no">${index + 1}</span>
+        <span class="score-name">${escapeHtml(student.name)}</span>
+        <span class="score-code">${escapeHtml(student.code || '—')}</span>
+        <span class="score-value">${absent ? '缺考' : escapeHtml(student.score)}</span>
+        <span class="score-rank">${absent || !student.classRank ? '—' : escapeHtml(student.classRank)}</span>
+        <span class="score-rank">${absent || !student.campusRank ? '—' : escapeHtml(student.campusRank)}</span>
+      </div>`;
+    }).join('\n');
+    scoreTemplate = `<template class="score-template">
       <header class="q-head source-head">
         <div class="q-title"><span class="q-badge">学生成绩</span>${scoreSection ? `<span class="q-section">${escapeHtml(scoreSection)}</span>` : ''}</div>
         <div class="q-meta">${scoreMetaChips.map(text => `<span class="meta-chip">${escapeHtml(text)}</span>`).join('')}</div>
@@ -493,7 +627,8 @@ function buildCoursewareHtml(data, imageMap) {
       <span class="source-foot">${escapeHtml(title)}</span>
       <div class="score-head-row"><span>序号</span><span>姓名</span><span>学号</span><span>成绩</span><span>班级排名</span><span>年级排名</span></div>
       ${scoreRows}
-    </template>` : '';
+    </template>`;
+  }
 
   const tags = [data.subjectName, data.className].filter(Boolean)
     .map((item, index) => `<span class="cover-tag${index === 0 && data.subjectName ? ' is-subject' : ''}">${escapeHtml(item)}</span>`).join('');
@@ -549,6 +684,58 @@ function buildCoursewareHtml(data, imageMap) {
   .score-value { text-align: center; color: #0c6b48; font-size: 21px; font-weight: 900; font-variant-numeric: tabular-nums; }
   .score-row.is-absent .score-value { color: #8a9bb0; font-size: 18px; }
   .score-rank { text-align: center; color: #315577; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  .matrix-legend { display: inline-flex; align-items: center; gap: 10px; padding: 4px 12px; border-radius: 999px; border: 1px solid #d9e7f7; background: #fff; font-size: 14px; font-weight: 700; color: #334e6f; }
+  .legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .lg-dot { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid transparent; }
+  .lg-dot.is-right { background: #dcfce7; border-color: #86efac; }
+  .lg-dot.is-partial { background: #fef3c7; border-color: #fcd34d; }
+  .lg-dot.is-wrong { background: #fee2e2; border-color: #fca5a5; }
+
+  .page-body.matrix-body { gap: 0; padding-top: 8px; }
+  .matrix-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 2px; font-variant-numeric: tabular-nums; }
+  .matrix-table .col-rank { width: 38px; }
+  .matrix-table .col-name { width: 76px; }
+  .matrix-table .col-total { width: 48px; }
+  .matrix-table th, .matrix-table td { text-align: center; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 4px; }
+  .matrix-table .m-th-fixed { background: #edf4fc; color: #244166; font-size: 13px; font-weight: 800; border: 1px solid #d5e3f3; padding: 2px 3px; }
+  .matrix-table .m-th-q { background: #f1f6fc; color: #163254; font-size: 13px; font-weight: 900; padding: 3px 2px 2px; border: 1px solid #dce8f5; }
+  .matrix-table .m-th-q.is-hard { background: #fff1f2; color: #b91c1c; border-color: #fecdd3; }
+  .matrix-table .m-th-q.is-mid { background: #fffbeb; color: #b45309; border-color: #fde68a; }
+  .matrix-table .m-th-ans { background: #f8fafc; color: #475569; font-size: 11px; font-weight: 800; padding: 1px 2px; }
+  .matrix-table .m-th-ans.is-choice { color: #1d4ed8; }
+  .matrix-table .m-th-ans.is-score { color: #64748b; }
+  .matrix-table .m-th-rate { font-size: 11px; font-weight: 800; padding: 1px 2px 2px; }
+  .matrix-table .m-th-rate.is-rate-high { background: #ecfdf5; color: #0f766e; }
+  .matrix-table .m-th-rate.is-rate-mid { background: #fef3c7; color: #b45309; }
+  .matrix-table .m-th-rate.is-rate-low { background: #fee2e2; color: #b91c1c; }
+
+  .matrix-table .m-row td { height: 26px; font-size: 14px; line-height: 1.15; padding: 1px 2px; }
+  .matrix-table.is-compact .m-row td { height: 22px; font-size: 13px; }
+  .matrix-table.is-dense .m-th-q { font-size: 11.5px; }
+  .matrix-table.is-dense .m-row td { font-size: 12.5px; }
+  .matrix-table.is-dense.is-compact .m-row td { font-size: 12px; }
+  .matrix-table .m-rank { background: #f8fafc; color: #64748b; font-weight: 700; }
+  .matrix-table .m-name { background: #f8fafc; color: #0f294a; font-weight: 800; text-align: left; padding-left: 6px; padding-right: 4px; }
+  .matrix-table .m-total { background: #f0fdf4; color: #0c6b48; font-weight: 900; }
+  .matrix-table .m-row.is-alt .m-rank, .matrix-table .m-row.is-alt .m-name { background: #eef4fa; }
+  .matrix-table .m-row.is-alt .m-total { background: #e6faee; }
+  .matrix-table .m-cell { font-weight: 800; }
+  .matrix-table .m-cell.is-right { background: #dcfce7; color: #166534; }
+  .matrix-table .m-cell.is-wrong { background: #fee2e2; color: #b91c1c; }
+  .matrix-table .m-cell.is-partial { background: #fef3c7; color: #92400e; }
+  .matrix-table .m-cell.is-blank { background: #f1f5f9; color: #94a3b8; font-weight: 600; }
+  .matrix-table .m-row.is-absent .m-rank,
+  .matrix-table .m-row.is-absent .m-name,
+  .matrix-table .m-row.is-absent .m-total,
+  .matrix-table .m-absent-span { background: #f5f7fa; color: #94a3b8; font-weight: 600; }
+
+  .matrix-table .m-foot-row td { height: 24px; font-size: 12px; font-weight: 800; border-top: 2px solid #cbd5e1; }
+  .matrix-table .m-foot-label { background: #f1f5f9; color: #334155; text-align: right; padding-right: 8px; }
+  .matrix-table .m-foot-cell { background: #f8fafc; color: #475569; }
+  .matrix-table .m-foot-cell.is-zero { background: #ecfdf5; color: #0f766e; }
+  .matrix-table .m-foot-cell.is-mid { background: #fef3c7; color: #b45309; }
+  .matrix-table .m-foot-cell.is-high { background: #fee2e2; color: #b91c1c; font-weight: 900; }
 
   .q-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 11px; border-bottom: 2px solid #e1ecf8; }
   .q-title { min-width: 0; display: flex; align-items: center; gap: 12px; }
@@ -644,6 +831,7 @@ ${scoreTemplate}
   var output = document.getElementById('question-pages');
   var scoreOutput = document.getElementById('score-pages');
   var scoreTemplate = document.querySelector('template.score-template');
+  var scoreMatrixTemplates = Array.prototype.slice.call(document.querySelectorAll('template.score-matrix-template'));
   var templates = Array.prototype.slice.call(document.querySelectorAll('template.question-template'));
 
   function makeScorePage(meta, continued) {
@@ -656,7 +844,7 @@ ${scoreTemplate}
       if (badge) badge.textContent = badge.textContent.replace(/（续）$/, '') + '（续）';
     }
     var body = document.createElement('div');
-    body.className = 'page-body score-body';
+    body.className = 'page-body ' + (meta.bodyClass || 'score-body');
     var foot = document.createElement('footer');
     foot.className = 'q-foot';
     var left = document.createElement('span');
@@ -670,12 +858,64 @@ ${scoreTemplate}
     page.appendChild(body);
     page.appendChild(foot);
     scoreOutput.appendChild(page);
-    body.appendChild(meta.tableHead.cloneNode(true));
+    if (meta.tableHead) body.appendChild(meta.tableHead.cloneNode(true));
     return body;
   }
 
+  function renderMatrixTemplate(tpl) {
+    var content = tpl.content;
+    var headSource = content.querySelector('.source-head');
+    var footSource = content.querySelector('.source-foot');
+    var srcTable = content.querySelector('table.matrix-table');
+    if (!srcTable) return;
+    var colgroup = srcTable.querySelector('colgroup');
+    var thead = srcTable.querySelector('thead');
+    var tfoot = srcTable.querySelector('tfoot');
+    var rows = Array.prototype.slice.call(srcTable.querySelectorAll('tbody tr')).map(function (row) {
+      return row.cloneNode(true);
+    });
+    var meta = {
+      head: headSource,
+      footText: footSource ? footSource.textContent : '',
+      bodyClass: 'matrix-body'
+    };
+    var currentBody = null;
+    var currentTbody = null;
+    var pageStarted = false;
+    function fresh() {
+      currentBody = makeScorePage(meta, pageStarted);
+      pageStarted = true;
+      var table = document.createElement('table');
+      table.className = srcTable.className;
+      if (colgroup) table.appendChild(colgroup.cloneNode(true));
+      if (thead) table.appendChild(thead.cloneNode(true));
+      currentTbody = document.createElement('tbody');
+      table.appendChild(currentTbody);
+      if (tfoot) table.appendChild(tfoot.cloneNode(true));
+      currentBody.appendChild(table);
+    }
+    fresh();
+    rows.forEach(function (row) {
+      currentTbody.appendChild(row);
+      if (currentBody.scrollHeight > currentBody.clientHeight + 1) {
+        currentTbody.removeChild(row);
+        if (currentTbody.children.length > 0) {
+          fresh();
+          currentTbody.appendChild(row);
+        } else {
+          currentTbody.appendChild(row);
+        }
+      }
+    });
+  }
+
   function renderScorePages() {
-    if (!scoreTemplate || !scoreOutput) return;
+    if (!scoreOutput) return;
+    if (scoreMatrixTemplates.length) {
+      scoreMatrixTemplates.forEach(renderMatrixTemplate);
+      return;
+    }
+    if (!scoreTemplate) return;
     var content = scoreTemplate.content;
     var headSource = content.querySelector('.source-head');
     var footSource = content.querySelector('.source-foot');
