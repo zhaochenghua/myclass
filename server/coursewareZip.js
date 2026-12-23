@@ -39,9 +39,10 @@ function decodeZipEntryName(rawBuf, generalPurposeBitFlag) {
 function isJunkEntry(normalizedPath, baseName) {
   if (!baseName) return true;
   if (normalizedPath.startsWith('__MACOSX/') || normalizedPath.includes('/__MACOSX/')) return true;
-  // 跳过 macOS/Linux 隐藏文件与目录（如 .DS_Store、._*、.git/）及 Office 临时锁文件（~$*.pptx）
+  // 跳过 macOS/Linux 隐藏文件与隐藏目录（如 .DS_Store、._*、.git/）及 Office 临时锁文件（~$*.pptx），
+  // 但保留 ./ 或 ../ 相对路径下的正常课件文件（常见于命令行 zip -r 打包）。
   if (baseName.startsWith('.') || baseName.startsWith('~$')) return true;
-  if (normalizedPath.split('/').some((seg) => seg.startsWith('.'))) return true;
+  if (normalizedPath.split('/').some((seg) => seg.startsWith('.') && seg !== '.' && seg !== '..')) return true;
   if (IGNORED_BASENAMES.has(baseName.toLowerCase())) return true;
   return false;
 }
