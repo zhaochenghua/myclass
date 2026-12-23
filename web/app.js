@@ -316,6 +316,11 @@ const elements = {
   downloadPackageLink: document.getElementById('downloadPackageLink'),
   downloadUrlText: document.getElementById('downloadUrlText'),
   iosDownloadPanel: document.getElementById('iosDownloadPanel'),
+  uploadPluginPanel: document.getElementById('uploadPluginPanel'),
+  uploadPluginUosLink: document.getElementById('uploadPluginUosLink'),
+  uploadPluginUosUrl: document.getElementById('uploadPluginUosUrl'),
+  uploadPluginWinLink: document.getElementById('uploadPluginWinLink'),
+  uploadPluginWinUrl: document.getElementById('uploadPluginWinUrl'),
   iosQr: document.getElementById('iosQr'),
   iosUrlText: document.getElementById('iosUrlText'),
   iosCaQr: document.getElementById('iosCaQr'),
@@ -337,26 +342,32 @@ function setupDownloadEntry() {
     android: { title: '安卓/鸿蒙投屏 App（新版·推荐）', description: '全新曜黑大字界面，与 iOS 端实时同步，内置校内证书、扫码连接、屏幕共享、分享上传课件与音量键翻页。', url: apkUrl, version: apkVersion },
     'android-legacy': { title: '安卓/鸿蒙投屏 App（经典旧版）', description: '原有原生界面旧版，供习惯旧版操作的老师选用（若已装新版需先卸载再安装旧版；启动时提示更新点“稍后”即可）。', url: legacyApkUrl, version: legacyApkVersion },
     windows: { title: 'Windows 投屏程序', description: '在 Windows 电脑上下载安装，也可用手机扫码获取下载地址。', url: windowsUrl, version: windowsVersion },
-    'windows-upload': { title: 'Windows 课件上传插件', description: '绿色免管理员权限！下载后双击一次自动安装，之后在资源管理器中右击（或“发送到”）课件文件即可一键上传到课件库；也支持多选批量上传与拖入上传（支持 PDF、PPT、DOC、ZIP、图片、视频），校内自动优先走内网，校外自动切公网。', url: windowsUploadUrl, version: '1.0.1' },
-    linux: { title: 'Linux 课件上传插件', description: '在统信 UOS / Deepin 电脑上安装后，右击课件文件即可一键上传到课件库（支持 PDF、PPT、DOC、ZIP、图片、视频）。银河麒麟等 peony 文件管理器已附带适配，尚待真机验证。安装时需输入管理员密码。', url: linuxUrl },
     tv: { title: '安卓 TV 大屏接收端', description: '安装在安卓电视或大屏上接收投屏，可下载安装包后通过 U 盘安装。', url: tvUrl }
   };
   const packageLinkLabels = {
     android: '下载新版 APK 安装包',
     'android-legacy': '下载旧版 APK 安装包',
     tv: '下载 APK 安装包',
-    windows: '下载 Windows 安装程序',
-    'windows-upload': '下载 Windows 右键上传插件（exe）',
-    linux: '下载 Linux 插件安装包（deb）'
+    windows: '下载 Windows 安装程序'
   };
+  if (elements.uploadPluginUosLink) {
+    elements.uploadPluginUosLink.href = linuxUrl;
+    elements.uploadPluginUosUrl.textContent = linuxUrl;
+  }
+  if (elements.uploadPluginWinLink) {
+    elements.uploadPluginWinLink.href = windowsUploadUrl;
+    elements.uploadPluginWinUrl.textContent = windowsUploadUrl;
+  }
   const selectPlatform = (platform) => {
     elements.downloadPlatforms.forEach(button => {
       button.setAttribute('aria-pressed', String(button.dataset.downloadPlatform === platform));
     });
     const isIos = platform === 'ios';
-    elements.downloadPackagePanel.hidden = isIos;
+    const isUploadPlugin = platform === 'upload-plugin';
+    elements.downloadPackagePanel.hidden = isIos || isUploadPlugin;
     elements.iosDownloadPanel.hidden = !isIos;
-    if (isIos) return;
+    if (elements.uploadPluginPanel) elements.uploadPluginPanel.hidden = !isUploadPlugin;
+    if (isIos || isUploadPlugin) return;
     const item = packages[platform];
     elements.downloadPackageTitle.textContent = item.title;
     elements.downloadDescription.textContent = item.description;
@@ -365,13 +376,9 @@ function setupDownloadEntry() {
     elements.downloadPackageLink.download = '';
     elements.downloadPackageLink.textContent = packageLinkLabels[platform] || '下载安装包';
     elements.downloadUrlText.textContent = item.url;
-    // 电脑端上传插件装在 PC 上，扫码到手机没有意义，直接隐藏二维码。
-    const hideQr = platform === 'linux' || platform === 'windows-upload';
-    elements.downloadQr.hidden = hideQr;
+    elements.downloadQr.hidden = false;
     elements.downloadQr.alt = `${item.title}下载二维码`;
-    if (!hideQr) {
-      elements.downloadQr.src = `./api/download-qrcode.svg?platform=${encodeURIComponent(platform)}&v=${encodeURIComponent(item.version || 'latest')}`;
-    }
+    elements.downloadQr.src = `./api/download-qrcode.svg?platform=${encodeURIComponent(platform)}&v=${encodeURIComponent(item.version || 'latest')}`;
   };
   elements.iosQr.src = `./api/ios-qrcode.svg?v=${encodeURIComponent(iosVersion)}`;
   elements.iosUrlText.textContent = iosUrl.replace(/\?v=.*$/, '');

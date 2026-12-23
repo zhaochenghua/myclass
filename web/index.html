@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>上课投屏平台</title>
-    <link rel="stylesheet" href="./style.css?v=20261221-imgfit1">
+    <link rel="stylesheet" href="./style.css?v=20261223-uploadplugin1">
   </head>
   <body>
     <main class="stage" aria-live="polite">
@@ -58,8 +58,7 @@
             <button type="button" data-download-platform="android" aria-pressed="true">安卓/鸿蒙（新版）</button>
             <button type="button" data-download-platform="android-legacy" aria-pressed="false">安卓旧版</button>
             <button type="button" data-download-platform="windows" aria-pressed="false">Windows</button>
-            <button type="button" data-download-platform="windows-upload" aria-pressed="false">Windows 插件</button>
-            <button type="button" data-download-platform="linux" aria-pressed="false">Linux 插件</button>
+            <button type="button" data-download-platform="upload-plugin" aria-pressed="false">课件上传插件</button>
             <button type="button" data-download-platform="ios" aria-pressed="false">iOS</button>
             <button type="button" data-download-platform="tv" aria-pressed="false">安卓 TV</button>
           </div>
@@ -70,6 +69,33 @@
             <p class="download-version" id="downloadVersion"></p>
             <a class="download-link" id="downloadPackageLink">下载安装包</a>
             <p class="download-url" id="downloadUrlText"></p>
+          </section>
+          <section id="uploadPluginPanel" aria-label="课件上传插件" hidden>
+            <p class="ios-subtitle">在电脑上安装后，右击课件文件即可一键上传到课件库（支持 PDF、PPT、DOC、ZIP、HTML、图片、视频）。</p>
+            <div class="upload-plugin-grid">
+              <section class="upload-plugin-card">
+                <div class="upload-plugin-head">
+                  <h4>统信版</h4>
+                  <span class="upload-plugin-badge">UOS / Deepin</span>
+                </div>
+                <p class="download-description">在统信 UOS / Deepin 电脑上安装后，右击课件文件即可一键上传到课件库（银河麒麟 peony 文件管理器已附带适配）。安装时需输入管理员密码。</p>
+                <div class="upload-plugin-footer">
+                  <a class="download-link" id="uploadPluginUosLink" download="">下载统信版插件（deb）</a>
+                  <p class="download-url" id="uploadPluginUosUrl"></p>
+                </div>
+              </section>
+              <section class="upload-plugin-card">
+                <div class="upload-plugin-head">
+                  <h4>Windows 版</h4>
+                  <span class="upload-plugin-badge">免管理员 · v1.0.1</span>
+                </div>
+                <p class="download-description">绿色免管理员权限！下载后双击一次自动安装，即可右键或“发送到”一键上传，支持多选批量上传与拖入上传，校内自动优先走内网，校外自动切公网。</p>
+                <div class="upload-plugin-footer">
+                  <a class="download-link" id="uploadPluginWinLink" download="">下载 Windows 版插件（exe）</a>
+                  <p class="download-url" id="uploadPluginWinUrl"></p>
+                </div>
+              </section>
+            </div>
           </section>
           <section id="iosDownloadPanel" aria-label="iOS 网页版" hidden>
           <p class="ios-subtitle">只投屏图片和课件，直接扫描首页课堂二维码即可，无需安装证书。以下步骤仅供需要摄像头、麦克风或录课的老师使用。</p>
@@ -413,7 +439,7 @@
     <script defer src="./touchCalibrationMath.js?v=20261014-calibration"></script>
     <script defer src="./touchCalibration.js?v=20261120-same-button"></script>
     <script defer src="./inkRenderer.js?v=20261124-artpen2"></script>
-    <script defer src="./board-sync.js?v=20261118-board"></script><script defer src="./app.js?v=20261223-multitab1"></script>
+    <script defer src="./board-sync.js?v=20261118-board"></script><script defer src="./app.js?v=20261223-uploadplugin1"></script>
   </body>
 </html>
 

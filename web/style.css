@@ -311,6 +311,67 @@ h1 {
   overflow-wrap: anywhere;
 }
 
+.upload-plugin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.1rem;
+  align-items: stretch;
+  margin-bottom: 1.2rem;
+}
+
+.upload-plugin-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 1.15rem 1.1rem 1rem;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.upload-plugin-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.7rem;
+}
+
+.upload-plugin-head h4 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.upload-plugin-badge {
+  font-size: 0.75rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid rgba(101, 240, 200, 0.35);
+  background: rgba(101, 240, 200, 0.1);
+  color: var(--accent);
+}
+
+.upload-plugin-card .download-description {
+  margin: 0 0 1.1rem;
+  text-align: left;
+}
+
+.upload-plugin-footer {
+  margin-top: auto;
+}
+
+.upload-plugin-footer .download-url {
+  margin: 0.65rem 0 0;
+}
+
+@media (max-width: 640px) {
+  .upload-plugin-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 #downloadModal [hidden] {
   display: none !important;
 }
