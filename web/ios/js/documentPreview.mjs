@@ -77,9 +77,9 @@ async function drawOverlayAnnotations(overlayCanvas, strokes, pageImages, width,
   }
 }
 
-export function createDocumentPreview(root, {getSession, onSaved} = {}) {
+export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = {}) {
   let closeCurrent = null;
-  async function open(item) {
+  async function open(item, options = {}) {
     closeCurrent?.();
     const focus = document.activeElement;
     const modal = document.createElement('section');
@@ -91,9 +91,19 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
     const title = document.createElement('h2'); title.textContent = item.title || item.fileName || '课件预览';
     const status = document.createElement('button'); status.className = 'preview-status'; status.textContent = '加载中...';
     status.setAttribute('aria-label', '预览状态');
+    let prepBtn = null;
+    let currentPdfPage = 1;
+    if (options.showPrep && typeof onOpenPrep === 'function') {
+      prepBtn = document.createElement('button');
+      prepBtn.type = 'button';
+      prepBtn.className = 'preview-prep-btn';
+      prepBtn.textContent = '去手写备课';
+    }
     const list = document.createElement('div'); list.className = 'document-pages'; list.tabIndex = 0;
     list.setAttribute('aria-label', '课件连续预览');
-    header.append(back, title, status); modal.append(header, list); root.append(modal); back.focus();
+    header.append(back, title, status);
+    if (prepBtn) header.append(prepBtn);
+    modal.append(header, list); root.append(modal); back.focus();
     const controller = new AbortController();
     let pdf = null, observer = null, closed = false, busy = false, adjustment = null, openingAdjustment = false, generation = 0;
     let rows = [], cachedBytes = 0;
@@ -142,6 +152,13 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
       }
     }
     document.addEventListener('keydown', keydown, true); back.onclick = close; closeCurrent = close;
+    if (prepBtn) {
+      prepBtn.onclick = () => {
+        const page = currentPdfPage;
+        close();
+        onOpenPrep(item, { page });
+      };
+    }
     function evict() {
       for (const [row, bytes] of cache) {
         if (cachedBytes <= 24 * 1024 * 1024) break;
@@ -178,7 +195,10 @@ export function createDocumentPreview(root, {getSession, onSaved} = {}) {
         row.visible = rect.bottom > bounds.top && rect.top < bounds.bottom;
         if (!first && row.visible) first = row;
       });
-      if (first) status.textContent = `${rows.indexOf(first) + 1} / ${rows.length}`;
+      if (first) {
+        status.textContent = `${rows.indexOf(first) + 1} / ${rows.length}`;
+        currentPdfPage = first.page?.last || 1;
+      }
       evict(); pump();
     }
     list.addEventListener('scroll', updateVisible, { passive: true });

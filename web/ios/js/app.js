@@ -13,7 +13,7 @@ import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './che
 import { createHomeNavigation } from './homeNav.mjs?v=20261217-home';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261221-fs1';
-import { createDocumentPreview } from './documentPreview.mjs?v=20261222-prep5';
+import { createDocumentPreview } from './documentPreview.mjs?v=20261223-prepjump1';
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261222-prep4';
 import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
@@ -4185,7 +4185,7 @@ function renderCoursewareList(items, forManage, className = '') {
     main.querySelector('.cw-item-meta').textContent =
       `${formatBytes(item.size)} · ${formatDate(item.createdAt)}`;
     const thumbnail = coursewareListPreviews.add(item, cwTypeText,
-      item.linkUrl || item.kind === 'html' ? null : () => documentPreview.open(item));
+      item.linkUrl || item.kind === 'html' ? null : () => documentPreview.open(item, { showPrep: forManage && recordableCourseware(item) }));
     if (thumbnail) {
       if (item.linkUrl) thumbnail.classList.add('is-link');
       else if (item.kind === 'html' || /\.html?(\?|$)/i.test(item.url || '')) thumbnail.classList.add('is-html');
@@ -4201,7 +4201,7 @@ function renderCoursewareList(items, forManage, className = '') {
     main.addEventListener('click', () => {
       if (press.consumeLongPress()) return;
       if (forManage) {
-        documentPreview.open(item);
+        documentPreview.open(item, { showPrep: recordableCourseware(item) });
         return;
       }
       openCourseware(item);
@@ -5356,7 +5356,7 @@ async function deleteCoursewareItem(item) {
   }
 }
 
-async function startMicroLesson(item) {
+async function startMicroLesson(item, { initialPage = 0 } = {}) {
   const isAnnotate = recordSession.mode === 'annotate';
   if (!isAnnotate && !microLessonRecordingSupported()) {
     toast('当前浏览器不支持录制微课，请升级系统后重试', { warn: true });
@@ -5489,7 +5489,7 @@ async function startMicroLesson(item) {
       for (const [pg, list] of savedData.images) session.pageImages.set(pg, list);
     }
     const remembered = isAnnotate && item.id ? Number(storage.get(`prepPage.${item.id}`)) || 1 : 1;
-    const startPage = clamp(remembered, 1, session.pageCount);
+    const startPage = clamp(initialPage > 0 ? initialPage : remembered, 1, session.pageCount);
     session.page = startPage;
     await renderRecordPage(startPage);
   } catch (error) {
@@ -7206,6 +7206,14 @@ function bindStaticEvents() {
     onSaved: (item, result) => {
       // List entries are reused when the teacher starts the next lesson.
       item.url = result.url;
+    },
+    onOpenPrep: (item, { page = 0 } = {}) => {
+      if (!item || !recordableCourseware(item)) return;
+      if (recordCoursewareKind(item) === 'image' && !recordListItems.some(it => it.url === item.url)) {
+        recordListItems = [item, ...recordListItems];
+      }
+      recordSession.mode = 'annotate';
+      startMicroLesson(item, { initialPage: page }).catch((error) => toast(error.message || '课件打开失败', { warn: true }));
     }
   });
   quickPagePicker = createQuickPagePicker({ root: $('displayContent'),
