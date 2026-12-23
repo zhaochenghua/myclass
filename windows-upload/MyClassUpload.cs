@@ -18,14 +18,14 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("MyClass 课件上传插件")]
 [assembly: AssemblyDescription("Windows 资源管理器右键一键上传课件到 MyClass 投屏平台")]
 [assembly: AssemblyProduct("MyClass 课件上传")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
 
 namespace MyClassUpload
 {
     static class Program
     {
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
         public const string AppTitle = "MyClass 课件上传";
         public const string DefaultInternalServer = "http://10.30.13.1/myclass";
         public const string DefaultExternalServer = "https://myclass.imst.xyz/myclass";
@@ -174,7 +174,7 @@ namespace MyClassUpload
             if (doLogin)
             {
                 ConfigData cfg = ConfigStore.Load();
-                using (LoginForm form = new LoginForm(cfg))
+                using (LoginForm form = new LoginForm(cfg, null))
                 {
                     form.ShowDialog();
                 }
@@ -242,9 +242,9 @@ namespace MyClassUpload
             }
 
             ConfigData cfg = ConfigStore.Load();
-            if (string.IsNullOrWhiteSpace(cfg.Token) || string.IsNullOrWhiteSpace(cfg.Server))
+            if (!cfg.HasAnyToken() || string.IsNullOrWhiteSpace(cfg.Server))
             {
-                using (LoginForm login = new LoginForm(cfg))
+                using (LoginForm login = new LoginForm(cfg, null))
                 {
                     if (login.ShowDialog() != DialogResult.OK) return;
                     cfg = login.SavedConfig;
@@ -544,13 +544,60 @@ namespace MyClassUpload
     }
 
     // --------------------------------------------------------------------------
-    // 配置存取（只存服务器地址、用户名与 token，不保存明文密码）
+    // 配置存取（只存服务器地址、用户名与按服务器区分的 token，不保存明文密码）
     // --------------------------------------------------------------------------
     class ConfigData
     {
         public string Server { get; set; }
         public string Username { get; set; }
         public string Token { get; set; }
+        public Dictionary<string, string> ServerTokens { get; set; }
+
+        public bool HasAnyToken()
+        {
+            if (!string.IsNullOrWhiteSpace(Token)) return true;
+            if (ServerTokens != null)
+            {
+                foreach (KeyValuePair<string, string> kv in ServerTokens)
+                {
+                    if (!string.IsNullOrWhiteSpace(kv.Value)) return true;
+                }
+            }
+            return false;
+        }
+
+        public string GetTokenFor(string server)
+        {
+            if (!string.IsNullOrWhiteSpace(server) && ServerTokens != null)
+            {
+                string key = server.TrimEnd('/').ToLowerInvariant();
+                string found;
+                if (ServerTokens.TryGetValue(key, out found) && !string.IsNullOrWhiteSpace(found))
+                {
+                    return found;
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(Token) && !string.IsNullOrWhiteSpace(Server) && !string.IsNullOrWhiteSpace(server))
+            {
+                if (Server.TrimEnd('/').Equals(server.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                {
+                    return Token;
+                }
+            }
+            return "";
+        }
+
+        public void SetTokenFor(string server, string token)
+        {
+            if (ServerTokens == null) ServerTokens = new Dictionary<string, string>();
+            if (!string.IsNullOrWhiteSpace(server))
+            {
+                string key = server.TrimEnd('/').ToLowerInvariant();
+                if (string.IsNullOrWhiteSpace(token)) ServerTokens.Remove(key);
+                else ServerTokens[key] = token;
+            }
+            Token = token;
+        }
     }
 
     static class ConfigStore
@@ -592,6 +639,7 @@ namespace MyClassUpload
         {
             ConfigData cfg = Load();
             cfg.Token = "";
+            cfg.ServerTokens = new Dictionary<string, string>();
             Save(cfg);
         }
     }
@@ -646,19 +694,71 @@ namespace MyClassUpload
             }
         }
 
+        public static bool IsBuiltinServer(string server)
+        {
+            if (string.IsNullOrWhiteSpace(server)) return true;
+            try
+            {
+                Uri uri = new Uri(NormalizeServer(server));
+                string host = uri.Host.ToLowerInvariant();
+                return host == "10.30.13.1" || host == "myclass.imst.xyz";
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        // 并发快速探测校内 HTTP / HTTPS（HTTP 优先，任意一方连通即立刻返回；校外环境最多等 timeoutMs）
+        public static string ProbeInternalServer(int timeoutMs)
+        {
+            string httpUrl = Program.DefaultInternalServer;
+            string httpsUrl = "https://10.30.13.1/myclass";
+            bool httpOk = false;
+            bool httpsOk = false;
+            ManualResetEvent httpDone = new ManualResetEvent(false);
+            ManualResetEvent httpsDone = new ManualResetEvent(false);
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { httpOk = ProbeHealth(httpUrl, timeoutMs); }
+                finally { httpDone.Set(); }
+            });
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { httpsOk = ProbeHealth(httpsUrl, timeoutMs); }
+                finally { httpsDone.Set(); }
+            });
+
+            // 优先等 HTTP（校内正常情况 5-20ms 即返回）
+            httpDone.WaitOne(timeoutMs + 100);
+            if (httpOk) return httpUrl;
+
+            // HTTP 不通时再看并发中的 HTTPS 结果（几乎无额外等待）
+            httpsDone.WaitOne(Math.Max(100, timeoutMs));
+            if (httpsOk) return httpsUrl;
+            return null;
+        }
+
         public static string AutoDetectServer()
         {
-            string[] candidates = new string[]
-            {
-                Program.DefaultInternalServer,
-                "https://10.30.13.1/myclass",
-                Program.DefaultExternalServer
-            };
-            foreach (string url in candidates)
-            {
-                if (ProbeHealth(url, 1800)) return url;
-            }
+            string internalHit = ProbeInternalServer(1200);
+            if (internalHit != null) return internalHit;
+            if (ProbeHealth(Program.DefaultExternalServer, 2500)) return Program.DefaultExternalServer;
             return Program.DefaultInternalServer;
+        }
+
+        // 每次上传前调用：只要校内通畅一律优先走校内；只有校内不通时才临时切到校外
+        public static string ResolveActiveServer(string configuredServer)
+        {
+            if (!IsBuiltinServer(configuredServer))
+            {
+                return NormalizeServer(configuredServer);
+            }
+            string internalHit = ProbeInternalServer(1200);
+            if (internalHit != null) return internalHit;
+            if (ProbeHealth(Program.DefaultExternalServer, 2500)) return Program.DefaultExternalServer;
+            return !string.IsNullOrWhiteSpace(configuredServer) ? NormalizeServer(configuredServer) : Program.DefaultInternalServer;
         }
 
         public static string Login(string server, string username, string password)
@@ -833,10 +933,12 @@ namespace MyClassUpload
         private Button loginBtn;
         private Button detectBtn;
 
+        private readonly ConfigData baseConfig;
         public ConfigData SavedConfig { get; private set; }
 
-        public LoginForm(ConfigData existing)
+        public LoginForm(ConfigData existing, string preferredServer)
         {
+            baseConfig = existing ?? new ConfigData();
             Text = Program.AppTitle + " - 登录账号";
             Icon = Program.AppIcon();
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -847,20 +949,22 @@ namespace MyClassUpload
             Font = new Font("Microsoft YaHei UI", 9.5f);
             BackColor = Color.White;
 
+            string initialServer = !string.IsNullOrWhiteSpace(preferredServer)
+                ? preferredServer
+                : (!string.IsNullOrWhiteSpace(baseConfig.Server) ? baseConfig.Server : Program.DefaultInternalServer);
+
             Label lblServer = new Label { Text = "服务器地址：", Left = 24, Top = 22, Width = 92, AutoSize = false };
             serverBox = new TextBox
             {
                 Left = 118, Top = 19, Width = 224,
-                Text = !string.IsNullOrWhiteSpace(existing != null ? existing.Server : null)
-                    ? existing.Server
-                    : Program.DefaultInternalServer
+                Text = initialServer
             };
             detectBtn = new Button { Text = "自动检测", Left = 348, Top = 17, Width = 70, Height = 27 };
             detectBtn.Click += delegate { RunAutoDetect(); };
 
             Label lblPreset = new Label
             {
-                Text = "校内默认 http://10.30.13.1/myclass，校外可用 https://myclass.imst.xyz/myclass",
+                Text = "校内自动优先 http://10.30.13.1/myclass，校外自动切 https://myclass.imst.xyz/myclass",
                 Left = 118, Top = 48, Width = 300, Height = 32,
                 ForeColor = Color.FromArgb(100, 116, 139),
                 Font = new Font("Microsoft YaHei UI", 8.2f)
@@ -870,7 +974,7 @@ namespace MyClassUpload
             userBox = new TextBox
             {
                 Left = 118, Top = 89, Width = 300,
-                Text = existing != null && existing.Username != null ? existing.Username : ""
+                Text = baseConfig.Username != null ? baseConfig.Username : ""
             };
 
             Label lblPass = new Label { Text = "登录密码：", Left = 24, Top = 132, Width = 92 };
@@ -903,7 +1007,8 @@ namespace MyClassUpload
 
             Controls.AddRange(new Control[] { lblServer, serverBox, detectBtn, lblPreset, lblUser, userBox, lblPass, passBox, statusLabel, loginBtn, cancelBtn });
 
-            if (existing == null || string.IsNullOrWhiteSpace(existing.Server))
+            // 未指定服务器且当前配置属于默认校内/校外体系时，打开即快速探测（校内优先）
+            if (string.IsNullOrWhiteSpace(preferredServer) && MyClassApi.IsBuiltinServer(baseConfig.Server))
             {
                 Shown += delegate { RunAutoDetect(); };
             }
@@ -956,7 +1061,10 @@ namespace MyClassUpload
                 {
                     string normalized = MyClassApi.NormalizeServer(server);
                     string token = MyClassApi.Login(normalized, user, pass);
-                    ConfigData data = new ConfigData { Server = normalized, Username = user, Token = token };
+                    ConfigData data = ConfigStore.Load();
+                    data.Server = normalized;
+                    data.Username = user;
+                    data.SetTokenFor(normalized, token);
                     ConfigStore.Save(data);
                     if (!IsDisposed && IsHandleCreated)
                     {
@@ -1079,7 +1187,7 @@ namespace MyClassUpload
             try { BeginInvoke(action); } catch { }
         }
 
-        private bool PromptReloginOnUi()
+        private bool PromptReloginOnUi(string targetServer)
         {
             bool ok = false;
             ManualResetEvent done = new ManualResetEvent(false);
@@ -1087,7 +1195,7 @@ namespace MyClassUpload
             {
                 try
                 {
-                    using (LoginForm login = new LoginForm(config))
+                    using (LoginForm login = new LoginForm(config, targetServer))
                     {
                         if (login.ShowDialog(this) == DialogResult.OK)
                         {
@@ -1110,18 +1218,26 @@ namespace MyClassUpload
             List<string> succeeded = new List<string>();
             List<string> failed = new List<string>();
 
-            // 先快速确认当前配置的服务器能否连通；若校内不通则自动尝试校外
-            string activeServer = config.Server;
-            if (!MyClassApi.ProbeHealth(activeServer, 2000))
+            // 每次上传前探测网络：只要校内通畅一律优先走校内，仅校内不通时临时切校外
+            UpdateUi(delegate { detailLabel.Text = "正在探测校内 / 校外服务器…"; });
+            string activeServer = MyClassApi.ResolveActiveServer(config.Server);
+            bool isLanRoute = false;
+            try { isLanRoute = Program.IsLanHost(new Uri(activeServer).Host); } catch { }
+            string routeTag = isLanRoute ? "[校内直连] " : "[校外通道] ";
+
+            string activeToken = config.GetTokenFor(activeServer);
+            if (string.IsNullOrWhiteSpace(activeToken))
             {
-                string fallback = activeServer.IndexOf("imst.xyz", StringComparison.OrdinalIgnoreCase) >= 0
-                    ? Program.DefaultInternalServer
-                    : Program.DefaultExternalServer;
-                if (MyClassApi.ProbeHealth(fallback, 2000))
+                if (!PromptReloginOnUi(activeServer))
                 {
-                    activeServer = fallback;
-                    config.Server = activeServer;
-                    ConfigStore.Save(config);
+                    cancelled = true;
+                }
+                else
+                {
+                    activeServer = config.Server;
+                    try { isLanRoute = Program.IsLanHost(new Uri(activeServer).Host); } catch { }
+                    routeTag = isLanRoute ? "[校内直连] " : "[校外通道] ";
+                    activeToken = config.GetTokenFor(activeServer);
                 }
             }
 
@@ -1137,7 +1253,7 @@ namespace MyClassUpload
                 UpdateUi(delegate
                 {
                     titleLabel.Text = string.Format("正在上传 ({0}/{1})：{2}", currentIdx, files.Count, fileName);
-                    detailLabel.Text = "准备传输（" + Program.FormatSize(fileSize) + "）…";
+                    detailLabel.Text = routeTag + "准备传输（" + Program.FormatSize(fileSize) + "）…";
                     bar.Style = ProgressBarStyle.Continuous;
                     bar.Value = 0;
                 });
@@ -1150,7 +1266,7 @@ namespace MyClassUpload
                     {
                         MyClassApi.UploadFile(
                             activeServer,
-                            config.Token,
+                            activeToken,
                             filePath,
                             share,
                             delegate(long sent, long total)
@@ -1161,11 +1277,11 @@ namespace MyClassUpload
                                     bar.Value = pct;
                                     if (sent >= total)
                                     {
-                                        detailLabel.Text = "文件已传输完成，服务器正在转换处理课件…";
+                                        detailLabel.Text = routeTag + "文件已传输完成，服务器正在转换处理课件…";
                                     }
                                     else
                                     {
-                                        detailLabel.Text = string.Format("{0} / {1}（{2}%）", Program.FormatSize(sent), Program.FormatSize(total), pct);
+                                        detailLabel.Text = string.Format("{0}{1} / {2}（{3}%）", routeTag, Program.FormatSize(sent), Program.FormatSize(total), pct);
                                     }
                                 });
                             },
@@ -1174,7 +1290,7 @@ namespace MyClassUpload
                         );
                         activeRequest = null;
                         succeeded.Add(fileName);
-                        Program.Log("上传成功: " + fileName);
+                        Program.Log("上传成功(" + activeServer + "): " + fileName);
                         break;
                     }
                     catch (OperationCanceledException)
@@ -1187,9 +1303,12 @@ namespace MyClassUpload
                         activeRequest = null;
                         if (ex.StatusCode == 401 && attempt == 1)
                         {
-                            if (PromptReloginOnUi())
+                            if (PromptReloginOnUi(activeServer))
                             {
                                 activeServer = config.Server;
+                                try { isLanRoute = Program.IsLanHost(new Uri(activeServer).Host); } catch { }
+                                routeTag = isLanRoute ? "[校内直连] " : "[校外通道] ";
+                                activeToken = config.GetTokenFor(activeServer);
                                 continue;
                             }
                             cancelled = true;
@@ -1332,7 +1451,7 @@ namespace MyClassUpload
             loginBtn.Click += delegate
             {
                 ConfigData cfg = ConfigStore.Load();
-                using (LoginForm f = new LoginForm(cfg))
+                using (LoginForm f = new LoginForm(cfg, null))
                 {
                     f.ShowDialog(this);
                 }
@@ -1427,10 +1546,10 @@ namespace MyClassUpload
             uninstallBtn.ForeColor = installed ? Color.FromArgb(185, 28, 28) : Color.FromArgb(15, 118, 110);
 
             ConfigData cfg = ConfigStore.Load();
-            if (!string.IsNullOrEmpty(cfg.Token))
+            if (cfg.HasAnyToken())
             {
                 accountStatusLabel.ForeColor = Color.FromArgb(15, 118, 110);
-                accountStatusLabel.Text = string.Format("当前已登录：{0}（{1}）", cfg.Username ?? "教师账号", cfg.Server ?? "");
+                accountStatusLabel.Text = string.Format("当前已登录：{0}（校内优先自动切换）", cfg.Username ?? "教师账号");
             }
             else
             {

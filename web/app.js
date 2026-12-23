@@ -337,7 +337,7 @@ function setupDownloadEntry() {
     android: { title: '安卓/鸿蒙投屏 App（新版·推荐）', description: '全新曜黑大字界面，与 iOS 端实时同步，内置校内证书、扫码连接、屏幕共享、分享上传课件与音量键翻页。', url: apkUrl, version: apkVersion },
     'android-legacy': { title: '安卓/鸿蒙投屏 App（经典旧版）', description: '原有原生界面旧版，供习惯旧版操作的老师选用（若已装新版需先卸载再安装旧版；启动时提示更新点“稍后”即可）。', url: legacyApkUrl, version: legacyApkVersion },
     windows: { title: 'Windows 投屏程序', description: '在 Windows 电脑上下载安装，也可用手机扫码获取下载地址。', url: windowsUrl, version: windowsVersion },
-    'windows-upload': { title: 'Windows 课件上传插件', description: '绿色免管理员权限！下载后双击一次自动安装，之后在资源管理器中右击（或“发送到”）课件文件即可一键上传到课件库；也支持多选批量上传与拖入上传（支持 PDF、PPT、DOC、ZIP、图片、视频），自动识别校内/校外服务器。', url: windowsUploadUrl, version: '1.0.0' },
+    'windows-upload': { title: 'Windows 课件上传插件', description: '绿色免管理员权限！下载后双击一次自动安装，之后在资源管理器中右击（或“发送到”）课件文件即可一键上传到课件库；也支持多选批量上传与拖入上传（支持 PDF、PPT、DOC、ZIP、图片、视频），校内自动优先走内网，校外自动切公网。', url: windowsUploadUrl, version: '1.0.1' },
     linux: { title: 'Linux 课件上传插件', description: '在统信 UOS / Deepin 电脑上安装后，右击课件文件即可一键上传到课件库（支持 PDF、PPT、DOC、ZIP、图片、视频）。银河麒麟等 peony 文件管理器已附带适配，尚待真机验证。安装时需输入管理员密码。', url: linuxUrl },
     tv: { title: '安卓 TV 大屏接收端', description: '安装在安卓电视或大屏上接收投屏，可下载安装包后通过 U 盘安装。', url: tvUrl }
   };
