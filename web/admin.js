@@ -885,7 +885,14 @@ function syncCoursewareBatchSelection() {
   if (batchBtn) {
     batchBtn.hidden = selected === 0;
     batchBtn.disabled = batchDeletingCourseware || selected === 0;
-    batchBtn.textContent = batchDeletingCourseware ? '正在删除…' : `批量删除 (${selected})`;
+    batchBtn.textContent = batchDeletingCourseware ? '处理中…' : `批量删除 (${selected})`;
+  }
+  const downloadBtn = $('#batchDownloadCoursewareButton');
+  if (downloadBtn) {
+    const downloadable = coursewareItems.filter((c) => selectedCoursewareIds.has(c.id) && coursewareDownloadUrl(c)).length;
+    downloadBtn.hidden = downloadable === 0;
+    downloadBtn.disabled = batchDeletingCourseware || downloadable === 0;
+    downloadBtn.textContent = batchDeletingCourseware ? '打包中…' : `打包下载 (${downloadable})`;
   }
 }
 
@@ -1008,6 +1015,44 @@ $('#coursewareSelectAll')?.addEventListener('change', (event) => {
 });
 $('#batchDeleteCoursewareButton')?.addEventListener('click', () => {
   void batchDeleteCourseware();
+});
+$('#batchDownloadCoursewareButton')?.addEventListener('click', async () => {
+  if (batchDeletingCourseware) return;
+  const items = coursewareItems.filter((c) => selectedCoursewareIds.has(c.id) && coursewareDownloadUrl(c));
+  if (!items.length) return;
+  if (items.length === 1) {
+    downloadCourseware(items[0].id);
+    return;
+  }
+  batchDeletingCourseware = true;
+  syncCoursewareBatchSelection();
+  try {
+    const { buildStoreZipBlob } = await import('./ios/js/simpleZip.mjs?v=20261223-batchops1');
+    const entries = [];
+    for (const item of items) {
+      const url = coursewareDownloadUrl(item);
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) continue;
+      const blob = await res.blob();
+      entries.push({ name: coursewareDownloadName(item, url), blob });
+    }
+    if (!entries.length) throw new Error('未能读取所选课件文件');
+    const zipBlob = await buildStoreZipBlob(entries);
+    const link = document.createElement('a');
+    const objectUrl = URL.createObjectURL(zipBlob);
+    link.href = objectUrl;
+    link.download = `MyClass课件打包_${entries.length}份.zip`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+    toast(`已打包下载 ${entries.length} 份课件`, 'success');
+  } catch (err) {
+    toast(err?.message || '打包下载失败', 'error');
+  } finally {
+    batchDeletingCourseware = false;
+    syncCoursewareBatchSelection();
+  }
 });
 
 // 原文件挂在 /public/courseware 静态目录（与播放同一地址，无需令牌）；
