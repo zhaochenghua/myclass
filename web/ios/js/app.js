@@ -8,8 +8,7 @@ import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261122-display';
 let embeddedVideoControls = null;
 import { createPresenter } from './presenter.mjs?v=20261222-prep2';
 let presenterControls = null;
-let recordPresenterControls = null;
-import { setupClipboardLink } from './clipboardLink.mjs?v=20261014-clipboard';
+import { setupClipboardLink } from './clipboardLink.mjs?v=20261223-clip1';
 import { loadChenjiExams, loadChenjiClasses, buildChenjiCourseware } from './chenji.mjs?v=20261223-cjimg1';
 import { createHomeNavigation } from './homeNav.mjs?v=20261217-home';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
@@ -181,7 +180,6 @@ function showView(name) {
   documentPreview?.close();
   quickPagePicker?.close();
   recordQuickPagePicker?.close();
-  recordPresenterControls?.close();
   closePrepActionDialog();
   closePrepRenameDialog();
   if (name !== 'Home') {
@@ -712,6 +710,9 @@ function showHome(tab = 'class') {
   showView('Home');
   homeNav?.select(target, { animate: false });
   syncSettingsUI();
+  if (state.token) {
+    setTimeout(() => { clipboardLinkControls?.checkAuto?.(); }, 250);
+  }
 }
 
 function openAdminConsole(returnTab = 'class') {
@@ -4447,7 +4448,6 @@ const recordSession = {
   // 手写备课持久化状态
   annotateSessionId: '',
   mapping: null,
-  toolsCollapsed: false,
   pendingActions: [],
   failedBatches: [],
   pendingPageImages: new Map(),
@@ -5389,7 +5389,6 @@ async function startMicroLesson(item) {
   clearTimeout(session.pageImagesSaveTimer);
   session.pageImagesSaveTimer = 0;
   session.whiteboardDraft = null;
-  setRecordToolsCollapsed(false);
   if (session.pdf) destroyPdfDocument(session.pdf);
   session.pdf = null;
 
@@ -5741,18 +5740,6 @@ function recordGoToPage(delta) {
   recordJumpToPage(recordSession.page + delta);
 }
 
-function setRecordToolsCollapsed(collapsed) {
-  const next = Boolean(collapsed);
-  recordSession.toolsCollapsed = next;
-  $('viewRecord')?.classList.toggle('is-tools-collapsed', next);
-  if ($('recordExpandTools')) $('recordExpandTools').hidden = !next;
-  if ($('recordCollapseTools')) $('recordCollapseTools').textContent = next ? '展开工具' : '收起工具';
-  window.requestAnimationFrame(() => {
-    recordSession.board?.invalidate();
-    markRecordBaseDirty();
-  });
-}
-
 async function switchPrepToMicroLesson() {
   const session = recordSession;
   if (session.mode !== 'annotate' || session.busy) return;
@@ -5775,7 +5762,6 @@ async function switchPrepToMicroLesson() {
     keepInk = choice === true;
   }
   session.mode = 'record';
-  setRecordToolsCollapsed(false);
   $('recordActions').hidden = false;
   $('recordTimer').textContent = '00:00';
   $('recordTimer').classList.remove('is-recording', 'is-saved', 'is-saving', 'is-save-error');
@@ -6456,9 +6442,7 @@ function exitRecord() {
   session.compose = null;
   session.composeCtx = null;
   session.busy = false;
-  setRecordToolsCollapsed(false);
   recordQuickPagePicker?.close();
-  recordPresenterControls?.close();
   $('recordPageCanvas').hidden = true;
   $('recordImageCanvas').hidden = true;
   $('recordBoard').hidden = true;
@@ -6793,8 +6777,6 @@ function bindRecordTools() {
       recordQuickPagePicker?.open();
     }
   });
-  $('recordCollapseTools')?.addEventListener('click', () => setRecordToolsCollapsed(!session.toolsCollapsed));
-  $('recordExpandTools')?.addEventListener('click', () => setRecordToolsCollapsed(false));
   $('recordToMicroLesson')?.addEventListener('click', () => { void switchPrepToMicroLesson(); });
   $('recordListFilter')?.addEventListener('click', (event) => {
     const btn = event.target.closest('[data-record-filter]');
@@ -7246,27 +7228,6 @@ function bindStaticEvents() {
     onSelect: page => recordJumpToPage(page),
     onUnavailable: () => toast('课件加载完成后可快速跳页')
   });
-  recordPresenterControls = createPresenter({
-    root: $('displayContent'),
-    container: $('recordPenBar').querySelector('.annotation-actions'),
-    allowEmpty: true,
-    buttonText: '备注',
-    buttonClass: 'tool presenter-launch',
-    getContext: () => (state.screen === 'Record' && recordSession.mode === 'annotate' && !recordSession.whiteboardActive
-      && recordSession.kind === 'pdf' && recordSession.item?.url
-      ? {
-        url: recordSession.item.url,
-        page: recordSession.page,
-        pageCount: recordSession.pageCount,
-        slide: recordSession.mapping?.statePages?.[recordSession.page - 1] || recordSession.page,
-        slideTotal: recordSession.mapping?.slideCount || recordSession.pageCount
-      }
-      : null),
-    getSession: () => ({ apiBase: state.apiBase, token: state.token }),
-    getDocument: () => recordSession.pdf,
-    slideFor: page => recordSession.mapping?.statePages?.[page - 1] || page,
-    navigate: page => recordJumpToPage(page)
-  });
   embeddedVideoControls = createEmbeddedVideos({
     root: $('displayContent'),
     container: document.querySelector('.cw-footer .classroom-actions'), remote: true,
@@ -7309,8 +7270,18 @@ function bindStaticEvents() {
       canvas: $('cwPageCanvas')
     })
   });
-  setupClipboardLink({
-    getSession: () => ({ token: state.token, apiBase: state.apiBase }),
+  clipboardLinkControls = setupClipboardLink({
+    getSession: () => ({
+      token: state.token,
+      apiBase: state.apiBase,
+      ownerKey: state.user?.id || state.user?.username || ''
+    }),
+    canAutoPrompt: () => {
+      if (!state.token || state.uploadAbort) return false;
+      const overlay = $('overlay');
+      if (overlay && !overlay.hidden) return false;
+      return ['Home', 'Menu', 'CoursewareList', 'CoursewareSource', 'RecordList'].includes(state.screen);
+    },
     onSaved: () => { if (state.screen === 'CoursewareList') return loadServerCourseware({ forManage: coursewareManageMode }); }
   });
   // 蓝牙翻页笔 / 外接键盘翻页（视图隐藏时下面这些按钮不存在，所以挂在 document 上）
@@ -8039,15 +8010,17 @@ async function applyUpdate({ clearCache = false } = {}) {
 // ---------------------------------------------------------------- 安卓壳（WebView）
 
 /** 安卓壳注入了 window.MyClassNative 才加载桥接模块；iPhone / 浏览器不受任何影响。 */
+let clipboardLinkControls = null;
 let nativeShell = null;
 function setupAndroidShell() {
   if (!window.MyClassNative) return;
-  import('./nativeShell.mjs?v=20261221-cwupload1').then(({ setupNativeShell }) => {
+  import('./nativeShell.mjs?v=20261223-clip1').then(({ setupNativeShell }) => {
     nativeShell = setupNativeShell({
       state: () => state,
       toast,
       uploadFile: (file) => uploadCourseware(file),
       isRecording: () => Boolean(recordSession.recorder),
+      checkClipboardLink: (payload) => clipboardLinkControls?.checkAuto?.(payload),
       // 屏幕共享前先让出大屏：结束摄像头直播和图片视频投屏
       prepareScreenShare: () => {
         if (state.media.index >= 0) stopMediaCast();

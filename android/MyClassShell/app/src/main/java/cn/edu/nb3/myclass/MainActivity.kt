@@ -3,6 +3,8 @@ package cn.edu.nb3.myclass
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -53,6 +55,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.webrtc.PeerConnection
 import java.io.FileInputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
@@ -84,6 +88,8 @@ class MainActivity : ComponentActivity() {
     private var lastRecheckAt = 0L
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val scheduledRecheck = Runnable { recheckServerIfNeeded(force = false) }
+    private val scheduledClipboardCheck = Runnable { notifyClipboardIfLink() }
+    @Volatile private var pendingSharedLinkText: String? = null
 
     /** 课件播放页打开时由网页置位：音量键翻页。 */
     @Volatile var pagingKeys = false
@@ -209,6 +215,60 @@ class MainActivity : ComponentActivity() {
         webView?.onResume()
         // 从后台回到前台（例如从校外回到校内，或从校内回到校外）：自动复测，优先切回校内。
         recheckServerIfNeeded(force = false)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            main.removeCallbacks(scheduledClipboardCheck)
+            main.postDelayed(scheduledClipboardCheck, 250L)
+        }
+    }
+
+    /** 读取系统剪贴板（支持从 JS 线程同步调用，内部切回主线程并在 1.5s 内返回）。 */
+    fun readClipboardJson(): String {
+        val readOnMain = {
+            runCatching {
+                if (!hasWindowFocus()) return@runCatching JSONObject().put("text", "").put("timestamp", 0L).toString()
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clip = cm?.primaryClip
+                if (clip == null || clip.itemCount <= 0) {
+                    JSONObject().put("text", "").put("timestamp", 0L).toString()
+                } else {
+                    val text = (0 until clip.itemCount)
+                        .mapNotNull { i -> clip.getItemAt(i).let { it.text ?: it.coerceToText(this) }?.toString() }
+                        .joinToString("\n")
+                        .trim()
+                    val ts = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) clip.description.timestamp else 0L
+                    JSONObject().put("text", text).put("timestamp", ts).toString()
+                }
+            }.getOrDefault(JSONObject().put("text", "").put("timestamp", 0L).toString())
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) return readOnMain()
+        var out = ""
+        val latch = CountDownLatch(1)
+        runOnUiThread {
+            out = readOnMain()
+            latch.countDown()
+        }
+        latch.await(1500L, TimeUnit.MILLISECONDS)
+        return out
+    }
+
+    private fun notifyClipboardIfLink() {
+        if (isFinishing || isDestroyed || !hasWindowFocus() || !currentHostTrusted || webView == null) return
+        val pending = pendingSharedLinkText
+        if (!pending.isNullOrBlank()) {
+            pendingSharedLinkText = null
+            emit("clipboard", JSONObject().put("text", pending).put("timestamp", System.currentTimeMillis()).put("manual", true))
+            return
+        }
+        val raw = readClipboardJson()
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        val text = obj.optString("text", "")
+        if (text.isNotBlank() && Regex("https?://", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+            emit("clipboard", JSONObject().put("text", text).put("timestamp", obj.optLong("timestamp", 0L)))
+        }
     }
 
     override fun onPause() {
@@ -449,6 +509,10 @@ class MainActivity : ComponentActivity() {
 
         override fun onPageFinished(view: WebView, url: String) {
             statusView.visibility = View.GONE
+            if (hasWindowFocus() && currentHostTrusted) {
+                main.removeCallbacks(scheduledClipboardCheck)
+                main.postDelayed(scheduledClipboardCheck, 350L)
+            }
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -624,6 +688,13 @@ class MainActivity : ComponentActivity() {
                             else -> null
                         }
                         text?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+                    }
+                    is ShareInbox.Result.Link -> {
+                        pendingSharedLinkText = result.text
+                        if (currentHostTrusted && webView != null) {
+                            main.removeCallbacks(scheduledClipboardCheck)
+                            main.postDelayed(scheduledClipboardCheck, 200L)
+                        }
                     }
                     is ShareInbox.Result.Rejected ->
                         Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()

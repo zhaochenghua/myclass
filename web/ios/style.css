@@ -4313,27 +4313,6 @@ input::placeholder {
   color: #ccfbf1;
 }
 
-#viewRecord.is-tools-collapsed .record-tools {
-  display: none !important;
-}
-
-#viewRecord.is-tools-collapsed {
-  grid-template-columns: minmax(0, 1fr) !important;
-  grid-template-areas: 'head' 'stage' !important;
-}
-
-.record-expand-tools {
-  position: absolute;
-  right: calc(var(--safe-right) + 0.85rem);
-  bottom: calc(var(--safe-bottom) + 0.85rem);
-  z-index: 30;
-  background: rgba(15, 23, 36, 0.88);
-  border-color: rgba(125, 211, 252, 0.45);
-  color: #e2f1ff;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(8px);
-}
-
 .record-list-filter {
   display: flex;
   align-items: center;

@@ -27,6 +27,7 @@ object ShareInbox {
 
     sealed class Result {
         data class Added(val count: Int, val duplicates: Int) : Result()
+        data class Link(val text: String) : Result()
         data class Rejected(val message: String) : Result()
         object None : Result()
     }
@@ -97,9 +98,16 @@ object ShareInbox {
         intent ?: return Result.None
         val uris = collectUris(intent)
         if (uris.isEmpty()) {
-            return if (intent.action == Intent.ACTION_SEND && intent.hasExtra(Intent.EXTRA_TEXT)) {
-                Result.Rejected("暂不支持分享链接，请分享文件，或在网页里粘贴链接")
-            } else Result.None
+            if (intent.action == Intent.ACTION_SEND && intent.hasExtra(Intent.EXTRA_TEXT)) {
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()
+                if (Regex("https?://", RegexOption.IGNORE_CASE).containsMatchIn(sharedText)) {
+                    val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().trim()
+                    val combined = if (subject.isNotBlank() && !sharedText.contains(subject)) "$subject\n$sharedText" else sharedText
+                    return Result.Link(combined)
+                }
+                return Result.Rejected("分享内容中未找到有效链接，请分享文件或网页链接")
+            }
+            return Result.None
         }
         var added = 0
         var duplicates = 0

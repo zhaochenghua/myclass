@@ -136,6 +136,15 @@ export function setupNativeShell(ctx) {
 
   const handlers = {
     share: () => pollShares(),
+    clipboard: (event) => {
+      if (event?.text) {
+        ctx.checkClipboardLink?.({
+          text: String(event.text),
+          timestamp: Number(event.timestamp) || 0,
+          manual: event.manual === true
+        });
+      }
+    },
     state: (event) => {
       screen.starting = false;
       if (event.active) {
@@ -343,5 +352,8 @@ export function setupNativeShell(ctx) {
   setInterval(pollShares, SHARE_POLL_MS);
   injectMenuButton();
   pollShares();
+  if (capabilities.clipboard) {
+    setTimeout(() => { ctx.checkClipboardLink?.(); }, 300);
+  }
   return controller;
 }

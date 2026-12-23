@@ -27,6 +27,7 @@ class NativeBridge(private val activity: MainActivity) {
         .put("pagingKeys", true)
         .put("shares", true)
         .put("shareFile", true)
+        .put("clipboard", true)
         .put("orientation", true)
         .put("fullscreen", true)
         .put("version", BuildConfig.VERSION_NAME)
@@ -139,6 +140,13 @@ class NativeBridge(private val activity: MainActivity) {
     fun reconnectServer() {
         if (!trusted()) return
         activity.reconnectServer()
+    }
+
+    /** 读取安卓系统剪贴板文本与时间戳（解决 WebView 无 navigator.clipboard 权限问题）。 */
+    @JavascriptInterface
+    fun readClipboard(): String {
+        if (!trusted()) return ""
+        return activity.readClipboardJson()
     }
 
     /** 转发微课等本地文件：分块读取 blob 后调起安卓系统分享（微信/QQ/钉钉等）。 */
