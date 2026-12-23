@@ -9,6 +9,8 @@ Thumbs.db
 web/public/myclass.apk
 web/public/myclass-windows.exe
 web/public/*.exe
+# Windows 课件上传插件仅约 200KB，纳入 git 便于校内服务器 pull 自动更新
+!web/public/myclass-upload.exe
 web/public/*.apk
 web/public/*.apk.bak
 web/public/*.msi
@@ -19,6 +21,8 @@ web/public/courseware/
 
 # UOS 插件 deb 构建产物（由 uos/build-deb.sh 生成，单独部署）
 uos/dist/
+# Windows 上传插件构建输出目录（最终产物已同步至 web/public/myclass-upload.exe）
+windows-upload/dist/
 
 android/AndroidStudioProject/.gradle/
 android/AndroidStudioProject/.kotlin/
