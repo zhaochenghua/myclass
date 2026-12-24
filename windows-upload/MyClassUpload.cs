@@ -329,28 +329,6 @@ namespace MyClassUpload
                 return SystemIcons.Application;
             }
         }
-
-        // 进程已声明 DPI 感知，字体按 DPI 放大，但控件坐标是按 96 DPI 写死的，
-        // 需要按系统 DPI 等比放大窗体与控件尺寸，否则高 DPI 下文字与按钮会被裁切。
-        public static void ApplyDpiScale(Form form)
-        {
-            try
-            {
-                float scale;
-                using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
-                {
-                    scale = g.DpiX / 96f;
-                }
-                if (Math.Abs(scale - 1f) > 0.01f)
-                {
-                    form.Scale(new SizeF(scale, scale));
-                }
-            }
-            catch
-            {
-                // 缩放失败时保持默认 96 DPI 布局
-            }
-        }
     }
 
     // --------------------------------------------------------------------------
@@ -964,7 +942,6 @@ namespace MyClassUpload
             Text = Program.AppTitle + " - 登录账号";
             Icon = Program.AppIcon();
             FormBorderStyle = FormBorderStyle.FixedDialog;
-            AutoScaleMode = AutoScaleMode.None;
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -988,25 +965,25 @@ namespace MyClassUpload
             Label lblPreset = new Label
             {
                 Text = "校内自动优先 http://10.30.13.1/myclass，校外自动切 https://myclass.imst.xyz/myclass",
-                Left = 118, Top = 48, Width = 300, Height = 32, AutoSize = false,
+                Left = 118, Top = 48, Width = 300, Height = 32,
                 ForeColor = Color.FromArgb(100, 116, 139),
                 Font = new Font("Microsoft YaHei UI", 8.2f)
             };
 
-            Label lblUser = new Label { Text = "教师账号：", Left = 24, Top = 92, Width = 92, AutoSize = false };
+            Label lblUser = new Label { Text = "教师账号：", Left = 24, Top = 92, Width = 92 };
             userBox = new TextBox
             {
                 Left = 118, Top = 89, Width = 300,
                 Text = baseConfig.Username != null ? baseConfig.Username : ""
             };
 
-            Label lblPass = new Label { Text = "登录密码：", Left = 24, Top = 132, Width = 92, AutoSize = false };
+            Label lblPass = new Label { Text = "登录密码：", Left = 24, Top = 132, Width = 92 };
             passBox = new TextBox { Left = 118, Top = 129, Width = 300, UseSystemPasswordChar = true };
 
             statusLabel = new Label
             {
                 Text = "登录一次后将记住登录状态（不保存明文密码），以后右键一键上传。",
-                Left = 24, Top = 170, Width = 394, Height = 44, AutoSize = false,
+                Left = 24, Top = 170, Width = 394, Height = 44,
                 ForeColor = Color.FromArgb(71, 85, 105),
                 Font = new Font("Microsoft YaHei UI", 8.8f)
             };
@@ -1029,7 +1006,6 @@ namespace MyClassUpload
             CancelButton = cancelBtn;
 
             Controls.AddRange(new Control[] { lblServer, serverBox, detectBtn, lblPreset, lblUser, userBox, lblPass, passBox, statusLabel, loginBtn, cancelBtn });
-            Program.ApplyDpiScale(this);
 
             // 未指定服务器且当前配置属于默认校内/校外体系时，打开即快速探测（校内优先）
             if (string.IsNullOrWhiteSpace(preferredServer) && MyClassApi.IsBuiltinServer(baseConfig.Server))
@@ -1146,7 +1122,6 @@ namespace MyClassUpload
             Text = Program.AppTitle;
             Icon = Program.AppIcon();
             FormBorderStyle = FormBorderStyle.FixedDialog;
-            AutoScaleMode = AutoScaleMode.None;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(460, 178);
@@ -1155,14 +1130,14 @@ namespace MyClassUpload
 
             titleLabel = new Label
             {
-                Left = 22, Top = 20, Width = 416, Height = 26, AutoSize = false,
+                Left = 22, Top = 20, Width = 416, Height = 26,
                 Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(15, 23, 42),
                 Text = "正在准备上传…"
             };
             detailLabel = new Label
             {
-                Left = 22, Top = 50, Width = 416, Height = 24, AutoSize = false,
+                Left = 22, Top = 50, Width = 416, Height = 24,
                 ForeColor = Color.FromArgb(71, 85, 105),
                 Text = ""
             };
@@ -1187,7 +1162,6 @@ namespace MyClassUpload
             };
 
             Controls.AddRange(new Control[] { titleLabel, detailLabel, bar, cancelBtn });
-            Program.ApplyDpiScale(this);
             Shown += delegate { StartUploadWorker(); };
             FormClosing += delegate(object s, FormClosingEventArgs e)
             {
@@ -1455,10 +1429,9 @@ namespace MyClassUpload
             Text = Program.AppTitle + " v" + Program.Version;
             Icon = Program.AppIcon();
             FormBorderStyle = FormBorderStyle.FixedSingle;
-            AutoScaleMode = AutoScaleMode.None;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(470, 372);
+            ClientSize = new Size(470, 340);
             Font = new Font("Microsoft YaHei UI", 9.5f);
             BackColor = Color.White;
             AllowDrop = true;
@@ -1466,33 +1439,33 @@ namespace MyClassUpload
             Label header = new Label
             {
                 Text = "MyClass Windows 课件上传插件",
-                Left = 22, Top = 16, Width = 426, Height = 32, AutoSize = false,
+                Left = 22, Top = 18, Width = 426, Height = 30,
                 Font = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(15, 23, 42)
             };
 
             installStatusLabel = new Label
             {
-                Left = 22, Top = 52, Width = 426, Height = 48, AutoSize = false,
+                Left = 22, Top = 54, Width = 426, Height = 44,
                 Font = new Font("Microsoft YaHei UI", 9.2f)
             };
 
             accountStatusLabel = new Label
             {
-                Left = 22, Top = 104, Width = 426, Height = 42, AutoSize = false,
+                Left = 22, Top = 104, Width = 426, Height = 26,
                 ForeColor = Color.FromArgb(71, 85, 105)
             };
 
             // 拖拽上传区域
             Panel dropZone = new Panel
             {
-                Left = 22, Top = 154, Width = 426, Height = 104,
+                Left = 22, Top = 138, Width = 426, Height = 104,
                 BackColor = Color.FromArgb(240, 249, 255),
                 BorderStyle = BorderStyle.FixedSingle
             };
             Label dropText = new Label
             {
-                Dock = DockStyle.Fill, AutoSize = false,
+                Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleCenter,
                 ForeColor = Color.FromArgb(3, 105, 161),
                 Font = new Font("Microsoft YaHei UI", 10f),
@@ -1519,7 +1492,7 @@ namespace MyClassUpload
             loginBtn = new Button
             {
                 Text = "登录 / 切换账号",
-                Left = 22, Top = 272, Width = 148, Height = 38,
+                Left = 22, Top = 262, Width = 148, Height = 38,
                 BackColor = Color.FromArgb(14, 165, 233),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat
@@ -1538,14 +1511,14 @@ namespace MyClassUpload
             Button uploadBtn = new Button
             {
                 Text = "选择文件上传",
-                Left = 180, Top = 272, Width = 132, Height = 38
+                Left = 180, Top = 262, Width = 132, Height = 38
             };
             uploadBtn.Click += delegate { PickFilesAndUpload(); };
 
             uninstallBtn = new Button
             {
                 Text = "卸载右键菜单",
-                Left = 322, Top = 272, Width = 126, Height = 38,
+                Left = 322, Top = 262, Width = 126, Height = 38,
                 ForeColor = Color.FromArgb(185, 28, 28)
             };
             uninstallBtn.Click += delegate
@@ -1575,13 +1548,12 @@ namespace MyClassUpload
             Label footNote = new Label
             {
                 Text = "提示：Windows 11 若未在第一层右键看到菜单，可点「显示更多选项」或「发送到」。",
-                Left = 22, Top = 322, Width = 426, Height = 40, AutoSize = false,
+                Left = 22, Top = 310, Width = 426, Height = 22,
                 ForeColor = Color.FromArgb(100, 116, 139),
                 Font = new Font("Microsoft YaHei UI", 8.2f)
             };
 
             Controls.AddRange(new Control[] { header, installStatusLabel, accountStatusLabel, dropZone, loginBtn, uploadBtn, uninstallBtn, footNote });
-            Program.ApplyDpiScale(this);
             RefreshStatus(justInstalled, installError);
         }
 
