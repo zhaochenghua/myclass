@@ -1392,7 +1392,7 @@ button.file-thumbnail { cursor: pointer; }
   flex-direction: column;
   align-items: center;
   gap: 0.85rem;
-  width: calc(var(--layout-width, 100vw) * .84); max-width: 20rem; width: min(20rem, calc(var(--layout-width, 100vw) * .84));
+  width: calc(var(--layout-width, 100vw) * .84); max-width: 20rem;
   padding: 1.5rem;
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -2011,9 +2011,10 @@ button.file-thumbnail { cursor: pointer; }
 
 .classroom-actions { display: flex; gap: 0.5rem; align-items: center; }
 .classroom-actions > button { flex: 1; min-width: 0; }
-.classroom-modal { position: fixed; top: 0; right: 0; bottom: 0; left: 0; inset: 0; z-index: 110; padding: 12px; padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); display: grid; place-items: center; background: #000a; }
+.classroom-modal { position: fixed; top: 0; right: 0; bottom: 0; left: 0; inset: 0; z-index: 110; padding: 12px; display: grid; place-items: center; background: #000a; }
+@supports (padding: max(1px, 2px)) { .classroom-modal { padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); } }
 .classroom-modal[hidden] { display: none; }
-.classroom-card { width: 100%; max-width: 720px; width: min(720px, 100%); max-height: 100%; overflow: auto; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.classroom-card { width: 100%; max-width: 720px; max-height: 100%; overflow: auto; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
 .classroom-card h2 { margin: 0 0 0.8rem; font-size: 1.2rem; }
 .classroom-fields { display: grid; gap: 0.75rem; }
 .classroom-card label { display: block; }
@@ -2025,8 +2026,9 @@ button.file-thumbnail { cursor: pointer; }
 #menuClassroom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The class list scrolls independently; confirmation stays within reach. */
-#classroomDialog { padding: 10px; padding: max(10px, var(--safe-top)) max(10px, var(--safe-right)) max(10px, var(--safe-bottom)) max(10px, var(--safe-left)); }
-.lesson-class-card { width: 100%; max-width: 36rem; width: min(36rem, 100%); display: flex; flex-direction: column; overflow: hidden; padding: 0; border-radius: 18px; box-shadow: 0 20px 70px #0008; }
+#classroomDialog { padding: calc(10px + var(--safe-top)) calc(10px + var(--safe-right)) calc(10px + var(--safe-bottom)) calc(10px + var(--safe-left)); }
+@supports (padding: max(1px, 2px)) { #classroomDialog { padding: max(10px, var(--safe-top)) max(10px, var(--safe-right)) max(10px, var(--safe-bottom)) max(10px, var(--safe-left)); } }
+.lesson-class-card { width: 100%; max-width: 36rem; display: flex; flex-direction: column; overflow: hidden; padding: 0; border-radius: 18px; box-shadow: 0 20px 70px #0008; }
 .lesson-class-card [hidden] { display: none !important; }
 .lesson-class-header { display: flex; align-items: flex-start; gap: 12px; padding: 18px 18px 12px; flex-shrink: 0; }
 .lesson-class-header > div { flex: 1; min-width: 0; }
@@ -2062,7 +2064,7 @@ button.file-thumbnail { cursor: pointer; }
 .lesson-class-footer #classroomCancel { flex: 0 0 30%; }
 .lesson-class-card button:disabled { opacity: .5; cursor: default; }
 @media (orientation: landscape) and (max-height: 500px) {
-  .lesson-class-card { width: 100%; max-width: 44rem; width: min(44rem, 100%); }
+  .lesson-class-card { width: 100%; max-width: 44rem; }
   .lesson-class-header { padding: 10px 16px 8px; align-items: center; }
   .lesson-class-header h2 { font-size: 1rem; margin-bottom: 2px; }
   .lesson-class-body { padding: 0 16px 8px; }
@@ -2075,7 +2077,7 @@ button.file-thumbnail { cursor: pointer; }
 
 /* ---------- 从晨计生成课件 ---------- */
 .chenji-card {
-  width: 100%; max-width: 30rem; width: min(30rem, 100%);
+  width: 100%; max-width: 30rem;
   max-height: 100%;
   overflow: auto;
 }
@@ -2543,14 +2545,14 @@ button[data-tool-icon]::before {
 .document-pages > img { display: block; width: 100%; height: auto; }
 .document-pages > video { width: 100%; height: 100%; object-fit: contain; background: #000; }
 .quick-page-modal { position: absolute; top: 0; right: 0; bottom: 0; left: 0; inset: 0; z-index: 65; display: flex; align-items: center; justify-content: center; padding: calc(var(--safe-top) + 8px) calc(var(--safe-right) + 8px) calc(var(--safe-bottom) + 8px) calc(var(--safe-left) + 8px); background: rgba(0,0,0,0.45); }
-.quick-page-panel { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 720px; width: min(720px, 100%); height: 78%; max-height: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: #1b2736; }
+.quick-page-panel { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 720px; height: 78%; max-height: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: #1b2736; }
 .quick-page-label { flex: 0 0 auto; margin: 0; text-align: center; font-size: 14px; }
 .quick-page-preview { display: flex; align-items: center; justify-content: center; flex: 1; min-height: 0; overflow: hidden; background: #0f1620; }
 .quick-page-preview canvas { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
 .quick-page-panel input { flex: 0 0 44px; width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; background: transparent; appearance: auto; -webkit-appearance: auto; accent-color: var(--accent); touch-action: none; }
 .quick-page-cancel { align-self: center; min-height: 36px; }
 
-.clipboard-card { width: 100%; max-width: 560px; width: min(560px, 100%); }
+.clipboard-card { width: 100%; max-width: 560px; }
 .clipboard-card label { display:block; margin:12px 0 6px; font-weight:600; }
 .clipboard-card textarea,.clipboard-card input { box-sizing:border-box; width:100%; padding:10px; border:1px solid #64748b; border-radius:8px; background:#fff; color:#172033; font:inherit; font-size:16px; }
 .clipboard-card textarea { resize:vertical; }
@@ -2600,7 +2602,7 @@ button[data-tool-icon]::before {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.5rem 0.75rem 0.5rem; padding: max(0.5rem, env(safe-area-inset-top)) 0.75rem 0.5rem;
+  padding: 0.5rem 0.75rem 0.5rem;
   pointer-events: none;
 }
 
@@ -2631,7 +2633,7 @@ button[data-tool-icon]::before {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
-  padding: 0.5rem 0.6rem 0.6rem; padding: 0.5rem 0.6rem max(0.6rem, env(safe-area-inset-bottom));
+  padding: 0.5rem 0.6rem 0.6rem;
   background: rgba(17, 24, 39, 0.92);
 }
 
@@ -2651,7 +2653,11 @@ button[data-tool-icon]::before {
 /* Keep controls in layout on short landscape screens and within safe areas. */
 .board-sheet { height: 100%; box-sizing: border-box; padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
 .board-top { padding: .35rem .6rem; }
-.board-tools { padding: .35rem .5rem .35rem; padding: .35rem .5rem max(.35rem, env(safe-area-inset-bottom)); }
+.board-tools { padding: .35rem .5rem .35rem; }
+@supports (padding: max(1px, 2px)) {
+  .board-top { padding: max(0.5rem, env(safe-area-inset-top)) 0.75rem 0.5rem; }
+  .board-tools { padding: .35rem .5rem max(.35rem, env(safe-area-inset-bottom)); }
+}
 .board-tools .annotation-actions { overflow-x: auto; touch-action: pan-x; }
 .board-tools .annotation-actions .tool { flex: 1 0 48px; padding-inline: 6px; min-height: 40px; }
 @media (orientation: landscape) and (max-height: 500px) {
@@ -2660,7 +2666,7 @@ button[data-tool-icon]::before {
     right: 0;
     top: 0;
     bottom: 0;
-    width: 7rem; min-width: 5.5rem; max-width: 9rem; width: clamp(5.5rem, calc(var(--layout-width, 100vw) * .18), 9rem);
+    width: calc(var(--layout-width, 100vw) * .18); min-width: 5.5rem; max-width: 9rem;
     padding: .4rem .35rem;
     overflow-y: auto;
   }
@@ -2680,8 +2686,7 @@ button[data-tool-icon]::before {
 #boardReferenceHost [data-board-reference] button { min-width:24px!important; padding:2px!important; }
 #boardReferenceHost [data-board-reference] {
   min-width:150px!important;max-width:100%;max-height:100%;
-  left:min(var(--reference-x),calc(100% - max(150px,var(--reference-w))))!important;
-  top:min(var(--reference-y),calc(100% - max(100px,var(--reference-h))))!important;
+  /* clamped on Chrome 79+ via @supports below */
 }
 .lesson-rail[hidden] { display:none!important; }
 .lesson-tools[hidden],.lesson-tools-shade[hidden],.lesson-row[hidden] { display:none!important; }
@@ -2742,7 +2747,7 @@ button[data-tool-icon]::before {
   .lesson-tools-toggle::after { content:"";display:inline-block;vertical-align:middle;margin-left:5px;width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor; }
   .lesson-tools-toggle[aria-expanded="true"]::after { transform:rotate(180deg); }
   .lesson-tools-shade { position:absolute;top: 0; right: 0; bottom: 0; left: 0; inset:0;z-index:30;background:#06131966;touch-action:none; }
-  .lesson-tools { position:absolute;right:calc(var(--safe-right) + 82px);top:calc(var(--safe-top) + 4px);bottom:calc(var(--safe-bottom) + 4px);width: calc(100% - 94px - var(--safe-left) - var(--safe-right)); max-width: 360px; width: min(360px, calc(100% - 94px - var(--safe-left) - var(--safe-right)));z-index:40;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-content:start;gap:8px;overflow:hidden;padding:10px;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;background:#102429;box-shadow:0 8px 32px #0007;overscroll-behavior:contain; }
+  .lesson-tools { position:absolute;right:calc(var(--safe-right) + 82px);top:calc(var(--safe-top) + 4px);bottom:calc(var(--safe-bottom) + 4px);width: calc(100% - 94px - var(--safe-left) - var(--safe-right)); max-width: 360px;z-index:40;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-content:start;gap:8px;overflow:hidden;padding:10px;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;background:#102429;box-shadow:0 8px 32px #0007;overscroll-behavior:contain; }
   .lesson-tools header { grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;gap:8px; }
   .lesson-tools h2 { margin:0;font-size:15px; }
   .lesson-tools header button { min-height:36px;padding:4px 12px;background:#18383e;border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit;font-size:13px; }
@@ -3087,7 +3092,7 @@ button[data-tool-icon]::before {
     var(--safe-left) + (100% - var(--safe-left) - var(--safe-right)) / 2
   );
   bottom: calc(var(--safe-bottom) + 0.7rem);
-  width: calc(100% - var(--safe-left) - var(--safe-right) - 1.5rem); max-width: 20rem; width: min(20rem, calc(100% - var(--safe-left) - var(--safe-right) - 1.5rem));
+  width: calc(100% - var(--safe-left) - var(--safe-right) - 1.5rem); max-width: 20rem;
   padding: 4px;
   border: 1px solid rgba(142, 245, 214, 0.28);
   border-radius: 999px;
@@ -3471,7 +3476,7 @@ input::placeholder {
 
 .prepare-hero-art {
   flex: 0 0 auto;
-  width: 27%; min-width: 6.6rem; max-width: 12.5rem; width: clamp(6.6rem, 27%, 12.5rem);
+  width: 27%; min-width: 6.6rem; max-width: 12.5rem;
   overflow: hidden;
   background: transparent;
   pointer-events: none;
@@ -3870,7 +3875,7 @@ input::placeholder {
 
 /* ---- 底部胶囊导航（OLED 悬浮岛 + 老花眼友好大图标大字） ---- */
 .home-capsule {
-  width: calc(100% - var(--safe-left) - var(--safe-right) - 1.5rem); max-width: 23.5rem; width: min(23.5rem, calc(100% - var(--safe-left) - var(--safe-right) - 1.5rem));
+  width: calc(100% - var(--safe-left) - var(--safe-right) - 1.5rem); max-width: 23.5rem;
   padding: 5px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(9, 13, 17, 0.92);
@@ -4597,7 +4602,7 @@ input::placeholder {
 .cropper-picker-card {
   display: flex;
   flex-direction: column;
-  width: 100%; max-width: 520px; width: min(520px, 100%);
+  width: 100%; max-width: 520px;
   max-height: 82%;
   gap: 0.55rem;
   padding: 0.9rem;
@@ -4746,7 +4751,7 @@ input::placeholder {
 }
 
 .prep-action-card {
-  width: 100%; max-width: 460px; width: min(460px, 100%);
+  width: 100%; max-width: 460px;
 }
 
 .prep-action-list {
@@ -4769,7 +4774,7 @@ input::placeholder {
 }
 
 .prep-rename-card {
-  width: 100%; max-width: 440px; width: min(440px, 100%);
+  width: 100%; max-width: 440px;
 }
 
 #prepRenameForm {
@@ -4793,15 +4798,14 @@ input::placeholder {
 /* =====================================================================
  * 晨计平台学生主观题答题图选择器（前端直连晨计）
  * ===================================================================== */
-.chenji-answer-modal {
-  padding: 0.5rem; padding: max(0.5rem, var(--safe-top)) max(0.5rem, var(--safe-right)) max(0.5rem, var(--safe-bottom)) max(0.5rem, var(--safe-left));
-}
+.chenji-answer-modal { padding: calc(0.5rem + var(--safe-top)) calc(0.5rem + var(--safe-right)) calc(0.5rem + var(--safe-bottom)) calc(0.5rem + var(--safe-left)); }
+@supports (padding: max(1px, 2px)) { .chenji-answer-modal { padding: max(0.5rem, var(--safe-top)) max(0.5rem, var(--safe-right)) max(0.5rem, var(--safe-bottom)) max(0.5rem, var(--safe-left)); } }
 
 .chenji-answer-panel {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: 100%; max-width: 1040px; width: min(1040px, 100%);
+  width: 100%; max-width: 1040px;
   height: 100%;
   max-height: 100%;
   background: #0b1320;
@@ -5310,3 +5314,11 @@ html.legacy-flex-gap .list-header > * + *,
 html.legacy-flex-gap .cw-batch-footer > * + *,
 html.legacy-flex-gap .chenji-actions > * + *,
 html.legacy-flex-gap .clipboard-actions > * + * { margin-left: 0.45rem; }
+
+/* @supports boardReferenceHost clamp */
+@supports (width: min(1px, 2px)) {
+  #boardReferenceHost > [data-board-reference] {
+    left: min(var(--reference-x), calc(100% - max(150px, var(--reference-w)))) !important;
+    top: min(var(--reference-y), calc(100% - max(100px, var(--reference-h)))) !important;
+  }
+}
