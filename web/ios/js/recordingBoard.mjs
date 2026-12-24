@@ -1,4 +1,4 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261224-wacomkeys3';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261224-wacompan1';
 import { layoutPoint } from './orientation.mjs?v=20261221-fs1';
 
 function canvasToDataUrl(source) {

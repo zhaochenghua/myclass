@@ -2,7 +2,7 @@
 import getStroke from './perfect-freehand.mjs';
 import { canWrite } from './stylusInput.mjs?v=20261118';
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261221-fs1';
-import { notePenEvent, stylusBusy } from './strokeInput.mjs?v=20261124-hoverfix';
+import { notePenEvent, stylusBusy } from './strokeInput.mjs?v=20261224-wacomkeys3';
 
 export class TeachingBoard {
   constructor({ canvas, emit, onChange, onHover = () => {}, control = () => {} }) {
@@ -35,6 +35,9 @@ export class TeachingBoard {
     canvas.addEventListener('pointerleave', e => {
       if (e.pointerType !== 'touch') this.clearHover();
     }, { signal: this.abort.signal });
+    // Wacom 上侧键默认「平移/卷动」会向浏览器发送 wheel 事件（触控板双指与鼠标滚轮同理）：
+    // 直接平移无限白板画布（按住 Ctrl 时以指针为中心缩放），无需老师改 Wacom 设置。
+    canvas.addEventListener('wheel', e => this.wheelInput(e), { passive: false, signal: this.abort.signal });
     const interrupt = () => {
       if (this.active) this.finish();
       this.pointers.clear();
@@ -330,6 +333,33 @@ export class TeachingBoard {
       if(this.navigating)this.notifyViewport();
       try { if (this.canvas.hasPointerCapture?.(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId); } catch {}
     }
+    this.draw();
+  }
+  wheelInput(e) {
+    if (!this.ready) return;
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
+    let dx = (Number(e.deltaX) || 0) * unit;
+    let dy = (Number(e.deltaY) || 0) * unit;
+    if (!dx && !dy) return;
+    if (e.ctrlKey || e.metaKey) {
+      const g = this.geometry();
+      const pt = layoutPoint(e);
+      const cx = pt.x - g.r.left;
+      const cy = pt.y - g.r.top;
+      const worldX = (cx - g.x) / g.scale;
+      const worldY = (cy - g.y) / g.scale;
+      const factor = Math.exp(-dy * 0.0025);
+      this.zoom = Math.max(.1, Math.min(8, this.zoom * factor));
+      const next = this.geometry();
+      this.panX += cx - next.x - worldX * next.scale;
+      this.panY += cy - next.y - worldY * next.scale;
+    } else {
+      if (e.shiftKey && !dx) { dx = dy; dy = 0; }
+      this.panX -= dx;
+      this.panY -= dy;
+    }
+    this.notifyViewport();
     this.draw();
   }
   isOverCanvas(e) {
