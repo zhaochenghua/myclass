@@ -922,6 +922,45 @@ namespace MyClassUpload
     }
 
     // --------------------------------------------------------------------------
+    // 高 DPI 适配：启用 DPI 感知后，字号会按系统缩放自动放大，
+    // 这里把按 96 DPI 设计的控件位置与尺寸按同一比例放大，避免文字裁切/重叠。
+    // --------------------------------------------------------------------------
+    static class UiScale
+    {
+        public static float Factor()
+        {
+            try
+            {
+                using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
+                {
+                    return g.DpiX / 96f;
+                }
+            }
+            catch { return 1f; }
+        }
+
+        public static void Apply(Form form)
+        {
+            float f = Factor();
+            if (f <= 1.05f) return;
+            form.ClientSize = new Size(
+                (int)Math.Round(form.ClientSize.Width * f),
+                (int)Math.Round(form.ClientSize.Height * f));
+            foreach (Control c in form.Controls) ScaleControl(c, f);
+        }
+
+        private static void ScaleControl(Control c, float f)
+        {
+            c.Bounds = new Rectangle(
+                (int)Math.Round(c.Left * f),
+                (int)Math.Round(c.Top * f),
+                (int)Math.Round(c.Width * f),
+                (int)Math.Round(c.Height * f));
+            foreach (Control child in c.Controls) ScaleControl(child, f);
+        }
+    }
+
+    // --------------------------------------------------------------------------
     // 窗口 1：登录与服务器设置
     // --------------------------------------------------------------------------
     class LoginForm : Form
@@ -942,6 +981,7 @@ namespace MyClassUpload
             Text = Program.AppTitle + " - 登录账号";
             Icon = Program.AppIcon();
             FormBorderStyle = FormBorderStyle.FixedDialog;
+            AutoScaleMode = AutoScaleMode.None;
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -953,10 +993,10 @@ namespace MyClassUpload
                 ? preferredServer
                 : (!string.IsNullOrWhiteSpace(baseConfig.Server) ? baseConfig.Server : Program.DefaultInternalServer);
 
-            Label lblServer = new Label { Text = "服务器地址：", Left = 24, Top = 22, Width = 92, AutoSize = false };
+            Label lblServer = new Label { Text = "服务器地址：", Left = 24, Top = 22, Width = 92, Height = 24, AutoSize = false };
             serverBox = new TextBox
             {
-                Left = 118, Top = 19, Width = 224,
+                Left = 118, Top = 19, Width = 224, Height = 27,
                 Text = initialServer
             };
             detectBtn = new Button { Text = "自动检测", Left = 348, Top = 17, Width = 70, Height = 27 };
@@ -970,15 +1010,15 @@ namespace MyClassUpload
                 Font = new Font("Microsoft YaHei UI", 8.2f)
             };
 
-            Label lblUser = new Label { Text = "教师账号：", Left = 24, Top = 92, Width = 92 };
+            Label lblUser = new Label { Text = "教师账号：", Left = 24, Top = 92, Width = 92, Height = 24, AutoSize = false };
             userBox = new TextBox
             {
-                Left = 118, Top = 89, Width = 300,
+                Left = 118, Top = 89, Width = 300, Height = 27,
                 Text = baseConfig.Username != null ? baseConfig.Username : ""
             };
 
-            Label lblPass = new Label { Text = "登录密码：", Left = 24, Top = 132, Width = 92 };
-            passBox = new TextBox { Left = 118, Top = 129, Width = 300, UseSystemPasswordChar = true };
+            Label lblPass = new Label { Text = "登录密码：", Left = 24, Top = 132, Width = 92, Height = 24, AutoSize = false };
+            passBox = new TextBox { Left = 118, Top = 129, Width = 300, Height = 27, UseSystemPasswordChar = true };
 
             statusLabel = new Label
             {
@@ -1006,6 +1046,7 @@ namespace MyClassUpload
             CancelButton = cancelBtn;
 
             Controls.AddRange(new Control[] { lblServer, serverBox, detectBtn, lblPreset, lblUser, userBox, lblPass, passBox, statusLabel, loginBtn, cancelBtn });
+            UiScale.Apply(this);
 
             // 未指定服务器且当前配置属于默认校内/校外体系时，打开即快速探测（校内优先）
             if (string.IsNullOrWhiteSpace(preferredServer) && MyClassApi.IsBuiltinServer(baseConfig.Server))
@@ -1122,6 +1163,7 @@ namespace MyClassUpload
             Text = Program.AppTitle;
             Icon = Program.AppIcon();
             FormBorderStyle = FormBorderStyle.FixedDialog;
+            AutoScaleMode = AutoScaleMode.None;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(460, 178);
@@ -1162,6 +1204,7 @@ namespace MyClassUpload
             };
 
             Controls.AddRange(new Control[] { titleLabel, detailLabel, bar, cancelBtn });
+            UiScale.Apply(this);
             Shown += delegate { StartUploadWorker(); };
             FormClosing += delegate(object s, FormClosingEventArgs e)
             {
@@ -1429,6 +1472,7 @@ namespace MyClassUpload
             Text = Program.AppTitle + " v" + Program.Version;
             Icon = Program.AppIcon();
             FormBorderStyle = FormBorderStyle.FixedSingle;
+            AutoScaleMode = AutoScaleMode.None;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(470, 340);
@@ -1554,6 +1598,7 @@ namespace MyClassUpload
             };
 
             Controls.AddRange(new Control[] { header, installStatusLabel, accountStatusLabel, dropZone, loginBtn, uploadBtn, uninstallBtn, footNote });
+            UiScale.Apply(this);
             RefreshStatus(justInstalled, installError);
         }
 
