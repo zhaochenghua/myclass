@@ -30,6 +30,7 @@ namespace MyClassUpload
         public const string DefaultInternalServer = "http://10.30.13.1/myclass";
         public const string DefaultExternalServer = "https://myclass.imst.xyz/myclass";
         public const string RegistryShellKey = @"Software\Classes\*\shell\MyClassUpload";
+        public const string OpenWithAppKey = @"Software\Classes\Applications\myclass-upload.exe";
 
         public static readonly HashSet<string> SupportedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -461,13 +462,23 @@ namespace MyClassUpload
             }
         }
 
+        public static bool IsOpenWithRegistered()
+        {
+            using (RegistryKey cmd = Registry.CurrentUser.OpenSubKey(Program.OpenWithAppKey + @"\shell\open\command"))
+            using (RegistryKey types = Registry.CurrentUser.OpenSubKey(Program.OpenWithAppKey + @"\SupportedTypes"))
+            {
+                return cmd != null && cmd.GetValue(null) != null
+                    && types != null && types.GetValue(".pdf") != null;
+            }
+        }
+
         public static bool EnsureInstalled()
         {
             string current = Path.GetFullPath(Assembly.GetExecutingAssembly().Location);
             string target = Path.GetFullPath(Program.InstalledExePath);
             bool already = IsInstalled();
             bool samePath = current.Equals(target, StringComparison.OrdinalIgnoreCase);
-            if (!already || !samePath)
+            if (!already || !samePath || !IsOpenWithRegistered())
             {
                 Install();
                 return !already;
@@ -524,16 +535,43 @@ namespace MyClassUpload
                 }
             }
 
-            // 2. 创建「发送到」快捷方式（Win10 / Win11 右键 -> 发送到 也支持一次多选）
+            // 2. 注册到「打开方式」候选列表（按扩展名列出支持的文件类型）
+            using (RegistryKey appKey = Registry.CurrentUser.CreateSubKey(Program.OpenWithAppKey))
+            {
+                if (appKey != null)
+                {
+                    appKey.SetValue("FriendlyAppName", Program.AppTitle);
+                }
+            }
+            using (RegistryKey types = Registry.CurrentUser.CreateSubKey(Program.OpenWithAppKey + @"\SupportedTypes"))
+            {
+                if (types != null)
+                {
+                    foreach (string ext in Program.SupportedExtensions)
+                    {
+                        types.SetValue(ext, "");
+                    }
+                }
+            }
+            using (RegistryKey openCmd = Registry.CurrentUser.CreateSubKey(Program.OpenWithAppKey + @"\shell\open\command"))
+            {
+                if (openCmd != null)
+                {
+                    openCmd.SetValue(null, "\"" + target + "\" \"%1\"");
+                }
+            }
+
+            // 3. 创建「发送到」快捷方式（Win10 / Win11 右键 -> 发送到 也支持一次多选）
             TryCreateShortcut(Program.SendToShortcutPath, target, "将选中课件一键上传到 MyClass 课件库");
 
-            // 3. 创建开始菜单快捷方式（方便随时打开设置、切换账号或卸载）
+            // 4. 创建开始菜单快捷方式（方便随时打开设置、切换账号或卸载）
             TryCreateShortcut(Program.StartMenuShortcutPath, target, "MyClass 课件上传插件设置与管理");
         }
 
         public static void Uninstall()
         {
             try { Registry.CurrentUser.DeleteSubKeyTree(Program.RegistryShellKey, false); } catch { }
+            try { Registry.CurrentUser.DeleteSubKeyTree(Program.OpenWithAppKey, false); } catch { }
             try { if (File.Exists(Program.SendToShortcutPath)) File.Delete(Program.SendToShortcutPath); } catch { }
             try { if (File.Exists(Program.StartMenuShortcutPath)) File.Delete(Program.StartMenuShortcutPath); } catch { }
         }
