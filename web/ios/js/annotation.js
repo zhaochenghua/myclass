@@ -13,7 +13,7 @@
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261221-fs1';
 import getStroke from './perfect-freehand.mjs';
 import { canWrite } from './stylusInput.mjs?v=20261118';
-import { bindStrokePointerInput, stylusBusy } from './strokeInput.mjs?v=20261124-hoverfix';
+import { bindStrokePointerInput, stylusBusy } from './strokeInput.mjs?v=20261224-wacomkeys3';
 
 export { stylusBusy };
 
@@ -1143,7 +1143,7 @@ export class AnnotationBoard {
       const lx = pt.x - canvasRect.left;
       const ly = pt.y - canvasRect.top;
       if (event.type === 'pointerdown') {
-        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        if ((event.pointerType === 'mouse' || event.pointerType === 'pen') && event.button > 0) return;
         try { this.canvas.setPointerCapture(event.pointerId); } catch {}
         const nx = (lx - content.left) / content.width;
         const ny = (ly - content.top) / content.height;

@@ -83,6 +83,11 @@ class MainActivity : ComponentActivity() {
     private var immersiveFullscreen = false
     private var hideSystemCursor = false
     private var lastStylusButtonState = 0
+    private var lastStylusTouchButtonState = 0
+    private var lastStylusSeenAt = 0L
+    private var suppressingStylusButtonTouch = false
+    private var lastNativeStylusEmitAt = 0L
+    private var lastNativeStylusEmitSlot = ""
 
     private val main = Handler(Looper.getMainLooper())
     private var baseUrl: String? = null
@@ -649,37 +654,101 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun isStylusEvent(ev: MotionEvent): Boolean {
+        if (ev.pointerCount <= 0) return false
+        val toolType = ev.getToolType(0)
+        if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) return true
+        if (ev.isFromSource(InputDevice.SOURCE_STYLUS)) return true
+        val dev = ev.device
+        if (dev != null && (dev.sources and InputDevice.SOURCE_STYLUS) != 0) return true
+        return false
+    }
+
+    private fun stylusButtonBitmask(ev: MotionEvent, isStylus: Boolean): Int {
+        val stylusOnlyMask = MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY
+        val recentStylus = isStylus || (android.os.SystemClock.uptimeMillis() - lastStylusSeenAt < 10_000L)
+        val extraMask = if (recentStylus) {
+            MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_TERTIARY or
+                MotionEvent.BUTTON_BACK or MotionEvent.BUTTON_FORWARD
+        } else 0
+        val allowed = stylusOnlyMask or extraMask
+        var mask = ev.buttonState and allowed
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            ev.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) {
+            val actionBtn = ev.actionButton and allowed
+            if (actionBtn != 0) mask = mask or actionBtn
+        }
+        return mask
+    }
+
+    private fun emitNativeStylusButton(slot: String, mask: Int, raw: String) {
+        if (!currentHostTrusted) return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastNativeStylusEmitAt < 220L && lastNativeStylusEmitSlot == slot) return
+        lastNativeStylusEmitAt = now
+        lastNativeStylusEmitSlot = slot
+        emit("stylusButton", JSONObject().put("slot", slot).put("mask", mask).put("raw", raw))
+    }
+
+    private fun slotForNativeMask(pressed: Int): String = when {
+        (pressed and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 -> "primary"
+        (pressed and MotionEvent.BUTTON_STYLUS_SECONDARY) != 0 -> "secondary"
+        (pressed and MotionEvent.BUTTON_BACK) != 0 -> "primary"
+        (pressed and MotionEvent.BUTTON_FORWARD) != 0 -> "secondary"
+        (pressed and MotionEvent.BUTTON_SECONDARY) != 0 -> "secondary"
+        else -> "primary"
+    }
+
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
         if (ev.pointerCount > 0) {
             val toolType = ev.getToolType(0)
-            val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS ||
-                toolType == MotionEvent.TOOL_TYPE_ERASER ||
-                ev.isFromSource(InputDevice.SOURCE_STYLUS)
+            val isStylus = isStylusEvent(ev)
+            if (isStylus) lastStylusSeenAt = android.os.SystemClock.uptimeMillis()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 if (isStylus) setHideSystemCursor(true)
                 else if (toolType == MotionEvent.TOOL_TYPE_MOUSE) setHideSystemCursor(false)
             }
-            if (isStylus && currentHostTrusted) {
-                val mask = ev.buttonState and (
-                    MotionEvent.BUTTON_STYLUS_PRIMARY or
-                    MotionEvent.BUTTON_STYLUS_SECONDARY or
-                    MotionEvent.BUTTON_SECONDARY or
-                    MotionEvent.BUTTON_TERTIARY
-                )
-                val pressed = mask and lastStylusButtonState.inv()
-                lastStylusButtonState = mask
-                if (pressed != 0) {
-                    val slot = when {
-                        (pressed and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 -> "primary"
-                        (pressed and MotionEvent.BUTTON_STYLUS_SECONDARY) != 0 -> "secondary"
-                        (pressed and MotionEvent.BUTTON_SECONDARY) != 0 -> "secondary"
-                        else -> "primary"
-                    }
-                    emit("stylusButton", JSONObject().put("slot", slot).put("mask", pressed))
-                }
+            val mask = stylusButtonBitmask(ev, isStylus)
+            val pressed = mask and lastStylusButtonState.inv()
+            lastStylusButtonState = mask
+            if (pressed != 0) {
+                val slot = slotForNativeMask(pressed)
+                emitNativeStylusButton(slot, pressed, "generic:act=${ev.actionMasked},btn=${ev.buttonState}")
+                if (ev.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) return true
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                ev.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE &&
+                (ev.actionButton and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0) {
+                return true
             }
         }
         return super.dispatchGenericMotionEvent(ev)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.pointerCount > 0) {
+            val isStylus = isStylusEvent(ev)
+            if (isStylus) {
+                lastStylusSeenAt = android.os.SystemClock.uptimeMillis()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) setHideSystemCursor(true)
+            }
+            val mask = stylusButtonBitmask(ev, isStylus)
+            val pressed = mask and lastStylusTouchButtonState.inv()
+            lastStylusTouchButtonState = mask
+            if (pressed != 0) {
+                val slot = slotForNativeMask(pressed)
+                emitNativeStylusButton(slot, pressed, "touch:act=${ev.actionMasked},btn=${ev.buttonState}")
+                suppressingStylusButtonTouch = true
+                return true
+            }
+            if (suppressingStylusButtonTouch) {
+                if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    suppressingStylusButtonTouch = false
+                }
+                return true
+            }
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     private fun applyImmersive(on: Boolean) {
@@ -763,6 +832,26 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
+        // Wacom / 手写笔专用按键（API 23+ KEYCODE_STYLUS_BUTTON_*）及实体数位板映射的 Back/Forward 键
+        if (currentHostTrusted) {
+            val dev = event.device
+            val fromPhysicalStylus = dev != null && !dev.isVirtual &&
+                (dev.sources and (InputDevice.SOURCE_STYLUS or InputDevice.SOURCE_MOUSE)) != 0
+            val stylusSlot = when (code) {
+                308, 311 -> "primary"   // KEYCODE_STYLUS_BUTTON_PRIMARY / TAIL
+                309, 310 -> "secondary" // KEYCODE_STYLUS_BUTTON_SECONDARY / TERTIARY
+                KeyEvent.KEYCODE_BACK -> if (fromPhysicalStylus) "secondary" else null
+                KeyEvent.KEYCODE_FORWARD -> if (fromPhysicalStylus) "secondary" else null
+                else -> null
+            }
+            if (stylusSlot != null) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    val mask = if (stylusSlot == "primary") 32 else 64
+                    emitNativeStylusButton(stylusSlot, mask, "key:$code")
+                }
+                return true
+            }
+        }
         if (pagingKeys && (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 val key = if (code == KeyEvent.KEYCODE_VOLUME_UP) "AudioVolumeUp" else "AudioVolumeDown"

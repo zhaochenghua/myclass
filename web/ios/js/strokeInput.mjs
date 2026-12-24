@@ -195,7 +195,7 @@ export function bindStrokePointerInput(canvas, handlers = {}) {
     if (!isFinitePoint(event)) return;
     notePenEvent(event);
     const type = event.pointerType || 'mouse';
-    if (type === 'mouse' && event.button !== 0) return;
+    if ((type === 'mouse' || type === 'pen') && event.button > 0) return;
     if (type === 'mouse') {
       if (active) return;
       if (!startActive('pointer', 'mouse', event, { pointerId: event.pointerId })) return;

@@ -243,7 +243,7 @@ export class TeachingBoard {
     }
     const point = layoutPoint(e);
     if (e.type === 'pointerdown') {
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if ((e.pointerType === 'mouse' || e.pointerType === 'pen') && e.button > 0) return;
       const isPen = e.pointerType === 'pen';
       if (isPen) {
         // 手写笔优先：清掉先落下的掌托 / 手指触点，立即进入书写
