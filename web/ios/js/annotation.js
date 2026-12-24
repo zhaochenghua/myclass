@@ -946,11 +946,19 @@ export class AnnotationBoard {
         ctx.restore();
       }
     }
-    if (this.hoverPoint && this.hoverAlpha > 0.01 && content) {
-      ctx.fillStyle = `rgba(239,35,60,${(0.25 * this.hoverAlpha).toFixed(3)})`;
+    const showLocalHover = !document.documentElement.classList.contains('has-global-stylus-cursor')
+      || document.getElementById('recordToggle')?.classList.contains('is-recording');
+    if (showLocalHover && this.hoverPoint && this.hoverAlpha > 0.01 && content) {
+      const hx = content.left + this.hoverPoint.x * content.width;
+      const hy = content.top + this.hoverPoint.y * content.height;
+      const hr = this.hoverPoint.radius * content.width;
+      ctx.fillStyle = `rgba(239,35,60,${(0.24 * this.hoverAlpha).toFixed(3)})`;
       ctx.beginPath();
-      ctx.arc(content.left + this.hoverPoint.x * content.width,
-        content.top + this.hoverPoint.y * content.height, this.hoverPoint.radius * content.width, 0, Math.PI * 2);
+      ctx.arc(hx, hy, hr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(190,18,42,${(0.88 * this.hoverAlpha).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(hx, hy, Math.max(2.2, hr * 0.24), 0, Math.PI * 2);
       ctx.fill();
     }
   }

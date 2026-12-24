@@ -568,12 +568,21 @@ export class TeachingBoard {
       if (stroke.points.length === 1) { const p = stroke.points[0]; ink.arc(p.x*1600,p.y*900,ink.lineWidth/2,0,Math.PI*2); ink.fill(); } else ink.stroke();
     }
     ctx.setTransform(1,0,0,1,0,0); ctx.drawImage(this.ink,0,0);
-    if (this.hoverPoint && (this.hoverAlpha ?? 1) > 0.01) {
+    const showLocalHover = !document.documentElement.classList.contains('has-global-stylus-cursor')
+      || document.getElementById('recordToggle')?.classList.contains('is-recording');
+    if (showLocalHover && this.hoverPoint && (this.hoverAlpha ?? 1) > 0.01) {
+      const alpha = this.hoverAlpha ?? 1;
+      const hx = x + this.hoverPoint.x * 1600 * scale;
+      const hy = y + this.hoverPoint.y * 900 * scale;
+      const hr = this.hoverPoint.radius * 1600 * scale;
       ctx.setTransform(dpr,0,0,dpr,0,0);
-      ctx.fillStyle = `rgba(239,35,60,${(0.25 * (this.hoverAlpha ?? 1)).toFixed(3)})`;
+      ctx.fillStyle = `rgba(239,35,60,${(0.24 * alpha).toFixed(3)})`;
       ctx.beginPath();
-      ctx.arc(x + this.hoverPoint.x * 1600 * scale, y + this.hoverPoint.y * 900 * scale,
-        this.hoverPoint.radius * 1600 * scale, 0, Math.PI * 2);
+      ctx.arc(hx, hy, hr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(190,18,42,${(0.88 * alpha).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(hx, hy, Math.max(2.2, hr * 0.24), 0, Math.PI * 2);
       ctx.fill();
     }
     this.onRender?.();

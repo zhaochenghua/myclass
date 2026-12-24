@@ -1,7 +1,8 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261223-hoverfade1';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261224-stylus1';
 import { bindStylusShortcuts } from './stylusShortcuts.mjs?v=20261123';
-import { RecordingBoard } from './recordingBoard.mjs?v=20261223-hoverfade1';
+import { RecordingBoard } from './recordingBoard.mjs?v=20261224-stylus1';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
+import { setupGlobalStylusCursor } from './stylusCursor.mjs?v=20261224-stylus1';
 import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261224-cwdock1';
 let lessonToolbars=[];
 import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261224-embedvid1';
@@ -47,7 +48,7 @@ import { MediaPipeline } from './pipeline.js?v=20261222-neutral1';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261224-fix6';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261223-hoverfade1';
+import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261224-stylus1';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261221-share1';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument, preferredCoursewareRenderEdge, warmPdfJs } from './pdfview.js?v=20261224-srvpdf1';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261223-thumbann1';
@@ -8919,6 +8920,7 @@ function setupAndroidShell() {
 // ---------------------------------------------------------------- 启动
 
 displayControls = setupDisplayControls({ toast });
+setupGlobalStylusCursor();
 bootstrap();
 setupAndroidShell();
 // 记录初始方向类别，供旋转时判断是否需要重建摄像头流
