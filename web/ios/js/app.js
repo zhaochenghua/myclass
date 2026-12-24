@@ -1,4 +1,4 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261224-wacomkeys3';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261224-wacompan1';
 import {
   bindStylusShortcuts,
   bindStylusShortcutTester,
@@ -7,7 +7,7 @@ import {
   resolveStylusSlot,
   STYLUS_SHORTCUT_ACTIONS
 } from './stylusShortcuts.mjs?v=20261224-wacomkeys3';
-import { RecordingBoard } from './recordingBoard.mjs?v=20261224-wacomkeys3';
+import { RecordingBoard } from './recordingBoard.mjs?v=20261224-wacompan1';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
 import { setupGlobalStylusCursor } from './stylusCursor.mjs?v=20261224-stylus2';
 import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261224-cwdock1';
