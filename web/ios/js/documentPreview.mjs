@@ -1,4 +1,4 @@
-import { openPdfDocument, renderPdfPage, destroyPdfDocument, preferredCoursewareRenderEdge } from './pdfview.js?v=20261224-fastopen1';
+import { openPdfDocument, renderPdfPage, destroyPdfDocument, preferredCoursewareRenderEdge } from './pdfview.js?v=20261224-srvpdf1';
 import { loadPageMapping, slideEntries } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261221-fs1';
 import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261122-dialog';

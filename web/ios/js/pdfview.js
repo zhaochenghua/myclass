@@ -23,6 +23,7 @@ let pdfJsPromise = null;
 let legacyPromise = null;
 let fallbackIndex = -1;
 let legacyLibrary = null;
+let serverRenderDisabled = false;
 const documentTasks = new WeakMap();
 
 // pdf.js 4.x/5.x 的 worker 在独立线程里运行，页面里的 Promise.withResolvers
@@ -136,10 +137,61 @@ export function pdfJsUsesLegacyBuild() {
 }
 
 export function warmPdfJs() {
+  // 旧安卓平板优先使用服务端按页渲染 JPEG 图片，无需提前加载 1.4MB 的 PDF.js
+  if (typeof window !== 'undefined' && window.__myclassLegacyMode && !serverRenderDisabled) return;
   loadPdfJs().catch(() => {});
 }
 
+function canTryServerPdf(url) {
+  if (serverRenderDisabled) return false;
+  if (typeof window === 'undefined' || !window.__myclassLegacyMode) return false;
+  if (typeof url !== 'string' || !url || url.startsWith('blob:') || url.startsWith('data:')) return false;
+  return /\/public\/courseware\/[^/?#]+\.pdf(?:[?#]|$)/i.test(url);
+}
+
+async function openServerPdfDocument(url, signal) {
+  if (!canTryServerPdf(url)) return null;
+  try {
+    const metaUrl = new URL(`../api/courseware/pdf-meta?url=${encodeURIComponent(url)}`, document.baseURI).href;
+    const res = await fetch(metaUrl, { signal, cache: 'no-store' });
+    if (res.status === 501) {
+      serverRenderDisabled = true;
+      return null;
+    }
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data || !data.serverRender || !data.pageCount) {
+      if (data && data.serverRender === false) serverRenderDisabled = true;
+      return null;
+    }
+    const pageWidth = Number(data.pageWidth) || 1600;
+    const pageHeight = Number(data.pageHeight) || 900;
+    return {
+      __serverPdf: true,
+      url,
+      numPages: Math.max(1, Math.floor(Number(data.pageCount) || 1)),
+      pageWidth,
+      pageHeight,
+      v: data.v || 0,
+      getPage() {
+        return Promise.resolve({
+          getViewport: ({ scale = 1 } = {}) => ({
+            width: pageWidth * scale,
+            height: pageHeight * scale
+          }),
+          cleanup() {}
+        });
+      }
+    };
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return null;
+  }
+}
+
 export async function openPdfDocument(url, { signal } = {}) {
+  const serverDoc = await openServerPdfDocument(url, signal);
+  if (serverDoc) return serverDoc;
   const lib = await loadPdfJs();
   try {
     return await openWith(lib, url, signal);
@@ -198,7 +250,7 @@ async function openWith(pdfjsLib, url, signal) {
  */
 export function preferredCoursewareRenderEdge() {
   if (typeof window !== 'undefined' && window.__myclassLegacyMode) {
-    return 1536;
+    return 1280;
   }
   if (typeof window === 'undefined') return 2048;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -207,9 +259,59 @@ export function preferredCoursewareRenderEdge() {
   return Math.max(1600, Math.min(2560, ideal));
 }
 
+function renderServerPdfPage(doc, target, canvas, maxEdge, onTask) {
+  const w = maxEdge <= 640 ? 640 : maxEdge <= 960 ? 960 : maxEdge <= 1280 ? 1280 : 1600;
+  const vParam = doc.v ? `&v=${encodeURIComponent(doc.v)}` : '';
+  const imgUrl = new URL(
+    `../api/courseware/page-image?url=${encodeURIComponent(doc.url)}&page=${target}&w=${w}${vParam}`,
+    document.baseURI
+  ).href;
+
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    let settled = false;
+    const cancelTask = {
+      cancel() {
+        if (settled) return;
+        settled = true;
+        img.onload = null;
+        img.onerror = null;
+        img.src = '';
+        const err = new Error('Rendering cancelled');
+        err.name = 'RenderingCancelledException';
+        reject(err);
+      }
+    };
+    if (typeof onTask === 'function') onTask(cancelTask);
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (settled) return;
+      settled = true;
+      const width = img.naturalWidth || doc.pageWidth || 1280;
+      const height = img.naturalHeight || doc.pageHeight || 720;
+      canvas.width = Math.max(1, width);
+      canvas.height = Math.max(1, height);
+      const ctx = canvas.getContext('2d', { alpha: false });
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve({ width: canvas.width, height: canvas.height, page: target });
+    };
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`第 ${target} 页图片加载失败`));
+    };
+    img.src = imgUrl;
+  });
+}
+
 export async function renderPdfPage(document, pageNumber, canvas, maxEdge = 2560, { onTask } = {}) {
   const total = document.numPages || 1;
   const target = Math.min(Math.max(1, Math.round(pageNumber) || 1), total);
+  if (document.__serverPdf) {
+    return renderServerPdfPage(document, target, canvas, maxEdge, onTask);
+  }
   const page = await document.getPage(target);
 
   try {
@@ -236,7 +338,7 @@ export async function renderPdfPage(document, pageNumber, canvas, maxEdge = 2560
 }
 
 export function destroyPdfDocument(document) {
-  if (!document) return;
+  if (!document || document.__serverPdf) return;
   try {
     const task = documentTasks.get(document);
     documentTasks.delete(document);

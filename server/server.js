@@ -17,6 +17,7 @@ const { createChenjiCredentialStore } = require('./chenjiCredentials');
 const { createChenjiCoursewareGenerator } = require('./chenjiCourseware');
 const { decodeCoursewareFileName, resolveFriendlyUploadFileName } = require('./coursewareFilename');
 const { extractCoursewareZip } = require('./coursewareZip');
+const { createPdfPageRenderer, isServerPdfRenderAvailable } = require('./pdfPageRenderer');
 const { createCoursewareAdjustments } = require('./coursewareAdjustments');
 const { expandAnimations, PROFILE: ANIMATION_PROFILE, STATIC_PROFILE } = require('./expandAnimations');
 const { createClassStore } = require('./classStore');
@@ -209,6 +210,7 @@ const windowsInstallerPath = path.join(publicRoot, 'myclass-windows.exe');
 const coursewareRoot = path.resolve(process.env.COURSEWARE_ROOT || path.join(publicRoot, 'courseware'));
 const coursewareAdjustments = createCoursewareAdjustments(coursewareRoot);
 const tempRoot = path.join(__dirname, 'tmp', 'courseware');
+const pdfPageRenderer = createPdfPageRenderer({ cacheRoot: path.join(tempRoot, 'pdf-page-cache') });
 const COURSEWARE_MAX_BYTES = Number(process.env.COURSEWARE_MAX_BYTES || 2 * 1024 * 1024 * 1024);
 const COURSEWARE_REQUEST_TIMEOUT_MS = Number(
   process.env.COURSEWARE_REQUEST_TIMEOUT_MS || 30 * 60 * 1000
@@ -369,6 +371,7 @@ app.get(`${PATH_PREFIX}/api/config`, (req, res) => {
     linuxUrl: getPackageUrl(req, 'linux'),
     iosVersion,
     iosUrl,
+    serverPdfRender: isServerPdfRenderAvailable(),
     iosRequiresCertificate: isInternalViewerHost(new URL(iosUrl).hostname),
     showDownloadLinks: true,
     wsPath: `${PATH_PREFIX}/ws`,
@@ -993,6 +996,84 @@ app.put(`${PATH_PREFIX}/api/courseware/:id/pin`, requireAuth, express.json(), as
       return;
     }
     res.set('Cache-Control', 'no-store').json({ ok: true, ...result });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// 解析安全的本地课件 PDF 物理路径（仅允许 coursewareRoot 下的 .pdf 文件）
+function resolveSafeCoursewarePdfPath(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
+  let pathname = '';
+  try {
+    pathname = decodeURIComponent(new URL(rawUrl, 'http://local').pathname);
+  } catch {
+    return '';
+  }
+  const expectedPrefix = `${PATH_PREFIX}/public/courseware/`;
+  if (!pathname.startsWith(expectedPrefix)) return '';
+  const rel = pathname.slice(expectedPrefix.length);
+  if (!rel || rel.includes('/') || rel.includes('\\') || rel.includes('..') || !/\.pdf$/i.test(rel)) return '';
+  const resolved = path.resolve(coursewareRoot, rel);
+  if (!resolved.startsWith(path.resolve(coursewareRoot) + path.sep)) return '';
+  return resolved;
+}
+
+// 服务端按需 PDF 元信息（~15ms，供旧安卓平板免加载 PDF.js 直接获取页数和页面比例）
+app.get(`${PATH_PREFIX}/api/courseware/pdf-meta`, async (req, res, next) => {
+  try {
+    if (!pdfPageRenderer.available()) {
+      res.json({ ok: false, serverRender: false });
+      return;
+    }
+    const pdfPath = resolveSafeCoursewarePdfPath(String(req.query.url || ''));
+    if (!pdfPath || !fs.existsSync(pdfPath)) {
+      res.status(404).json({ error: 'PDF 文件不存在' });
+      return;
+    }
+    const meta = await pdfPageRenderer.readMeta(pdfPath);
+    if (!meta.pageCount) {
+      // 若系统缺少 pdfinfo，从索引兜底读 pageCount
+      const items = await coursewareStore.readIndex();
+      let pathname = '';
+      try { pathname = new URL(String(req.query.url || ''), 'http://local').pathname; } catch { pathname = ''; }
+      const matched = items.find((entry) => entry.url === pathname);
+      meta.pageCount = Number(matched?.pageCount) || Number(matched?.conversion?.statePages?.length) || 0;
+    }
+    if (!meta.pageCount) {
+      res.json({ ok: false, serverRender: false });
+      return;
+    }
+    res.set('Cache-Control', 'no-store').json({
+      ok: true,
+      serverRender: true,
+      pageCount: meta.pageCount,
+      pageWidth: meta.pageWidth,
+      pageHeight: meta.pageHeight,
+      v: meta.mtimeMs
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// 服务端按页渲染压缩 JPEG 图片（配合磁盘缓存，旧安卓平板 0.3~0.5s 秒出图）
+app.get(`${PATH_PREFIX}/api/courseware/page-image`, async (req, res, next) => {
+  try {
+    if (!pdfPageRenderer.available()) {
+      res.status(501).json({ error: '服务器未启用服务端 PDF 渲染' });
+      return;
+    }
+    const pdfPath = resolveSafeCoursewarePdfPath(String(req.query.url || ''));
+    if (!pdfPath || !fs.existsSync(pdfPath)) {
+      res.status(404).json({ error: 'PDF 文件不存在' });
+      return;
+    }
+    const page = Math.floor(Number(req.query.page) || 1);
+    const width = Number(req.query.w) || 1280;
+    const jpgPath = await pdfPageRenderer.renderPageJpeg(pdfPath, { page, width });
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.type('image/jpeg').sendFile(jpgPath);
   } catch (error) {
     next(error);
   }

@@ -1,4 +1,4 @@
-import { renderPdfPage } from './pdfview.js?v=20261107-legacyworker';
+import { renderPdfPage } from './pdfview.js?v=20261224-srvpdf1';
 import { slideEntries, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261221-fs1';
 
@@ -41,7 +41,7 @@ export function createQuickPagePicker({ root, getCourseware, getPdf, isConnected
       const current = revision, page = pages[Number(slider.value)];
       const canvas = document.createElement('canvas');
       try {
-        await renderPdfPage(pdf, page.last, canvas, 1600);
+        await renderPdfPage(pdf, page.last, canvas, pdf.__serverPdf ? 640 : 1600);
         if (!closed && current === revision) { canvas.setAttribute('aria-label', `第 ${page.slide} 页预览`); preview.replaceChildren(canvas); }
         else canvas.width = canvas.height = 0;
       } catch { if (!closed && current === revision) preview.textContent = '预览暂不可用'; }
