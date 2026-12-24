@@ -48,6 +48,13 @@ class NativeBridge(private val activity: MainActivity) {
         activity.runOnUiThread { activity.setNativeFullscreen(enabled) }
     }
 
+    /** 手写笔 / Wacom 数位板悬停时隐藏安卓系统鼠标指针（API 24+ PointerIcon.TYPE_NULL）。 */
+    @JavascriptInterface
+    fun setHideCursor(hidden: Boolean) {
+        if (!trusted()) return
+        activity.runOnUiThread { activity.setHideSystemCursor(hidden) }
+    }
+
     // ------------------------------------------------------------ 音量键翻页
 
     /** 课件播放页可见时，网页打开它：音量键不再调系统音量，而是变成翻页键。 */

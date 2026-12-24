@@ -38,6 +38,63 @@ summary:focus,
   outline: none;
 }
 
+/* 手写笔 / Wacom 数位板接入时隐藏系统鼠标光标，改用全页精准笔尖指示点 */
+html.stylus-hide-cursor,
+html.stylus-hide-cursor *,
+html.stylus-hide-cursor *::before,
+html.stylus-hide-cursor *::after {
+  cursor: none !important;
+}
+
+.stylus-cursor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 99999;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(239, 35, 60, 0.24);
+  border: 1px solid rgba(239, 35, 60, 0.38);
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  transition: opacity 0.24s ease;
+}
+
+.stylus-cursor.is-visible {
+  opacity: 1;
+  transition: opacity 0.05s linear;
+}
+
+.stylus-cursor.is-fading {
+  opacity: 0;
+  transition: opacity 0.24s ease;
+}
+
+.stylus-cursor-core {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(185, 18, 42, 0.92);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.72);
+}
+
+.stylus-cursor.is-down {
+  background: rgba(239, 35, 60, 0.18);
+  border-color: rgba(239, 35, 60, 0.45);
+}
+
+.stylus-cursor.is-down .stylus-cursor-core {
+  width: 4px;
+  height: 4px;
+  background: rgba(165, 12, 34, 0.95);
+}
+
 html,
 body {
   width: 100%;

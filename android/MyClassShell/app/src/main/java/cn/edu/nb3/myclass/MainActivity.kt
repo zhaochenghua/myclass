@@ -21,7 +21,10 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -78,6 +81,7 @@ class MainActivity : ComponentActivity() {
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var immersiveFullscreen = false
+    private var hideSystemCursor = false
 
     private val main = Handler(Looper.getMainLooper())
     private var baseUrl: String? = null
@@ -631,6 +635,30 @@ class MainActivity : ComponentActivity() {
         immersiveFullscreen = enabled
         applyImmersive(enabled || customView != null)
         ViewCompat.requestApplyInsets(root)
+    }
+
+    /** 接入 Wacom 数位板 / 手写笔时在系统层隐藏鼠标箭头，避免部分华为机型系统光标与真实落笔坐标偏移。 */
+    fun setHideSystemCursor(hidden: Boolean) {
+        if (hideSystemCursor == hidden) return
+        hideSystemCursor = hidden
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val icon = if (hidden) PointerIcon.getSystemIcon(this, PointerIcon.TYPE_NULL) else null
+            root.pointerIcon = icon
+            webView?.pointerIcon = icon
+        }
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && ev.pointerCount > 0) {
+            val toolType = ev.getToolType(0)
+            if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER ||
+                ev.isFromSource(InputDevice.SOURCE_STYLUS)) {
+                setHideSystemCursor(true)
+            } else if (toolType == MotionEvent.TOOL_TYPE_MOUSE) {
+                setHideSystemCursor(false)
+            }
+        }
+        return super.dispatchGenericMotionEvent(ev)
     }
 
     private fun applyImmersive(on: Boolean) {
