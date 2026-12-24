@@ -24,7 +24,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261224-dpi1" />
+    <link rel="stylesheet" href="./style.css?v=20261224-cwdock1" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -593,6 +593,7 @@
       <section class="view view-cw" id="viewCoursewarePlay" hidden>
         <header class="list-header">
           <button class="pill" id="cwLeaveButton" type="button">菜单</button>
+          <button class="pill cw-more-btn" id="cwMoreButton" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="cwMorePopover">更多</button>
           <h2 class="list-title" id="cwPlayTitle">课件</h2>
           <button class="pill" id="cwPenButton" data-tool-icon="pen" type="button">画笔</button>
         </header>
@@ -606,44 +607,56 @@
           <p class="cw-stage-hint" id="cwStageHint">正在打开课件...</p>
         </div>
 
-        <!-- 横屏时 cw-side 整体变成右侧竖栏（预览占满左侧），竖屏时与原来一样纵向排列 -->
-        <div class="cw-side">
-          <div class="annotation-bar" id="cwAnnotationBar" hidden>
-            <div class="annotation-colors" id="cwAnnotationColors">
-              <button class="annotation-color" data-color="#E87500" type="button" aria-label="橙色"></button>
-              <button class="annotation-color is-active" data-color="#D00000" type="button" aria-label="深红色"></button>
-              <button class="annotation-color" data-color="#0057B8" type="button" aria-label="深蓝色"></button>
-              <button class="annotation-color" data-color="#00843D" type="button" aria-label="深绿色"></button>
-              <button class="annotation-color" data-color="#FFFFFF" type="button" aria-label="白色"></button>
-            </div>
-            <div class="annotation-actions">
-              <button class="tool pen-type-btn is-active" data-pen-type="pen" data-tool-icon="pen" type="button" aria-label="钢笔" aria-pressed="true" title="钢笔">钢笔</button>
-              <button class="tool pen-type-btn" data-pen-type="calligraphy" data-tool-icon="calligraphy" type="button" aria-label="艺术钢笔（横细竖粗）" aria-pressed="false" title="艺术钢笔（横细竖粗）">艺术笔</button>
-              <button class="tool pen-type-btn" data-pen-type="highlighter" data-tool-icon="highlighter" type="button" aria-label="荧光笔" aria-pressed="false" title="荧光笔">荧光笔</button>
-              <button class="tool width-tool" id="cwWidthButton" type="button" aria-label="笔画粗细">
-                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round">
-                  <line x1="3" y1="5.5" x2="21" y2="5.5" stroke-width="1.6" opacity=".35"/>
-                  <line x1="3" y1="12" x2="21" y2="12" stroke-width="3.2"/>
-                  <line x1="3" y1="18.5" x2="21" y2="18.5" stroke-width="5.8" opacity=".35"/>
-                </svg>
-              </button>
-              <button class="tool" id="cwEraserButton" data-tool-icon="eraser" type="button">板擦</button>
-              <button class="tool" id="cwUndoButton" data-tool-icon="undo" type="button">撤销</button>
-              <button class="tool" data-board-mode="dark" type="button">黑板</button>
-              <button class="tool" data-board-mode="light" type="button">白板</button>
-            </div>
+        <div class="annotation-bar" id="cwAnnotationBar" hidden>
+          <div class="annotation-colors" id="cwAnnotationColors">
+            <button class="annotation-color" data-color="#E87500" type="button" aria-label="橙色"></button>
+            <button class="annotation-color is-active" data-color="#D00000" type="button" aria-label="深红色"></button>
+            <button class="annotation-color" data-color="#0057B8" type="button" aria-label="深蓝色"></button>
+            <button class="annotation-color" data-color="#00843D" type="button" aria-label="深绿色"></button>
+            <button class="annotation-color" data-color="#FFFFFF" type="button" aria-label="白色"></button>
           </div>
+          <div class="annotation-actions">
+            <button class="tool pen-type-btn is-active" data-pen-type="pen" data-tool-icon="pen" type="button" aria-label="钢笔" aria-pressed="true" title="钢笔">钢笔</button>
+            <button class="tool pen-type-btn" data-pen-type="calligraphy" data-tool-icon="calligraphy" type="button" aria-label="艺术钢笔（横细竖粗）" aria-pressed="false" title="艺术钢笔（横细竖粗）">艺术笔</button>
+            <button class="tool pen-type-btn" data-pen-type="highlighter" data-tool-icon="highlighter" type="button" aria-label="荧光笔" aria-pressed="false" title="荧光笔">荧光笔</button>
+            <button class="tool width-tool" id="cwWidthButton" type="button" aria-label="笔画粗细">
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round">
+                <line x1="3" y1="5.5" x2="21" y2="5.5" stroke-width="1.6" opacity=".35"/>
+                <line x1="3" y1="12" x2="21" y2="12" stroke-width="3.2"/>
+                <line x1="3" y1="18.5" x2="21" y2="18.5" stroke-width="5.8" opacity=".35"/>
+              </svg>
+            </button>
+            <button class="tool" id="cwEraserButton" data-tool-icon="eraser" type="button">板擦</button>
+            <button class="tool" id="cwUndoButton" data-tool-icon="undo" type="button">撤销</button>
+            <button class="tool" data-board-mode="dark" type="button">黑板</button>
+            <button class="tool" data-board-mode="light" type="button">白板</button>
+          </div>
+        </div>
 
+        <!-- 平板横屏：底部三区工具栏；竖屏/窄屏按原布局排列 -->
+        <div class="cw-side">
           <footer class="list-footer cw-footer">
             <div class="classroom-actions"><button class="tool" data-student-roll type="button">抽学生</button><button class="tool" data-classroom-settings type="button">班级设置</button><button class="tool" data-board-mode="dark" type="button">黑板</button><button class="tool" data-board-mode="light" type="button">白板</button><button class="tool" id="cwClearButton" data-tool-icon="clear" type="button">清空</button></div>
             <p class="subtitle" id="cwPlayStatus">正在打开...</p>
             <div class="page-row page-row-3">
               <button class="btn btn-nav" id="cwPrevPage" type="button">上一屏</button>
               <button class="btn btn-nav" id="cwNextPage" type="button">下一屏</button>
-              <button class="btn btn-nav" id="cwQuickPage" type="button">快速翻页</button>
+              <button class="btn btn-nav" id="cwQuickPage" type="button"><span class="cw-quick-text">快速翻页</span><span class="cw-quick-page">1 / 1</span></button>
             </div>
             <button class="btn btn-ghost" id="cwCloseButton" type="button">结束播放</button>
           </footer>
+        </div>
+
+        <!-- 平板横屏「更多」向上弹出菜单：收纳低频操作与结束播放，防误触 -->
+        <div class="cw-more-popover" id="cwMorePopover" role="menu" aria-label="更多课件操作" hidden>
+          <div class="cw-more-title" id="cwMoreTitle">课件</div>
+          <div class="cw-more-grid">
+            <button class="tool" data-board-mode="dark" type="button">黑板</button>
+            <button class="tool" data-board-mode="light" type="button">白板</button>
+            <button class="tool" data-classroom-settings type="button">班级设置</button>
+          </div>
+          <div class="cw-more-display-slot" id="cwMoreDisplaySlot"></div>
+          <button class="btn cw-more-close-btn" id="cwMoreEndButton" type="button">结束播放课件</button>
         </div>
       </section>
 
@@ -1038,7 +1051,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261224-webview74"></script>
-    <script src="./js/legacy-boot.js?v=20261224-dpi1" data-app-version="20261224-dpi1"></script>
+    <script src="./js/legacy-boot.js?v=20261224-cwdock1" data-app-version="20261224-cwdock1"></script>
   </body>
 </html>
 
