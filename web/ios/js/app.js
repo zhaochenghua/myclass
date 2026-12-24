@@ -1,4 +1,4 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261224-wacompan2';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261224-desktopzoom1';
 import {
   bindStylusShortcuts,
   bindStylusShortcutTester,
@@ -8,7 +8,7 @@ import {
   resolveStylusSlot,
   STYLUS_SHORTCUT_ACTIONS
 } from './stylusShortcuts.mjs?v=20261224-wacompan2';
-import { RecordingBoard } from './recordingBoard.mjs?v=20261224-wacompan2';
+import { RecordingBoard } from './recordingBoard.mjs?v=20261224-desktopzoom1';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
 import { setupGlobalStylusCursor } from './stylusCursor.mjs?v=20261224-stylus2';
 import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261224-cwdock1';
@@ -6033,6 +6033,10 @@ async function startMicroLesson(item, { initialPage = 0 } = {}) {
   session.infiniteBoard.onChange = () => {
     refreshRecordBar();
   };
+  session.infiniteBoard.onZoom = (zoom) => {
+    const label = $('recordZoomReset');
+    if (label) label.textContent = `${Math.round(zoom * 100)}%`;
+  };
   session.infiniteBoard.setPenWidth(state.penWidth);
   session.infiniteBoard.setPenType(state.penType);
   session.infiniteBoard.setColor(session.pageBoard.color);
@@ -6047,6 +6051,7 @@ async function startMicroLesson(item, { initialPage = 0 } = {}) {
       $('recordHint').hidden = true;
       $('recordBoard').hidden = true;
       $('recordInfiniteCanvas').hidden = true;
+      $('recordZoomHud').hidden = true;
       renderBlankWhiteboardPageCanvas();
       session.whiteboardActive = false;
       session.board = session.pageBoard;
@@ -6761,6 +6766,7 @@ function syncRecordCanvas() {
   if (!board || !canvas) return;
   canvas.hidden = recordSession.whiteboardActive || !(board.enabled || board.count > 0 || (board.images?.length || 0) > 0);
   $('recordInfiniteCanvas').hidden = !recordSession.whiteboardActive;
+  $('recordZoomHud').hidden = !recordSession.whiteboardActive;
   canvas.classList.toggle('is-pen', board.penMode || board.editImages);
 }
 
@@ -7189,6 +7195,7 @@ function exitRecord() {
   $('recordImageCanvas').hidden = true;
   $('recordBoard').hidden = true;
   $('recordInfiniteCanvas').hidden = true;
+  $('recordZoomHud').hidden = true;
   $('recordImageTools').hidden = true;
   if ($('recordInsertDialog')) $('recordInsertDialog').hidden = true;
   $('recordActions').hidden = false;
@@ -7426,6 +7433,9 @@ function bindRecordTools() {
     });
   }
   $('recordResetBoard').addEventListener('click', () => session.infiniteBoard.resetViewport());
+  $('recordZoomIn').addEventListener('click', () => session.infiniteBoard.zoomBy(1.2));
+  $('recordZoomOut').addEventListener('click', () => session.infiniteBoard.zoomBy(1 / 1.2));
+  $('recordZoomReset').addEventListener('click', () => session.infiniteBoard.resetViewport());
   // 任何落笔/拖动都算画面变了：录制时按这个标记重画合成帧，
   // 没在写的时候不再每 67ms 合成一次，主线程专心处理笔迹。
   const stage = $('recordStage');

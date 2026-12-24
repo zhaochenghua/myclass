@@ -22,7 +22,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261224-wacomkeys2" />
+    <link rel="stylesheet" href="./style.css?v=20261224-desktopzoom1" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -343,7 +343,7 @@
                         <button class="btn btn-ghost settings-key-learn-btn" id="settingsStylusLearn2" type="button">识别上侧键</button>
                         <button class="btn btn-ghost settings-key-learn-btn" id="settingsStylusResetKeys" type="button">恢复默认</button>
                       </div>
-                      <p class="settings-hint" id="settingsStylusKeyTest">Wacom 出厂默认零配置即用：下侧键默认撤销上一笔；上侧键按住拖动可平移白板画布（课件页可缩放）。如需自定义可在此修改。</p>
+                      <p class="settings-hint" id="settingsStylusKeyTest">Wacom 出厂默认零配置即用：下侧键默认撤销上一笔；上侧键按住拖动可平移白板画布（课件页可缩放）。电脑端鼠标滚轮可直接缩放白板、中键拖动平移；笔身键滚轮仍平移（Ctrl+滚轮缩放）。如需自定义可在此修改。</p>
                     </div>
                     <p class="settings-hint settings-divider-note">笔色仍在书写页工具栏选择，此处设置每次默认用笔。</p>
                   </section>
@@ -777,6 +777,11 @@
             <button type="button" id="recordImageDone">完成</button>
           </div>
           <p class="cw-stage-hint" id="recordHint">正在打开课件...</p>
+          <div class="record-zoom-hud" id="recordZoomHud" role="group" aria-label="画板缩放" hidden>
+            <button type="button" id="recordZoomOut" title="缩小（鼠标滚轮向下）" aria-label="缩小">−</button>
+            <button type="button" class="record-zoom-level" id="recordZoomReset" title="恢复 100%">100%</button>
+            <button type="button" id="recordZoomIn" title="放大（鼠标滚轮向上）" aria-label="放大">+</button>
+          </div>
         </div>
 
         <footer class="record-tools">
@@ -1090,7 +1095,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261224-webview74"></script>
-    <script src="./js/legacy-boot.js?v=20261224-wacompan2" data-app-version="20261224-wacompan2"></script>
+    <script src="./js/legacy-boot.js?v=20261224-desktopzoom1" data-app-version="20261224-desktopzoom1"></script>
   </body>
 </html>
 
