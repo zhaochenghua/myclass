@@ -24,8 +24,6 @@ export function setupGlobalStylusCursor() {
   let cursorHidden = false;
   let idleTimer = 0;
   let hideTimer = 0;
-  let liftPoint = null;
-  let liftUntil = 0;
 
   function setSystemCursorHidden(hidden) {
     if (cursorHidden === hidden) return;
@@ -39,6 +37,14 @@ export function setupGlobalStylusCursor() {
   function clearTimers() {
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
     if (hideTimer) { clearTimeout(hideTimer); hideTimer = 0; }
+  }
+
+  function scheduleIdleFade(delayMs = 800) {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = window.setTimeout(() => {
+      idleTimer = 0;
+      fadeOut(false);
+    }, delayMs);
   }
 
   function fadeOut(immediate = false) {
@@ -81,11 +87,8 @@ export function setupGlobalStylusCursor() {
     }
     dot.classList.toggle('is-down', touching);
     if (!touching) {
-      // 悬停静止或移出感应区未触发 pointerleave 时自动淡出
-      idleTimer = window.setTimeout(() => {
-        idleTimer = 0;
-        fadeOut(false);
-      }, 650);
+      // 仅在真正离开感应区且无新悬停事件（800ms）后平滑淡出，书写顿笔/连笔期间保持稳定不闪烁
+      scheduleIdleFade(800);
     }
   }
 
@@ -98,13 +101,6 @@ export function setupGlobalStylusCursor() {
     if (event.pointerType !== 'pen') return;
     setSystemCursorHidden(true);
     const touching = (event.buttons || 0) > 0;
-    if (!touching && liftPoint) {
-      const moved = Math.hypot(event.clientX - liftPoint.x, event.clientY - liftPoint.y);
-      const inGuard = performance.now() < liftUntil;
-      if ((inGuard && moved < 24) || moved < 12) return;
-      liftPoint = null;
-      liftUntil = 0;
-    }
     updatePosition(event, touching);
   }
 
@@ -120,17 +116,18 @@ export function setupGlobalStylusCursor() {
     }
     if (event.pointerType !== 'pen') return;
     setSystemCursorHidden(true);
-    liftPoint = null;
-    liftUntil = 0;
     updatePosition(event, true);
   }
 
   function onPointerUp(event) {
     if (event.pointerType !== 'pen') return;
-    liftPoint = { x: event.clientX, y: event.clientY };
-    liftUntil = performance.now() + 260;
+    // Wacom 等数位板提笔后笔尖仍在悬停感应区内，不立刻隐藏圆点，改为保持当前位置并等待空闲淡出；
+    // 只有笔真正离开感应区（pointerleave）或 800ms 无悬停事件时才自动淡出，避免每写一笔都闪烁。
     dot.classList.remove('is-down');
-    fadeOut(false);
+    if (visible) {
+      dot.style.transform = `translate3d(${event.clientX}px, ${event.clientY}px, 0) translate(-50%, -50%)`;
+      scheduleIdleFade(800);
+    }
   }
 
   function onPointerLeave(event) {

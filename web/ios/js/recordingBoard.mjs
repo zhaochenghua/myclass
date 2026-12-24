@@ -1,4 +1,4 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261224-stylus1';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261224-stylus2';
 import { layoutPoint } from './orientation.mjs?v=20261221-fs1';
 
 function canvasToDataUrl(source) {
