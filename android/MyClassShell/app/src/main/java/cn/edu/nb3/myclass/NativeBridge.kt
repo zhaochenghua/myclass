@@ -55,6 +55,13 @@ class NativeBridge(private val activity: MainActivity) {
         activity.runOnUiThread { activity.setHideSystemCursor(hidden) }
     }
 
+    /** 控制上侧键在原生层是否按快捷键拦截（默认 false：保持按住拖动/平移画布，不误触快捷键）。 */
+    @JavascriptInterface
+    fun setStylusSecondaryShortcut(enabled: Boolean) {
+        if (!trusted()) return
+        activity.runOnUiThread { activity.setStylusSecondaryShortcut(enabled) }
+    }
+
     // ------------------------------------------------------------ 音量键翻页
 
     /** 课件播放页可见时，网页打开它：音量键不再调系统音量，而是变成翻页键。 */

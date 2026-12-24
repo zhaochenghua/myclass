@@ -1,13 +1,14 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261224-wacompan1';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261224-wacompan2';
 import {
   bindStylusShortcuts,
   bindStylusShortcutTester,
   loadStylusShortcutConfig,
   saveStylusShortcutConfig,
+  syncNativeStylusShortcutMode,
   resolveStylusSlot,
   STYLUS_SHORTCUT_ACTIONS
-} from './stylusShortcuts.mjs?v=20261224-wacomkeys3';
-import { RecordingBoard } from './recordingBoard.mjs?v=20261224-wacompan1';
+} from './stylusShortcuts.mjs?v=20261224-wacompan2';
+import { RecordingBoard } from './recordingBoard.mjs?v=20261224-wacompan2';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
 import { setupGlobalStylusCursor } from './stylusCursor.mjs?v=20261224-stylus2';
 import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261224-cwdock1';
@@ -8183,6 +8184,7 @@ function bindStaticEvents() {
   let learningStylusSlot = null;
   const syncStylusShortcutSettings = () => {
     const cfg = loadStylusShortcutConfig();
+    syncNativeStylusShortcutMode(cfg);
     if ($('settingsStylusBtn1')) $('settingsStylusBtn1').value = cfg.primary;
     if ($('settingsStylusBtn2')) $('settingsStylusBtn2').value = cfg.secondary;
     $('settingsStylusLearn1')?.classList.toggle('is-learning', learningStylusSlot === 'primary');
@@ -8227,11 +8229,11 @@ function bindStaticEvents() {
   });
   $('settingsStylusResetKeys')?.addEventListener('click', () => {
     learningStylusSlot = null;
-    saveStylusShortcutConfig({ primary: 'eraser', secondary: 'undo', primarySig: '', secondarySig: '' });
+    saveStylusShortcutConfig({ primary: 'undo', secondary: 'pan', primarySig: '', secondarySig: '' });
     syncStylusShortcutSettings();
     const hint = $('settingsStylusKeyTest');
     if (hint) {
-      hint.textContent = '已恢复默认：下侧键=切换板擦，上侧键=撤销。';
+      hint.textContent = '已恢复默认：下侧键=撤销上一笔，上侧键=按住拖动/平移画布。';
       hint.classList.remove('is-detected');
     }
   });
