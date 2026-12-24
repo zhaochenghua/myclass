@@ -128,6 +128,13 @@ export class CoursewareClient {
     });
   }
 
+  async saveProgress({ id = '', url = '', page = 1, pageCount = 1, classId = '' } = {}) {
+    return this.#request('/courseware/progress', {
+      method: 'PUT',
+      body: JSON.stringify({ id, url, page, pageCount, classId })
+    });
+  }
+
   async remove(id) {
     return this.#request(`/courseware/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }

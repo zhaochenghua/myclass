@@ -25,6 +25,16 @@ function sendJson(socket, payload) {
   return true;
 }
 
+function sameCoursewarePath(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  try {
+    return new URL(String(a), 'http://local').pathname === new URL(String(b), 'http://local').pathname;
+  } catch {
+    return false;
+  }
+}
+
 class RoomManager {
   constructor(options = {}) {
     this.roomTtlMs = options.roomTtlMs || DEFAULT_ROOM_TTL_MS;
@@ -285,11 +295,16 @@ class RoomManager {
       room.presentation.active.clear();
       room.presentation.recount();
     }
-    // Persist only the viewer's rendered page, never an unconfirmed navigation
-    // request. Old Android and iOS clients already produce these acknowledgements.
-    if (payload.type === 'courseware.state' && binding.role === 'viewer' &&
-        room.teacherInfo?.id && room.presentation.open?.url === payload.url && this.savePlayback) {
+    // Persist viewer-confirmed page AND teacher page flips (when pageCount is already known),
+    // matching URLs by pathname so http/https or relative/absolute differences never drop progress.
+    if (binding.role === 'viewer' && payload.type === 'courseware.state' &&
+        room.teacherInfo?.id && sameCoursewarePath(room.presentation.open?.url, payload.url) && this.savePlayback) {
       Promise.resolve(this.savePlayback(room.teacherInfo.id, payload.url, payload.page, payload.pageCount, room.classId))
+        .catch(error => console.error('Failed to save courseware progress:', error.message));
+    } else if (binding.role === 'teacher' && payload.type === 'courseware.page' &&
+        room.teacherInfo?.id && room.presentation.open?.url && room.presentation.pageCount > 0 && this.savePlayback) {
+      const targetPage = Math.min(room.presentation.pageCount, Math.max(1, Math.floor(Number(payload.page) || 1)));
+      Promise.resolve(this.savePlayback(room.teacherInfo.id, room.presentation.open.url, targetPage, room.presentation.pageCount, room.classId))
         .catch(error => console.error('Failed to save courseware progress:', error.message));
     }
     const sent = samePresentation && room.viewerSocket?.supportsRecovery

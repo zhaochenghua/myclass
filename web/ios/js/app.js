@@ -44,11 +44,11 @@ import { createClassroom } from './classroom.js?v=20261223-cjclass1';
 import { LivePublisher } from './publisher.js';
 import { MediaPipeline } from './pipeline.js?v=20261222-neutral1';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
-import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261221-cwpin1';
+import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261224-fix6';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
 import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261223-hoverfade1';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261221-share1';
-import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
+import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261224-fix6';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261223-thumbann1';
 import { createCoursewareLinks } from './coursewareLinks.mjs?v=20261022-reader';
 
@@ -241,7 +241,7 @@ const state = {
   torchOn: false,
   courseware: null,
   // 图片视频投屏队列（与 Android 一致：上传后由大屏加载，投屏中可直接切换）
-  media: { queue: [], index: -1, preloading: false, uploading: false, serverList: false },
+  media: { queue: [], index: -1, preloading: false, uploading: false, serverList: false, origin: 'Menu' },
   // 大屏端视频播放状态（遥控器界面用）
   video: { playing: false, position: 0, duration: 0, muted: false, volume: 100 },
   // 画笔标注：图片投屏与课件投屏各一块画板
@@ -788,6 +788,7 @@ function showMenu() {
  * 之后从菜单的「继续播放课件」回来。区别于「结束播放」——那个会真的结束并释放。
  */
 function leaveCoursewareToMenu() {
+  persistCoursewareProgress(state.courseware, { immediate: true });
   showMenu();
   toast('课件仍在大屏播放，可从「继续播放课件」回来');
 }
@@ -1714,14 +1715,17 @@ function applyMediaPreviewRotation() {
   const img = $('mediaPreview');
   const item = state.media.queue[state.media.index];
   if (!img || img.hidden || !item) return;
-  const host=$('mediaPreviewBox'),viewport=$('mediaViewport');
-  const style=getComputedStyle(host),availableWidth=host.clientWidth,availableHeight=host.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom);
-  const aspect=state.media.viewerAspect||16/9;
-  const w=Math.min(availableWidth,availableHeight*aspect),h=w/aspect;
-  viewport.style.width=`${w}px`;viewport.style.height=`${h}px`;
-  if(img.naturalWidth && img.naturalHeight) {
-    const fit=Math.min(w/img.naturalWidth,h/img.naturalHeight);
-    img.style.width=`${img.naturalWidth*fit}px`;img.style.height=`${img.naturalHeight*fit}px`;
+  const host = $('mediaPreviewBox'), viewport = $('mediaViewport');
+  const style = getComputedStyle(host);
+  const availableWidth = Math.max(1, host.clientWidth - parseFloat(style.paddingLeft || 0) - parseFloat(style.paddingRight || 0));
+  const availableHeight = Math.max(1, host.clientHeight - parseFloat(style.paddingTop || 0) - parseFloat(style.paddingBottom || 0));
+  // 充分利用移动端舞台全部宽高，避免按大屏比例裁窄后双指缩放时左右被黑边裁切
+  viewport.style.width = `${availableWidth}px`;
+  viewport.style.height = `${availableHeight}px`;
+  if (img.naturalWidth && img.naturalHeight) {
+    const fit = Math.min(availableWidth / img.naturalWidth, availableHeight / img.naturalHeight);
+    img.style.width = `${img.naturalWidth * fit}px`;
+    img.style.height = `${img.naturalHeight * fit}px`;
   }
   clampMediaPan(item);
   const rotation = item.rotation || 0;
@@ -2320,9 +2324,14 @@ function endMediaCastSignals() {
 }
 
 function stopMediaCast() {
+  const backToList = state.media.origin === 'CoursewareList' && !!state.coursewareClient;
   endMediaCastSignals();
   resetMediaCastState();
-  showMenu();
+  if (backToList) {
+    loadServerCourseware({ forManage: false, preserveScroll: true }).catch(() => showMenu());
+  } else {
+    showMenu();
+  }
 }
 
 function resetMediaCastState() {
@@ -2337,6 +2346,7 @@ function resetMediaCastState() {
   state.media.queue = [];
   state.media.index = -1;
   state.media.serverList = false;
+  state.media.origin = 'Menu';
   resetVideoState();
 }
 
@@ -3998,12 +4008,14 @@ async function generateChenjiCoursewareFromDialog() {
   }
 }
 
-async function loadServerCourseware({ forManage = false, classId = null } = {}) {
+async function loadServerCourseware({ forManage = false, classId = null, preserveScroll = false } = {}) {
   coursewareManageMode = forManage;
   coursewareListState.batchMode = false;
   coursewareListState.selectedIds.clear();
   if (!state.coursewareClient) return;
   const requestId = ++coursewareListRequest;
+  const targetScroll = preserveScroll ? Math.max(0, Number(coursewareListState.savedScrollTop) || 0) : 0;
+  if (!preserveScroll) coursewareListState.savedScrollTop = 0;
   state.screen = 'CoursewareList';
   showView('CoursewareList');
   syncCoursewareBatchUi();
@@ -4023,12 +4035,16 @@ async function loadServerCourseware({ forManage = false, classId = null } = {}) 
   const requestedClassName = forManage
     ? (manageClasses.find(item => item.id === requestedClassId)?.name || '')
     : classroom.currentClassName();
-  $('cwListBody').innerHTML = '<p class="list-empty">正在加载服务器暂存课件...</p>';
+  if (!preserveScroll || coursewareListState.items.length === 0) {
+    $('cwListBody').innerHTML = '<p class="list-empty">正在加载服务器暂存课件...</p>';
+  } else {
+    renderCoursewareList(coursewareListState.items, forManage, requestedClassName, { restoreScrollTop: targetScroll });
+  }
 
   try {
     const items = await state.coursewareClient.list(requestedClassId);
     if (requestId !== coursewareListRequest || state.screen !== 'CoursewareList') return;
-    renderCoursewareList(items, forManage, requestedClassName);
+    renderCoursewareList(items, forManage, requestedClassName, { restoreScrollTop: targetScroll });
   } catch (error) {
     if (requestId !== coursewareListRequest || state.screen !== 'CoursewareList') return;
     $('cwListBody').innerHTML = `<p class="list-empty">${error.message || '加载失败'}</p>`;
@@ -4041,7 +4057,8 @@ const coursewareListState = {
   className: '',
   batchMode: false,
   selectedIds: new Set(),
-  batchBusy: false
+  batchBusy: false,
+  savedScrollTop: 0
 };
 
 function syncCoursewareBatchUi() {
@@ -4328,7 +4345,7 @@ async function toggleCoursewarePin(item, button) {
   }
 }
 
-function renderCoursewareList(items, forManage, className = '') {
+function renderCoursewareList(items, forManage, className = '', { restoreScrollTop = null } = {}) {
   const sorted = sortCoursewareItems(Array.isArray(items) ? items : []);
   coursewareListState.items = sorted;
   coursewareListState.forManage = Boolean(forManage);
@@ -4424,6 +4441,7 @@ function renderCoursewareList(items, forManage, className = '') {
       const press = attachCoursewareLongPress(row, item);
       main.addEventListener('click', () => {
         if (press.consumeLongPress()) return;
+        coursewareListState.savedScrollTop = $('cwListBody')?.scrollTop || 0;
         if (forManage) {
           documentPreview.open(item, { showPrep: recordableCourseware(item) });
           return;
@@ -4434,6 +4452,12 @@ function renderCoursewareList(items, forManage, className = '') {
       row.appendChild(main);
     }
     body.appendChild(row);
+  }
+
+  if (restoreScrollTop !== null && restoreScrollTop > 0) {
+    const applyScroll = () => { body.scrollTop = restoreScrollTop; };
+    applyScroll();
+    requestAnimationFrame(applyScroll);
   }
 }
 
@@ -4590,8 +4614,15 @@ async function openCourseware(item) {
     toast('请先连接教室端', { warn: true });
     return;
   }
+  if (state.screen === 'CoursewareList') {
+    coursewareListState.savedScrollTop = $('cwListBody')?.scrollTop || 0;
+  }
   if (item.kind === 'html' || /\.html?(\?|$)/i.test(item.url || '')) {
     openHtmlCourseware(item);
+    return;
+  }
+  if (mediaKindOf(item.url || item.originalUrl) === 'video') {
+    openCoursewareVideo(item);
     return;
   }
 
@@ -4615,7 +4646,7 @@ async function openCourseware(item) {
     url: item.url,
     title: item.title || item.fileName || '课件',
     page: startPage,
-    pageCount: 1,
+    pageCount: Number(item.pageCount) || Number(item.playbackProgress?.pageCount) || 1,
     screen: 1,
     screenCount: 1,
     fitMode: 'fit-page',
@@ -4640,6 +4671,33 @@ async function openCourseware(item) {
   // 本地渲染课件页面，供 iPad 上直接标注（失败不影响大屏播放）
   prepareCoursewarePreview().catch(() => {});
   toast(state.courseware.linkUrl ? '链接课件已推送到大屏' : '课件已打开');
+}
+
+/** 视频类课件直接进入带播放/暂停/进度条/音量的视频遥控页，结束后按原入口返回 */
+function openCoursewareVideo(item) {
+  const origin = state.screen === 'CoursewareList' ? 'CoursewareList' : 'Menu';
+  clearCourseware();
+  resetMediaCastState();
+  state.media.origin = origin;
+  state.media.queue = [{
+    file: null,
+    name: item.title || item.fileName || '视频课件',
+    kind: 'video',
+    status: 'ready',
+    url: item.url,
+    originalUrl: item.originalUrl || '',
+    fileName: item.fileName || '',
+    title: item.title || item.fileName || '视频课件',
+    id: item.id || null,
+    rotation: 0,
+    scale: 1,
+    panX: 0,
+    panY: 0
+  }];
+  state.media.index = 0;
+  state.media.serverList = false;
+  switchToReadyMediaItem(0);
+  toast('视频课件已打开，可在下方控制播放');
 }
 
 // ------------------------------------------------- 录制微课
@@ -7268,6 +7326,7 @@ function handleCoursewareState(message) {
   if (remotePage !== state.courseware.page && !pagingLocally) {
     state.courseware.page = remotePage;
     renderCoursewarePage(remotePage);
+    persistCoursewareProgress(state.courseware);
   }
   // 本地 PDF 已加载时页数以本地为准（最准确）
   state.courseware.pageCount = Math.max(
@@ -7346,6 +7405,43 @@ function flipCoursewarePage(delta) {
   jumpToCoursewarePage(target, { atBottom: delta < 0 });
 }
 
+let progressSaveTimer = 0;
+
+function persistCoursewareProgress(cw, { immediate = false } = {}) {
+  if (!cw || !cw.url || !state.coursewareClient || !/\.pdf(\?|$)/i.test(cw.url)) {
+    return Promise.resolve(false);
+  }
+  const page = Math.max(1, Math.floor(Number(cw.page) || 1));
+  const pageCount = Math.max(page, Math.floor(Number(state.cwPdf.pageCount) || Number(cw.pageCount) || 1));
+  const classId = classroom.currentClassId() || '';
+  // 同步更新本地列表缓存，避免立刻返回后看到旧页码
+  if (coursewareListState.items.length) {
+    const updatedAt = new Date().toISOString();
+    for (const entry of coursewareListState.items) {
+      if ((cw.id && entry.id === cw.id) || entry.url === cw.url) {
+        entry.playbackProgress = { page, pageCount, updatedAt };
+      }
+    }
+  }
+  const send = () => state.coursewareClient.saveProgress({
+    id: cw.id || '',
+    url: cw.url,
+    page,
+    pageCount,
+    classId
+  }).catch(() => false);
+
+  clearTimeout(progressSaveTimer);
+  progressSaveTimer = 0;
+  if (immediate) return send();
+  return new Promise((resolve) => {
+    progressSaveTimer = setTimeout(() => {
+      progressSaveTimer = 0;
+      send().then(resolve);
+    }, 350);
+  });
+}
+
 /** 切换到指定页：本地立刻换页 + 同步大屏（翻页与跳页共用，避免两端页码不一致） */
 function jumpToCoursewarePage(target, { atBottom = false } = {}) {
   const cw = state.courseware;
@@ -7362,6 +7458,7 @@ function jumpToCoursewarePage(target, { atBottom = false } = {}) {
     resetCoursewareViewport({ atBottom });
   }
   updateCoursewareStatus();
+  persistCoursewareProgress(cw);
 }
 
 function stopCoursewareSignals() {
@@ -7370,18 +7467,22 @@ function stopCoursewareSignals() {
   return stopSent || closeSent;
 }
 
-function stopCourseware({ silent = false } = {}) {
-  if (!state.courseware) return;
+async function stopCourseware({ silent = false } = {}) {
+  const cw = state.courseware;
+  if (!cw) return;
   // 从服务器课件列表点进去的，结束后回到列表继续挑课件；本地文件 / 菜单入口仍回主菜单
   const backToList = state.coursewareOrigin === 'CoursewareList' && !!state.coursewareClient;
+  const snapshot = { id: cw.id, url: cw.url, page: cw.page, pageCount: Math.max(Number(state.cwPdf.pageCount) || 0, Number(cw.pageCount) || 1) };
+  const saveTask = persistCoursewareProgress(snapshot, { immediate: true });
   clearCourseware();
   if (silent) return;
   if (!stopCoursewareSignals() && state.roomCode) {
     state.pendingCoursewareClose = true;
     ensureSignaling().join(state.roomCode, state.token);
   }
+  await saveTask;
   if (backToList) {
-    loadServerCourseware({ forManage: false }).catch(() => showMenu());
+    loadServerCourseware({ forManage: false, preserveScroll: true }).catch(() => showMenu());
   } else {
     showMenu();
   }
@@ -7828,7 +7929,13 @@ function bindStaticEvents() {
   $('mediaServerButton').addEventListener('click', () => loadServerMedia());
   $('mediaSourceBack').addEventListener('click', () => showMenu());
 
-  $('mediaBack').addEventListener('click', () => showMenu());
+  $('mediaBack').addEventListener('click', () => {
+    if (state.media.origin === 'CoursewareList' && state.coursewareClient) {
+      loadServerCourseware({ forManage: false, preserveScroll: true }).catch(() => showMenu());
+    } else {
+      showMenu();
+    }
+  });
   $('mediaRotate').addEventListener('click', () => rotateCurrentMedia());
   // 投屏过程中也能随手拍一张（与安卓端底部横条的「拍照」一致）
   $('mediaCameraButton').addEventListener('click', () => openMediaCamera());
@@ -8365,7 +8472,7 @@ let clipboardLinkControls = null;
 let nativeShell = null;
 function setupAndroidShell() {
   if (!window.MyClassNative) return;
-  import('./nativeShell.mjs?v=20261223-clip1').then(({ setupNativeShell }) => {
+  import('./nativeShell.mjs?v=20261224-fix6').then(({ setupNativeShell }) => {
     nativeShell = setupNativeShell({
       state: () => state,
       toast,
