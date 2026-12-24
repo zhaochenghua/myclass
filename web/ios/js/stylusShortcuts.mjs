@@ -6,8 +6,9 @@
 const STORAGE_KEY = 'myclass.ios.stylusShortcuts';
 
 export const STYLUS_SHORTCUT_ACTIONS = {
-  eraser: '切换板擦 / 画笔',
   undo: '撤销上一笔',
+  eraser: '切换板擦 / 画笔',
+  pan: '按住拖动 / 平移画布',
   color: '切换下一种颜色',
   penType: '切换笔型',
   width: '切换笔画粗细',
@@ -18,11 +19,18 @@ export const STYLUS_SHORTCUT_ACTIONS = {
 };
 
 export const DEFAULT_STYLUS_SHORTCUTS = {
-  primary: 'eraser',
-  secondary: 'undo',
+  primary: 'undo',
+  secondary: 'pan',
   primarySig: '',
   secondarySig: ''
 };
+
+export function syncNativeStylusShortcutMode(cfg = loadStylusShortcutConfig()) {
+  try {
+    const enableSecondary = Boolean(cfg.secondary && cfg.secondary !== 'pan' && cfg.secondary !== 'none');
+    window.MyClassNative?.setStylusSecondaryShortcut?.(enableSecondary);
+  } catch { /* ignore */ }
+}
 
 function isAndroidPlatform() {
   try {
@@ -39,6 +47,11 @@ export function loadStylusShortcutConfig() {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object') {
+      const hasLearned = Boolean(parsed.primarySig || parsed.secondarySig);
+      // 从旧版默认值（下键=板擦、上键=撤销且未学习自定义键）平滑迁移到新默认值（下键=撤销、上键=平移拖动）
+      if (!parsed.v && !hasLearned && parsed.primary === 'eraser' && parsed.secondary === 'undo') {
+        return fallback;
+      }
       if (parsed.primary && Object.prototype.hasOwnProperty.call(STYLUS_SHORTCUT_ACTIONS, parsed.primary)) {
         fallback.primary = parsed.primary;
       }
@@ -55,6 +68,7 @@ export function loadStylusShortcutConfig() {
 export function saveStylusShortcutConfig(next) {
   const current = loadStylusShortcutConfig();
   const merged = {
+    v: 2,
     primary: next && Object.prototype.hasOwnProperty.call(STYLUS_SHORTCUT_ACTIONS, next.primary) ? next.primary : current.primary,
     secondary: next && Object.prototype.hasOwnProperty.call(STYLUS_SHORTCUT_ACTIONS, next.secondary) ? next.secondary : current.secondary,
     primarySig: next && typeof next.primarySig === 'string' ? next.primarySig : current.primarySig,
@@ -63,6 +77,7 @@ export function saveStylusShortcutConfig(next) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
   } catch { /* ignore */ }
+  syncNativeStylusShortcutMode(merged);
   return merged;
 }
 
@@ -141,6 +156,9 @@ export function bindStylusShortcuts(target, getActions) {
     const config = loadStylusShortcutConfig();
     const slot = resolveStylusSlot(sig, config);
     if (!slot) return false;
+    const actionKey = config[slot];
+    // 设为「按住拖动 / 平移画布」时放行给画布/系统原生平移，不拦截也不误切橡皮擦
+    if (actionKey === 'pan') return false;
 
     const now = performance.now();
     // 同一按键在 pointerdown / mousedown / contextmenu / auxclick 间可能连发，去重 260ms
@@ -158,7 +176,6 @@ export function bindStylusShortcuts(target, getActions) {
       event.preventDefault();
       event.stopImmediatePropagation?.();
     }
-    const actionKey = config[slot];
     if (actionKey && actionKey !== 'none') {
       actions.finish?.();
       actions.run?.(actionKey, { slot, sig });
@@ -175,6 +192,14 @@ export function bindStylusShortcuts(target, getActions) {
     const previous = pointers.get(event.pointerId) || { buttons: 0, blocked: false };
     const buttons = extractStylusButtons(event);
     const pressed = buttons & ~previous.buttons;
+    const activeSig = maskToSignature(buttons || previous.buttons);
+    const config = loadStylusShortcutConfig();
+    const activeSlot = activeSig ? resolveStylusSlot(activeSig, config) : null;
+    // 上侧键默认「按住拖动/平移画布」时完全放行给画布平移逻辑，不加入拦截列表
+    if (activeSlot && config[activeSlot] === 'pan') {
+      pointers.delete(event.pointerId);
+      return;
+    }
     const cancelled = event.type === 'pointercancel';
     const consumed = !!(buttons || previous.buttons || previous.blocked);
 

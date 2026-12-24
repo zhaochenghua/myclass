@@ -246,7 +246,9 @@ export class TeachingBoard {
     }
     const point = layoutPoint(e);
     if (e.type === 'pointerdown') {
-      if ((e.pointerType === 'mouse' || e.pointerType === 'pen') && e.button > 0) return;
+      const isPanButton = (e.pointerType === 'mouse' || e.pointerType === 'pen') &&
+        (e.button === 1 || ((e.buttons || 0) & 68) !== 0);
+      if ((e.pointerType === 'mouse' || e.pointerType === 'pen') && e.button > 0 && !isPanButton) return;
       const isPen = e.pointerType === 'pen';
       if (isPen) {
         // 手写笔优先：清掉先落下的掌托 / 手指触点，立即进入书写
@@ -272,7 +274,7 @@ export class TeachingBoard {
       this.pointers.set(e.pointerId, point);
       if (isPen) this.stylusPointers.add(e.pointerId);
       if (this.pointers.size > 1) { this.clearHover(); if (!this.begun) this.active = null; this.finish(); this.navigating = true; return; }
-      this.navigating = this.panMode || !canWrite(e);
+      this.navigating = isPanButton || this.panMode || !canWrite(e);
       if (isPen) this.setHover(e);
       else this.clearHover();
       if (this.navigating) return;

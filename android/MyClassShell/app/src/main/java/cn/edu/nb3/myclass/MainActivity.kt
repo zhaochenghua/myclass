@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var immersiveFullscreen = false
     private var hideSystemCursor = false
+    private var stylusSecondaryShortcut = false
     private var lastStylusButtonState = 0
     private var lastStylusTouchButtonState = 0
     private var lastStylusSeenAt = 0L
@@ -690,13 +691,19 @@ class MainActivity : ComponentActivity() {
         emit("stylusButton", JSONObject().put("slot", slot).put("mask", mask).put("raw", raw))
     }
 
+    /** 上侧键默认保持原生「按住拖动/平移画布」，只有网页端明确改设为单按快捷键时才在原生层拦截。 */
+    fun setStylusSecondaryShortcut(enabled: Boolean) {
+        stylusSecondaryShortcut = enabled
+    }
+
     private fun slotForNativeMask(pressed: Int): String = when {
         (pressed and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 -> "primary"
         (pressed and MotionEvent.BUTTON_STYLUS_SECONDARY) != 0 -> "secondary"
-        (pressed and MotionEvent.BUTTON_BACK) != 0 -> "primary"
-        (pressed and MotionEvent.BUTTON_FORWARD) != 0 -> "secondary"
+        (pressed and MotionEvent.BUTTON_TERTIARY) != 0 -> "secondary"
         (pressed and MotionEvent.BUTTON_SECONDARY) != 0 -> "secondary"
-        else -> "primary"
+        (pressed and MotionEvent.BUTTON_FORWARD) != 0 -> "secondary"
+        (pressed and MotionEvent.BUTTON_BACK) != 0 -> "primary"
+        else -> "secondary"
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
@@ -713,13 +720,18 @@ class MainActivity : ComponentActivity() {
             lastStylusButtonState = mask
             if (pressed != 0) {
                 val slot = slotForNativeMask(pressed)
-                emitNativeStylusButton(slot, pressed, "generic:act=${ev.actionMasked},btn=${ev.buttonState}")
-                if (ev.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) return true
+                if (slot == "primary" || stylusSecondaryShortcut) {
+                    emitNativeStylusButton(slot, pressed, "generic:act=${ev.actionMasked},btn=${ev.buttonState}")
+                    if (ev.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) return true
+                }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                ev.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE &&
-                (ev.actionButton and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0) {
-                return true
+                ev.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE) {
+                val rel = ev.actionButton
+                if ((rel and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 ||
+                    (stylusSecondaryShortcut && (rel and MotionEvent.BUTTON_STYLUS_SECONDARY) != 0)) {
+                    return true
+                }
             }
         }
         return super.dispatchGenericMotionEvent(ev)
@@ -737,9 +749,11 @@ class MainActivity : ComponentActivity() {
             lastStylusTouchButtonState = mask
             if (pressed != 0) {
                 val slot = slotForNativeMask(pressed)
-                emitNativeStylusButton(slot, pressed, "touch:act=${ev.actionMasked},btn=${ev.buttonState}")
-                suppressingStylusButtonTouch = true
-                return true
+                if (slot == "primary" || stylusSecondaryShortcut) {
+                    emitNativeStylusButton(slot, pressed, "touch:act=${ev.actionMasked},btn=${ev.buttonState}")
+                    suppressingStylusButtonTouch = true
+                    return true
+                }
             }
             if (suppressingStylusButtonTouch) {
                 if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
@@ -844,7 +858,7 @@ class MainActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_FORWARD -> if (fromPhysicalStylus) "secondary" else null
                 else -> null
             }
-            if (stylusSlot != null) {
+            if (stylusSlot != null && (stylusSlot == "primary" || stylusSecondaryShortcut)) {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                     val mask = if (stylusSlot == "primary") 32 else 64
                     emitNativeStylusButton(stylusSlot, mask, "key:$code")
