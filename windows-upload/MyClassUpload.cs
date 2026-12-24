@@ -482,7 +482,28 @@ namespace MyClassUpload
             string target = Path.GetFullPath(Program.InstalledExePath);
             if (!current.Equals(target, StringComparison.OrdinalIgnoreCase))
             {
+                if (File.Exists(target))
+                {
+                    try
+                    {
+                        FileAttributes attrs = File.GetAttributes(target);
+                        if ((attrs & FileAttributes.ReadOnly) != 0)
+                        {
+                            File.SetAttributes(target, attrs & ~FileAttributes.ReadOnly);
+                        }
+                    }
+                    catch { }
+                }
                 File.Copy(current, target, true);
+                try
+                {
+                    FileAttributes attrs = File.GetAttributes(target);
+                    if ((attrs & FileAttributes.ReadOnly) != 0)
+                    {
+                        File.SetAttributes(target, attrs & ~FileAttributes.ReadOnly);
+                    }
+                }
+                catch { }
             }
 
             // 1. 注册 Windows 资源管理器右键菜单（所有文件，多选自动聚合）
