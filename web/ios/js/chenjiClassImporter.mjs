@@ -51,12 +51,16 @@ function ensureStyles() {
   --cj-warn: #fbbf24;
   --cj-error: #f87171;
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   z-index: 12000;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  padding: 12px;
   background: rgba(5, 10, 20, 0.72);
   backdrop-filter: blur(4px);
   box-sizing: border-box;
@@ -84,8 +88,9 @@ function ensureStyles() {
   display: none !important;
 }
 .cj-cls-dialog {
-  width: min(860px, 100%);
-  max-height: min(88vh, 760px);
+  width: 100%;
+  max-width: 860px;
+  max-height: 88vh;
   display: flex;
   flex-direction: column;
   background: var(--cj-bg);

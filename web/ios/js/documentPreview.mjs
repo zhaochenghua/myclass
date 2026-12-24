@@ -228,7 +228,7 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
             const canvas = document.createElement('canvas'); canvas.width = canvas.height = 0;
             const ink = document.createElement('canvas'); ink.width = ink.height = 0; ink.hidden = true;
             ink.className = 'preview-annotation-canvas';
-            ink.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1';
+            ink.style.cssText = 'position:absolute;top:0;right:0;bottom:0;left:0;inset:0;width:100%;height:100%;pointer-events:none;z-index:1';
             const retry = document.createElement('button'); retry.textContent = '加载失败，点击重试'; retry.hidden = true;
             const row = { node, canvas, ink, retry, page, ready: false, failed: false, visible: false };
             retry.onclick = () => { row.failed = false; retry.hidden = true; pump(); };
@@ -272,7 +272,7 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
             const ink = document.createElement('canvas');
             ink.className = 'preview-annotation-canvas';
             ink.hidden = true;
-            ink.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1';
+            ink.style.cssText = 'position:absolute;top:0;right:0;bottom:0;left:0;inset:0;width:100%;height:100%;pointer-events:none;z-index:1';
             media.onload = () => {
               if (closed) return;
               const pageStrokes = annotationsByPage.get(1) || [];

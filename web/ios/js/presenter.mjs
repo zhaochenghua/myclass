@@ -38,7 +38,7 @@ export function createPresenter({ container, getContext, getSession, getDocument
        用绝对定位 + 100% 约束，既不会撑破面板，也不会盖住页脚/关闭按钮。 */
     .presenter-canvas canvas {position:absolute;left:0;right:0;top:0;bottom:0;margin:auto;
       max-width:100%;max-height:100%;width:auto;height:auto;display:block}
-    .presenter-hint {margin:0;position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:.85rem;text-align:center;z-index:1}
+    .presenter-hint {margin:0;position:absolute;top:0;right:0;bottom:0;left:0;inset:0;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:.85rem;text-align:center;z-index:1}
     .presenter-hint:empty {display:none!important}
     .presenter-main {flex:1.35}
     .presenter-side {flex:1.7;display:flex;flex-direction:column;gap:.5rem;min-height:0}
