@@ -135,10 +135,14 @@ export function pdfJsUsesLegacyBuild() {
   return fallbackIndex >= 0 || !nativeWorkerSupport;
 }
 
-export async function openPdfDocument(url, { signal, autoFetch = false } = {}) {
+export function warmPdfJs() {
+  loadPdfJs().catch(() => {});
+}
+
+export async function openPdfDocument(url, { signal } = {}) {
   const lib = await loadPdfJs();
   try {
-    return await openWith(lib, url, signal, autoFetch);
+    return await openWith(lib, url, signal);
   } catch (error) {
     // 现代构建在个别浏览器上仍可能起不来（worker 初始化失败等）。
     // 整个会话退回旧版 UMD 构建再试一次，避免整块课件都打不开。
@@ -146,18 +150,22 @@ export async function openPdfDocument(url, { signal, autoFetch = false } = {}) {
     // Subsequent documents and callers reading OPS must use the same engine
     // as the recovered document, rather than returning the failed modern one.
     pdfJsPromise = loadLegacyPdfJs();
-    return openWith(await pdfJsPromise, url, signal, autoFetch);
+    return openWith(await pdfJsPromise, url, signal);
   }
 }
 
-async function openWith(pdfjsLib, url, signal, autoFetch = false) {
+async function openWith(pdfjsLib, url, signal) {
   if (signal?.aborted) throw new Error('cancelled');
+  // 禁用整文件流式下载与自动全量拉取：配合服务端 Accept-Ranges: bytes，
+  // 打开大体积 PPT/PDF 时只按 64KB Range 拉取目录和当前显示页，避免数十 MB 整包阻塞首屏出图。
   const task = pdfjsLib.getDocument({
     url,
     cMapUrl: '../vendor/pdfjs/cmaps/',
     cMapPacked: true,
     standardFontDataUrl: '../vendor/pdfjs/standard_fonts/',
-    disableAutoFetch: !autoFetch
+    disableAutoFetch: true,
+    disableStream: true,
+    rangeChunkSize: 65536
   });
   const abort = () => { Promise.resolve(task.destroy()).catch(() => {}); };
   signal?.addEventListener('abort', abort, { once: true });

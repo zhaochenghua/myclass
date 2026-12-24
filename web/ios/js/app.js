@@ -14,7 +14,7 @@ import { createHomeNavigation } from './homeNav.mjs?v=20261217-home';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261221-fs1';
 import { buildStoreZipBlob } from './simpleZip.mjs?v=20261223-batchops1';
-import { createDocumentPreview } from './documentPreview.mjs?v=20261223-prepjump1';
+import { createDocumentPreview } from './documentPreview.mjs?v=20261224-fastopen1';
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261224-fix7';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261222-prep4';
 import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
@@ -49,7 +49,7 @@ import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
 import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261223-hoverfade1';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261221-share1';
-import { openPdfDocument, renderPdfPage, destroyPdfDocument, preferredCoursewareRenderEdge } from './pdfview.js?v=20261224-prefetch1';
+import { openPdfDocument, renderPdfPage, destroyPdfDocument, preferredCoursewareRenderEdge, warmPdfJs } from './pdfview.js?v=20261224-fastopen1';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261223-thumbann1';
 import { createCoursewareLinks } from './coursewareLinks.mjs?v=20261022-reader';
 
@@ -3040,13 +3040,20 @@ function storeCoursewarePdfCache(page, buf, anchorPage) {
   }
 }
 
-function scheduleCoursewarePdfPrefetch(doc, currentPage) {
+function scheduleCoursewarePdfPrefetch(doc, currentPage, { upgradeCurrent = false } = {}) {
   cancelCoursewarePdfPrefetch();
   const total = state.cwPdf.pageCount || doc?.numPages || 0;
-  if (!doc || total <= 1) return;
+  if (!doc || total < 1) return;
   const gen = state.cwPdf.prefetchGen;
-  const candidates = [currentPage + 1, currentPage - 1, currentPage + 2]
-    .filter((p) => p >= 1 && p <= total && !state.cwPdf.cache.has(p));
+  const candidates = [];
+  if (upgradeCurrent && !state.cwPdf.cache.has(currentPage)) {
+    candidates.push(currentPage);
+  }
+  for (const p of [currentPage + 1, currentPage - 1, currentPage + 2]) {
+    if (p >= 1 && p <= total && !state.cwPdf.cache.has(p) && !candidates.includes(p)) {
+      candidates.push(p);
+    }
+  }
   if (!candidates.length) return;
 
   state.cwPdf.prefetchTimer = setTimeout(async () => {
@@ -3066,13 +3073,20 @@ function scheduleCoursewarePdfPrefetch(doc, currentPage) {
           return;
         }
         storeCoursewarePdfCache(pg, offscreen, currentPage);
+        // 若刚完成的是当前页的后台高清升级，无缝替换画布内容，不重置缩放/平移/笔迹
+        if (pg === currentPage && state.cwPdf.renderedPage === currentPage && state.courseware) {
+          const canvas = $('cwPageCanvas');
+          blitCanvas(canvas, offscreen);
+          applyCoursewareSurfaceRatio(canvas, canvas.width, canvas.height);
+          state.cwBoard?.invalidate();
+        }
       } catch {
         state.cwPdf.prefetchTask = null;
         releaseCanvasBuffer(offscreen);
         if (gen !== state.cwPdf.prefetchGen || state.cwPdf.doc !== doc) return;
       }
     }
-  }, 60);
+  }, upgradeCurrent ? 30 : 80);
 }
 
 async function loadCoursewarePdf(cw) {
@@ -3090,8 +3104,7 @@ async function loadCoursewarePdf(cw) {
   hint.hidden = false;
   hint.textContent = '正在加载课件预览...';
   try {
-    const doc = await openPdfDocument(cw.url, { autoFetch: true });
-    cw.mapping = await loadPageMapping(cw.url, doc.numPages);
+    const doc = await openPdfDocument(cw.url);
     if (state.courseware !== cw) {
       destroyPdfDocument(doc);
       return;
@@ -3099,12 +3112,21 @@ async function loadCoursewarePdf(cw) {
     clearCoursewarePdfCache();
     destroyPdfDocument(state.cwPdf.doc);
     state.cwPdf.doc = doc;
-    state.cwPdf.mapping = cw.mapping;
+    state.cwPdf.mapping = null;
     state.cwPdf.url = cw.url;
     state.cwPdf.pageCount = doc.numPages || 0;
     if (state.courseware && doc.numPages > 0 && state.courseware.pageCount !== doc.numPages) {
       state.courseware.pageCount = doc.numPages;
     }
+    // 页码映射改为后台并行拉取，不阻塞首屏画面出图
+    loadPageMapping(cw.url, doc.numPages).then((mapping) => {
+      if (state.cwPdf.doc !== doc) return;
+      state.cwPdf.mapping = mapping;
+      if (state.courseware === cw) {
+        cw.mapping = mapping;
+        updateCoursewareStatus();
+      }
+    }).catch(() => {});
     hint.hidden = true;
     await renderCoursewarePage(state.courseware?.page || 1);
     updateCoursewareStatus();
@@ -3148,17 +3170,25 @@ async function renderCoursewarePage(page, { atBottom = false } = {}) {
 
   state.cwPdf.rendering = true;
   updateCoursewareViewportOverlay();
+  // 旧安卓平板未命中缓存时采用两段式渐进渲染：先以 640px 极速出首帧，随后后台无缝升级到 1536px 高清版
+  const progressiveFast = Boolean(window.__myclassLegacyMode);
+  const firstPassEdge = progressiveFast ? 640 : preferredCoursewareRenderEdge();
   const offscreen = document.createElement('canvas');
   try {
-    await renderPdfPage(doc, target, offscreen, preferredCoursewareRenderEdge(), {
+    await renderPdfPage(doc, target, offscreen, firstPassEdge, {
       onTask: (task) => { state.cwPdf.renderTask = task; }
     });
     if (gen !== state.cwPdf.renderGen || state.cwPdf.doc !== doc || !state.courseware) {
       releaseCanvasBuffer(offscreen);
       return;
     }
-    storeCoursewarePdfCache(target, offscreen, target);
+    if (!progressiveFast) {
+      storeCoursewarePdfCache(target, offscreen, target);
+    }
     blitCanvas(canvas, offscreen);
+    if (progressiveFast) {
+      releaseCanvasBuffer(offscreen);
+    }
     canvas.hidden = false;
     // 演讲者视图会直接复制这张已经渲染好的页面，避免再渲染一遍。
     state.cwPdf.renderedPage = target;
@@ -3182,7 +3212,7 @@ async function renderCoursewarePage(page, { atBottom = false } = {}) {
       state.cwPdf.rendering = false;
       updateCoursewareViewportOverlay();
       if (state.courseware && state.cwPdf.doc === doc && state.cwPdf.renderedPage === target) {
-        scheduleCoursewarePdfPrefetch(doc, target);
+        scheduleCoursewarePdfPrefetch(doc, target, { upgradeCurrent: progressiveFast });
       }
     }
   }
@@ -4231,6 +4261,8 @@ async function loadServerCourseware({ forManage = false, classId = null, preserv
   if (!preserveScroll) coursewareListState.savedScrollTop = 0;
   state.screen = 'CoursewareList';
   showView('CoursewareList');
+  // 进入课件列表后静默预热 PDF 引擎，避免点开课件时再花 2~3 秒解析 Worker
+  setTimeout(() => warmPdfJs(), 350);
   syncCoursewareBatchUi();
   const manageFilter = $('cwManageClassFilter');
   if (manageFilter) manageFilter.hidden = !forManage;
@@ -5280,7 +5312,7 @@ async function reloadRecordPdfAfterPageChange(item, targetPage, revision) {
   session.pageImages.clear();
   $('recordTitle').textContent = item.title || item.fileName || '课件';
   const [doc, savedData] = await Promise.all([
-    openPdfDocument(recordPdfUrl(item, revision), { autoFetch: true }),
+    openPdfDocument(recordPdfUrl(item, revision)),
     item.id ? fetchCoursewareAnnotationsMap(item.id) : Promise.resolve({ strokes: new Map(), images: new Map() })
   ]);
   if (state.screen !== 'Record') {
@@ -6031,7 +6063,7 @@ async function startMicroLesson(item, { initialPage = 0 } = {}) {
   $('recordTitle').textContent = item.title || item.fileName || '课件';
   try {
     const [doc, savedData] = await Promise.all([
-      openPdfDocument(recordPdfUrl(item), { autoFetch: true }),
+      openPdfDocument(recordPdfUrl(item)),
       isAnnotate && item.id ? fetchCoursewareAnnotationsMap(item.id) : Promise.resolve({ strokes: new Map(), images: new Map() })
     ]);
     if (state.screen !== 'Record' || session.item !== item) {
