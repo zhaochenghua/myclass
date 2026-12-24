@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>上课投屏平台</title>
-    <link rel="stylesheet" href="./style.css?v=20261223-uploadplugin3">
+    <link rel="stylesheet" href="./style.css?v=20261224-startclass1">
   </head>
   <body>
     <main class="stage" aria-live="polite">
@@ -21,8 +21,8 @@
             </div>
           </div>
           <div class="code-actions">
-            <button class="action-btn action-btn-teach" id="directTeachButton">打开课件</button>
-            <button class="action-btn action-btn-blackboard" id="quickBlackboardButton">电子黑板</button>
+            <button class="action-btn action-btn-teach" id="startClassButton" aria-haspopup="dialog" aria-controls="startClassModal">开始上课</button>
+            <a class="action-btn action-btn-prepare" href="./ios/" target="_blank" rel="noopener">前往备课</a>
             <a class="action-btn action-btn-exam" href="https://teacher.chenji100.com/login" target="_blank" rel="noopener">晨计平台</a>
             <a class="action-btn action-btn-admin" href="./admin.html">后台管理</a>
             <button class="action-btn action-btn-download" id="downloadAppButton" aria-haspopup="dialog" aria-controls="downloadModal">客户端下载</button>
@@ -126,6 +126,20 @@
           </section>
           <div class="modal-actions">
             <button type="button" class="btn-secondary" id="downloadModalClose">关闭</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 开始上课选择弹窗 -->
+      <div class="modal-overlay" id="startClassModal" role="dialog" aria-modal="true" aria-labelledby="startClassModalTitle" hidden>
+        <div class="modal-card start-class-card">
+          <h3 id="startClassModalTitle">开始上课</h3>
+          <div class="start-class-options">
+            <button type="button" class="action-btn action-btn-teach start-class-option" id="directTeachButton">打开课件</button>
+            <button type="button" class="action-btn action-btn-blackboard start-class-option" id="quickBlackboardButton">电子黑板</button>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn-secondary" id="startClassCancel">取消</button>
           </div>
         </div>
       </div>
@@ -437,7 +451,7 @@
     <script defer src="./touchCalibrationMath.js?v=20261014-calibration"></script>
     <script defer src="./touchCalibration.js?v=20261120-same-button"></script>
     <script defer src="./inkRenderer.js?v=20261124-artpen2"></script>
-    <script defer src="./board-sync.js?v=20261118-board"></script><script defer src="./app.js?v=20261224-embedvid2"></script>
+    <script defer src="./board-sync.js?v=20261118-board"></script><script defer src="./app.js?v=20261224-startclass1"></script>
   </body>
 </html>
 
