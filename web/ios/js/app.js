@@ -2207,6 +2207,7 @@ function updateMediaCastUI(statusOverride) {
 
   const switchRow = $('mediaSwitchRow');
   switchRow.hidden = total < 2;
+  $('viewMediaCast')?.classList.toggle('is-single-media', total < 2);
   if (total >= 2) $('mediaListButton').textContent = `列表 ${state.media.index + 1}/${total}`;
 
   if (statusOverride) {
@@ -2857,6 +2858,7 @@ function setMediaPenMode(on) {
   board.setPenMode(on);
   syncAnnotationCanvas(MEDIA_BAR);
   $('mediaAnnotationBar').hidden = !on;
+  $('viewMediaCast')?.classList.toggle('is-pen-open', !!on);
   const button = $('mediaPenButton');
   button.textContent = on ? '手势' : '画笔';
   button.dataset.toolIcon = on ? 'hand' : 'pen';
@@ -2929,6 +2931,7 @@ function setCoursewarePenMode(on) {
   board.setPenMode(on);
   syncAnnotationCanvas(CW_BAR);
   $('cwAnnotationBar').hidden = !on;
+  $('viewCoursewarePlay')?.classList.toggle('is-pen-open', !!on);
   const button = $('cwPenButton');
   button.textContent = on ? '手势' : '画笔';
   button.dataset.toolIcon = on ? 'hand' : 'pen';
@@ -3254,6 +3257,7 @@ function releaseCoursewarePreview() {
   $('cwPageImage').hidden = true;
   $('cwAnnotationCanvas').hidden = true;
   $('cwAnnotationBar').hidden = true;
+  $('viewCoursewarePlay')?.classList.remove('is-pen-open');
   $('cwStageHint').hidden = false;
   $('cwStageHint').textContent = '正在打开课件...';
   coursewareLinkControls?.clear();

@@ -471,6 +471,8 @@ class MainActivity : ComponentActivity() {
             builtInZoomControls = false
             useWideViewPort = true
             loadWithOverviewMode = false
+            // 锁定网页文字缩放为 100%，避免平板/手机系统字号放大把上课工具栏挤出屏幕
+            textZoom = 100
             userAgentString = "$userAgentString MyClassShell/${BuildConfig.VERSION_NAME}"
         }
         view.addJavascriptInterface(NativeBridge(this), "MyClassNative")
