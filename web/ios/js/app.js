@@ -18,6 +18,7 @@ import { createDocumentPreview } from './documentPreview.mjs?v=20261223-prepjump
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261224-fix7';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261222-prep4';
 import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
+import { createVideoScrubber } from './videoRemote.mjs?v=20261224-vidui1';
 import { openImageCropper, openCoursewareSnipDialog } from './imageCropper.mjs?v=20261222-prep3';
 import { openChenjiAnswerPicker } from './chenjiAnswerPicker.mjs?v=20261223-cjclass1';
 // iPhone 网页版教师端主流程。
@@ -2207,6 +2208,29 @@ function updateMediaCastUI(statusOverride) {
   }
 }
 
+let videoScrubber = null;
+
+function ensureVideoScrubber() {
+  if (!videoScrubber) {
+    videoScrubber = createVideoScrubber({
+      stageCanvas: $('mediaVideoPreviewCanvas'),
+      stageEmpty: $('mediaVideoStageEmpty'),
+      bubble: $('mediaSeekPreview'),
+      bubbleCanvas: $('mediaSeekPreviewCanvas'),
+      bubbleTime: $('mediaSeekPreviewTime'),
+      seekInput: $('mediaSeek'),
+      formatTime: formatMediaTime
+    });
+  }
+  return videoScrubber;
+}
+
+function setRangeFill(input, percent) {
+  if (!input) return;
+  const pct = clamp(Number(percent) || 0, 0, 100);
+  input.style.setProperty('--range-pct', `${pct.toFixed(2)}%`);
+}
+
 function updateMediaPreview(item, isVideo) {
   const img = $('mediaPreview');
   if (mediaPreviewUrl) {
@@ -2219,8 +2243,11 @@ function updateMediaPreview(item, isVideo) {
     img.style.transform = '';
     // 视频没有可标注的内容，顺带收起画笔
     state.mediaBoard?.setEnabled(false);
+    if (item && isVideo) ensureVideoScrubber().load(item);
+    else videoScrubber?.clear();
     return;
   }
+  videoScrubber?.clear();
   // 图片尺寸要等加载完才知道，旋转后的自适应缩放必须在 onload 里再算一次
   img.onload = () => applyMediaPreviewRotation();
   // 本机文件用本地 blob 预览（省流量），服务器文件用远程地址
@@ -2235,29 +2262,64 @@ function updateMediaPreview(item, isVideo) {
   applyMediaPreviewRotation();
 }
 
+const SVG_PLAY_ICON = '<polygon points="7 4.5 20 12 7 19.5 7 4.5"/>';
+const SVG_PAUSE_ICON = '<rect x="6" y="4.5" width="4.5" height="15" rx="1.2"/><rect x="13.5" y="4.5" width="4.5" height="15" rx="1.2"/>';
+
 function updateVideoPanelUI() {
   const video = state.video;
-  $('mediaPlayToggle').textContent = video.playing ? '暂停' : '播放';
-  const total = video.duration > 0 ? formatMediaTime(video.duration) : '--:--';
-  $('mediaTime').textContent = `${formatMediaTime(video.position)} / ${total}`;
-  $('mediaSeek').value = String(
-    video.duration > 0 ? Math.round((video.position / video.duration) * 1000) : 0
-  );
-  $('mediaMute').textContent = video.muted ? '🔇' : '🔊';
-  $('mediaVolume').value = String(video.volume);
+  const playBtn = $('mediaPlayToggle');
+  const playIcon = $('mediaPlayIcon');
+  const playLabel = $('mediaPlayLabel');
+  if (playBtn) playBtn.classList.toggle('is-playing', video.playing);
+  if (playIcon) playIcon.innerHTML = video.playing ? SVG_PAUSE_ICON : SVG_PLAY_ICON;
+  if (playLabel) playLabel.textContent = video.playing ? '暂停' : '播放';
+
+  const totalText = video.duration > 0 ? formatMediaTime(video.duration) : '--:--';
+  const totalEl = $('mediaTimeTotal');
+  if (totalEl) totalEl.textContent = totalText;
+
+  const isScrubbing = Boolean(videoScrubber?.isScrubbing());
+  if (!isScrubbing) {
+    const curEl = $('mediaTimeCurrent');
+    if (curEl) curEl.textContent = formatMediaTime(video.position);
+    const ratio = video.duration > 0 ? clamp(video.position / video.duration, 0, 1) : 0;
+    const seekEl = $('mediaSeek');
+    if (seekEl) {
+      seekEl.value = String(Math.round(ratio * 1000));
+      setRangeFill(seekEl, ratio * 100);
+    }
+  }
+
+  const effectiveVol = video.muted ? 0 : video.volume;
+  $('mediaMute').textContent = (video.muted || video.volume <= 0) ? '🔇' : (video.volume < 50 ? '🔉' : '🔊');
+  const volEl = $('mediaVolume');
+  if (volEl) {
+    volEl.value = String(video.volume);
+    setRangeFill(volEl, effectiveVol);
+  }
+  const volValEl = $('mediaVolumeValue');
+  if (volValEl) volValEl.textContent = `${effectiveVol}%`;
+
+  const badge = $('mediaVideoBadge');
+  if (badge) badge.classList.toggle('is-playing', state.joined && video.duration > 0 && video.playing);
 
   if (!state.joined) {
+    if (badge) badge.textContent = '重连中';
     setMediaStatus('正在重新连接教室端...');
   } else if (video.duration <= 0) {
+    if (badge) badge.textContent = '加载中';
     setMediaStatus('大屏正在加载视频...');
   } else if (video.playing) {
-    setMediaStatus(video.muted ? '大屏正在播放（已静音）' : '大屏正在播放');
+    if (badge) badge.textContent = video.muted ? '播放中（静音）' : '大屏播放中';
+    setMediaStatus('');
   } else {
-    setMediaStatus('大屏已暂停');
+    if (badge) badge.textContent = '已暂停';
+    setMediaStatus('');
   }
 }
 
 function handleCoursewareVideoState(message) {
+  const wasPlaying = state.video.playing;
   state.video.playing = message?.playing === true;
   state.video.position = Math.max(0, Number(message?.position) || 0);
   const duration = Number(message?.duration) || 0;
@@ -2265,7 +2327,13 @@ function handleCoursewareVideoState(message) {
   state.video.muted = message?.muted === true;
   const volume = Number(message?.volume);
   if (Number.isFinite(volume)) state.video.volume = clamp(Math.round(volume), 0, 100);
-  if (state.screen === 'MediaCast') updateMediaCastUI();
+  if (state.screen === 'MediaCast') {
+    updateMediaCastUI();
+    // 刚暂停或首次拿到时长时刷新一下主预览帧，让平板画面和大屏停在同一处
+    if (wasPlaying && !state.video.playing && state.video.position > 0) {
+      videoScrubber?.syncPreviewAt(state.video.position, { force: true });
+    }
+  }
 }
 
 function sendVideoControl(action, options = {}) {
@@ -2285,6 +2353,7 @@ function seekVideoBy(deltaSeconds) {
   const target = clamp(video.position + deltaSeconds, 0, video.duration);
   video.position = target;
   sendVideoControl('seek', { position: target });
+  videoScrubber?.syncPreviewAt(target, { force: true });
   updateMediaCastUI();
 }
 
@@ -2294,6 +2363,7 @@ function seekVideoToRatio(ratio) {
   const target = clamp(ratio * video.duration, 0, video.duration);
   video.position = target;
   sendVideoControl('seek', { position: target });
+  videoScrubber?.syncPreviewAt(target, { force: true });
   updateMediaCastUI();
 }
 
@@ -2347,6 +2417,7 @@ function resetMediaCastState() {
   state.media.index = -1;
   state.media.serverList = false;
   state.media.origin = 'Menu';
+  videoScrubber?.clear();
   resetVideoState();
 }
 
@@ -7944,27 +8015,58 @@ function bindStaticEvents() {
   $('mediaListButton').addEventListener('click', () => showMediaQueue());
   $('mediaEndButton').addEventListener('click', () => stopMediaCast());
 
+  $('mediaVideoStage')?.addEventListener('click', () => sendVideoControl('toggle'));
   $('mediaPlayToggle').addEventListener('click', () => sendVideoControl('toggle'));
   $('mediaSeekBack').addEventListener('click', () => seekVideoBy(-10));
   $('mediaSeekForward').addEventListener('click', () => seekVideoBy(10));
-  $('mediaSeek').addEventListener('input', (event) => {
-    const ratio = Number(event.target.value) / 1000;
+  const seekInput = $('mediaSeek');
+  const startScrub = () => {
+    const ratio = Number(seekInput.value) / 1000;
+    ensureVideoScrubber().beginScrub(ratio, state.video.duration);
+  };
+  const finishScrub = () => {
+    if (!videoScrubber?.isScrubbing()) return;
+    videoScrubber.endScrub();
+  };
+  seekInput.addEventListener('pointerdown', startScrub);
+  seekInput.addEventListener('touchstart', startScrub, { passive: true });
+  seekInput.addEventListener('input', (event) => {
+    const ratio = clamp(Number(event.target.value) / 1000, 0, 1);
+    setRangeFill(seekInput, ratio * 100);
     if (state.video.duration > 0) {
-      $('mediaTime').textContent =
-        `${formatMediaTime(ratio * state.video.duration)} / ${formatMediaTime(state.video.duration)}`;
+      const curEl = $('mediaTimeCurrent');
+      if (curEl) curEl.textContent = formatMediaTime(ratio * state.video.duration);
     }
+    ensureVideoScrubber().updateScrub(ratio, state.video.duration);
   });
-  $('mediaSeek').addEventListener('change', (event) => seekVideoToRatio(Number(event.target.value) / 1000));
+  seekInput.addEventListener('change', (event) => {
+    const ratio = clamp(Number(event.target.value) / 1000, 0, 1);
+    setRangeFill(seekInput, ratio * 100);
+    finishScrub();
+    seekVideoToRatio(ratio);
+  });
+  seekInput.addEventListener('pointerup', finishScrub);
+  seekInput.addEventListener('pointercancel', finishScrub);
+  seekInput.addEventListener('touchend', finishScrub, { passive: true });
+  seekInput.addEventListener('touchcancel', finishScrub, { passive: true });
   $('mediaMute').addEventListener('click', () => {
     const next = !state.video.muted;
     state.video.muted = next;
     sendVideoControl('mute', { muted: next });
     updateMediaCastUI();
   });
-  $('mediaVolume').addEventListener('change', (event) => {
+  const volInput = $('mediaVolume');
+  volInput.addEventListener('input', (event) => {
+    const volume = clamp(Number(event.target.value), 0, 100);
+    setRangeFill(volInput, volume);
+    const volValEl = $('mediaVolumeValue');
+    if (volValEl) volValEl.textContent = `${volume}%`;
+  });
+  volInput.addEventListener('change', (event) => {
     const volume = clamp(Number(event.target.value), 0, 100);
     state.video.volume = volume;
     if (volume <= 0) state.video.muted = true;
+    else state.video.muted = false;
     sendVideoControl('volume', { volume });
     updateMediaCastUI();
   });
