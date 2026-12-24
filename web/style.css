@@ -196,6 +196,38 @@ h1 {
   background: rgba(56, 189, 248, 0.2);
 }
 
+.action-btn-prepare {
+  border: 1px solid #fb923c;
+  background: rgba(251, 146, 60, 0.1);
+  color: #fb923c;
+}
+
+.action-btn-prepare:hover {
+  background: rgba(251, 146, 60, 0.2);
+}
+
+/* 开始上课选择弹窗：两个大按钮，方便大屏触控 */
+.modal-card.start-class-card {
+  width: min(30rem, 92vw);
+}
+
+.start-class-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.2rem;
+}
+
+.start-class-option {
+  padding: 1.4rem 1rem;
+  font-size: clamp(1rem, 1.4vw, 1.3rem);
+  font-weight: 600;
+}
+
+.start-class-option[hidden] {
+  display: none;
+}
+
 .action-btn-exam {
   border: 1px solid var(--warm);
   background: rgba(255, 209, 102, 0.1);
