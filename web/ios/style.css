@@ -26,6 +26,18 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* 去除旧版 WebView（如 Chrome 74）点击按钮/选项后残留的默认橙黄色焦点外框；
+   现代浏览器的键盘导航仍由下方各控件的 :focus-visible 规则保留聚焦提示。 */
+button:focus,
+a:focus,
+input:focus,
+select:focus,
+textarea:focus,
+summary:focus,
+[tabindex]:focus {
+  outline: none;
+}
+
 html,
 body {
   width: 100%;
