@@ -3235,7 +3235,7 @@ button[data-tool-icon]::before {
 }
 
 /* 备课入口 */
-.prepare-actions { display: grid; gap: 0.7rem; }
+.prepare-actions { display: grid; grid-auto-rows: 1fr; gap: 0.7rem; }
 .prepare-card {
   display: flex;
   align-items: center;
@@ -5592,7 +5592,6 @@ input::placeholder {
 
 /* === Legacy WebView (Chrome < 84) flex-gap 间距兜底 === */
 html.legacy-flex-gap .panel-main > * + *,
-html.legacy-flex-gap .prepare-actions > * + *,
 html.legacy-flex-gap .menu-deck > * + *,
 html.legacy-flex-gap .prep-action-list > * + *,
 html.legacy-flex-gap .cw-upload-options > * + * { margin-top: 0.65rem; }
