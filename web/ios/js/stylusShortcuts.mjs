@@ -354,7 +354,7 @@ export function bindStylusShortcutTester(container, { getLearningSlot, onDetect 
     const sig = detail.slot === 'secondary' ? 'native:secondary'
       : detail.slot === 'primary' ? 'native:primary'
       : maskToSignature(Number(detail.mask) || 0);
-    if (sig) report(sig, `native(${detail.slot || ''}, mask=${detail.mask || 0})`, null);
+    if (sig) report(sig, `native(${detail.slot || ''}, ${detail.raw || 'mask=' + (detail.mask || 0)})`, null);
   };
 
   container.addEventListener('pointerdown', onPointer, { capture: true, passive: false });
