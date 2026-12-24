@@ -1521,6 +1521,7 @@ app.get(`${PATH_PREFIX}/public/courseware/:file.video/:index`, async (req, res, 
     const { directory, videos } = await coursewareStore.embeddedVideos(item);
     const video = videos[Number(req.params.index)];
     if (!video || !(await readCoursewareIndex()).some(entry => entry.id === item.id)) return res.sendStatus(404);
+    res.set('Access-Control-Allow-Origin', '*');
     res.sendFile(path.join(directory, video.file), { dotfiles: 'allow', acceptRanges: true });
   } catch (error) { next(error); }
 });

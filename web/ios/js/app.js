@@ -11,7 +11,7 @@ import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './sty
 import { setupGlobalStylusCursor } from './stylusCursor.mjs?v=20261224-stylus2';
 import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261224-cwdock1';
 let lessonToolbars=[];
-import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261224-embedvid1';
+import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261224-embedvid2';
 let embeddedVideoControls = null;
 import { createPresenter } from './presenter.mjs?v=20261222-prep2';
 let presenterControls = null;

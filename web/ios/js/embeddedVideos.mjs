@@ -56,12 +56,13 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
     .embedded-remote-badge.is-playing {color:#86f9da;border-color:rgba(94,234,212,0.45)}
     .embedded-remote-controls {display:flex;flex-direction:column;gap:10px;padding:12px 14px;border-radius:14px;background:rgba(17,26,34,0.92);border:1px solid rgba(255,255,255,0.1)}
     .embedded-seek-block {display:flex;flex-direction:column;gap:5px}
-    .embedded-seek-wrap {position:relative;display:flex;align-items:center;height:34px}
+    .embedded-seek-wrap {position:relative;display:flex;align-items:center;height:36px;touch-action:none}
     .embedded-seek-bubble {position:absolute;bottom:42px;left:50%;transform:translateX(-50%);width:168px;padding:4px;border-radius:10px;background:rgba(8,14,19,0.96);border:1px solid rgba(94,234,212,0.55);box-shadow:0 12px 28px rgba(0,0,0,0.75);pointer-events:none;z-index:12;display:flex;flex-direction:column;align-items:center;gap:3px}
     .embedded-seek-bubble[hidden] {display:none!important}
     .embedded-seek-bubble canvas {width:160px;height:90px;border-radius:6px;background:#000;display:block}
     .embedded-seek-bubble-time {font-size:0.78rem;font-weight:700;font-variant-numeric:tabular-nums;color:#86f9da}
-    .embedded-range {width:100%;height:30px;margin:0;background:transparent;cursor:pointer;accent-color:#2dd4bf;-webkit-appearance:auto;appearance:auto}
+    .embedded-range {width:100%;height:32px;margin:0;background:transparent;cursor:pointer;accent-color:#2dd4bf;-webkit-appearance:auto;appearance:auto}
+    .embedded-seek-range {touch-action:none}
     .embedded-time-row {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.82rem;color:#cbd5e1;font-variant-numeric:tabular-nums}
     .embedded-time-hint {font-size:0.74rem;color:#8fa3b4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .embedded-transport-row {display:flex;align-items:center;justify-content:center;gap:12px}
@@ -181,6 +182,8 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
   let pending = null;
   let hudTimer = 0;
   let lastStateSentAt = 0;
+  let pendingSeekPosition = null;
+  let lastSeekCommit = { at: 0, pos: -1 };
 
   // 移动端遥控状态
   let remoteState = {
@@ -194,8 +197,9 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
   };
   let scrubber = null;
 
+  // 与服务端 websocket.js 保持一致：只比对 pathname，避免大屏 http 与手机 https 或带查询串导致状态消息被误丢弃
   const sameUrl = (a, b) => {
-    try { return new URL(a, location.href).href === new URL(b, location.href).href; }
+    try { return new URL(a, location.href).pathname === new URL(b, location.href).pathname; }
     catch { return false; }
   };
   const slide = () => metadata?.conversion?.statePages?.[(context?.page || 1) - 1] || context?.slide || context?.page || 1;
@@ -300,6 +304,7 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
     if (overlay.hidden && !active) return;
     if (notify && active) signal('close');
     active = null;
+    pendingSeekPosition = null;
     resetOverlayModes();
     overlay.hidden = true;
     video.pause();
@@ -361,7 +366,8 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
       };
       renderRemoteUI();
       try {
-        const absUrl = new URL(item.url, location.href).href;
+        const base = context?.url ? new URL(context.url, location.href) : new URL(location.href);
+        const absUrl = new URL(item.url, base).href;
         ensureScrubber()?.load({ url: absUrl });
       } catch {
         ensureScrubber()?.load({ url: item.url });
@@ -370,6 +376,7 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
         status.textContent = '尚未连接大屏，请连接后重试。';
       }
     } else {
+      pendingSeekPosition = null;
       overlay.classList.add('is-viewer-playing');
       video.hidden = false;
       video.src = item.url;
@@ -386,7 +393,9 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
           emitViewerState(true);
         }
       });
-      signal('open', { index: item.index });
+      // 仅大屏主动打开时通知移动端；响应移动端 open 打开时不回声 open，避免把移动端预览器重置清空
+      if (notify) signal('open', { index: item.index });
+      emitViewerState(true);
     }
   }
 
@@ -466,14 +475,17 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
   function handleSeekCommit(event) {
     if (!remote || !active) return;
     const wasScrubbing = !!scrubber?.isScrubbing?.();
-    if (event?.type === 'pointerup' && !wasScrubbing) return;
+    if ((event?.type === 'pointerup' || event?.type === 'touchend' || event?.type === 'pointercancel') && !wasScrubbing) return;
     const ratio = Number(seekRange.value) / 1000;
     const dur = getRemoteDuration();
     ensureScrubber()?.endScrub();
     if (dur > 0) {
       const target = Math.max(0, Math.min(dur, ratio * dur));
+      const now = Date.now();
+      if (now - lastSeekCommit.at < 150 && Math.abs(target - lastSeekCommit.pos) < 0.15) return;
+      lastSeekCommit = { at: now, pos: target };
       remoteState.position = target;
-      remoteState.seekingUntil = Date.now() + 900;
+      remoteState.seekingUntil = now + 900;
       timeCur.textContent = formatClock(target);
       signal('seek', { position: target });
       scrubber?.syncPreviewAt(target, { force: true });
@@ -484,7 +496,8 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
   seekRange.addEventListener('input', handleSeekInput);
   seekRange.addEventListener('change', handleSeekCommit);
   seekRange.addEventListener('pointerup', handleSeekCommit);
-  seekRange.addEventListener('pointercancel', () => scrubber?.endScrub());
+  seekRange.addEventListener('touchend', handleSeekCommit, { passive: true });
+  seekRange.addEventListener('pointercancel', handleSeekCommit);
 
   volRange.addEventListener('input', () => {
     if (!remote || !active) return;
@@ -504,7 +517,14 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
   // 大屏端交互与状态回传
   overlay.addEventListener('pointermove', () => { if (!remote && active) revealViewerHud(true); });
   overlay.addEventListener('pointerdown', () => { if (!remote && active) revealViewerHud(true); });
-  video.addEventListener('loadedmetadata', () => emitViewerState(true));
+  video.addEventListener('loadedmetadata', () => {
+    if (pendingSeekPosition !== null && Number.isFinite(pendingSeekPosition)) {
+      const maxT = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : pendingSeekPosition;
+      video.currentTime = Math.max(0, Math.min(maxT, pendingSeekPosition));
+      pendingSeekPosition = null;
+    }
+    emitViewerState(true);
+  });
   video.addEventListener('play', () => {
     status.textContent = '';
     revealViewerHud(true);
@@ -580,6 +600,10 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
     if (!sameUrl(message.url, context.url)) return;
     if (message.action === 'close') { close(false); return; }
     if (message.action === 'open') {
+      if (active && active.index === message.index) {
+        if (!remote) emitViewerState(true);
+        return;
+      }
       const item = available().find(v => v.index === message.index);
       if (item) start(item, false);
       return;
@@ -595,14 +619,14 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
       if (Number.isFinite(message.volume)) remoteState.volume = message.volume;
       if (typeof message.muted === 'boolean') remoteState.muted = message.muted;
       if (Number.isFinite(message.position) && now >= remoteState.seekingUntil && !scrubber?.isScrubbing?.()) {
-        const jumped = Math.abs(message.position - remoteState.position) >= 4;
+        const jumped = Math.abs(message.position - remoteState.position) >= 3;
         remoteState.position = message.position;
         const shouldRefreshFrame = jumped
           || (remoteState.paused && !prevPaused)
-          || (now - remoteState.lastPreviewSyncAt >= 2500);
+          || (now - remoteState.lastPreviewSyncAt >= 2000);
         if (shouldRefreshFrame) {
           remoteState.lastPreviewSyncAt = now;
-          scrubber?.syncPreviewAt(message.position, { force: jumped || remoteState.paused });
+          scrubber?.syncPreviewAt(message.position, { force: true });
         }
       }
       renderRemoteUI();
@@ -623,8 +647,13 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
         video.currentTime = Math.min(video.duration, (video.currentTime || 0) + 10);
         emitViewerState(true);
       } else if (message.action === 'seek' && Number.isFinite(message.position)) {
-        const maxT = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : message.position;
-        video.currentTime = Math.max(0, Math.min(maxT, message.position));
+        if (video.readyState < 1) {
+          pendingSeekPosition = message.position;
+        } else {
+          const maxT = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : message.position;
+          video.currentTime = Math.max(0, Math.min(maxT, message.position));
+          pendingSeekPosition = null;
+        }
         emitViewerState(true);
       } else if (message.action === 'volume') {
         if (Number.isFinite(message.volume)) video.volume = Math.max(0, Math.min(1, message.volume));
