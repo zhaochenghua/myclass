@@ -56,7 +56,9 @@ MyClass Windows 课件上传插件（免管理员权限）
 - 校内自动优先走内网（10.30.13.1），校外自动切公网（myclass.imst.xyz）。
 
 卸载方法：
-- 从开始菜单打开“MyClass 课件上传”，点击“卸载右键菜单”即可。
+- 从 Windows“设置 -> 应用 -> 已安装的应用”中找到“MyClass 课件上传插件”，点击“卸载”即可（会同时清理右键菜单、打开方式、快捷方式、登录配置与程序文件）。
+- 也可从开始菜单运行 `myclass-upload.exe --uninstall` 完成完整卸载。
+- 程序窗口里的“卸载右键菜单”只移除右键菜单、打开方式和快捷方式，不删除程序本体。
 "@
 [System.IO.File]::WriteAllText($readmeTxt, $usageText, (New-Object System.Text.UTF8Encoding($true)))
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.IO.Pipes;
@@ -31,6 +32,7 @@ namespace MyClassUpload
         public const string DefaultExternalServer = "https://myclass.imst.xyz/myclass";
         public const string RegistryShellKey = @"Software\Classes\*\shell\MyClassUpload";
         public const string OpenWithAppKey = @"Software\Classes\Applications\myclass-upload.exe";
+        public const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\MyClassUpload";
 
         public static readonly HashSet<string> SupportedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -154,8 +156,9 @@ namespace MyClassUpload
             {
                 try
                 {
-                    Installer.Uninstall();
-                    MessageBox.Show("已移除右键上传菜单与快捷方式。", AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    Installer.UninstallAll();
+                    MessageBox.Show("已卸载 MyClass 课件上传插件，右键菜单、打开方式、快捷方式和程序文件将一并移除。", AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    Installer.ScheduleInstallDirRemoval();
                     return 0;
                 }
                 catch (Exception ex)
@@ -566,6 +569,22 @@ namespace MyClassUpload
 
             // 4. 创建开始菜单快捷方式（方便随时打开设置、切换账号或卸载）
             TryCreateShortcut(Program.StartMenuShortcutPath, target, "MyClass 课件上传插件设置与管理");
+
+            // 5. 注册到 Windows「设置 -> 应用 -> 已安装的应用」，提供标准卸载入口
+            using (RegistryKey uninstallKey = Registry.CurrentUser.CreateSubKey(Program.UninstallKey))
+            {
+                if (uninstallKey != null)
+                {
+                    uninstallKey.SetValue("DisplayName", Program.AppTitle + "插件");
+                    uninstallKey.SetValue("DisplayVersion", Program.Version);
+                    uninstallKey.SetValue("Publisher", "MyClass");
+                    uninstallKey.SetValue("InstallLocation", Program.InstallDir);
+                    uninstallKey.SetValue("DisplayIcon", target + ",0");
+                    uninstallKey.SetValue("UninstallString", "\"" + target + "\" --uninstall");
+                    uninstallKey.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                    uninstallKey.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+                }
+            }
         }
 
         public static void Uninstall()
@@ -574,6 +593,36 @@ namespace MyClassUpload
             try { Registry.CurrentUser.DeleteSubKeyTree(Program.OpenWithAppKey, false); } catch { }
             try { if (File.Exists(Program.SendToShortcutPath)) File.Delete(Program.SendToShortcutPath); } catch { }
             try { if (File.Exists(Program.StartMenuShortcutPath)) File.Delete(Program.StartMenuShortcutPath); } catch { }
+        }
+
+        public static void UninstallAll()
+        {
+            Uninstall();
+            try { Registry.CurrentUser.DeleteSubKeyTree(Program.UninstallKey, false); } catch { }
+            try { if (Directory.Exists(Program.ConfigDir)) Directory.Delete(Program.ConfigDir, true); } catch { }
+        }
+
+        public static void ScheduleInstallDirRemoval()
+        {
+            try
+            {
+                string current = Path.GetFullPath(Assembly.GetExecutingAssembly().Location);
+                string installDir = Path.GetFullPath(Program.InstallDir).TrimEnd('\\');
+                string installedExe = Path.GetFullPath(Program.InstalledExePath);
+                bool runningInstalled = current.Equals(installedExe, StringComparison.OrdinalIgnoreCase)
+                    || current.StartsWith(installDir + "\\", StringComparison.OrdinalIgnoreCase);
+                if (!runningInstalled || !Directory.Exists(installDir)) return;
+                ProcessStartInfo psi = new ProcessStartInfo(
+                    "cmd.exe",
+                    "/c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"" + installDir + "\"")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    WorkingDirectory = Path.GetTempPath()
+                };
+                Process.Start(psi);
+            }
+            catch { }
         }
 
         private static void TryCreateShortcut(string shortcutPath, string targetExe, string description)
