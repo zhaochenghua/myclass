@@ -1072,15 +1072,15 @@ export class AnnotationBoard {
     this.hoverFadeFrame = requestAnimationFrame(step);
   }
 
-  #hideHoverAfterPen(event) {
-    if (event && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
-      this.hoverBlockPoint = { x: event.clientX, y: event.clientY };
-      this.hoverBlockUntil = performance.now() + 360;
-    } else {
-      this.hoverBlockPoint = null;
-      this.hoverBlockUntil = 0;
-    }
-    this.#fadeOutHover(280);
+  #hideHoverAfterPen() {
+    this.hoverBlockPoint = null;
+    this.hoverBlockUntil = 0;
+    if (this.hoverIdleTimer) clearTimeout(this.hoverIdleTimer);
+    // 提笔后若笔尖仍在 Wacom 悬停感应区则保持稳定显示，800ms 无新悬停事件时再淡出，避免每笔之间闪烁
+    this.hoverIdleTimer = window.setTimeout(() => {
+      this.hoverIdleTimer = 0;
+      this.#fadeOutHover(280);
+    }, 800);
   }
 
   #clearHover() {
