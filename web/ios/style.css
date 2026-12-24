@@ -4312,6 +4312,46 @@ input::placeholder {
   transform: translateX(1.38rem);
 }
 
+.settings-stylus-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-top: 0.45rem;
+}
+
+.settings-key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.92rem;
+  color: var(--text);
+}
+
+.settings-key-row > span {
+  flex: 0 0 auto;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.settings-key-row > select {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 14.5rem;
+  min-height: 2.55rem;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: #081016;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+#settingsStylusKeyTest.is-detected {
+  color: #86f9da;
+}
+
 /* ---- 底部胶囊导航（OLED 悬浮岛 + 老花眼友好大图标大字） ---- */
 .home-capsule {
   width: calc(100% - var(--safe-left) - var(--safe-right) - 1.5rem); max-width: 23.5rem;

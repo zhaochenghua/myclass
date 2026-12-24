@@ -24,7 +24,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261224-portraitbar1" />
+    <link rel="stylesheet" href="./style.css?v=20261224-wacomkeys1" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -305,6 +305,40 @@
                         <p class="settings-hint" id="settingsStylusHint">开启后仅手写笔书写，手指用于移动和缩放。</p>
                       </div>
                       <button class="settings-switch" id="settingsStylusOnly" type="button" role="switch" aria-checked="false" aria-labelledby="settingsStylusLabel"><span aria-hidden="true"></span></button>
+                    </div>
+                    <div class="settings-field settings-divider">
+                      <span class="settings-label">Wacom / 手写笔按键快捷功能</span>
+                      <div class="settings-stylus-keys">
+                        <label class="settings-key-row">
+                          <span>下侧键（按键 1）</span>
+                          <select id="settingsStylusBtn1" aria-label="下侧键快捷功能">
+                            <option value="eraser">切换板擦 / 画笔</option>
+                            <option value="undo">撤销上一笔</option>
+                            <option value="color">切换下一种颜色</option>
+                            <option value="penType">切换笔型（钢笔/艺术/荧光）</option>
+                            <option value="width">切换笔画粗细</option>
+                            <option value="nextPage">下一页 / 下一屏</option>
+                            <option value="prevPage">上一页 / 上一屏</option>
+                            <option value="clear">清空当前页批注</option>
+                            <option value="none">不启用</option>
+                          </select>
+                        </label>
+                        <label class="settings-key-row">
+                          <span>上侧键（按键 2）</span>
+                          <select id="settingsStylusBtn2" aria-label="上侧键快捷功能">
+                            <option value="eraser">切换板擦 / 画笔</option>
+                            <option value="undo">撤销上一笔</option>
+                            <option value="color">切换下一种颜色</option>
+                            <option value="penType">切换笔型（钢笔/艺术/荧光）</option>
+                            <option value="width">切换笔画粗细</option>
+                            <option value="nextPage">下一页 / 下一屏</option>
+                            <option value="prevPage">上一页 / 上一屏</option>
+                            <option value="clear">清空当前页批注</option>
+                            <option value="none">不启用</option>
+                          </select>
+                        </label>
+                      </div>
+                      <p class="settings-hint" id="settingsStylusKeyTest">支持 Wacom 等双按键手写笔；在当前卡片悬停按一下笔身按键即可测试识别。</p>
                     </div>
                     <p class="settings-hint settings-divider-note">笔色仍在书写页工具栏选择，此处设置每次默认用笔。</p>
                   </section>
@@ -1051,7 +1085,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261224-webview74"></script>
-    <script src="./js/legacy-boot.js?v=20261224-stylus2" data-app-version="20261224-stylus2"></script>
+    <script src="./js/legacy-boot.js?v=20261224-wacomkeys1" data-app-version="20261224-wacomkeys1"></script>
   </body>
 </html>
 

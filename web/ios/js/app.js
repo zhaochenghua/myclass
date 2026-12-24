@@ -1,5 +1,11 @@
 import { TeachingBoard } from './teachingBoard.mjs?v=20261224-stylus2';
-import { bindStylusShortcuts } from './stylusShortcuts.mjs?v=20261123';
+import {
+  bindStylusShortcuts,
+  bindStylusShortcutTester,
+  loadStylusShortcutConfig,
+  saveStylusShortcutConfig,
+  STYLUS_SHORTCUT_ACTIONS
+} from './stylusShortcuts.mjs?v=20261224-wacomkeys1';
 import { RecordingBoard } from './recordingBoard.mjs?v=20261224-stylus2';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
 import { setupGlobalStylusCursor } from './stylusCursor.mjs?v=20261224-stylus2';
@@ -8172,6 +8178,33 @@ function bindStaticEvents() {
   });
   $('settingsStylusOnly').addEventListener('click', toggleStylusOnlyMode);
 
+  // Wacom / 手写笔笔身双按键快捷功能配置与实时按键识别测试
+  const syncStylusShortcutSettings = () => {
+    const cfg = loadStylusShortcutConfig();
+    if ($('settingsStylusBtn1')) $('settingsStylusBtn1').value = cfg.primary;
+    if ($('settingsStylusBtn2')) $('settingsStylusBtn2').value = cfg.secondary;
+  };
+  syncStylusShortcutSettings();
+  $('settingsStylusBtn1')?.addEventListener('change', (event) => {
+    saveStylusShortcutConfig({ primary: event.target.value });
+    toast(`下侧键已设为：${STYLUS_SHORTCUT_ACTIONS[event.target.value] || ''}`, { duration: 1400 });
+  });
+  $('settingsStylusBtn2')?.addEventListener('change', (event) => {
+    saveStylusShortcutConfig({ secondary: event.target.value });
+    toast(`上侧键已设为：${STYLUS_SHORTCUT_ACTIONS[event.target.value] || ''}`, { duration: 1400 });
+  });
+  bindStylusShortcutTester(document.querySelector('.settings-card-pen'), ({ slot, pressed }) => {
+    const cfg = loadStylusShortcutConfig();
+    const actionKey = cfg[slot];
+    const slotName = slot === 'primary' ? '下侧键（按键 1）' : '上侧键（按键 2）';
+    const actionLabel = STYLUS_SHORTCUT_ACTIONS[actionKey] || '未设置';
+    const hint = $('settingsStylusKeyTest');
+    if (hint) {
+      hint.textContent = `已识别：${slotName}（信号 ${pressed}）→ 当前功能：${actionLabel}`;
+      hint.classList.add('is-detected');
+    }
+  });
+
   $('cwManageClass').addEventListener('change', () => {
     manageClassId = $('cwManageClass').value;
     loadServerCourseware({ forManage: true, classId: manageClassId });
@@ -8518,27 +8551,107 @@ function bindStaticEvents() {
   // 课件预览的缩放 / 平移 / 点动与滑动翻页（缺了这一步 iPad 上只能看不能操作画面）
   bindCoursewareGestures();
 
-  // Reuse toolbar actions so local ink, classroom sync and recording redraws agree.
-  for (const [canvasId, resolve] of [
-    ['cwAnnotationCanvas', () => state.screen === 'CoursewarePlay' && { board: state.cwBoard, colors: 'cwAnnotationColors', undo: 'cwUndoButton' }],
-    ['mediaAnnotationCanvas', () => state.screen === 'MediaCast' && { board: state.mediaBoard, colors: 'mediaAnnotationColors', undo: 'mediaUndoButton' }],
-    ['recordAnnotationCanvas', () => state.screen === 'Record' && { board: recordSession.board, colors: 'recordColors', undo: 'recordUndoButton' }],
-    ['recordInfiniteCanvas', () => state.screen === 'Record' && recordSession.whiteboardActive && { board: recordSession.board, colors: 'recordColors', undo: 'recordUndoButton' }],
-    ['boardCanvas', () => boardSession && { board: boardSession.board, colors: 'boardColors', undo: 'boardUndoButton', teaching: true }]
+  // Wacom / 手写笔双按键快捷功能：支持切换板擦、撤销、换色、换笔型、改粗细、翻页与清空。
+  // 绑定在各页面舞台容器上，这样课件放映即使未点开画笔，也能直接用笔身按键翻页或一键进板擦。
+  const cycleColorButton = (colorsId, currentColor) => {
+    const dots = [...($(colorsId)?.querySelectorAll('[data-color]') || [])];
+    if (!dots.length) return;
+    const index = dots.findIndex(dot => dot.dataset.color.toLowerCase() === String(currentColor || '').toLowerCase());
+    const next = dots[(index + 1) % dots.length];
+    next?.click();
+    if (next) toast(`已换色：${next.getAttribute('aria-label') || '下一色'}`, { duration: 1000 });
+  };
+  const cyclePenTypeButton = (barSelector, currentType) => {
+    const buttons = [...document.querySelectorAll(`${barSelector} .pen-type-btn`)];
+    if (!buttons.length) return;
+    const index = buttons.findIndex(btn => btn.dataset.penType === currentType);
+    const next = buttons[(index + 1) % buttons.length];
+    next?.click();
+    if (next) toast(`已切换：${next.textContent.trim()}`, { duration: 1000 });
+  };
+
+  for (const [targetId, resolve] of [
+    ['cwStage', () => state.screen === 'CoursewarePlay' && {
+      board: state.cwBoard,
+      ensurePen: () => { if (!state.cwBoard?.penMode) setCoursewarePenMode(true); },
+      eraser: () => {
+        if (!state.cwBoard?.penMode) {
+          setCoursewarePenMode(true);
+          if (state.cwBoard && !state.cwBoard.eraser) $('cwEraserButton')?.click();
+        } else {
+          $('cwEraserButton')?.click();
+        }
+        toast(state.cwBoard?.eraser ? '已切换：板擦' : '已切换：画笔', { duration: 1000 });
+      },
+      undo: () => { $('cwUndoButton')?.click(); toast('已撤销', { duration: 900 }); },
+      color: () => { if (!state.cwBoard?.penMode) setCoursewarePenMode(true); cycleColorButton('cwAnnotationColors', state.cwBoard?.color); },
+      penType: () => { if (!state.cwBoard?.penMode) setCoursewarePenMode(true); cyclePenTypeButton('#cwAnnotationBar', state.cwBoard?.penType); },
+      width: () => { if (!state.cwBoard?.penMode) setCoursewarePenMode(true); $('cwWidthButton')?.click(); },
+      nextPage: () => navigateCourseware(1),
+      prevPage: () => navigateCourseware(-1),
+      clear: () => $('cwClearButton')?.click()
+    }],
+    ['mediaPreviewBox', () => state.screen === 'MediaCast' && {
+      board: state.mediaBoard,
+      eraser: () => {
+        if (!state.mediaBoard?.penMode) {
+          setMediaPenMode(true);
+          if (state.mediaBoard && !state.mediaBoard.eraser) $('mediaEraserButton')?.click();
+        } else {
+          $('mediaEraserButton')?.click();
+        }
+        toast(state.mediaBoard?.eraser ? '已切换：板擦' : '已切换：画笔', { duration: 1000 });
+      },
+      undo: () => { $('mediaUndoButton')?.click(); toast('已撤销', { duration: 900 }); },
+      color: () => { if (!state.mediaBoard?.penMode) setMediaPenMode(true); cycleColorButton('mediaAnnotationColors', state.mediaBoard?.color); },
+      penType: () => { if (!state.mediaBoard?.penMode) setMediaPenMode(true); cyclePenTypeButton('#mediaAnnotationBar', state.mediaBoard?.penType); },
+      width: () => { if (!state.mediaBoard?.penMode) setMediaPenMode(true); $('mediaWidthButton')?.click(); },
+      nextPage: () => { if (!$('mediaNext')?.hidden && !$('mediaNext')?.disabled) $('mediaNext').click(); },
+      prevPage: () => { if (!$('mediaPrev')?.hidden && !$('mediaPrev')?.disabled) $('mediaPrev').click(); },
+      clear: () => $('mediaClearButton')?.click()
+    }],
+    ['recordStage', () => state.screen === 'Record' && {
+      board: recordSession.board,
+      teaching: recordSession.whiteboardActive,
+      eraser: () => {
+        $('recordEraserButton')?.click();
+        toast(recordSession.board?.eraser ? '已切换：板擦' : '已切换：画笔', { duration: 1000 });
+      },
+      undo: () => { $('recordUndoButton')?.click(); toast('已撤销', { duration: 900 }); },
+      color: () => cycleColorButton('recordColors', recordSession.board?.color),
+      penType: () => cyclePenTypeButton('#recordPenBar', recordSession.board?.penType),
+      width: () => $('recordWidthButton')?.click(),
+      nextPage: () => { if (!$('recordNextPage')?.hidden && !$('recordNextPage')?.disabled) $('recordNextPage').click(); },
+      prevPage: () => { if (!$('recordPrevPage')?.hidden && !$('recordPrevPage')?.disabled) $('recordPrevPage').click(); },
+      clear: () => $('recordClearButton')?.click()
+    }],
+    ['boardCanvas', () => boardSession && {
+      board: boardSession.board,
+      teaching: true,
+      eraser: () => {
+        $('boardEraserButton')?.click();
+        toast(boardSession?.board?.eraser ? '已切换：板擦' : '已切换：画笔', { duration: 1000 });
+      },
+      undo: () => { $('boardUndoButton')?.click(); toast('已撤销', { duration: 900 }); },
+      color: () => cycleColorButton('boardColors', boardSession?.board?.color),
+      penType: () => cyclePenTypeButton('#boardSheet', boardSession?.board?.penType),
+      width: () => $('boardWidthButton')?.click(),
+      clear: () => $('boardClearButton')?.click()
+    }]
   ]) {
-    bindStylusShortcuts($(canvasId), () => {
-      const context = resolve(), board = context?.board;
-      if (!board || (context.teaching ? !board.ready : !board.enabled)) return null;
+    bindStylusShortcuts($(targetId), () => {
+      const context = resolve();
+      if (!context) return null;
+      const board = context.board;
       return {
         finish: () => {
-          if (context.teaching) { board.finish(); board.pointers.clear(); }
-          else board.endActiveStroke(true);
+          if (!board) return;
+          if (context.teaching) { board.finish?.(); board.pointers?.clear?.(); }
+          else board.endActiveStroke?.(true);
         },
-        undo: () => $(context.undo).click(),
-        color: () => {
-          const dots = [...$(context.colors).querySelectorAll('[data-color]')];
-          const index = dots.findIndex(dot => dot.dataset.color.toLowerCase() === board.color.toLowerCase());
-          dots[(index + 1) % dots.length]?.click();
+        run: (actionKey) => {
+          const fn = context[actionKey];
+          if (typeof fn === 'function') fn();
         }
       };
     });
