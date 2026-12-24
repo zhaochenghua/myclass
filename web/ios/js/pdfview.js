@@ -108,7 +108,8 @@ export function loadPdfJs() {
     try {
       // import() resolves relative to this module (ios/js/), whereas the other
       // resource URLs resolve relative to the document (ios/).
-      const lib = await import(/* @vite-ignore */ new URL(`${PDFJS_MJS}${PDFJS_VERSION}`, document.baseURI).href);
+      const dynamicImport = new Function('u', 'return import(u)');
+      const lib = await dynamicImport(new URL(`${PDFJS_MJS}${PDFJS_VERSION}`, document.baseURI).href);
       lib.GlobalWorkerOptions.workerSrc = `${PDFJS_WORKER_MJS}${PDFJS_VERSION}`;
       return lib;
     } catch {

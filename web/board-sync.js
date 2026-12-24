@@ -89,7 +89,7 @@ function createBoardSync(api) {
     loadReference(); send({action:'reference',reference});
   }
   function loadReference() {
-    if(reference?.data && referenceImage?.src !== reference.data) {
+    if(reference && reference.data && (!referenceImage || referenceImage.src !== reference.data)) {
       referenceImage=new Image(); referenceImage.onload=renderReference;referenceImage.src=reference.data;
     }
     renderReference();
@@ -127,8 +127,8 @@ function createBoardSync(api) {
       api.overlay().append(box);
       referenceObserver=new ResizeObserver(()=>renderReference());referenceObserver.observe(box);
     }
-    referenceNode.hidden=!reference?.visible;
-    if(!reference?.visible)return;
+    referenceNode.hidden=!(reference && reference.visible);
+    if(!(reference && reference.visible))return;
     Object.assign(referenceNode.style,{left:`${reference.x*100}%`,top:`${reference.y*100}%`,width:`${reference.w*100}%`,height:`${reference.h*100}%`});
     // Hosts with larger accessible controls may clamp the displayed position
     // without changing the shared normalized window geometry.
@@ -137,7 +137,7 @@ function createBoardSync(api) {
     const canvas=referenceNode.querySelector('canvas'),ctx=canvas.getContext('2d');
     canvas.width=Math.max(1,referenceNode.clientWidth);canvas.height=Math.max(1,referenceNode.clientHeight-36);
     ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
-    if(!referenceImage?.naturalWidth)return;
+    if(!(referenceImage && referenceImage.naturalWidth))return;
     const rotated=reference.rotation%180!==0;
     const fit=Math.min(canvas.width/(rotated?referenceImage.height:referenceImage.width),canvas.height/(rotated?referenceImage.width:referenceImage.height))*reference.zoom;
     ctx.translate(canvas.width*(.5+reference.offsetX),canvas.height*(.5+reference.offsetY));ctx.rotate(reference.rotation*Math.PI/180);ctx.scale(fit,fit);ctx.drawImage(referenceImage,-referenceImage.width/2,-referenceImage.height/2);
@@ -156,11 +156,11 @@ function createBoardSync(api) {
   }
   return { schedule, report, opened, receive, insert, frame,
     updateReference(next) {
-      reference=reference?.id===next.id ? {...reference,...next} : {...next};
+      reference=(reference && reference.id===next.id) ? {...reference,...next} : {...next};
       if(referenceImage && referenceImage.src!==reference.data)referenceImage=null;
       loadReference();
     },
-    destroy() { disposed=true;if(timer!==null)clearTimeout(timer);referenceObserver?.disconnect();referenceNode?.remove();referenceNode=null;reference=null;referenceImage=null; },
+    destroy() { disposed=true;if(timer!==null)clearTimeout(timer);if(referenceObserver)referenceObserver.disconnect();if(referenceNode)referenceNode.remove();referenceNode=null;reference=null;referenceImage=null; },
     acknowledge(id) { acknowledgements.add(id); schedule(); } };
 }
 if (typeof module !== 'undefined') module.exports={createBoardSync};
