@@ -4352,6 +4352,29 @@ input::placeholder {
   color: #86f9da;
 }
 
+.settings-key-learn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.55rem;
+}
+
+.settings-key-learn-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 2.3rem;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.84rem;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+
+.settings-key-learn-btn.is-learning {
+  border-color: rgba(94, 234, 212, 0.7);
+  background: rgba(45, 212, 191, 0.22);
+  color: #ccfbf1;
+}
+
 /* ---- 底部胶囊导航（OLED 悬浮岛 + 老花眼友好大图标大字） ---- */
 .home-capsule {
   width: calc(100% - var(--safe-left) - var(--safe-right) - 1.5rem); max-width: 23.5rem;
