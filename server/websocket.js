@@ -390,12 +390,25 @@ async function handleForward(socket, message, roomManager, options) {
 
   if (['courseware.embedded-video', 'viewer.embedded-video'].includes(message.type)) {
     const room = roomManager.rooms.get(binding.code);
+    const allowedActions = ['open', 'close', 'play', 'pause', 'back', 'forward', 'seek', 'volume', 'state'];
     if (!room?.presentation.open || typeof message.url !== 'string' ||
-        !['open', 'close', 'play', 'pause', 'back', 'forward'].includes(message.action) ||
+        !allowedActions.includes(message.action) ||
         (message.action !== 'close' && (!Number.isInteger(message.index) || message.index < 0 || message.index > 199))) return;
     try { if (new URL(message.url, 'http://local').pathname !== new URL(room.presentation.open.url, 'http://local').pathname) return; }
     catch { return; }
-    message = { type: message.type, action: message.action, url: room.presentation.open.url, index: message.index };
+    const cleaned = { type: message.type, action: message.action, url: room.presentation.open.url, index: message.index };
+    if (Number.isFinite(Number(message.position))) {
+      cleaned.position = Math.max(0, Math.min(86400, Number(message.position)));
+    }
+    if (Number.isFinite(Number(message.duration))) {
+      cleaned.duration = Math.max(0, Math.min(86400, Number(message.duration)));
+    }
+    if (typeof message.paused === 'boolean') cleaned.paused = message.paused;
+    if (Number.isFinite(Number(message.volume))) {
+      cleaned.volume = Math.max(0, Math.min(1, Number(message.volume)));
+    }
+    if (typeof message.muted === 'boolean') cleaned.muted = message.muted;
+    message = cleaned;
   }
 
   if (message.type === 'board.control' || message.type === 'viewer.board.sync') {

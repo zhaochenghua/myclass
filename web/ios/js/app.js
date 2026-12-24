@@ -4,7 +4,7 @@ import { RecordingBoard } from './recordingBoard.mjs?v=20261223-hoverfade1';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
 import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261224-cwdock1';
 let lessonToolbars=[];
-import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261122-display';
+import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261224-embedvid1';
 let embeddedVideoControls = null;
 import { createPresenter } from './presenter.mjs?v=20261222-prep2';
 let presenterControls = null;
@@ -18,7 +18,7 @@ import { createDocumentPreview } from './documentPreview.mjs?v=20261224-prevprog
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261224-fix7';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261224-srvpdf1';
 import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
-import { createVideoScrubber } from './videoRemote.mjs?v=20261224-vidui1';
+import { createVideoScrubber } from './videoRemote.mjs?v=20261224-embedvid1';
 import { openImageCropper, openCoursewareSnipDialog } from './imageCropper.mjs?v=20261222-prep3';
 import { openChenjiAnswerPicker } from './chenjiAnswerPicker.mjs?v=20261223-cjclass1';
 // iPhone 网页版教师端主流程。

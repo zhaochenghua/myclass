@@ -11,7 +11,8 @@ export function createVideoScrubber({
   bubbleCanvas,
   bubbleTime,
   seekInput,
-  formatTime
+  formatTime,
+  onDuration
 }) {
   const video = document.createElement('video');
   video.muted = true;
@@ -159,6 +160,7 @@ export function createVideoScrubber({
     ready = true;
     if (Number.isFinite(video.duration) && video.duration > 0) {
       duration = video.duration;
+      if (typeof onDuration === 'function') onDuration(duration);
     }
     const target = pendingTime !== null ? pendingTime : Math.min(1, duration * 0.05);
     pendingTime = null;
@@ -291,6 +293,7 @@ export function createVideoScrubber({
     updateScrub,
     endScrub,
     syncPreviewAt,
+    getDuration: () => duration,
     isScrubbing: () => scrubbing
   };
 }
