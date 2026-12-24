@@ -4316,6 +4316,8 @@ function syncCoursewareBatchUi() {
   const shareBtn = $('cwBatchShare');
   const deleteBtn = $('cwBatchDelete');
   const canBatch = Boolean(forManage && items.length > 0);
+  const viewEl = $('viewCoursewareList');
+  if (viewEl) viewEl.classList.toggle('is-batch-mode', Boolean(batchMode && canBatch));
   if (batchBtn) {
     batchBtn.hidden = !canBatch;
     batchBtn.textContent = batchMode ? '完成' : '批量操作';
@@ -4346,10 +4348,11 @@ function syncCoursewareBatchUi() {
 }
 
 function setCoursewareBatchMode(enabled) {
+  const scrollTop = $('cwListBody')?.scrollTop || 0;
   const next = Boolean(enabled && coursewareListState.forManage && coursewareListState.items.length > 0);
   coursewareListState.batchMode = next;
   coursewareListState.selectedIds.clear();
-  renderCoursewareList(coursewareListState.items, coursewareListState.forManage, coursewareListState.className);
+  renderCoursewareList(coursewareListState.items, coursewareListState.forManage, coursewareListState.className, { restoreScrollTop: scrollTop });
 }
 
 async function batchDeleteSelectedCourseware() {
@@ -4661,24 +4664,32 @@ function renderCoursewareList(items, forManage, className = '', { restoreScrollT
     } else main.querySelector('.cw-item-progress-label').hidden = true;
 
     if (inBatch) {
+      row.classList.add('is-batch-item');
       const checkWrap = document.createElement('label');
       checkWrap.className = 'cw-item-check';
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
       checkbox.checked = isSelected;
       checkbox.setAttribute('aria-label', `选择 ${item.title || item.fileName || '课件'}`);
-      checkWrap.appendChild(checkbox);
+      const checkBoxVisual = document.createElement('span');
+      checkBoxVisual.className = 'cw-item-check-box';
+      checkBoxVisual.setAttribute('aria-hidden', 'true');
+      checkBoxVisual.textContent = isSelected ? '✓' : '';
+      checkWrap.append(checkbox, checkBoxVisual);
       const toggleItem = (checked) => {
         if (coursewareListState.batchBusy) return;
         if (checked) coursewareListState.selectedIds.add(item.id);
         else coursewareListState.selectedIds.delete(item.id);
         checkbox.checked = checked;
+        checkBoxVisual.textContent = checked ? '✓' : '';
         row.classList.toggle('is-batch-selected', checked);
         syncCoursewareBatchUi();
       };
       checkbox.addEventListener('change', () => toggleItem(checkbox.checked));
-      main.addEventListener('click', () => toggleItem(!checkbox.checked));
-      thumbnail?.addEventListener('click', () => toggleItem(!checkbox.checked));
+      row.addEventListener('click', (event) => {
+        if (event.target?.closest?.('.cw-item-check')) return;
+        toggleItem(!checkbox.checked);
+      });
       row.appendChild(checkWrap);
       row.appendChild(thumbnail);
       row.appendChild(main);
