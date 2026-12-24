@@ -16,7 +16,7 @@ import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './ori
 import { buildStoreZipBlob } from './simpleZip.mjs?v=20261223-batchops1';
 import { createDocumentPreview } from './documentPreview.mjs?v=20261224-fastopen1';
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261224-fix7';
-import { createQuickPagePicker } from './quickPage.mjs?v=20261222-prep4';
+import { createQuickPagePicker } from './quickPage.mjs?v=20261224-srvpdf1';
 import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
 import { createVideoScrubber } from './videoRemote.mjs?v=20261224-vidui1';
 import { openImageCropper, openCoursewareSnipDialog } from './imageCropper.mjs?v=20261222-prep3';
@@ -49,7 +49,7 @@ import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
 import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261223-hoverfade1';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261221-share1';
-import { openPdfDocument, renderPdfPage, destroyPdfDocument, preferredCoursewareRenderEdge, warmPdfJs } from './pdfview.js?v=20261224-fastopen1';
+import { openPdfDocument, renderPdfPage, destroyPdfDocument, preferredCoursewareRenderEdge, warmPdfJs } from './pdfview.js?v=20261224-srvpdf1';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261223-thumbann1';
 import { createCoursewareLinks } from './coursewareLinks.mjs?v=20261022-reader';
 
@@ -3170,8 +3170,8 @@ async function renderCoursewarePage(page, { atBottom = false } = {}) {
 
   state.cwPdf.rendering = true;
   updateCoursewareViewportOverlay();
-  // 旧安卓平板未命中缓存时采用两段式渐进渲染：先以 640px 极速出首帧，随后后台无缝升级到 1536px 高清版
-  const progressiveFast = Boolean(window.__myclassLegacyMode);
+  // 旧安卓平板走本地 PDF.js 兜底时采用两段式渐进渲染；走服务端直出图时直接一次出 1280px 高清图（~0.25s）
+  const progressiveFast = Boolean(window.__myclassLegacyMode && !doc.__serverPdf);
   const firstPassEdge = progressiveFast ? 640 : preferredCoursewareRenderEdge();
   const offscreen = document.createElement('canvas');
   try {
