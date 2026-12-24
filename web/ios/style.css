@@ -807,9 +807,219 @@ button.file-thumbnail { cursor: pointer; }
 
 .media-video {
   width: 100%;
+  max-width: 640px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0.4rem 0.75rem;
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
+  justify-content: center;
+  gap: 0.85rem;
+  box-sizing: border-box;
+}
+
+.media-video-stage {
+  position: relative;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 120px;
+  max-height: 46vh;
+  border-radius: 16px;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 40%, #101c26, #05090d 78%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.media-video-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.media-video-stage-empty {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  color: rgba(178, 193, 204, 0.78);
+  font-size: 0.9rem;
+  pointer-events: none;
+}
+
+.media-video-stage-empty[hidden] {
+  display: none;
+}
+
+.media-video-badge {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  padding: 0.24rem 0.65rem;
+  border-radius: 999px;
+  background: rgba(6, 12, 18, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e2f1f8;
+  font-size: 0.78rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.media-video-badge.is-playing {
+  border-color: rgba(94, 234, 212, 0.45);
+  color: #7df5de;
+}
+
+.media-video-controls {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  padding: 0.85rem 0.95rem;
+  border-radius: 18px;
+  background: rgba(13, 18, 22, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+}
+
+.media-seek-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.media-seek-wrap {
+  position: relative;
+  width: 100%;
+  padding: 6px 0;
+}
+
+.media-seek-bubble {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 168px;
+  padding: 5px;
+  border-radius: 12px;
+  background: rgba(9, 14, 20, 0.96);
+  border: 1px solid rgba(94, 234, 212, 0.5);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.78);
+  pointer-events: none;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.media-seek-bubble[hidden] {
+  display: none;
+}
+
+.media-seek-bubble canvas {
+  display: block;
+  width: 100%;
+  height: 90px;
+  border-radius: 8px;
+  background: #05080b;
+}
+
+.media-seek-bubble-time {
+  margin-top: 4px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #5eead4;
+}
+
+.media-time-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+.media-time-val {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #eef5f8;
+}
+
+.media-time-hint {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.media-transport-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.15rem;
+}
+
+.media-transport-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 78px;
+  height: 56px;
+  padding: 0 0.75rem;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.06);
+  color: #eef5f8;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.media-transport-btn:active {
+  background: rgba(255, 255, 255, 0.16);
+  transform: scale(0.96);
+}
+
+.media-play-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-width: 132px;
+  height: 60px;
+  padding: 0 1.35rem;
+  border-radius: 999px;
+  border: 0;
+  background: linear-gradient(135deg, #2dd4bf, #0ea5a4);
+  color: #03221f;
+  font: inherit;
+  font-size: 1.05rem;
+  font-weight: 800;
+  box-shadow: 0 10px 26px rgba(45, 212, 191, 0.35);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.media-play-btn:active {
+  transform: scale(0.96);
+}
+
+.media-play-btn.is-playing {
+  background: linear-gradient(135deg, #fbbf24, #f59e0b);
+  color: #241400;
+  box-shadow: 0 10px 26px rgba(251, 191, 36, 0.32);
 }
 
 .media-row {
@@ -826,27 +1036,108 @@ button.file-thumbnail { cursor: pointer; }
 }
 
 .media-range {
+  -webkit-appearance: none;
+  appearance: none;
   width: 100%;
+  height: 8px;
   min-width: 0;
   margin: 0;
-  accent-color: var(--accent);
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    #2dd4bf 0%,
+    #2dd4bf var(--range-pct, 0%),
+    rgba(255, 255, 255, 0.18) var(--range-pct, 0%),
+    rgba(255, 255, 255, 0.18) 100%
+  );
+  outline: none;
+  cursor: pointer;
+  touch-action: none;
 }
 
-.media-time {
-  margin: 0;
-  text-align: center;
-  font-size: 0.85rem;
-  color: var(--muted);
+.media-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 3px solid #2dd4bf;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
 }
 
 .media-volume-row {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: 0.65rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.media-volume-row .pill {
+.media-mute-btn {
   flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #eef5f8;
+  font-size: 1.15rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.media-volume-val {
+  flex: 0 0 3.1em;
+  text-align: right;
+  font-size: 0.85rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+html.legacy-flex-gap .media-video > * + *,
+html.legacy-flex-gap .media-video-controls > * + * {
+  margin-top: 0.7rem;
+}
+
+html.legacy-flex-gap .media-transport-row > * + * {
+  margin-left: 1rem;
+}
+
+html.legacy-flex-gap .media-volume-row > * + * {
+  margin-left: 0.6rem;
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+  .media-video {
+    max-width: none;
+    padding: 0.25rem 0.5rem;
+    gap: 0.5rem;
+  }
+  .media-video-stage {
+    min-height: 84px;
+    max-height: 44vh;
+  }
+  .media-video-controls {
+    padding: 0.55rem 0.75rem;
+    gap: 0.45rem;
+  }
+  .media-play-btn {
+    height: 48px;
+    min-width: 112px;
+    font-size: 0.95rem;
+  }
+  .media-transport-btn {
+    height: 46px;
+    min-width: 68px;
+  }
+  .media-time-hint {
+    display: none;
+  }
 }
 
 /* hidden 属性的默认样式优先级低于上面的 display:flex，必须显式覆盖，
