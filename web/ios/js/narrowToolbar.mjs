@@ -70,11 +70,11 @@ export function createNarrowToolbar({view,penMode,groups,compact=false,primary=[
         let host=null;
         if(recording)host=recordView.querySelector(narrow?'.record-tools':'.list-header');
         else if(focused)host=drawer;
-        else if(landscape&&!view.hidden)host=view.querySelector('.list-header');
+        else if(landscape&&!view.hidden)host=(width>=700&&view.querySelector('.cw-more-display-slot'))||view.querySelector('.list-header');
         else if(landscape&&mediaView&&!mediaView.hidden)
           host=mediaView.querySelector(narrow?'.lesson-rail':'.list-header');
         else if(landscape&&liveView&&!liveView.hidden)host=liveView.querySelector('.live-top');
-        displayBar.classList.toggle('lesson-display-inline',!!host&&host!==drawer);
+        displayBar.classList.toggle('lesson-display-inline',!!host&&host!==drawer&&!host.matches('.cw-more-display-slot'));
         if(host&&displayBar.parentNode!==host){
           if(host===drawer)drawer.querySelector('header').after(displayBar);
           else if(host.matches('.record-tools,.lesson-rail'))host.prepend(displayBar);

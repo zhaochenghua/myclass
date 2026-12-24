@@ -2,7 +2,7 @@ import { TeachingBoard } from './teachingBoard.mjs?v=20261223-hoverfade1';
 import { bindStylusShortcuts } from './stylusShortcuts.mjs?v=20261123';
 import { RecordingBoard } from './recordingBoard.mjs?v=20261223-hoverfade1';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
-import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261217-home';
+import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261224-cwdock1';
 let lessonToolbars=[];
 import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261122-display';
 let embeddedVideoControls = null;
@@ -3258,6 +3258,7 @@ function releaseCoursewarePreview() {
   $('cwAnnotationCanvas').hidden = true;
   $('cwAnnotationBar').hidden = true;
   $('viewCoursewarePlay')?.classList.remove('is-pen-open');
+  closeCwMorePopover();
   $('cwStageHint').hidden = false;
   $('cwStageHint').textContent = '正在打开课件...';
   coursewareLinkControls?.clear();
@@ -7658,14 +7659,27 @@ async function uploadRecordCourseware(file) {
   }
 }
 
+function closeCwMorePopover() {
+  const pop = $('cwMorePopover');
+  const btn = $('cwMoreButton');
+  if (pop && !pop.hidden) pop.hidden = true;
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
 function updateCoursewareStatus() {
   const cw = state.courseware;
   if (!cw) return;
   $('cwPlayTitle').textContent = cw.title;
+  const moreTitle = $('cwMoreTitle');
+  if (moreTitle) moreTitle.textContent = cw.title || '课件';
+  const cur = slidePage(cw);
+  const total = slideCount(cw);
   // 状态只显示页码。原先还会跟在后面的"第 x / y 屏"和"1.5x"都去掉了：那个屏数是按当前缩放/
   // 滚动折算出来的，一次捏合就从"第 1 / 1 屏"变成"第 1 / 5 屏"，文字一长就把底部横条挤到
   // 第二行（实测 iPad mini 在 1 行 / 2 行之间跳、整屏跟着上下移），放大倍数在画面上也看得到。
-  $('cwPlayStatus').textContent = `第 ${slidePage(cw)} / ${slideCount(cw)} 页`;
+  $('cwPlayStatus').textContent = `第 ${cur} / ${total} 页`;
+  const quickPageNum = $('cwQuickPage')?.querySelector('.cw-quick-page');
+  if (quickPageNum) quickPageNum.textContent = `${cur} / ${total}`;
 }
 
 function handleCoursewareState(message) {
@@ -8460,9 +8474,38 @@ function bindStaticEvents() {
   });
 
   // 临时切出（课件继续在大屏播放）↔ 菜单里的「继续播放课件」回来；要真正结束用「结束播放」
-  $('cwLeaveButton').addEventListener('click', () => leaveCoursewareToMenu());
+  $('cwLeaveButton').addEventListener('click', () => { closeCwMorePopover(); leaveCoursewareToMenu(); });
   $('menuResumeCourseware').addEventListener('click', () => resumeCourseware());
-  $('cwPenButton').addEventListener('click', () => setCoursewarePenMode(!state.cwBoard?.penMode));
+  $('cwPenButton').addEventListener('click', () => { closeCwMorePopover(); setCoursewarePenMode(!state.cwBoard?.penMode); });
+
+  // 平板横屏「更多」弹出菜单
+  const cwMoreBtn = $('cwMoreButton');
+  const cwMorePop = $('cwMorePopover');
+  if (cwMoreBtn && cwMorePop) {
+    cwMoreBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const open = cwMorePop.hidden;
+      cwMorePop.hidden = !open;
+      cwMoreBtn.setAttribute('aria-expanded', String(open));
+    });
+    $('cwMoreEndButton')?.addEventListener('click', () => {
+      closeCwMorePopover();
+      stopCourseware();
+    });
+    cwMorePop.addEventListener('click', (event) => {
+      if (event.target.closest('[data-board-mode], [data-classroom-settings]')) {
+        closeCwMorePopover();
+      }
+    });
+    document.addEventListener('pointerdown', (event) => {
+      if (cwMorePop.hidden) return;
+      if (event.target.closest('#cwMorePopover, #cwMoreButton')) return;
+      closeCwMorePopover();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !cwMorePop.hidden) closeCwMorePopover();
+    });
+  }
 
   bindPageLongPress('cwPrevPage', -1);
   bindPageLongPress('cwNextPage', 1);
