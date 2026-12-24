@@ -135,10 +135,10 @@ export function pdfJsUsesLegacyBuild() {
   return fallbackIndex >= 0 || !nativeWorkerSupport;
 }
 
-export async function openPdfDocument(url, { signal } = {}) {
+export async function openPdfDocument(url, { signal, autoFetch = false } = {}) {
   const lib = await loadPdfJs();
   try {
-    return await openWith(lib, url, signal);
+    return await openWith(lib, url, signal, autoFetch);
   } catch (error) {
     // 现代构建在个别浏览器上仍可能起不来（worker 初始化失败等）。
     // 整个会话退回旧版 UMD 构建再试一次，避免整块课件都打不开。
@@ -146,18 +146,18 @@ export async function openPdfDocument(url, { signal } = {}) {
     // Subsequent documents and callers reading OPS must use the same engine
     // as the recovered document, rather than returning the failed modern one.
     pdfJsPromise = loadLegacyPdfJs();
-    return openWith(await pdfJsPromise, url, signal);
+    return openWith(await pdfJsPromise, url, signal, autoFetch);
   }
 }
 
-async function openWith(pdfjsLib, url, signal) {
+async function openWith(pdfjsLib, url, signal, autoFetch = false) {
   if (signal?.aborted) throw new Error('cancelled');
   const task = pdfjsLib.getDocument({
     url,
     cMapUrl: '../vendor/pdfjs/cmaps/',
     cMapPacked: true,
     standardFontDataUrl: '../vendor/pdfjs/standard_fonts/',
-    disableAutoFetch: true
+    disableAutoFetch: !autoFetch
   });
   const abort = () => { Promise.resolve(task.destroy()).catch(() => {}); };
   signal?.addEventListener('abort', abort, { once: true });
@@ -183,7 +183,23 @@ async function openWith(pdfjsLib, url, signal) {
  * （宽约 1117 CSS px，2x 屏即 ~2234 物理像素），2048 的长边会被拉伸发虚。
  * 缩放上限 4 与 Android CoursewarePdfRenderer 的 coerceIn(0.25f, 4f) 保持一致。
  */
-export async function renderPdfPage(document, pageNumber, canvas, maxEdge = 2560) {
+/**
+ * 根据设备屏幕与内核性能决定课件页渲染长边：
+ * - 旧版 WebView（如安卓 9 Chrome 74）封顶 1536px：8–10 寸屏足够清晰，像素量仅为 2560 的 ~36%，翻页速度提升 2~3 倍；
+ * - 现代设备按物理长边 × 1.15 自适应（1600~2560px），高分 iPad Pro 保持超清，中端机避免无谓过采样。
+ */
+export function preferredCoursewareRenderEdge() {
+  if (typeof window !== 'undefined' && window.__myclassLegacyMode) {
+    return 1536;
+  }
+  if (typeof window === 'undefined') return 2048;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const longCss = Math.max(window.innerWidth || 1024, window.innerHeight || 768);
+  const ideal = Math.round(longCss * dpr * 1.15);
+  return Math.max(1600, Math.min(2560, ideal));
+}
+
+export async function renderPdfPage(document, pageNumber, canvas, maxEdge = 2560, { onTask } = {}) {
   const total = document.numPages || 1;
   const target = Math.min(Math.max(1, Math.round(pageNumber) || 1), total);
   const page = await document.getPage(target);
@@ -197,12 +213,14 @@ export async function renderPdfPage(document, pageNumber, canvas, maxEdge = 2560
     canvas.width = Math.max(1, Math.floor(viewport.width));
     canvas.height = Math.max(1, Math.floor(viewport.height));
 
-    const context = canvas.getContext('2d');
+    const context = canvas.getContext('2d', { alpha: false });
     // PDF 背景透明，补白底（与 Android CoursewarePdfRenderer 一致）
     context.fillStyle = '#ffffff';
     context.fillRect(0, 0, canvas.width, canvas.height);
 
-    await page.render({ canvasContext: context, viewport }).promise;
+    const renderTask = page.render({ canvasContext: context, viewport });
+    if (typeof onTask === 'function') onTask(renderTask);
+    await renderTask.promise;
     return { width: canvas.width, height: canvas.height, page: target };
   } finally {
     page.cleanup?.();

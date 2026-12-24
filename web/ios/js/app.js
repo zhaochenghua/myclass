@@ -49,7 +49,7 @@ import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
 import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261223-hoverfade1';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261221-share1';
-import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261224-fix6';
+import { openPdfDocument, renderPdfPage, destroyPdfDocument, preferredCoursewareRenderEdge } from './pdfview.js?v=20261224-prefetch1';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261223-thumbann1';
 import { createCoursewareLinks } from './coursewareLinks.mjs?v=20261022-reader';
 
@@ -250,7 +250,21 @@ const state = {
   cwBoard: null,
   // 课件标注按页缓存笔迹与插图（与 Android coursewarePdfStrokes 一致）
   cwStrokes: { store: new Map(), images: new Map(), page: 0 },
-  cwPdf: { doc: null, url: '', pageCount: 0, rendering: false, pendingPage: 0, renderedPage: 0, ignoreRemotePageUntil: 0 },
+  cwPdf: {
+    doc: null,
+    url: '',
+    pageCount: 0,
+    rendering: false,
+    pendingPage: 0,
+    renderedPage: 0,
+    ignoreRemotePageUntil: 0,
+    cache: new Map(),
+    renderGen: 0,
+    renderTask: null,
+    prefetchGen: 0,
+    prefetchTask: null,
+    prefetchTimer: 0
+  },
   // 课件预览视口（与安卓端 ZoomableImageView 的 userScale / translateX / translateY 同构）
   cwView: {
     scale: 1,
@@ -2967,6 +2981,100 @@ async function prepareCoursewarePreview() {
   state.cwBoard?.setEnabled(false);
 }
 
+const CW_PDF_CACHE_MAX = 4;
+
+function releaseCanvasBuffer(canvas) {
+  if (!canvas) return;
+  canvas.width = 1;
+  canvas.height = 1;
+}
+
+function blitCanvas(dst, src) {
+  if (!dst || !src) return;
+  if (dst.width !== src.width) dst.width = src.width;
+  if (dst.height !== src.height) dst.height = src.height;
+  const ctx = dst.getContext('2d', { alpha: false });
+  if (ctx) ctx.drawImage(src, 0, 0);
+}
+
+function cancelCoursewarePdfPrefetch() {
+  state.cwPdf.prefetchGen += 1;
+  clearTimeout(state.cwPdf.prefetchTimer);
+  state.cwPdf.prefetchTimer = 0;
+  try { state.cwPdf.prefetchTask?.cancel?.(); } catch { /* ignore */ }
+  state.cwPdf.prefetchTask = null;
+}
+
+function cancelCoursewarePdfRender() {
+  state.cwPdf.renderGen += 1;
+  try { state.cwPdf.renderTask?.cancel?.(); } catch { /* ignore */ }
+  state.cwPdf.renderTask = null;
+}
+
+function clearCoursewarePdfCache() {
+  cancelCoursewarePdfPrefetch();
+  cancelCoursewarePdfRender();
+  for (const buf of state.cwPdf.cache.values()) releaseCanvasBuffer(buf);
+  state.cwPdf.cache.clear();
+}
+
+function storeCoursewarePdfCache(page, buf, anchorPage) {
+  const cache = state.cwPdf.cache;
+  if (cache.has(page)) {
+    const prev = cache.get(page);
+    if (prev !== buf) releaseCanvasBuffer(prev);
+    cache.delete(page);
+  }
+  cache.set(page, buf);
+  while (cache.size > CW_PDF_CACHE_MAX) {
+    let victim = null;
+    let maxDist = -1;
+    for (const k of cache.keys()) {
+      if (k === page || k === anchorPage) continue;
+      const dist = Math.abs(k - anchorPage);
+      if (dist > maxDist) { maxDist = dist; victim = k; }
+    }
+    if (victim === null) victim = cache.keys().next().value;
+    releaseCanvasBuffer(cache.get(victim));
+    cache.delete(victim);
+  }
+}
+
+function scheduleCoursewarePdfPrefetch(doc, currentPage) {
+  cancelCoursewarePdfPrefetch();
+  const total = state.cwPdf.pageCount || doc?.numPages || 0;
+  if (!doc || total <= 1) return;
+  const gen = state.cwPdf.prefetchGen;
+  const candidates = [currentPage + 1, currentPage - 1, currentPage + 2]
+    .filter((p) => p >= 1 && p <= total && !state.cwPdf.cache.has(p));
+  if (!candidates.length) return;
+
+  state.cwPdf.prefetchTimer = setTimeout(async () => {
+    state.cwPdf.prefetchTimer = 0;
+    const edge = preferredCoursewareRenderEdge();
+    for (const pg of candidates) {
+      if (gen !== state.cwPdf.prefetchGen || state.cwPdf.doc !== doc || state.cwPdf.rendering || !state.courseware) return;
+      if (state.cwPdf.cache.has(pg)) continue;
+      const offscreen = document.createElement('canvas');
+      try {
+        await renderPdfPage(doc, pg, offscreen, edge, {
+          onTask: (task) => { state.cwPdf.prefetchTask = task; }
+        });
+        state.cwPdf.prefetchTask = null;
+        if (gen !== state.cwPdf.prefetchGen || state.cwPdf.doc !== doc) {
+          releaseCanvasBuffer(offscreen);
+          return;
+        }
+        storeCoursewarePdfCache(pg, offscreen, currentPage);
+      } catch {
+        state.cwPdf.prefetchTask = null;
+        releaseCanvasBuffer(offscreen);
+        if (gen !== state.cwPdf.prefetchGen || state.cwPdf.doc !== doc) return;
+      }
+    }
+  }, 60);
+}
+
 async function loadCoursewarePdf(cw) {
   const hint = $('cwStageHint');
   $('cwPageCanvas').hidden = true;
@@ -2982,12 +3090,13 @@ async function loadCoursewarePdf(cw) {
   hint.hidden = false;
   hint.textContent = '正在加载课件预览...';
   try {
-    const doc = await openPdfDocument(cw.url);
+    const doc = await openPdfDocument(cw.url, { autoFetch: true });
     cw.mapping = await loadPageMapping(cw.url, doc.numPages);
     if (state.courseware !== cw) {
       destroyPdfDocument(doc);
       return;
     }
+    clearCoursewarePdfCache();
     destroyPdfDocument(state.cwPdf.doc);
     state.cwPdf.doc = doc;
     state.cwPdf.mapping = cw.mapping;
@@ -3013,16 +3122,43 @@ async function renderCoursewarePage(page, { atBottom = false } = {}) {
   const total = state.cwPdf.pageCount || doc.numPages || 1;
   const target = clamp(Math.round(page) || 1, 1, total);
 
-  if (state.cwPdf.rendering) {
-    state.cwPdf.pendingPage = target;
+  // 立刻打断正在进行的后台预加载与过时页面渲染，避免连按翻页时排队等待
+  cancelCoursewarePdfPrefetch();
+  cancelCoursewarePdfRender();
+  const gen = state.cwPdf.renderGen;
+
+  const canvas = $('cwPageCanvas');
+  const cached = state.cwPdf.cache.get(target);
+  if (cached) {
+    blitCanvas(canvas, cached);
+    if (!state.courseware) return;
+    canvas.hidden = false;
+    state.cwPdf.renderedPage = target;
+    $('cwStageHint').hidden = true;
+    applyCoursewareSurfaceRatio(canvas, canvas.width, canvas.height);
+    applyCoursewarePageAnnotations(target);
+    coursewareLinkControls?.render(target);
+    state.cwBoard?.setEnabled(true);
+    resetCoursewareViewport({ atBottom });
+    state.cwBoard?.invalidate();
+    updateCoursewareViewportOverlay();
+    scheduleCoursewarePdfPrefetch(doc, target);
     return;
   }
+
   state.cwPdf.rendering = true;
   updateCoursewareViewportOverlay();
+  const offscreen = document.createElement('canvas');
   try {
-    const canvas = $('cwPageCanvas');
-    await renderPdfPage(doc, target, canvas);
-    if (!state.courseware) return;
+    await renderPdfPage(doc, target, offscreen, preferredCoursewareRenderEdge(), {
+      onTask: (task) => { state.cwPdf.renderTask = task; }
+    });
+    if (gen !== state.cwPdf.renderGen || state.cwPdf.doc !== doc || !state.courseware) {
+      releaseCanvasBuffer(offscreen);
+      return;
+    }
+    storeCoursewarePdfCache(target, offscreen, target);
+    blitCanvas(canvas, offscreen);
     canvas.hidden = false;
     // 演讲者视图会直接复制这张已经渲染好的页面，避免再渲染一遍。
     state.cwPdf.renderedPage = target;
@@ -3035,15 +3171,20 @@ async function renderCoursewarePage(page, { atBottom = false } = {}) {
     // 换页后复位视口并同步大屏（同安卓 showPage → setImage → resetViewport）
     resetCoursewareViewport({ atBottom });
     state.cwBoard?.invalidate();
-  } catch {
+  } catch (error) {
+    releaseCanvasBuffer(offscreen);
+    if (gen !== state.cwPdf.renderGen || error?.name === 'RenderingCancelledException') return;
     $('cwStageHint').hidden = false;
     $('cwStageHint').textContent = `第 ${target} 页渲染失败`;
   } finally {
-    state.cwPdf.rendering = false;
-    updateCoursewareViewportOverlay();
-    const pending = state.cwPdf.pendingPage;
-    state.cwPdf.pendingPage = 0;
-    if (pending && pending !== target) await renderCoursewarePage(pending, { atBottom });
+    if (gen === state.cwPdf.renderGen) {
+      state.cwPdf.renderTask = null;
+      state.cwPdf.rendering = false;
+      updateCoursewareViewportOverlay();
+      if (state.courseware && state.cwPdf.doc === doc && state.cwPdf.renderedPage === target) {
+        scheduleCoursewarePdfPrefetch(doc, target);
+      }
+    }
   }
 }
 
@@ -3065,6 +3206,7 @@ function applyCoursewarePageAnnotations(page) {
 }
 
 function releaseCoursewarePreview() {
+  clearCoursewarePdfCache();
   destroyPdfDocument(state.cwPdf.doc);
   state.cwPdf.doc = null;
   state.cwPdf.url = '';
@@ -4792,6 +4934,10 @@ const recordSession = {
   // whiteboard | pdf | image
   kind: 'whiteboard',
   pdf: null,
+  pdfCache: new Map(),
+  pdfPrefetchGen: 0,
+  pdfPrefetchTask: null,
+  pdfPrefetchTimer: 0,
   page: 1,
   pageCount: 1,
   imageIds: [],
@@ -5114,6 +5260,7 @@ function captureCanvasJpeg(sourceCanvas, maxEdge = 1600) {
 
 async function reloadRecordPdfAfterPageChange(item, targetPage, revision) {
   const session = recordSession;
+  clearRecordPdfCache();
   if (session.pdf) destroyPdfDocument(session.pdf);
   session.pdf = null;
   if (session.whiteboardActive) {
@@ -5133,7 +5280,7 @@ async function reloadRecordPdfAfterPageChange(item, targetPage, revision) {
   session.pageImages.clear();
   $('recordTitle').textContent = item.title || item.fileName || '课件';
   const [doc, savedData] = await Promise.all([
-    openPdfDocument(recordPdfUrl(item, revision)),
+    openPdfDocument(recordPdfUrl(item, revision), { autoFetch: true }),
     item.id ? fetchCoursewareAnnotationsMap(item.id) : Promise.resolve({ strokes: new Map(), images: new Map() })
   ]);
   if (state.screen !== 'Record') {
@@ -5799,6 +5946,7 @@ async function startMicroLesson(item, { initialPage = 0 } = {}) {
   clearTimeout(session.pageImagesSaveTimer);
   session.pageImagesSaveTimer = 0;
   session.whiteboardDraft = null;
+  clearRecordPdfCache();
   if (session.pdf) destroyPdfDocument(session.pdf);
   session.pdf = null;
 
@@ -5883,7 +6031,7 @@ async function startMicroLesson(item, { initialPage = 0 } = {}) {
   $('recordTitle').textContent = item.title || item.fileName || '课件';
   try {
     const [doc, savedData] = await Promise.all([
-      openPdfDocument(recordPdfUrl(item)),
+      openPdfDocument(recordPdfUrl(item), { autoFetch: true }),
       isAnnotate && item.id ? fetchCoursewareAnnotationsMap(item.id) : Promise.resolve({ strokes: new Map(), images: new Map() })
     ]);
     if (state.screen !== 'Record' || session.item !== item) {
@@ -5968,9 +6116,82 @@ function recordRelativeRect(element) {
   };
 }
 
+const RECORD_PDF_CACHE_MAX = 3;
+
+function cancelRecordPdfPrefetch() {
+  recordSession.pdfPrefetchGen += 1;
+  clearTimeout(recordSession.pdfPrefetchTimer);
+  recordSession.pdfPrefetchTimer = 0;
+  try { recordSession.pdfPrefetchTask?.cancel?.(); } catch { /* ignore */ }
+  recordSession.pdfPrefetchTask = null;
+}
+
+function clearRecordPdfCache() {
+  cancelRecordPdfPrefetch();
+  for (const buf of recordSession.pdfCache.values()) releaseCanvasBuffer(buf);
+  recordSession.pdfCache.clear();
+}
+
+function storeRecordPdfCache(page, buf, anchorPage) {
+  const cache = recordSession.pdfCache;
+  if (cache.has(page)) {
+    const prev = cache.get(page);
+    if (prev !== buf) releaseCanvasBuffer(prev);
+    cache.delete(page);
+  }
+  cache.set(page, buf);
+  while (cache.size > RECORD_PDF_CACHE_MAX) {
+    let victim = null;
+    let maxDist = -1;
+    for (const k of cache.keys()) {
+      if (k === page || k === anchorPage) continue;
+      const dist = Math.abs(k - anchorPage);
+      if (dist > maxDist) { maxDist = dist; victim = k; }
+    }
+    if (victim === null) victim = cache.keys().next().value;
+    releaseCanvasBuffer(cache.get(victim));
+    cache.delete(victim);
+  }
+}
+
+function scheduleRecordPdfPrefetch(doc, currentPage) {
+  cancelRecordPdfPrefetch();
+  const total = recordSession.pageCount || doc?.numPages || 0;
+  if (!doc || total <= 1) return;
+  const gen = recordSession.pdfPrefetchGen;
+  const candidates = [currentPage + 1, currentPage - 1]
+    .filter((p) => p >= 1 && p <= total && !recordSession.pdfCache.has(p));
+  if (!candidates.length) return;
+  recordSession.pdfPrefetchTimer = setTimeout(async () => {
+    recordSession.pdfPrefetchTimer = 0;
+    const edge = Math.min(1600, preferredCoursewareRenderEdge());
+    for (const pg of candidates) {
+      if (gen !== recordSession.pdfPrefetchGen || recordSession.pdf !== doc || recordSession.rendering || state.screen !== 'Record') return;
+      if (recordSession.pdfCache.has(pg)) continue;
+      const offscreen = document.createElement('canvas');
+      try {
+        await renderPdfPage(doc, pg, offscreen, edge, {
+          onTask: (task) => { recordSession.pdfPrefetchTask = task; }
+        });
+        recordSession.pdfPrefetchTask = null;
+        if (gen !== recordSession.pdfPrefetchGen || recordSession.pdf !== doc) {
+          releaseCanvasBuffer(offscreen);
+          return;
+        }
+        storeRecordPdfCache(pg, offscreen, currentPage);
+      } catch {
+        recordSession.pdfPrefetchTask = null;
+        releaseCanvasBuffer(offscreen);
+        if (gen !== recordSession.pdfPrefetchGen || recordSession.pdf !== doc) return;
+      }
+    }
+  }, 80);
+}
+
 async function renderRecordPage(page) {
   const session = recordSession;
   if (session.rendering) return;
+  cancelRecordPdfPrefetch();
   resetRecordViewport();
   session.rendering = true;
   try {
@@ -6003,7 +6224,20 @@ async function renderRecordPage(page) {
     }
     if (!session.pdf) return;
     const canvas = $('recordPageCanvas');
-    await renderPdfPage(session.pdf, page, canvas, 1600);
+    const cached = session.pdfCache.get(page);
+    if (cached) {
+      blitCanvas(canvas, cached);
+    } else {
+      const offscreen = document.createElement('canvas');
+      const edge = Math.min(1600, preferredCoursewareRenderEdge());
+      await renderPdfPage(session.pdf, page, offscreen, edge);
+      if (state.screen !== 'Record' || !session.pdf) {
+        releaseCanvasBuffer(offscreen);
+        return;
+      }
+      storeRecordPdfCache(page, offscreen, page);
+      blitCanvas(canvas, offscreen);
+    }
     if (state.screen !== 'Record') return;
     canvas.hidden = false;
     $('recordImageCanvas').hidden = true;
@@ -6017,6 +6251,7 @@ async function renderRecordPage(page) {
       storage.set(`prepPage.${session.item.id}`, String(page));
     }
     markRecordBaseDirty();
+    scheduleRecordPdfPrefetch(session.pdf, page);
   } catch (error) {
     $('recordHint').hidden = false;
     $('recordHint').textContent = session.kind === 'image'
@@ -6872,6 +7107,7 @@ function exitRecord() {
   session.infiniteBoard?.destroy(); session.infiniteBoard = null; session.whiteboardActive = false;
   session.whiteboardDraft = null;
   session.board = session.pageBoard;
+  clearRecordPdfCache();
   if (session.pdf) destroyPdfDocument(session.pdf);
   session.pdf = null;
   session.strokes.clear();
