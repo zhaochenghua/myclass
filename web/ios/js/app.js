@@ -4,8 +4,9 @@ import {
   bindStylusShortcutTester,
   loadStylusShortcutConfig,
   saveStylusShortcutConfig,
+  resolveStylusSlot,
   STYLUS_SHORTCUT_ACTIONS
-} from './stylusShortcuts.mjs?v=20261224-wacomkeys1';
+} from './stylusShortcuts.mjs?v=20261224-wacomkeys2';
 import { RecordingBoard } from './recordingBoard.mjs?v=20261224-stylus2';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
 import { setupGlobalStylusCursor } from './stylusCursor.mjs?v=20261224-stylus2';
@@ -8178,11 +8179,24 @@ function bindStaticEvents() {
   });
   $('settingsStylusOnly').addEventListener('click', toggleStylusOnlyMode);
 
-  // Wacom / 手写笔笔身双按键快捷功能配置与实时按键识别测试
+  // Wacom / 手写笔笔身双按键快捷功能配置、一键学习绑定与原始信号诊断
+  let learningStylusSlot = null;
   const syncStylusShortcutSettings = () => {
     const cfg = loadStylusShortcutConfig();
     if ($('settingsStylusBtn1')) $('settingsStylusBtn1').value = cfg.primary;
     if ($('settingsStylusBtn2')) $('settingsStylusBtn2').value = cfg.secondary;
+    $('settingsStylusLearn1')?.classList.toggle('is-learning', learningStylusSlot === 'primary');
+    $('settingsStylusLearn2')?.classList.toggle('is-learning', learningStylusSlot === 'secondary');
+    if ($('settingsStylusLearn1')) {
+      $('settingsStylusLearn1').textContent = learningStylusSlot === 'primary'
+        ? '请按下侧键…'
+        : (cfg.primarySig ? `下侧键(${cfg.primarySig})` : '识别下侧键');
+    }
+    if ($('settingsStylusLearn2')) {
+      $('settingsStylusLearn2').textContent = learningStylusSlot === 'secondary'
+        ? '请按上侧键…'
+        : (cfg.secondarySig ? `上侧键(${cfg.secondarySig})` : '识别上侧键');
+    }
   };
   syncStylusShortcutSettings();
   $('settingsStylusBtn1')?.addEventListener('change', (event) => {
@@ -8193,15 +8207,61 @@ function bindStaticEvents() {
     saveStylusShortcutConfig({ secondary: event.target.value });
     toast(`上侧键已设为：${STYLUS_SHORTCUT_ACTIONS[event.target.value] || ''}`, { duration: 1400 });
   });
-  bindStylusShortcutTester(document.querySelector('.settings-card-pen'), ({ slot, pressed }) => {
-    const cfg = loadStylusShortcutConfig();
-    const actionKey = cfg[slot];
-    const slotName = slot === 'primary' ? '下侧键（按键 1）' : '上侧键（按键 2）';
-    const actionLabel = STYLUS_SHORTCUT_ACTIONS[actionKey] || '未设置';
+  $('settingsStylusLearn1')?.addEventListener('click', () => {
+    learningStylusSlot = learningStylusSlot === 'primary' ? null : 'primary';
+    syncStylusShortcutSettings();
+    const hint = $('settingsStylusKeyTest');
+    if (hint && learningStylusSlot) {
+      hint.textContent = '等待识别「下侧键」：请将笔悬停在本卡片上，按一下 Wacom 笔身下侧键…';
+      hint.classList.add('is-detected');
+    }
+  });
+  $('settingsStylusLearn2')?.addEventListener('click', () => {
+    learningStylusSlot = learningStylusSlot === 'secondary' ? null : 'secondary';
+    syncStylusShortcutSettings();
+    const hint = $('settingsStylusKeyTest');
+    if (hint && learningStylusSlot) {
+      hint.textContent = '等待识别「上侧键」：请将笔悬停在本卡片上，按一下 Wacom 笔身上侧键…';
+      hint.classList.add('is-detected');
+    }
+  });
+  $('settingsStylusResetKeys')?.addEventListener('click', () => {
+    learningStylusSlot = null;
+    saveStylusShortcutConfig({ primary: 'eraser', secondary: 'undo', primarySig: '', secondarySig: '' });
+    syncStylusShortcutSettings();
     const hint = $('settingsStylusKeyTest');
     if (hint) {
-      hint.textContent = `已识别：${slotName}（信号 ${pressed}）→ 当前功能：${actionLabel}`;
-      hint.classList.add('is-detected');
+      hint.textContent = '已恢复默认：下侧键=切换板擦，上侧键=撤销。';
+      hint.classList.remove('is-detected');
+    }
+  });
+  bindStylusShortcutTester(document.querySelector('.settings-card-pen'), {
+    getLearningSlot: () => learningStylusSlot,
+    onDetect: ({ sig, rawInfo }) => {
+      const hint = $('settingsStylusKeyTest');
+      if (learningStylusSlot) {
+        const slot = learningStylusSlot;
+        const patch = slot === 'primary' ? { primarySig: sig } : { secondarySig: sig };
+        const cfg = saveStylusShortcutConfig(patch);
+        learningStylusSlot = null;
+        syncStylusShortcutSettings();
+        const slotName = slot === 'primary' ? '下侧键（按键 1）' : '上侧键（按键 2）';
+        const actionLabel = STYLUS_SHORTCUT_ACTIONS[cfg[slot]] || '未设置';
+        if (hint) {
+          hint.textContent = `已绑定 ${slotName} ← ${sig} [${rawInfo}] → 功能：${actionLabel}`;
+          hint.classList.add('is-detected');
+        }
+        toast(`${slotName}已识别绑定`, { duration: 1500 });
+        return;
+      }
+      const cfg = loadStylusShortcutConfig();
+      const slot = resolveStylusSlot(sig, cfg);
+      const slotName = slot === 'primary' ? '下侧键（按键 1）' : slot === 'secondary' ? '上侧键（按键 2）' : '未绑定按键';
+      const actionLabel = slot ? (STYLUS_SHORTCUT_ACTIONS[cfg[slot]] || '未设置') : '请点上方“识别”按钮绑定';
+      if (hint) {
+        hint.textContent = `捕获信号 ${sig} [${rawInfo}] → ${slotName}：${actionLabel}`;
+        hint.classList.add('is-detected');
+      }
     }
   });
 
@@ -9014,7 +9074,7 @@ let clipboardLinkControls = null;
 let nativeShell = null;
 function setupAndroidShell() {
   if (!window.MyClassNative) return;
-  import('./nativeShell.mjs?v=20261224-fix6').then(({ setupNativeShell }) => {
+  import('./nativeShell.mjs?v=20261224-wacomkeys2').then(({ setupNativeShell }) => {
     nativeShell = setupNativeShell({
       state: () => state,
       toast,

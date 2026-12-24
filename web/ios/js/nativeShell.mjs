@@ -175,7 +175,10 @@ export function setupNativeShell(ctx) {
         screen.status.textContent = `${event.text}\n请切换到要展示的应用，点通知栏可回到这里停止共享`;
       }
     },
-    stopped: (event) => stopScreen({ notify: true, toastText: event.reason || '屏幕共享已停止' })
+    stopped: (event) => stopScreen({ notify: true, toastText: event.reason || '屏幕共享已停止' }),
+    stylusButton: (event) => {
+      window.dispatchEvent(new CustomEvent('myclass-native-stylus-button', { detail: event || {} }));
+    }
   };
 
   function clickIfVisible(selector) {

@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var immersiveFullscreen = false
     private var hideSystemCursor = false
+    private var lastStylusButtonState = 0
 
     private val main = Handler(Looper.getMainLooper())
     private var baseUrl: String? = null
@@ -649,13 +650,33 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && ev.pointerCount > 0) {
+        if (ev.pointerCount > 0) {
             val toolType = ev.getToolType(0)
-            if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER ||
-                ev.isFromSource(InputDevice.SOURCE_STYLUS)) {
-                setHideSystemCursor(true)
-            } else if (toolType == MotionEvent.TOOL_TYPE_MOUSE) {
-                setHideSystemCursor(false)
+            val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS ||
+                toolType == MotionEvent.TOOL_TYPE_ERASER ||
+                ev.isFromSource(InputDevice.SOURCE_STYLUS)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                if (isStylus) setHideSystemCursor(true)
+                else if (toolType == MotionEvent.TOOL_TYPE_MOUSE) setHideSystemCursor(false)
+            }
+            if (isStylus && currentHostTrusted) {
+                val mask = ev.buttonState and (
+                    MotionEvent.BUTTON_STYLUS_PRIMARY or
+                    MotionEvent.BUTTON_STYLUS_SECONDARY or
+                    MotionEvent.BUTTON_SECONDARY or
+                    MotionEvent.BUTTON_TERTIARY
+                )
+                val pressed = mask and lastStylusButtonState.inv()
+                lastStylusButtonState = mask
+                if (pressed != 0) {
+                    val slot = when {
+                        (pressed and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 -> "primary"
+                        (pressed and MotionEvent.BUTTON_STYLUS_SECONDARY) != 0 -> "secondary"
+                        (pressed and MotionEvent.BUTTON_SECONDARY) != 0 -> "secondary"
+                        else -> "primary"
+                    }
+                    emit("stylusButton", JSONObject().put("slot", slot).put("mask", pressed))
+                }
             }
         }
         return super.dispatchGenericMotionEvent(ev)

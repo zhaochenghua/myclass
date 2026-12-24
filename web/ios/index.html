@@ -22,7 +22,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261224-wacomkeys1" />
+    <link rel="stylesheet" href="./style.css?v=20261224-wacomkeys2" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -336,7 +336,12 @@
                           </select>
                         </label>
                       </div>
-                      <p class="settings-hint" id="settingsStylusKeyTest">支持 Wacom 等双按键手写笔；在当前卡片悬停按一下笔身按键即可测试识别。</p>
+                      <div class="settings-key-learn-row">
+                        <button class="btn btn-ghost settings-key-learn-btn" id="settingsStylusLearn1" type="button">识别下侧键</button>
+                        <button class="btn btn-ghost settings-key-learn-btn" id="settingsStylusLearn2" type="button">识别上侧键</button>
+                        <button class="btn btn-ghost settings-key-learn-btn" id="settingsStylusResetKeys" type="button">恢复默认</button>
+                      </div>
+                      <p class="settings-hint" id="settingsStylusKeyTest">支持 Wacom 等双按键手写笔；点上方“识别”按钮或直接悬停按笔身键即可测试信号。</p>
                     </div>
                     <p class="settings-hint settings-divider-note">笔色仍在书写页工具栏选择，此处设置每次默认用笔。</p>
                   </section>
@@ -1083,7 +1088,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261224-webview74"></script>
-    <script src="./js/legacy-boot.js?v=20261224-embedvid2" data-app-version="20261224-embedvid2"></script>
+    <script src="./js/legacy-boot.js?v=20261224-wacomkeys2" data-app-version="20261224-wacomkeys2"></script>
   </body>
 </html>
 
