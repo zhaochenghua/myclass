@@ -397,14 +397,14 @@ async function handleForward(socket, message, roomManager, options) {
     try { if (new URL(message.url, 'http://local').pathname !== new URL(room.presentation.open.url, 'http://local').pathname) return; }
     catch { return; }
     const cleaned = { type: message.type, action: message.action, url: room.presentation.open.url, index: message.index };
-    if (Number.isFinite(Number(message.position))) {
+    if (message.position != null && message.position !== '' && Number.isFinite(Number(message.position))) {
       cleaned.position = Math.max(0, Math.min(86400, Number(message.position)));
     }
-    if (Number.isFinite(Number(message.duration))) {
+    if (message.duration != null && message.duration !== '' && Number.isFinite(Number(message.duration))) {
       cleaned.duration = Math.max(0, Math.min(86400, Number(message.duration)));
     }
     if (typeof message.paused === 'boolean') cleaned.paused = message.paused;
-    if (Number.isFinite(Number(message.volume))) {
+    if (message.volume != null && message.volume !== '' && Number.isFinite(Number(message.volume))) {
       cleaned.volume = Math.max(0, Math.min(1, Number(message.volume)));
     }
     if (typeof message.muted === 'boolean') cleaned.muted = message.muted;
