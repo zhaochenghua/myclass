@@ -387,8 +387,8 @@ function setupDownloadEntry() {
   elements.iosDownloadPanel.querySelector('.ios-phases').classList.toggle('ios-phases-single', !requiresCertificate);
   elements.iosDownloadPanel.querySelector('.ios-phase-app .ios-phase-num').textContent = requiresCertificate ? '2' : '1';
   elements.iosDownloadPanel.querySelector('.ios-subtitle').textContent = requiresCertificate
-    ? '全程扫码即可，无需手动输网址；第 1 步每台手机只需做一次。'
-    : '扫描二维码，在 Safari 中打开网页版即可使用。';
+    ? '仅投屏图片和课件可直接看第 2 步；需要摄像头、麦克风或录课时，每台 iPhone / iPad 首次需先完成第 1 步。'
+    : '用系统相机扫描二维码，在 Safari 中打开并添加到主屏幕即可全屏使用。';
   if (requiresCertificate) elements.iosCaQr.src = './ios-ca-qr.svg';
   elements.downloadPlatforms.forEach(button => {
     button.addEventListener('click', () => selectPlatform(button.dataset.downloadPlatform));

@@ -95,31 +95,30 @@
               </section>
             </div>
           </section>
-          <section id="iosDownloadPanel" aria-label="iOS 网页版" hidden>
-          <p class="ios-subtitle">只投屏图片和课件，直接扫描首页课堂二维码即可，无需安装证书。以下步骤仅供需要摄像头、麦克风或录课的老师使用。</p>
+          <section id="iosDownloadPanel" aria-label="iOS / iPadOS 网页版" hidden>
+          <p class="ios-subtitle">仅投屏图片和课件可直接看第 2 步；需要摄像头、麦克风或录课时，每台 iPhone / iPad 首次需先完成第 1 步。</p>
           <div class="ios-phases">
             <section class="ios-phase ios-phase-cert">
               <div class="ios-phase-title"><span class="ios-phase-num">1</span>按需安装信任证书<span class="ios-once">仅首次</span></div>
               <div class="ios-phase-body">
                 <img class="ios-qr ios-qr-sm" id="iosCaQr" alt="安装证书二维码">
                 <ol class="ios-steps">
-                  <li>用 iPhone 相机扫<b>第 1 步二维码</b>，用 Safari 打开。普通投屏可直接用 HTTP；需要摄像头或录课时，再按提示安装证书。</li>
-                  <li>在打开的页面点“下载描述文件”→ 允许。</li>
-                  <li>去“设置 → 通用 → VPN 与设备管理”安装它。</li>
-                  <li>再打开“设置 → 通用 → 关于本机 → 证书信任设置”里 1Panel-CA 的<b>“完全信任”</b>。</li>
-                  <li>之后不再弹“无法验证服务器身份”，可继续第 2 步。</li>
+                  <li>用 <b>iPhone / iPad 系统相机</b>扫第 1 步二维码，在 <b>Safari</b> 打开（勿用微信直接下载）；弹窗提示下载描述文件时点<b>“允许”→“关闭”</b>。</li>
+                  <li>在 8 分钟内打开<b>“设置”</b>，点顶部<b>“已下载描述文件”</b>（若未显示，进入“设置 → 通用 → VPN 与设备管理”找 <code>1Panel-CA</code>）。</li>
+                  <li>依次点右上角<b>“安装”</b> → 输入<b>锁屏密码</b> → 忽略红色“未验证”提示继续点<b>“安装”</b> → <b>“完成”</b>。</li>
+                  <li>打开<b>“设置 → 通用 → 关于本机”</b>，<b>滑到最底部</b>点<b>“证书信任设置”</b>，开启 <code>1Panel-CA</code> 开关并点<b>“继续”</b>。</li>
                 </ol>
               </div>
             </section>
             <section class="ios-phase ios-phase-app">
               <div class="ios-phase-title"><span class="ios-phase-num">2</span>打开网页版并添加主屏幕</div>
               <div class="ios-phase-body">
-                <img class="ios-qr" id="iosQr" alt="iPhone 网页版二维码">
+                <img class="ios-qr" id="iosQr" alt="iPhone / iPad 网页版二维码">
                 <a class="ios-url" id="iosUrlText" target="_blank" rel="noopener"></a>
                 <ol class="ios-steps">
-                  <li>用 iPhone 相机扫描此二维码，用 Safari 打开。</li>
-                  <li>点底部分享按钮 → “添加到主屏幕”，即可像 App 一样全屏使用。</li>
-                  <li>从主屏幕打开，输入大屏上的 4 位连接码即可投屏。</li>
+                  <li>用系统相机扫此二维码，在 <b>Safari</b> 中打开。</li>
+                  <li>点<b>分享按钮</b>（iOS 26 紧凑栏点右下角 <b>“•••”→ 分享</b>；iPad 在右上角）→ 向下滑动点<b>“添加到主屏幕”</b> → 保持<b>“作为网页应用打开”</b>开启 → 点<b>“添加”</b>。</li>
+                  <li>以后直接从主屏幕图标打开，输入大屏 4 位连接码即可全屏使用。</li>
                 </ol>
               </div>
             </section>
@@ -438,7 +437,7 @@
     <script defer src="./touchCalibrationMath.js?v=20261014-calibration"></script>
     <script defer src="./touchCalibration.js?v=20261120-same-button"></script>
     <script defer src="./inkRenderer.js?v=20261124-artpen2"></script>
-    <script defer src="./board-sync.js?v=20261118-board"></script><script defer src="./app.js?v=20261223-hoverfade1"></script>
+    <script defer src="./board-sync.js?v=20261118-board"></script><script defer src="./app.js?v=20261224-iosguide1"></script>
   </body>
 </html>
 
