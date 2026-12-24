@@ -1,4 +1,4 @@
-import { openPdfDocument, renderPdfPage, destroyPdfDocument } from './pdfview.js?v=20261107-legacyworker';
+import { openPdfDocument, renderPdfPage, destroyPdfDocument, preferredCoursewareRenderEdge } from './pdfview.js?v=20261224-fastopen1';
 import { loadPageMapping, slideEntries } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261221-fs1';
 import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261122-dialog';
@@ -175,10 +175,14 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
       busy = true;
       const renderGeneration = generation;
       try {
-        await renderPdfPage(pdf, row.page.last, row.canvas, 2048);
+        const edge = Math.min(2048, preferredCoursewareRenderEdge());
+        await renderPdfPage(pdf, row.page.last, row.canvas, edge);
         if (closed || renderGeneration !== generation) { row.canvas.width = row.canvas.height = 0; return; }
         await drawOverlayAnnotations(row.ink, strokesForEntry(row.page), imagesForEntry(row.page), row.canvas.width, row.canvas.height);
         row.node.style.aspectRatio = `${row.canvas.width} / ${row.canvas.height}`;
+        if (row.node.clientWidth > 0) {
+          row.node.style.minHeight = `${Math.round(row.node.clientWidth * row.canvas.height / Math.max(1, row.canvas.width))}px`;
+        }
         row.canvas.setAttribute('aria-label', `第 ${row.page.slide} 页预览`);
         row.ready = true; row.retry.hidden = true;
         const bytes = row.canvas.width * row.canvas.height * 4;
@@ -222,9 +226,14 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
           if (closed) return;
           const first = await pdf.getPage(1);
           const size = first.getViewport({ scale: 1 }); first.cleanup();
+          const pageRatio = (size.height || 9) / Math.max(1, size.width || 16);
+          const fallbackMinH = Math.max(160, Math.round((list.clientWidth || window.innerWidth || 360) * pageRatio));
           rows = slideEntries(mapping, pdf.numPages).map(page => {
             const node = document.createElement('div'); node.className = 'document-page';
-            node.style.aspectRatio = `${size.width} / ${size.height}`; node.setAttribute('aria-label', `第 ${page.slide} 页`);
+            node.style.aspectRatio = `${size.width} / ${size.height}`;
+            // Chrome 74 等旧内核不支持 aspect-ratio，若不设占位高度会导致全部页面高度为 0 而一次性全部触发渲染
+            node.style.minHeight = `${fallbackMinH}px`;
+            node.setAttribute('aria-label', `第 ${page.slide} 页`);
             const canvas = document.createElement('canvas'); canvas.width = canvas.height = 0;
             const ink = document.createElement('canvas'); ink.width = ink.height = 0; ink.hidden = true;
             ink.className = 'preview-annotation-canvas';
