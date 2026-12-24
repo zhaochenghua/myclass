@@ -2821,14 +2821,50 @@ button[data-tool-icon]::before {
 .preview-status { font-size: 13px; }
 .preview-prep-btn { flex: 0 0 auto; padding: 6px 12px; border: 0; border-radius: 999px; background: #1d4ed8; color: #fff; font: inherit; font-size: 13px; font-weight: 700; min-height: 34px; white-space: nowrap; cursor: pointer; }
 .preview-prep-btn:active { opacity: .85; }
-.cw-item.is-batch-selected { border-color: rgba(101, 240, 200, .75); background: rgba(101, 240, 200, .12); }
-.cw-item-check { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; padding-left: 4px; cursor: pointer; }
-.cw-item-check input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); cursor: pointer; }
-.cw-batch-footer > .btn { white-space: nowrap; padding-inline: 0.65rem; }
+.cw-item.is-batch-item { cursor: pointer; align-items: center; }
+.cw-item.is-batch-selected { border-color: rgba(94, 234, 212, .75); background: rgba(45, 212, 191, .14); box-shadow: inset 0 0 0 1px rgba(94, 234, 212, .25); }
+.cw-item-check { flex: 0 0 auto; align-self: center; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; cursor: pointer; position: relative; }
+.cw-item-check input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.cw-item-check-box { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; border: 2px solid rgba(178, 193, 204, .5); background: rgba(15, 23, 30, .75); color: #03221f; font-size: 14px; font-weight: 900; line-height: 1; transition: background .15s, border-color .15s; }
+.cw-item.is-batch-selected .cw-item-check-box { border-color: #2dd4bf; background: #2dd4bf; color: #03221f; }
+.cw-batch-footer { padding-top: 0.65rem; padding-bottom: 0.65rem; border-top: 1px solid var(--line); }
+.cw-batch-footer > .btn { white-space: nowrap; padding-left: 0.6rem; padding-right: 0.6rem; font-size: 0.9rem; min-height: 2.75rem; }
 .cw-batch-delete-btn { background: #dc2626 !important; border-color: transparent !important; color: #fff !important; }
 .cw-batch-delete-btn:disabled { opacity: .45; }
 #viewCoursewareList > .list-footer[hidden],
 #viewCoursewareList .list-header > [hidden] { display: none !important; }
+#viewCoursewareList.is-batch-mode {
+  display: flex !important;
+  flex-direction: column !important;
+}
+#viewCoursewareList.is-batch-mode > .list-header {
+  flex: 0 0 auto;
+  width: 100%;
+}
+#viewCoursewareList.is-batch-mode > .list-filter {
+  flex: 0 0 auto;
+  width: 100%;
+}
+#viewCoursewareList.is-batch-mode > .list-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+#viewCoursewareList.is-batch-mode > #cwBatchFooter {
+  flex: 0 0 auto;
+  width: 100%;
+  padding-top: 0.65rem;
+  padding-bottom: 0.65rem;
+  padding-left: 0;
+  padding-right: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: none;
+  justify-content: center;
+}
+#viewCoursewareList.is-batch-mode > #cwBatchFooter > .btn {
+  flex: 1 1 0;
+  max-width: 200px;
+}
 .document-pages { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
 .document-page { position: relative; width: 100%; margin-bottom: 3px; background: #fff; overflow: hidden; }
 .document-page canvas { display: block; width: 100%; height: 100%; }
@@ -3235,7 +3271,7 @@ button[data-tool-icon]::before {
 }
 
 /* 备课入口 */
-.prepare-actions { display: grid; gap: 0.7rem; }
+.prepare-actions { display: grid; grid-auto-rows: 1fr; gap: 0.7rem; }
 .prepare-card {
   display: flex;
   align-items: center;
@@ -5592,7 +5628,6 @@ input::placeholder {
 
 /* === Legacy WebView (Chrome < 84) flex-gap 间距兜底 === */
 html.legacy-flex-gap .panel-main > * + *,
-html.legacy-flex-gap .prepare-actions > * + *,
 html.legacy-flex-gap .menu-deck > * + *,
 html.legacy-flex-gap .prep-action-list > * + *,
 html.legacy-flex-gap .cw-upload-options > * + * { margin-top: 0.65rem; }
@@ -5602,6 +5637,7 @@ html.legacy-flex-gap .media-row > * + *,
 html.legacy-flex-gap .annotation-actions > * + *,
 html.legacy-flex-gap .annotation-colors > * + *,
 html.legacy-flex-gap .list-header > * + *,
+html.legacy-flex-gap .cw-item > * + *,
 html.legacy-flex-gap .cw-batch-footer > * + *,
 html.legacy-flex-gap .chenji-actions > * + *,
 html.legacy-flex-gap .clipboard-actions > * + * { margin-left: 0.45rem; }
