@@ -2752,13 +2752,125 @@ button[data-tool-icon]::before {
   #viewCoursewarePlay .list-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #viewCoursewarePlay > .cw-stage { min-width: 0; margin: 6px 0; }
   #viewCoursewarePlay > .cw-side { flex-shrink: 0; max-height: calc(var(--layout-height, 100vh) * .52); overflow-y: auto; }
-  #viewCoursewarePlay .cw-footer { gap: 6px; padding-top: 4px; }
-  #viewCoursewarePlay .page-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  /* 上一屏 / 下一屏 / 快速翻页 三键一行，避免"快速翻页"单独占满一整行 */
-  #viewCoursewarePlay .page-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  #viewCoursewarePlay .page-row .btn, #viewCoursewarePlay .cw-footer > .btn { min-width: 0; min-height: 40px; padding: 6px 8px; font-size: 14px; }
-  #viewCoursewarePlay .classroom-actions { flex-wrap: wrap; gap: 6px; }
-  #viewCoursewarePlay .classroom-actions > button { min-width: 0; min-height: 36px; padding: 4px 8px; }
+
+  /* 竖屏底部双行工具栏：上行收纳辅助功能与结束按钮，最底行放超大「上一屏 | 页码快跳 | 下一屏」拇指热区 */
+  #viewCoursewarePlay .cw-footer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "tools close"
+      "pager pager";
+    align-items: center;
+    gap: 8px 6px;
+    padding-top: 6px;
+  }
+  #viewCoursewarePlay #cwPlayStatus { display: none; }
+  #viewCoursewarePlay .classroom-actions {
+    grid-area: tools;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+  }
+  #viewCoursewarePlay .classroom-actions > button {
+    flex: 0 1 auto;
+    min-width: 0;
+    min-height: 36px;
+    padding: 4px 9px;
+    font-size: 13px;
+    border-radius: 10px;
+    white-space: nowrap;
+  }
+  #viewCoursewarePlay #cwCloseButton {
+    grid-area: close;
+    align-self: stretch;
+    min-width: 0;
+    min-height: 36px;
+    padding: 6px 11px;
+    font-size: 13px;
+    font-weight: 650;
+    border-radius: 10px;
+    white-space: nowrap;
+    color: #fecdd3;
+    border-color: rgba(251, 113, 133, 0.36);
+    background: rgba(225, 29, 72, 0.12);
+  }
+
+  /* 页码与快速翻页整合居中，两侧「上一屏」「下一屏」大幅加高加宽便于单手/双手盲按 */
+  #viewCoursewarePlay .page-row,
+  #viewCoursewarePlay .page-row-3 {
+    grid-area: pager;
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) auto minmax(0, 1.45fr);
+    align-items: stretch;
+    gap: 8px;
+  }
+  #viewCoursewarePlay .page-row .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 54px;
+    padding: 8px 10px;
+    border-radius: 14px;
+    white-space: nowrap;
+  }
+  #viewCoursewarePlay #cwPrevPage {
+    grid-column: 1;
+    grid-row: 1;
+    font-size: 16px;
+    font-weight: 700;
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.2);
+    color: #f4fafc;
+  }
+  #viewCoursewarePlay #cwPrevPage::before {
+    content: "‹";
+    margin-right: 4px;
+    font-size: 1.25em;
+    line-height: 1;
+    opacity: 0.88;
+  }
+  #viewCoursewarePlay #cwQuickPage {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 78px;
+    padding: 8px 12px;
+    font-size: 15px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    background: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #d7e5ee;
+  }
+  #viewCoursewarePlay #cwQuickPage .cw-quick-text { display: none; }
+  #viewCoursewarePlay #cwQuickPage .cw-quick-page {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  #viewCoursewarePlay #cwQuickPage .cw-quick-page::after {
+    content: "▾";
+    font-size: 0.8em;
+    opacity: 0.72;
+  }
+  #viewCoursewarePlay #cwNextPage {
+    grid-column: 3;
+    grid-row: 1;
+    font-size: 16.5px;
+    font-weight: 800;
+    background: linear-gradient(135deg, rgba(45, 212, 191, 0.28), rgba(15, 118, 110, 0.28));
+    border-color: rgba(94, 234, 212, 0.58);
+    color: #ecfffb;
+    box-shadow: 0 4px 14px rgba(20, 184, 166, 0.2);
+  }
+  #viewCoursewarePlay #cwNextPage::after {
+    content: "›";
+    margin-left: 4px;
+    font-size: 1.25em;
+    line-height: 1;
+  }
+
   #viewCoursewarePlay .subtitle { margin: 0; }
   #viewCoursewarePlay .annotation-bar { padding: 2px 0; gap: 4px; }
   #viewCoursewarePlay .annotation-actions {
@@ -4767,18 +4879,62 @@ input::placeholder {
 
   #viewRecord #recordPageRow {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    align-items: center;
-    gap: 0.4rem;
+    grid-template-columns: minmax(0, 1.35fr) auto minmax(0, 1.45fr);
+    align-items: stretch;
+    gap: 0.45rem;
     margin: 0;
   }
 
   #viewRecord #recordPageRow > .btn,
   #viewRecord #recordPageRow > #recordPageLabel {
-    min-height: 2.25rem;
-    padding: 0.3rem 0.65rem;
-    font-size: 0.86rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 3rem;
+    padding: 0.4rem 0.75rem;
+    font-size: 0.96rem;
+    font-weight: 700;
+    border-radius: 13px;
     white-space: nowrap;
+  }
+
+  #viewRecord #recordPrevPage::before {
+    content: "‹";
+    margin-right: 0.25rem;
+    font-size: 1.2em;
+    line-height: 1;
+    opacity: 0.88;
+  }
+
+  #viewRecord #recordNextPage {
+    font-size: 1rem;
+    font-weight: 800;
+    background: linear-gradient(135deg, rgba(45, 212, 191, 0.26), rgba(15, 118, 110, 0.26));
+    border-color: rgba(94, 234, 212, 0.55);
+    color: #ecfffb;
+  }
+
+  #viewRecord #recordNextPage::after {
+    content: "›";
+    margin-left: 0.25rem;
+    font-size: 1.2em;
+    line-height: 1;
+  }
+
+  #viewRecord #recordPageLabel {
+    min-width: 5.2rem;
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #d7e5ee;
+  }
+
+  #viewRecord #recordPageLabel::after {
+    content: "▾";
+    margin-left: 0.25rem;
+    font-size: 0.8em;
+    opacity: 0.72;
   }
 
   #viewRecord #recordActions {
@@ -4800,6 +4956,30 @@ input::placeholder {
 @media (orientation: portrait) and (min-width: 34rem) {
   #viewRecord .record-pen-bar .annotation-actions {
     grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  /* 竖屏平板（宽度 ≥ 544px）：进一步加大翻页主按键与页码快跳热区 */
+  #viewCoursewarePlay .page-row .btn {
+    min-height: 60px;
+  }
+
+  #viewCoursewarePlay #cwPrevPage {
+    font-size: 17.5px;
+  }
+
+  #viewCoursewarePlay #cwQuickPage {
+    min-width: 98px;
+    font-size: 16.5px;
+  }
+
+  #viewCoursewarePlay #cwNextPage {
+    font-size: 18px;
+  }
+
+  #viewRecord #recordPageRow > .btn,
+  #viewRecord #recordPageRow > #recordPageLabel {
+    min-height: 3.4rem;
+    font-size: 1.04rem;
   }
 }
 
@@ -6489,7 +6669,10 @@ html.legacy-flex-gap .clipboard-actions > * + * { margin-left: 0.45rem; }
 @media (orientation: portrait) {
   html.legacy-flex-gap #viewCoursewarePlay .annotation-actions > * + *,
   html.legacy-flex-gap #viewMediaCast .annotation-actions > * + *,
-  html.legacy-flex-gap #viewCoursewarePlay .page-row > * + * { margin-left: 0; }
+  html.legacy-flex-gap #viewCoursewarePlay .page-row > * + *,
+  html.legacy-flex-gap #viewRecord #recordPageRow > * + *,
+  html.legacy-flex-gap #viewCoursewarePlay .classroom-actions > * + * { margin-left: 0; }
+  html.legacy-flex-gap #viewCoursewarePlay .classroom-actions > button { margin: 3px 6px 3px 0; }
 }
 @media (orientation: landscape) and (max-width: 59.99rem) and (min-height: 501px) {
   html.legacy-flex-gap #viewMediaCast .annotation-actions > * + *,
