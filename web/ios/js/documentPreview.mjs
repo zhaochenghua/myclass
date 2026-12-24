@@ -259,8 +259,29 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
             };
             node.style.position='relative';node.append(canvas, ink, retry, edit); list.append(node); return row;
           });
+          const savedPhysical = Math.floor(Number(item?.playbackProgress?.page) || 0);
+          const targetPhysical = currentPdfPage > 1 ? currentPdfPage : savedPhysical;
+          let initialRow = null;
+          if (targetPhysical > 1 && rows.length > 1) {
+            initialRow = rows.find((r) => r.page.last >= targetPhysical) || rows[rows.length - 1];
+          }
+          if (initialRow) {
+            list.scrollTop = Math.max(0, initialRow.node.offsetTop - list.offsetTop);
+            currentPdfPage = initialRow.page?.last || 1;
+          }
           observer = new IntersectionObserver(updateVisible, { root: list });
-          rows.forEach(row => observer.observe(row.node)); updateVisible();
+          rows.forEach(row => observer.observe(row.node));
+          updateVisible();
+          if (initialRow) {
+            requestAnimationFrame(() => {
+              if (closed) return;
+              const targetTop = Math.max(0, initialRow.node.offsetTop - list.offsetTop);
+              if (Math.abs(list.scrollTop - targetTop) > 4) {
+                list.scrollTop = targetTop;
+                updateVisible();
+              }
+            });
+          }
         } else {
           const loadedAnnot = await annotPromise;
           annotationsByPage = loadedAnnot.strokes;
