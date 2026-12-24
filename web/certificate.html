@@ -23,13 +23,14 @@
     <h2>② 按设备安装学校 CA 证书</h2>
     <p>请先核对来源为学校内网 10.30.13.1、证书名称为 <strong>1Panel-CA</strong>。根证书会影响设备对网站的信任，仅安装学校确认的证书。</p>
     <details open>
-      <summary><strong>iPhone / iPad</strong></summary>
-      <a class="cert-button" href="http://10.30.13.1/ca/1Panel-CA.mobileconfig">下载 iPhone 描述文件</a>
+      <summary><strong>iPhone / iPad（适用 iOS 16～26 / iPadOS）</strong></summary>
+      <a class="cert-button" href="http://10.30.13.1/ca/1Panel-CA.mobileconfig">下载 iPhone / iPad 描述文件</a>
       <ol>
-        <li>在 Safari 点击下载，选择“允许”。</li>
-        <li>打开“设置 → 通用 → VPN 与设备管理”，找到“1Panel-CA 根证书”并安装。输入的是设备锁屏密码。</li>
-        <li>打开“设置 → 通用 → 关于本机 → 证书信任设置”，开启 <strong>1Panel-CA 的完全信任</strong>。只安装描述文件还不够。</li>
-        <li>回到 Safari，打开下方 HTTPS 手机端。之前添加过 HTTP 主屏幕图标的，请改用 HTTPS 地址重新添加。</li>
+        <li>请使用 <strong>Safari 浏览器</strong>打开本页（微信内点右上角“…”选择在默认浏览器打开），点上方按钮下载，弹窗点<strong>“允许”→“关闭”</strong>。</li>
+        <li>请在 8 分钟内打开系统<strong>“设置”</strong>，点顶部新增的<strong>“已下载描述文件”</strong>（若顶部未显示，进入“设置 → 通用 → VPN 与设备管理”找到 <strong>1Panel-CA</strong>）。</li>
+        <li>依次点右上角<strong>“安装”</strong> → 输入<strong>设备锁屏密码</strong> → 看到红色“未验证”提示无需担心，继续点<strong>“安装”</strong> → 底部确认<strong>“安装”</strong> → <strong>“完成”</strong>。</li>
+        <li>打开<strong>“设置 → 通用 → 关于本机”</strong>，<strong>滑到页面最底部</strong>点<strong>“证书信任设置”</strong>，开启 <strong>1Panel-CA</strong> 开关并在弹窗中点<strong>“继续”</strong>（只装描述文件不开启完全信任仍会报错）。</li>
+        <li>回到 Safari 打开下方 HTTPS 手机端；如需添加到主屏幕，点分享按钮（iOS 26 紧凑栏点右下角“•••”→ 分享；iPad 在右上角）→ 向下滑动点<strong>“添加到主屏幕”</strong>，保持<strong>“作为网页应用打开”</strong>开启后点“添加”。之前添加过 HTTP 主屏幕图标的，请删除旧图标后重新添加。</li>
       </ol>
     </details>
     <details>

@@ -20,11 +20,11 @@
     box.className = 'certificate-help';
     const message = document.createElement('p');
     message.textContent = !window.isSecureContext
-      ? '当前为 HTTP：图片和课件可直接投屏，不能使用摄像头和麦克风。需要直播或录课时，请使用安卓 App，或在 iPhone 安装证书后打开 HTTPS。'
-      : '扫码即可投屏图片和课件，无需安装证书。需要摄像头、麦克风或录课时，可使用安卓 App，或在 iPhone 安装证书后打开 HTTPS。';
+      ? '当前为 HTTP：图片和课件可直接投屏，不能使用摄像头和麦克风。需要直播或录课时，请使用安卓 App，或在 iPhone / iPad 安装信任证书后打开 HTTPS。'
+      : '扫码即可投屏图片和课件，无需安装证书。需要摄像头、麦克风或录课时，可使用安卓 App，或在 iPhone / iPad 安装信任证书后打开 HTTPS。';
     const guide = document.createElement('a');
     guide.href = new URL('certificate.html', base).href;
-    guide.textContent = 'iPhone 安装证书';
+    guide.textContent = 'iPhone / iPad 安装证书';
     guide.target = '_blank';
     guide.rel = 'noopener noreferrer';
     const secure = document.createElement('a');
