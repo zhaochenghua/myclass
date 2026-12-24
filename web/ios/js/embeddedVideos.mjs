@@ -3,9 +3,9 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
   const style = document.createElement('style');
   style.textContent = `
     .embedded-launch {padding:8px 12px;border:1px solid #64748b;border-radius:8px;background:#174b47;color:white;cursor:pointer;font:inherit;white-space:nowrap}
-    .embedded-overlay {position:fixed;inset:0;z-index:1400;background:#000e;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
+    .embedded-overlay {position:fixed;top:0;right:0;bottom:0;left:0;inset:0;width:100%;height:100%;z-index:1400;background:#000e;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
     .embedded-overlay[hidden],.embedded-launch[hidden] {display:none!important}
-    .embedded-card {width:min(100%,1100px);max-height:100%;overflow:auto;background:#111c26;color:white;padding:16px;border-radius:12px;box-sizing:border-box}
+    .embedded-card {width:100%;max-width:1100px;max-height:100%;overflow:auto;background:#111c26;color:white;padding:16px;border-radius:12px;box-sizing:border-box}
     .embedded-card video {display:block;position:relative;inset:auto;width:100%;height:auto;max-height:calc(var(--layout-height,100vh) * .7);object-fit:contain;background:black;transform:none}
     .embedded-card video[hidden] {display:none}
     .embedded-actions {display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}

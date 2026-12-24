@@ -4,14 +4,15 @@ let active = null;
 let sequence = 0;
 
 const css = `
-.app-dialog-shade{position:fixed;inset:0;z-index:30000;display:flex;align-items:center;justify-content:center;padding:12px;background:#10233d80;box-sizing:border-box;overscroll-behavior:contain}
-.app-dialog{box-sizing:border-box;width:min(460px,100%);max-height:100%;display:flex;flex-direction:column;overflow:hidden;background:#fff;color:#172b4d;border:1px solid #d8e3ed;border-radius:18px;box-shadow:0 18px 60px #0c213c40;font:16px/1.6 system-ui,-apple-system,sans-serif;text-align:left}
+.app-dialog-shade{position:fixed;top:0;right:0;bottom:0;left:0;inset:0;width:100%;height:100%;z-index:30000;display:flex;align-items:center;justify-content:center;padding:12px;background:#10233d80;box-sizing:border-box;overscroll-behavior:contain}
+.app-dialog{box-sizing:border-box;width:100%;max-width:460px;max-height:100%;display:flex;flex-direction:column;overflow:hidden;background:#fff;color:#172b4d;border:1px solid #d8e3ed;border-radius:18px;box-shadow:0 18px 60px #0c213c40;font:16px/1.6 system-ui,-apple-system,sans-serif;text-align:left}
 .app-dialog header{display:flex;align-items:center;gap:12px;padding:14px 18px 8px;flex:none}.app-dialog h2{flex:1;margin:0;font:600 19px/1.4 system-ui;overflow-wrap:anywhere}
 .app-dialog button{font:inherit;cursor:pointer;min-height:44px;border-radius:10px;padding:8px 14px;border:1px solid #cbd8e5;background:#f5f8fb;color:#294966;touch-action:manipulation}
 .app-dialog button:focus-visible{outline:3px solid #6fa9eb;outline-offset:-3px}
 .app-dialog .app-dialog-close{width:40px;min-height:40px;padding:0;flex:none;font-size:24px;border:0;background:transparent;color:#60758b}
 .app-dialog-message{margin:0;padding:2px 18px 16px;min-height:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;overscroll-behavior:contain}
 .app-dialog footer{display:flex;flex-wrap:wrap;gap:10px;padding:12px 18px 16px;border-top:1px solid #e9eff5;flex:none}.app-dialog footer button{flex:1;min-width:120px}
+html.legacy-flex-gap .app-dialog footer button + button{margin-left:10px}
 .app-dialog .app-dialog-confirm{background:#1769c2;border-color:#1769c2;color:#fff}.app-dialog .app-dialog-danger{background:#bd3444;border-color:#bd3444}
 `;
 

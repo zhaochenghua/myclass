@@ -15,7 +15,7 @@ import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewar
 import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261221-fs1';
 import { buildStoreZipBlob } from './simpleZip.mjs?v=20261223-batchops1';
 import { createDocumentPreview } from './documentPreview.mjs?v=20261223-prepjump1';
-import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261122-dialog';
+import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261224-fix7';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261222-prep4';
 import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
 import { openImageCropper, openCoursewareSnipDialog } from './imageCropper.mjs?v=20261222-prep3';
