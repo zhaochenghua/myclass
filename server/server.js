@@ -1025,6 +1025,40 @@ app.put(`${PATH_PREFIX}/api/courseware/:id/pin`, requireAuth, express.json(), as
   }
 });
 
+// 保存课件播放页码进度（手机/平板翻页或结束播放时主动落盘，避免大屏未回传前退出导致丢失）
+app.put(`${PATH_PREFIX}/api/courseware/progress`, requireAuth, express.json(), async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const page = Math.floor(Number(body.page));
+    let pageCount = Math.floor(Number(body.pageCount));
+    const classId = typeof body.classId === 'string' ? body.classId.trim() : '';
+    let url = typeof body.url === 'string' ? body.url.trim() : '';
+    const id = typeof body.id === 'string' ? body.id.trim() : '';
+    if ((!url || !Number.isInteger(pageCount) || pageCount < 1) && (id || url)) {
+      const items = await coursewareStore.readIndex();
+      let pathname = '';
+      if (url) {
+        try { pathname = new URL(url, 'http://local').pathname; } catch { pathname = ''; }
+      }
+      const matched = items.find((entry) => (id && entry.id === id) || (pathname && entry.url === pathname));
+      if (matched) {
+        if (!url) url = matched.url;
+        if (!Number.isInteger(pageCount) || pageCount < 1) {
+          pageCount = Number(matched.pageCount) || Number(matched.conversion?.statePages?.length) || page;
+        }
+      }
+    }
+    if (!url || !Number.isInteger(page) || page < 1 || !Number.isInteger(pageCount) || pageCount < page) {
+      res.status(400).json({ error: '无效的播放进度参数' });
+      return;
+    }
+    const saved = await coursewareStore.savePlayback(req.user.id, url, page, pageCount, classId);
+    res.set('Cache-Control', 'no-store').json({ ok: Boolean(saved), page, pageCount });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // 课件重命名
 app.put(`${PATH_PREFIX}/api/courseware/:id/rename`, requireAuth, express.json(), async (req, res, next) => {
   try {

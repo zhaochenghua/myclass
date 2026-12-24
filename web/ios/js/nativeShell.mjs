@@ -44,14 +44,14 @@ export function setupNativeShell(ctx) {
     if (screen.panel) return screen.panel;
     const panel = document.createElement('div');
     panel.hidden = true;
-    panel.style.cssText = 'position:fixed;inset:0;z-index:2500;display:none;flex-direction:column;' +
-      'align-items:center;justify-content:center;gap:18px;background:#0b1220;color:#fff;text-align:center;' +
-      'padding:24px;font-size:16px';
+    panel.style.cssText = 'position:fixed;top:0;right:0;bottom:0;left:0;inset:0;width:100%;height:100%;z-index:2500;' +
+      'display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;' +
+      'background:#0b1220;color:#fff;text-align:center;padding:24px;font-size:16px;box-sizing:border-box';
     const title = document.createElement('div');
     title.textContent = '共享屏幕';
     title.style.cssText = 'font-size:26px;font-weight:600';
     const status = document.createElement('div');
-    status.style.cssText = 'opacity:.85;line-height:1.6;max-width:28em';
+    status.style.cssText = 'opacity:.85;line-height:1.6;max-width:28em;margin:18px 0';
     const stop = document.createElement('button');
     stop.type = 'button';
     stop.className = 'btn btn-primary';

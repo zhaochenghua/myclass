@@ -5,9 +5,11 @@
 // 服务端若只提供了旧版 UMD 构建，则自动回退。
 
 const PDFJS_VERSION = '?v=5.4.530';
-const PDFJS_LEGACY_VERSION = '?v=3.11.174-legacy1';
+const PDFJS_LEGACY_VERSION = '?v=3.11.174-c70';
 const PDFJS_MJS = '../vendor/pdfjs/build/pdf.min.mjs';
 const PDFJS_WORKER_MJS = '../vendor/pdfjs/build/pdf.worker.min.mjs';
+const PDFJS_C70_SCRIPT = './vendor/pdfjs-c70/pdf.min.js';
+const PDFJS_C70_WORKER = './vendor/pdfjs-c70/pdf.worker.min.js';
 const PDFJS_UMD_CANDIDATES = [
   '../vendor/pdfjs/legacy/build/pdf.min.js',
   '../vendor/pdfjs/build/pdf.min.js'
@@ -76,16 +78,24 @@ function loadLegacyPdfJs() {
   if (legacyPromise) return legacyPromise;
   ensureLegacyArrayAt();
   legacyPromise = (async () => {
-    for (let index = 0; index < PDFJS_UMD_CANDIDATES.length; index += 1) {
+    // 旧版 WebView（如安卓 9 Chrome 74）不支持 pdfjs 3.x 官方 legacy 包里的 ?. / ?? / #private 语法，
+    // 优先加载经 Chrome 70 目标转译的 pdfjs-c70 构建；现代浏览器作为兜底候选保留。
+    const scripts = window.__myclassLegacyMode
+      ? [PDFJS_C70_SCRIPT, ...PDFJS_UMD_CANDIDATES]
+      : [...PDFJS_UMD_CANDIDATES, PDFJS_C70_SCRIPT];
+    const workers = window.__myclassLegacyMode
+      ? [PDFJS_C70_WORKER, ...PDFJS_UMD_WORKER]
+      : [...PDFJS_UMD_WORKER, PDFJS_C70_WORKER];
+    for (let index = 0; index < scripts.length; index += 1) {
       try {
         // UMD describes the module format, not browser compatibility. Use the
         // actual legacy build and its matching worker on older WebViews.
         const previous = window.pdfjsLib;
-        await loadScript(`${PDFJS_UMD_CANDIDATES[index]}${PDFJS_LEGACY_VERSION}`);
+        await loadScript(`${scripts[index]}${PDFJS_LEGACY_VERSION}`);
         const lib = window.pdfjsLib;
         if (!lib?.getDocument || lib === previous) continue;
         fallbackIndex = index;
-        lib.GlobalWorkerOptions.workerSrc = `${PDFJS_UMD_WORKER[index]}${PDFJS_LEGACY_VERSION}`;
+        lib.GlobalWorkerOptions.workerSrc = `${workers[index]}${PDFJS_LEGACY_VERSION}`;
         legacyLibrary = lib;
         return lib;
       } catch {
