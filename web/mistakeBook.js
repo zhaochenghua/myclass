@@ -63,20 +63,23 @@
       error: '',
       session: null,
       exams: [],
-      selectedExamId: '',
-      examInfo: null,
-      subjects: [],
-      selectedSubjectId: '',
+      subjectNames: [],
+      selectedSubjectName: '',
+      checkedExamIds: new Set(),
+      classes: [], // [{ id, name, classDim }]
       selectedClassId: '',
+      selectedClassName: '',
+      examMetaCache: new Map(), // examId -> { version, subjects }
+      examDataCache: new Map(), // `${examId}::${subjectId}::${classId}` -> { examName, subjectName, className, questions, students, imageMap }
+      rosterStudents: [], // [{ key, studentId, name, code, score }]
       mode: 'student', // 'student' | 'class'
       includePartial: true,
       includeBlank: true,
-      appendMode: false,
+      batchAutoPack: true,
       rateThreshold: 70,
       studentQuery: '',
       activeStudentKey: '',
-      checkedStudentKeys: new Set(),
-      loadedExam: null // { examName, subjectName, className, questions, students, imageMap }
+      checkedStudentKeys: new Set()
     },
     editingQuestionId: null,
     draftImages: [],
@@ -273,17 +276,13 @@
         <div class="mb-workspace">
           <!-- 左侧控制面板 -->
           <aside class="mb-sidebar">
-            <!-- 1. 从晨计导入 -->
+            <!-- 1. 从晨计导入（纯浏览器端直连晨计，不依赖后端联网） -->
             <section class="mb-card">
               <div class="mb-card-header">
                 <h3>1. 从晨计提取错题</h3>
                 <button type="button" class="btn-secondary btn-sm" id="mbChenjiConnectBtn">连接晨计</button>
               </div>
               <div id="mbChenjiControls" hidden>
-                <label class="mb-field">
-                  <span>选择考试</span>
-                  <select id="mbExamSelect"></select>
-                </label>
                 <div class="mb-row-2">
                   <label class="mb-field">
                     <span>学科</span>
@@ -294,19 +293,28 @@
                     <select id="mbClassSelect"></select>
                   </label>
                 </div>
-                <div style="display:flex;gap:0.5rem;align-items:center;margin-top:0.45rem;flex-wrap:wrap">
-                  <button type="button" class="btn-primary" id="mbLoadExamDataBtn" style="width:auto;padding:0.46rem 0.9rem;font-size:0.84rem">加载本班错题数据</button>
-                  <label class="mb-check" title="勾选后可把多次考试的错题合并到同一份错题集">
-                    <input type="checkbox" id="mbAppendMode"> 追加合并
-                  </label>
+
+                <div class="mb-field" style="margin-top:0.55rem">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:0.4rem">
+                    <span>选择考试（可多选，合并近几场错题）</span>
+                    <span class="mb-badge" id="mbCheckedExamBadge">已选 0 场</span>
+                  </div>
+                  <div class="mb-quick-bar" id="mbExamQuickBar">
+                    <button type="button" data-recent="1">近1场</button>
+                    <button type="button" data-recent="3">近3场</button>
+                    <button type="button" data-recent="5">近5场</button>
+                    <button type="button" data-recent="all">全选</button>
+                    <button type="button" data-recent="0">清空</button>
+                  </div>
+                  <div class="mb-exam-list" id="mbExamList"></div>
                 </div>
               </div>
-              <p class="mb-chenji-status" id="mbChenjiStatus">点击「连接晨计」即可直接拉取学生逐题作答与试题图片；也可直接点击上方「手动添加题目」或「载入示例错题」。</p>
+              <p class="mb-chenji-status" id="mbChenjiStatus">由浏览器直接请求晨计平台（后端无需联网）。点击「连接晨计」即可按学生/多场考试批量提取错题；也可手动添加题目或载入示例。</p>
 
-              <!-- 晨计数据加载后的筛选区 -->
+              <!-- 晨计数据筛选区：按学生（单选/批量）或按班级高频 -->
               <div id="mbChenjiFilterArea" hidden style="margin-top:0.75rem;padding-top:0.75rem;border-top:1px solid rgba(255,255,255,0.08)">
                 <div class="mb-seg" id="mbSourceModeSeg" style="margin-bottom:0.65rem">
-                  <button type="button" class="is-active" data-mode="student">按学生个人错题</button>
+                  <button type="button" class="is-active" data-mode="student">按学生错题（单人/批量）</button>
                   <button type="button" data-mode="class">按班级高频错题</button>
                 </div>
 
@@ -315,14 +323,15 @@
                   <div class="mb-checks" style="margin-bottom:0.55rem">
                     <label class="mb-check"><input type="checkbox" id="mbIncludePartial" checked> 含部分得分</label>
                     <label class="mb-check"><input type="checkbox" id="mbIncludeBlank" checked> 含未作答</label>
+                    <label class="mb-check" style="grid-column:1 / -1"><input type="checkbox" id="mbBatchAutoPack" checked> 批量生成时自动紧凑排版（省纸）</label>
                   </div>
                   <label class="mb-field">
-                    <input type="search" id="mbStudentSearch" placeholder="搜索学生姓名或学号...">
+                    <input type="search" id="mbStudentSearch" placeholder="搜索学生姓名或学号（点击姓名立即生成该生错题）...">
                   </label>
-                  <div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.35rem">
-                    <button type="button" class="btn-secondary btn-sm" id="mbCheckAllMistakeStudentsBtn">全选有错题学生</button>
+                  <div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.35rem;align-items:center">
+                    <button type="button" class="btn-secondary btn-sm" id="mbCheckAllStudentsBtn">全选学生</button>
                     <button type="button" class="btn-secondary btn-sm" id="mbUncheckAllStudentsBtn">取消全选</button>
-                    <button type="button" class="btn-primary btn-sm" id="mbBatchBuildBtn" style="width:auto;margin-left:auto" hidden>批量生成所选 (0人)</button>
+                    <button type="button" class="btn-primary btn-sm" id="mbBatchBuildBtn" style="width:auto;margin-left:auto" hidden>批量生成所选</button>
                   </div>
                   <div class="mb-student-list" id="mbStudentList"></div>
                 </div>
@@ -336,7 +345,7 @@
                     </div>
                     <input type="range" id="mbRateThreshold" min="20" max="100" step="5" value="70">
                   </div>
-                  <button type="button" class="btn-primary" id="mbApplyClassFilterBtn" style="padding:0.48rem;font-size:0.85rem">生成班级高频错题集</button>
+                  <button type="button" class="btn-primary" id="mbApplyClassFilterBtn" style="padding:0.48rem;font-size:0.85rem">生成所选考试班级高频错题集</button>
                 </div>
               </div>
             </section>
@@ -671,13 +680,29 @@
       applyPreviewZoom();
     });
 
-    // 晨计连接与筛选
+    // 晨计连接与筛选（纯浏览器端发起请求）
     el('mbChenjiConnectBtn').addEventListener('click', () => connectChenji());
-    el('mbExamSelect').addEventListener('change', onExamSelected);
-    el('mbSubjectSelect').addEventListener('change', onSubjectSelected);
-    el('mbClassSelect').addEventListener('change', e => { state.chenji.selectedClassId = e.target.value; });
-    el('mbAppendMode').addEventListener('change', e => { state.chenji.appendMode = e.target.checked; });
-    el('mbLoadExamDataBtn').addEventListener('click', loadSelectedExamMistakes);
+    el('mbSubjectSelect').addEventListener('change', onSubjectChanged);
+    el('mbClassSelect').addEventListener('change', onClassChanged);
+
+    el('mbExamQuickBar').addEventListener('click', e => {
+      const btn = e.target.closest('button[data-recent]');
+      if (!btn) return;
+      const list = getSubjectExams();
+      state.chenji.checkedExamIds.clear();
+      const val = btn.dataset.recent;
+      if (val === 'all') {
+        list.forEach(ex => state.chenji.checkedExamIds.add(String(ex.id)));
+      } else {
+        const n = Number(val) || 0;
+        list.slice(0, n).forEach(ex => state.chenji.checkedExamIds.add(String(ex.id)));
+      }
+      renderChenjiExamList();
+      updateBatchBtn();
+      if (state.chenji.activeStudentKey && state.chenji.checkedExamIds.size) {
+        generateForSingleStudent(state.chenji.activeStudentKey);
+      }
+    });
 
     el('mbSourceModeSeg').addEventListener('click', e => {
       const btn = e.target.closest('button[data-mode]');
@@ -690,24 +715,30 @@
 
     el('mbIncludePartial').addEventListener('change', e => {
       state.chenji.includePartial = e.target.checked;
-      renderChenjiStudentList();
-      if (state.chenji.activeStudentKey) applyStudentMistakes(state.chenji.activeStudentKey);
+      if (state.chenji.activeStudentKey && state.chenji.checkedExamIds.size) {
+        generateForSingleStudent(state.chenji.activeStudentKey);
+      }
     });
     el('mbIncludeBlank').addEventListener('change', e => {
       state.chenji.includeBlank = e.target.checked;
-      renderChenjiStudentList();
-      if (state.chenji.activeStudentKey) applyStudentMistakes(state.chenji.activeStudentKey);
+      if (state.chenji.activeStudentKey && state.chenji.checkedExamIds.size) {
+        generateForSingleStudent(state.chenji.activeStudentKey);
+      }
+    });
+    el('mbBatchAutoPack').addEventListener('change', e => {
+      state.chenji.batchAutoPack = e.target.checked;
     });
     el('mbStudentSearch').addEventListener('input', e => {
       state.chenji.studentQuery = e.target.value.trim().toLowerCase();
       renderChenjiStudentList();
     });
-    el('mbCheckAllMistakeStudentsBtn').addEventListener('click', () => {
-      const loaded = state.chenji.loadedExam;
-      if (!loaded) return;
+    el('mbCheckAllStudentsBtn').addEventListener('click', () => {
       state.chenji.checkedStudentKeys.clear();
-      for (const s of loaded.students) {
-        if (getStudentMistakeQuestions(s).length > 0) state.chenji.checkedStudentKeys.add(s.key);
+      const q = state.chenji.studentQuery;
+      for (const s of state.chenji.rosterStudents) {
+        if (!q || s.name.toLowerCase().includes(q) || String(s.code || '').toLowerCase().includes(q)) {
+          state.chenji.checkedStudentKeys.add(s.key);
+        }
       }
       renderChenjiStudentList();
     });
@@ -805,8 +836,40 @@
   }
 
   // =========================================================================
-  // 晨计连接与考试错题加载
+  // 晨计连接与多场考试 / 多学生错题加载（纯浏览器端直连，后端无需联网）
   // =========================================================================
+  function getSubjectExams() {
+    const subName = state.chenji.selectedSubjectName;
+    if (!subName) return state.chenji.exams;
+    return state.chenji.exams.filter(ex => (ex.subjects || []).some(s => s.name === subName));
+  }
+
+  function getCheckedExams() {
+    return getSubjectExams().filter(ex => state.chenji.checkedExamIds.has(String(ex.id)));
+  }
+
+  async function getExamMeta(exam) {
+    const key = String(exam.id);
+    if (state.chenji.examMetaCache.has(key)) return state.chenji.examMetaCache.get(key);
+    const mod = await loadChenjiModule();
+    const meta = await mod.loadChenjiClasses({ session: state.chenji.session, exam });
+    state.chenji.examMetaCache.set(key, meta);
+    return meta;
+  }
+
+  function resolveSubjectAndClass(meta, exam) {
+    const subName = state.chenji.selectedSubjectName;
+    const subject = (meta?.subjects || []).find(s => s.name === subName) || (meta?.subjects || [])[0] || null;
+    if (!subject) return null;
+    const targetId = String(state.chenji.selectedClassId || '');
+    const targetName = String(state.chenji.selectedClassName || '');
+    const classInfo = (subject.classes || []).find(c => String(c.id) === targetId)
+      || (targetName ? (subject.classes || []).find(c => c.name === targetName) : null)
+      || null;
+    if (!classInfo) return null;
+    return { subject, classInfo, version: meta.version || '' };
+  }
+
   async function connectChenji(creds = null) {
     const token = hostCtx?.getToken?.();
     if (!token) {
@@ -816,7 +879,7 @@
     const btn = el('mbChenjiConnectBtn');
     btn.disabled = true;
     btn.textContent = '连接中...';
-    setChenjiStatus('正在连接晨计并获取考试列表...');
+    setChenjiStatus('正在由浏览器直连晨计并获取考试列表...');
     try {
       const mod = await loadChenjiModule();
       const res = await mod.loadChenjiExams({
@@ -827,18 +890,24 @@
       state.chenji.connected = true;
       state.chenji.session = res.session;
       state.chenji.exams = res.exams || [];
+      state.chenji.examMetaCache.clear();
+      state.chenji.examDataCache.clear();
+      state.chenji.rosterStudents = [];
+      state.chenji.checkedStudentKeys.clear();
+      state.chenji.activeStudentKey = '';
       el('mbChenjiControls').hidden = false;
       btn.textContent = '刷新考试';
 
-      const examSel = el('mbExamSelect');
-      examSel.innerHTML = state.chenji.exams.length
-        ? state.chenji.exams.map(ex => `<option value="${escapeHtml(ex.id)}">${escapeHtml(ex.name)}</option>`).join('')
-        : '<option value="">暂无考试</option>';
+      const subNames = [...new Set(state.chenji.exams.flatMap(ex => (ex.subjects || []).map(s => s.name)).filter(Boolean))];
+      state.chenji.subjectNames = subNames;
+      const subSel = el('mbSubjectSelect');
+      subSel.innerHTML = subNames.length
+        ? subNames.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('')
+        : '<option value="">暂无学科</option>';
+      state.chenji.selectedSubjectName = subNames[0] || '';
 
-      if (state.chenji.exams.length) {
-        state.chenji.selectedExamId = state.chenji.exams[0].id;
-        setChenjiStatus(`已连接晨计（${res.session.userName || res.session.account}），共 ${state.chenji.exams.length} 场考试。`);
-        await onExamSelected();
+      if (state.chenji.exams.length && state.chenji.selectedSubjectName) {
+        await onSubjectChanged();
       } else {
         setChenjiStatus('已连接晨计，但未查询到可用考试。');
       }
@@ -847,7 +916,7 @@
         el('mbChenjiAccountInput').value = error.account || '';
         el('mbChenjiLoginError').hidden = true;
         el('mbChenjiLoginModal').hidden = false;
-        setChenjiStatus('首次使用请在弹窗中输入你的晨计账号密码。');
+        setChenjiStatus('首次使用请在弹窗中输入你的晨计账号密码（仅加密保存于本地，请求由浏览器直连晨计）。');
       } else {
         setChenjiStatus(error?.message || '连接晨计失败', true);
         if (creds) throw error;
@@ -858,62 +927,70 @@
     }
   }
 
-  async function onExamSelected() {
-    const examId = el('mbExamSelect').value;
-    state.chenji.selectedExamId = examId;
-    const exam = state.chenji.exams.find(x => String(x.id) === String(examId));
-    if (!exam || !state.chenji.session) return;
-    setChenjiStatus(`正在读取「${exam.name}」的学科与班级...`);
-    try {
-      const mod = await loadChenjiModule();
-      const res = await mod.loadChenjiClasses({ session: state.chenji.session, exam });
-      state.chenji.examInfo = res.examInfo;
-      state.chenji.subjects = res.subjects || [];
-      const subSel = el('mbSubjectSelect');
-      subSel.innerHTML = state.chenji.subjects.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('');
-      if (state.chenji.subjects.length) {
-        state.chenji.selectedSubjectId = String(state.chenji.subjects[0].id);
-        onSubjectSelected();
-      }
-      setChenjiStatus(`已就绪：${exam.name}，请选择学科与班级后点击「加载本班错题数据」。`);
-    } catch (err) {
-      setChenjiStatus(err?.message || '读取学科与班级失败', true);
-    }
-  }
+  async function onSubjectChanged() {
+    state.chenji.selectedSubjectName = el('mbSubjectSelect').value;
+    const exams = getSubjectExams();
+    state.chenji.checkedExamIds.clear();
+    if (exams.length) state.chenji.checkedExamIds.add(String(exams[0].id));
+    renderChenjiExamList();
 
-  function onSubjectSelected() {
-    const subId = el('mbSubjectSelect').value;
-    state.chenji.selectedSubjectId = subId;
-    const sub = state.chenji.subjects.find(s => String(s.id) === String(subId));
-    const classes = sub?.classes || [];
-    const clsSel = el('mbClassSelect');
-    clsSel.innerHTML = classes.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('');
-    state.chenji.selectedClassId = classes[0] ? String(classes[0].id) : '';
-  }
-
-  async function loadSelectedExamMistakes() {
-    const exam = state.chenji.exams.find(x => String(x.id) === String(state.chenji.selectedExamId));
-    const subject = state.chenji.subjects.find(s => String(s.id) === String(state.chenji.selectedSubjectId));
-    const classInfo = (subject?.classes || []).find(c => String(c.id) === String(state.chenji.selectedClassId));
-    const session = state.chenji.session;
-    if (!exam || !subject || !classInfo || !session) {
-      notify('请先选择考试、学科和班级', 'error');
+    if (!exams.length) {
+      state.chenji.classes = [];
+      el('mbClassSelect').innerHTML = '<option value="">暂无班级</option>';
+      el('mbChenjiFilterArea').hidden = true;
+      setChenjiStatus('该学科暂无已发布成绩的考试。');
       return;
     }
 
-    const btn = el('mbLoadExamDataBtn');
-    btn.disabled = true;
-    btn.textContent = '拉取中...';
-    setChenjiStatus('正在拉取试卷题目与本班学生逐题作答...');
-
+    setChenjiStatus(`正在读取「${exams[0].name}」的班级列表...`);
     try {
-      const mod = await loadChenjiModule();
-      const reportBody = {
+      const meta = await getExamMeta(exams[0]);
+      const subject = (meta.subjects || []).find(s => s.name === state.chenji.selectedSubjectName) || (meta.subjects || [])[0];
+      const classes = subject?.classes || [];
+      state.chenji.classes = classes;
+      const clsSel = el('mbClassSelect');
+      clsSel.innerHTML = classes.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('');
+      state.chenji.selectedClassId = classes[0] ? String(classes[0].id) : '';
+      state.chenji.selectedClassName = classes[0] ? classes[0].name : '';
+      if (classes.length) {
+        await onClassChanged();
+      } else {
+        el('mbChenjiFilterArea').hidden = true;
+        setChenjiStatus('最近一场考试暂无已上传成绩的班级。');
+      }
+    } catch (err) {
+      setChenjiStatus(err?.message || '读取班级列表失败', true);
+    }
+  }
+
+  async function onClassChanged() {
+    const clsId = el('mbClassSelect').value;
+    const cls = state.chenji.classes.find(c => String(c.id) === String(clsId));
+    state.chenji.selectedClassId = cls ? String(cls.id) : '';
+    state.chenji.selectedClassName = cls ? cls.name : '';
+    state.chenji.activeStudentKey = '';
+    state.chenji.checkedStudentKeys.clear();
+    renderChenjiExamList();
+    if (!cls) return;
+    await loadRosterForSelectedClass();
+  }
+
+  async function loadRosterForSelectedClass() {
+    const exams = getSubjectExams();
+    if (!exams.length || !state.chenji.selectedClassId) return;
+    setChenjiStatus(`正在读取「${state.chenji.selectedClassName}」学生名单...`);
+    try {
+      const exam = exams[0];
+      const meta = await getExamMeta(exam);
+      const resolved = resolveSubjectAndClass(meta, exam);
+      if (!resolved) throw new Error('未能匹配当前班级，请切换班级重试');
+      const session = state.chenji.session;
+      const statsSheet = await chenjiPostDirect(session, '/api/edu/halo/get_report_sheet', {
         report_id: exam.id,
         choice_label_code: '0',
-        exam_subject: Number(subject.id) || subject.id,
+        exam_subject: Number(resolved.subject.id) || resolved.subject.id,
         config_group_id: exam.configGroupId,
-        version: state.chenji.examInfo?.version || '',
+        version: resolved.version,
         with_assign_score: false,
         with_weight_score: false,
         with_convert_score: false,
@@ -921,214 +998,325 @@
         with_art_student: true,
         with_sport_student: true,
         campus_ids: [session.campusId],
-        class_ids: [classInfo.id],
-        class_dim: classInfo.classDim === 2 ? 2 : 1,
+        class_ids: [resolved.classInfo.id],
+        class_dim: resolved.classInfo.classDim === 2 ? 2 : 1,
         school_id: session.schoolId,
-        report_level: 1
-      };
-
-      const [sheet, statsSheet] = await Promise.all([
-        chenjiPostDirect(session, '/api/edu/halo/get_report_sheet', { ...reportBody, sheet_types: [22] }),
-        chenjiPostDirect(session, '/api/edu/halo/get_report_sheet', { ...reportBody, sheet_types: [1, 7, 15] })
-      ]);
-
-      const tree = sheet?.question_answer_detail?.questions;
-      const collected = collectPaperQuestions(tree);
-      if (!collected.length) throw new Error('该班级暂无逐题分析数据');
-
-      const paperQuestions = collected.map(({ node, section }, idx) => {
-        const pq = node.paper_question || {};
-        const q = pq.question || {};
-        const options = [];
-        for (const group of Array.isArray(q.option_groups) ? q.option_groups : []) {
-          for (const opt of Array.isArray(group?.options) ? group.options : []) {
-            options.push({
-              title: String(opt?.title ?? '').trim() || String(options.length + 1),
-              html: String(opt?.content ?? '')
-            });
-          }
-        }
-        const answer = (Array.isArray(q.answers) ? q.answers : [])
-          .map(it => String(it?.content ?? '').trim()).filter(Boolean).join(' / ');
-        const analysisHtml = (Array.isArray(q.analyses) ? q.analyses : [])
-          .map(it => String(it?.content ?? '').trim()).filter(Boolean).join('<br>');
-        const leafIds = collectLeafQuestionIds(node);
-        const primaryId = String(node.question_id || pq.id || q.id || '');
-        return {
-          idx,
-          questionId: primaryId,
-          leafIds: leafIds.length ? leafIds : (primaryId ? [primaryId] : []),
-          no: String(node.question_title || pq.name || idx + 1).trim(),
-          section,
-          stemHtml: String(q.stem?.content ?? ''),
-          options,
-          answer,
-          analysisHtml,
-          score: String(node.full_score ?? pq.score ?? '').trim(),
-          classRate: String(node.class_score_rate ?? '').trim()
-        };
+        report_level: 1,
+        sheet_types: [1, 7, 15]
       });
-
-      const markingPoints = mod.collectMarkingPointNodes(tree);
-      const allDistIds = [...new Set([
-        ...paperQuestions.flatMap(q => q.leafIds),
-        ...markingPoints.map(mp => mp.questionId).filter(Boolean)
-      ])];
-
-      let distMap = {};
-      if (allDistIds.length) {
-        const distRes = await chenjiPostDirect(session, '/api/edu/halo/get_question_student_answer_distribute', {
-          question_ids: allDistIds,
-          report_id: exam.id,
-          exam_subject: Number(subject.id) || subject.id,
-          version: state.chenji.examInfo?.version || '',
-          config_group_id: exam.configGroupId,
-          choice_label_code: '0',
-          class_ids: [classInfo.id]
-        });
-        distMap = distRes?.question_distribute_map || {};
-      }
-
-      setChenjiStatus(`已拉取 ${paperQuestions.length} 道题，正在缓存试题配图...`);
-      const imgRes = await mod.prefetchChenjiImages(paperQuestions, {
-        onProgress: p => {
-          if (p.total) setChenjiStatus(`正在缓存试题配图 ${p.done}/${p.total}...`);
-        }
-      });
-
-      // 解析学生列表与逐题矩阵
       const clean = v => (v === undefined || v === null ? '' : String(v).trim());
       const rawStudents = Array.isArray(statsSheet?.student_score?.student_reports)
         ? statsSheet.student_score.student_reports
         : [];
-      const studentsWithId = rawStudents.map(item => {
+      const roster = rawStudents.map((item, idx) => {
         const rows = Array.isArray(item?.subject_data_list) ? item.subject_data_list : [];
-        const data = rows.find(r => Number(r.subject_id) === Number(subject.id)) || rows[0] || {};
+        const data = rows.find(r => Number(r.subject_id) === Number(resolved.subject.id)) || rows[0] || {};
         const absent = Number(data.status) === 2 || data.score === '' || data.score === null || data.score === undefined;
+        const studentId = clean(item?.student_id);
+        const code = clean(item?.student_code);
+        const name = clean(item?.student_name);
         return {
-          studentId: clean(item?.student_id),
-          name: clean(item?.student_name),
-          code: clean(item?.student_code),
-          score: absent ? '' : clean(data.score),
-          classRank: absent ? '' : clean(data.class_rank),
-          campusRank: absent ? '' : clean(data.campus_rank),
-          absent
+          key: studentId || code || `${idx}-${name}`,
+          studentId,
+          code,
+          name,
+          latestScore: absent ? '' : clean(data.score)
         };
       }).filter(s => s.name);
 
-      const mpList = markingPoints.length ? markingPoints : paperQuestions.map(q => ({
-        questionId: q.questionId,
-        title: q.no,
-        questionType: q.options.length ? 1 : 3,
-        fullScore: q.score,
-        classRate: q.classRate
-      }));
-      const matrix = mod.buildChenjiScoreMatrix({ markingPoints: mpList, distMap, studentsWithId });
-
-      // 将 markingPoints 映射回 paperQuestions
-      const mpIndexByQid = new Map();
-      mpList.forEach((mp, idx) => {
-        if (mp.questionId) mpIndexByQid.set(String(mp.questionId), idx);
-      });
-
-      const students = matrix.students.map((st, sIdx) => {
-        const key = `${st.code || sIdx}-${st.name}`;
-        const perQ = paperQuestions.map(pq => {
-          if (st.absent || !Array.isArray(st.cells) || !st.cells.length) return { status: 'r', text: '' };
-          const matchedCells = [];
-          for (const lid of pq.leafIds) {
-            const cIdx = mpIndexByQid.get(String(lid));
-            if (cIdx !== undefined && st.cells[cIdx]) matchedCells.push({ mp: mpList[cIdx], cell: st.cells[cIdx] });
-          }
-          if (!matchedCells.length) {
-            // 兜底按题号前缀匹配
-            mpList.forEach((mp, cIdx) => {
-              if (st.cells[cIdx] && (mp.title === pq.no || String(mp.title).startsWith(`${pq.no}(`) || String(mp.title).startsWith(`${pq.no}.`))) {
-                matchedCells.push({ mp, cell: st.cells[cIdx] });
-              }
-            });
-          }
-          if (!matchedCells.length) return { status: 'r', text: '' };
-          const hasWrong = matchedCells.some(m => m.cell.s === 'w');
-          const hasPartial = matchedCells.some(m => m.cell.s === 'p');
-          const hasBlank = matchedCells.some(m => m.cell.s === 'b');
-          const status = hasWrong ? 'w' : (hasPartial ? 'p' : (hasBlank ? 'b' : 'r'));
-          const text = matchedCells.map(m => {
-            if (m.cell.s === 'b') return '未作答';
-            return m.mp?.questionType === 1 ? `选${m.cell.t}` : `${m.cell.t}分`;
-          }).join(' / ');
-          return { status, text };
-        });
-        return { key, ...st, perQ };
-      });
-
-      state.chenji.loadedExam = {
-        examName: exam.name,
-        subjectName: subject.name,
-        className: classInfo.name,
-        questions: paperQuestions,
-        students,
-        imageMap: imgRes.images || {}
-      };
-      state.chenji.activeStudentKey = '';
-      state.chenji.checkedStudentKeys.clear();
+      roster.sort((a, b) => a.code.localeCompare(b.code, 'zh-CN', { numeric: true }) || a.name.localeCompare(b.name, 'zh-CN'));
+      state.chenji.rosterStudents = roster;
       el('mbChenjiFilterArea').hidden = false;
       renderChenjiStudentList();
-      setChenjiStatus(`已加载「${classInfo.name} · ${subject.name}」：共 ${paperQuestions.length} 题、${students.length} 名学生。点击下方学生即可一键生成其个人错题集！`);
-      notify(`已加载 ${paperQuestions.length} 道题与 ${students.length} 名学生作答`, 'success');
+      setChenjiStatus(`已就绪：${state.chenji.selectedClassName}（${roster.length} 人）。勾选上方需要汇总的考试，点击学生姓名即可生成该生错题集，或勾选多名学生批量生成！`);
     } catch (err) {
-      setChenjiStatus(err?.message || '加载考试数据失败', true);
-      notify(err?.message || '加载考试数据失败', 'error');
-    } finally {
-      btn.disabled = false;
-      btn.textContent = '加载本班错题数据';
+      setChenjiStatus(err?.message || '读取学生名单失败', true);
     }
   }
 
-  function getStudentMistakeQuestions(student) {
-    const loaded = state.chenji.loadedExam;
-    if (!loaded || !student || student.absent) return [];
-    const results = [];
-    loaded.questions.forEach((pq, idx) => {
-      const info = student.perQ[idx];
-      if (!info) return;
-      const pick = info.status === 'w'
-        || (state.chenji.includePartial && info.status === 'p')
-        || (state.chenji.includeBlank && info.status === 'b');
-      if (!pick) return;
-      results.push(makeQuestion({
-        originalIndex: idx + 1,
-        no: pq.no,
-        source: `${loaded.examName} · 得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
-        stemHtml: sanitizeHtml(pq.stemHtml, loaded.imageMap),
-        options: pq.options.map(o => ({ title: o.title, html: sanitizeHtml(o.html, loaded.imageMap) })),
-        answer: sanitizeHtml(pq.answer, loaded.imageMap),
-        analysisHtml: sanitizeHtml(pq.analysisHtml, loaded.imageMap),
-        classRate: pq.classRate,
-        studentResult: info.text,
-        isWrong: true
-      }));
+  function renderChenjiExamList() {
+    const listEl = el('mbExamList');
+    const badge = el('mbCheckedExamBadge');
+    if (!listEl) return;
+    const exams = getSubjectExams();
+    const checkedCount = exams.filter(ex => state.chenji.checkedExamIds.has(String(ex.id))).length;
+    if (badge) badge.textContent = `已选 ${checkedCount} 场`;
+
+    listEl.innerHTML = exams.map(ex => {
+      const id = String(ex.id);
+      const checked = state.chenji.checkedExamIds.has(id);
+      const cacheKeyPrefix = `${id}::`;
+      const isCached = [...state.chenji.examDataCache.keys()].some(k => k.startsWith(cacheKeyPrefix) && k.endsWith(`::${state.chenji.selectedClassName}`));
+      return `
+        <label class="mb-exam-item${checked ? ' is-checked' : ''}">
+          <input type="checkbox" data-exam-id="${escapeHtml(id)}" ${checked ? 'checked' : ''}>
+          <span class="mb-exam-name" title="${escapeHtml(ex.name)}">${escapeHtml(ex.name)}</span>
+          ${isCached ? '<span class="mb-exam-tag" style="color:var(--accent)">已缓存</span>' : (ex.gradeName ? `<span class="mb-exam-tag">${escapeHtml(ex.gradeName)}</span>` : '')}
+        </label>
+      `;
+    }).join('') || '<p class="class-help" style="margin:0.3rem 0">暂无考试</p>';
+
+    listEl.querySelectorAll('input[data-exam-id]').forEach(cb => {
+      cb.addEventListener('change', () => {
+        const id = cb.dataset.examId;
+        if (cb.checked) state.chenji.checkedExamIds.add(id);
+        else state.chenji.checkedExamIds.delete(id);
+        renderChenjiExamList();
+        updateBatchBtn();
+        if (state.chenji.activeStudentKey && state.chenji.checkedExamIds.size) {
+          generateForSingleStudent(state.chenji.activeStudentKey);
+        }
+      });
     });
-    return results;
+  }
+
+  async function ensureExamLoaded(exam, progressPrefix = '') {
+    const cacheKey = `${exam.id}::${state.chenji.selectedSubjectName}::${state.chenji.selectedClassName}`;
+    if (state.chenji.examDataCache.has(cacheKey)) return state.chenji.examDataCache.get(cacheKey);
+
+    const mod = await loadChenjiModule();
+    const session = state.chenji.session;
+    const meta = await getExamMeta(exam);
+    const resolved = resolveSubjectAndClass(meta, exam);
+    if (!resolved) return null; // 本场考试没有该班数据则跳过
+
+    setChenjiStatus(`${progressPrefix}正在拉取「${exam.name}」试卷与逐题作答...`);
+    const reportBody = {
+      report_id: exam.id,
+      choice_label_code: '0',
+      exam_subject: Number(resolved.subject.id) || resolved.subject.id,
+      config_group_id: exam.configGroupId,
+      version: resolved.version,
+      with_assign_score: false,
+      with_weight_score: false,
+      with_convert_score: false,
+      with_visit_student: true,
+      with_art_student: true,
+      with_sport_student: true,
+      campus_ids: [session.campusId],
+      class_ids: [resolved.classInfo.id],
+      class_dim: resolved.classInfo.classDim === 2 ? 2 : 1,
+      school_id: session.schoolId,
+      report_level: 1
+    };
+
+    const [sheet, statsSheet] = await Promise.all([
+      chenjiPostDirect(session, '/api/edu/halo/get_report_sheet', { ...reportBody, sheet_types: [22] }),
+      chenjiPostDirect(session, '/api/edu/halo/get_report_sheet', { ...reportBody, sheet_types: [1, 7, 15] })
+    ]);
+
+    const tree = sheet?.question_answer_detail?.questions;
+    const collected = collectPaperQuestions(tree);
+    if (!collected.length) return null;
+
+    const paperQuestions = collected.map(({ node, section }, idx) => {
+      const pq = node.paper_question || {};
+      const q = pq.question || {};
+      const options = [];
+      for (const group of Array.isArray(q.option_groups) ? q.option_groups : []) {
+        for (const opt of Array.isArray(group?.options) ? group.options : []) {
+          options.push({
+            title: String(opt?.title ?? '').trim() || String(options.length + 1),
+            html: String(opt?.content ?? '')
+          });
+        }
+      }
+      const answer = (Array.isArray(q.answers) ? q.answers : [])
+        .map(it => String(it?.content ?? '').trim()).filter(Boolean).join(' / ');
+      const analysisHtml = (Array.isArray(q.analyses) ? q.analyses : [])
+        .map(it => String(it?.content ?? '').trim()).filter(Boolean).join('<br>');
+      const leafIds = collectLeafQuestionIds(node);
+      const primaryId = String(node.question_id || pq.id || q.id || '');
+      return {
+        idx,
+        questionId: primaryId,
+        leafIds: leafIds.length ? leafIds : (primaryId ? [primaryId] : []),
+        no: String(node.question_title || pq.name || idx + 1).trim(),
+        section,
+        stemHtml: String(q.stem?.content ?? ''),
+        options,
+        answer,
+        analysisHtml,
+        score: String(node.full_score ?? pq.score ?? '').trim(),
+        classRate: String(node.class_score_rate ?? '').trim()
+      };
+    });
+
+    const markingPoints = mod.collectMarkingPointNodes(tree);
+    const allDistIds = [...new Set([
+      ...paperQuestions.flatMap(q => q.leafIds),
+      ...markingPoints.map(mp => mp.questionId).filter(Boolean)
+    ])];
+
+    let distMap = {};
+    if (allDistIds.length) {
+      const distRes = await chenjiPostDirect(session, '/api/edu/halo/get_question_student_answer_distribute', {
+        question_ids: allDistIds,
+        report_id: exam.id,
+        exam_subject: Number(resolved.subject.id) || resolved.subject.id,
+        version: resolved.version,
+        config_group_id: exam.configGroupId,
+        choice_label_code: '0',
+        class_ids: [resolved.classInfo.id]
+      });
+      distMap = distRes?.question_distribute_map || {};
+    }
+
+    setChenjiStatus(`${progressPrefix}正在缓存「${exam.name}」试题配图...`);
+    const imgRes = await mod.prefetchChenjiImages(paperQuestions, {
+      onProgress: p => {
+        if (p.total) setChenjiStatus(`${progressPrefix}正在缓存「${exam.name}」配图 ${p.done}/${p.total}...`);
+      }
+    });
+
+    const clean = v => (v === undefined || v === null ? '' : String(v).trim());
+    const rawStudents = Array.isArray(statsSheet?.student_score?.student_reports)
+      ? statsSheet.student_score.student_reports
+      : [];
+    const studentsWithId = rawStudents.map(item => {
+      const rows = Array.isArray(item?.subject_data_list) ? item.subject_data_list : [];
+      const data = rows.find(r => Number(r.subject_id) === Number(resolved.subject.id)) || rows[0] || {};
+      const absent = Number(data.status) === 2 || data.score === '' || data.score === null || data.score === undefined;
+      return {
+        studentId: clean(item?.student_id),
+        name: clean(item?.student_name),
+        code: clean(item?.student_code),
+        score: absent ? '' : clean(data.score),
+        classRank: absent ? '' : clean(data.class_rank),
+        campusRank: absent ? '' : clean(data.campus_rank),
+        absent
+      };
+    }).filter(s => s.name);
+
+    const mpList = markingPoints.length ? markingPoints : paperQuestions.map(q => ({
+      questionId: q.questionId,
+      title: q.no,
+      questionType: q.options.length ? 1 : 3,
+      fullScore: q.score,
+      classRate: q.classRate
+    }));
+    const matrix = mod.buildChenjiScoreMatrix({ markingPoints: mpList, distMap, studentsWithId });
+
+    const mpIndexByQid = new Map();
+    mpList.forEach((mp, idx) => {
+      if (mp.questionId) mpIndexByQid.set(String(mp.questionId), idx);
+    });
+
+    const students = matrix.students.map((st, sIdx) => {
+      const raw = studentsWithId[sIdx] || {};
+      const perQ = paperQuestions.map(pq => {
+        if (st.absent || !Array.isArray(st.cells) || !st.cells.length) return { status: 'r', text: '' };
+        const matchedCells = [];
+        for (const lid of pq.leafIds) {
+          const cIdx = mpIndexByQid.get(String(lid));
+          if (cIdx !== undefined && st.cells[cIdx]) matchedCells.push({ mp: mpList[cIdx], cell: st.cells[cIdx] });
+        }
+        if (!matchedCells.length) {
+          mpList.forEach((mp, cIdx) => {
+            if (st.cells[cIdx] && (mp.title === pq.no || String(mp.title).startsWith(`${pq.no}(`) || String(mp.title).startsWith(`${pq.no}.`))) {
+              matchedCells.push({ mp, cell: st.cells[cIdx] });
+            }
+          });
+        }
+        if (!matchedCells.length) return { status: 'r', text: '' };
+        const hasWrong = matchedCells.some(m => m.cell.s === 'w');
+        const hasPartial = matchedCells.some(m => m.cell.s === 'p');
+        const hasBlank = matchedCells.some(m => m.cell.s === 'b');
+        const status = hasWrong ? 'w' : (hasPartial ? 'p' : (hasBlank ? 'b' : 'r'));
+        const text = matchedCells.map(m => {
+          if (m.cell.s === 'b') return '未作答';
+          return m.mp?.questionType === 1 ? `选${m.cell.t}` : `${m.cell.t}分`;
+        }).join(' / ');
+        return { status, text };
+      });
+      return { ...st, studentId: raw.studentId || '', perQ };
+    });
+
+    const bundle = {
+      examId: String(exam.id),
+      examName: exam.name,
+      subjectName: resolved.subject.name,
+      className: resolved.classInfo.name,
+      questions: paperQuestions,
+      students,
+      imageMap: imgRes.images || {}
+    };
+    state.chenji.examDataCache.set(cacheKey, bundle);
+    renderChenjiExamList();
+    return bundle;
+  }
+
+  async function ensureCheckedExamsLoaded() {
+    const exams = getCheckedExams();
+    if (!exams.length) {
+      notify('请先勾选至少 1 场考试', 'error');
+      return [];
+    }
+    const bundles = [];
+    for (let i = 0; i < exams.length; i++) {
+      const prefix = exams.length > 1 ? `[${i + 1}/${exams.length}] ` : '';
+      const bundle = await ensureExamLoaded(exams[i], prefix);
+      if (bundle) bundles.push(bundle);
+    }
+    return bundles;
+  }
+
+  function findStudentInBundle(bundle, rosterStudent) {
+    return bundle.students.find(s =>
+      (rosterStudent.studentId && s.studentId && s.studentId === rosterStudent.studentId)
+      || (rosterStudent.code && s.code && s.code === rosterStudent.code)
+      || s.name === rosterStudent.name
+    ) || null;
+  }
+
+  function collectStudentMistakesAcrossBundles(rosterStudent, bundles) {
+    const items = [];
+    let seq = 1;
+    for (const bundle of bundles) {
+      const st = findStudentInBundle(bundle, rosterStudent);
+      if (!st || st.absent) continue;
+      bundle.questions.forEach((pq, idx) => {
+        const info = st.perQ[idx];
+        if (!info) return;
+        const pick = info.status === 'w'
+          || (state.chenji.includePartial && info.status === 'p')
+          || (state.chenji.includeBlank && info.status === 'b');
+        if (!pick) return;
+        const multiExam = bundles.length > 1;
+        items.push(makeQuestion({
+          originalIndex: seq++,
+          no: multiExam ? `${seq - 1}（原${pq.no}）` : pq.no,
+          source: `${bundle.examName} · 得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
+          stemHtml: sanitizeHtml(pq.stemHtml, bundle.imageMap),
+          options: pq.options.map(o => ({ title: o.title, html: sanitizeHtml(o.html, bundle.imageMap) })),
+          answer: sanitizeHtml(pq.answer, bundle.imageMap),
+          analysisHtml: sanitizeHtml(pq.analysisHtml, bundle.imageMap),
+          classRate: pq.classRate,
+          studentResult: info.text,
+          isWrong: true
+        }));
+      });
+    }
+    return items;
   }
 
   function renderChenjiStudentList() {
     const listEl = el('mbStudentList');
-    const loaded = state.chenji.loadedExam;
-    if (!listEl || !loaded) return;
+    if (!listEl) return;
     const q = state.chenji.studentQuery;
-    const filtered = loaded.students.filter(s => !q || s.name.toLowerCase().includes(q) || String(s.code || '').toLowerCase().includes(q));
+    const filtered = state.chenji.rosterStudents.filter(s =>
+      !q || s.name.toLowerCase().includes(q) || String(s.code || '').toLowerCase().includes(q)
+    );
 
     listEl.innerHTML = filtered.map(s => {
-      const count = getStudentMistakeQuestions(s).length;
       const checked = state.chenji.checkedStudentKeys.has(s.key);
       const active = state.chenji.activeStudentKey === s.key;
-      const meta = s.absent ? '缺考' : `${s.score ? s.score + '分 · ' : ''}错 ${count} 题`;
+      const meta = [s.code ? `学号 ${s.code}` : '', s.latestScore ? `最近 ${s.latestScore}分` : ''].filter(Boolean).join(' · ');
       return `
         <div class="mb-student-item${active ? ' is-active' : ''}" data-student-key="${escapeHtml(s.key)}">
-          <input type="checkbox" data-check-key="${escapeHtml(s.key)}" ${checked ? 'checked' : ''} ${s.absent || !count ? 'disabled' : ''}>
+          <input type="checkbox" data-check-key="${escapeHtml(s.key)}" ${checked ? 'checked' : ''}>
           <span class="mb-student-name">${escapeHtml(s.name)}</span>
-          <span class="mb-student-meta">${escapeHtml(meta)}</span>
+          <span class="mb-student-meta">${escapeHtml(meta || '点击生成')}</span>
         </div>
       `;
     }).join('') || '<p class="class-help" style="margin:0.4rem 0">未找到匹配的学生</p>';
@@ -1142,7 +1330,7 @@
           updateBatchBtn();
           return;
         }
-        applyStudentMistakes(row.dataset.studentKey);
+        generateForSingleStudent(row.dataset.studentKey);
       });
     });
     updateBatchBtn();
@@ -1151,92 +1339,140 @@
   function updateBatchBtn() {
     const btn = el('mbBatchBuildBtn');
     if (!btn) return;
-    const n = state.chenji.checkedStudentKeys.size;
-    btn.hidden = n < 2;
-    btn.textContent = `批量生成所选 (${n}人)`;
+    const sCount = state.chenji.checkedStudentKeys.size;
+    const eCount = getCheckedExams().length;
+    btn.hidden = sCount < 1 || eCount < 1;
+    btn.textContent = sCount === 1
+      ? `生成该生 (${eCount}场)`
+      : `批量生成 (${sCount}人 × ${eCount}场)`;
   }
 
-  function applyStudentMistakes(studentKey) {
-    const loaded = state.chenji.loadedExam;
-    if (!loaded) return;
-    const student = loaded.students.find(s => s.key === studentKey);
-    if (!student) return;
-    const items = getStudentMistakeQuestions(student);
+  async function generateForSingleStudent(studentKey) {
+    if (state.chenji.loading) return;
+    const rosterStudent = state.chenji.rosterStudents.find(s => s.key === studentKey);
+    if (!rosterStudent) return;
+    state.chenji.loading = true;
     state.chenji.activeStudentKey = studentKey;
-    state.batchDocs = null;
-    if (state.chenji.appendMode && state.questions.length) {
-      state.questions.push(...items);
-      notify(`已为「${student.name}」追加 ${items.length} 道错题`, 'success');
-    } else {
+    renderChenjiStudentList();
+    try {
+      const bundles = await ensureCheckedExamsLoaded();
+      if (!bundles.length) return;
+      const items = collectStudentMistakesAcrossBundles(rosterStudent, bundles);
+      state.batchDocs = null;
       state.questions = items;
-      state.title = `${loaded.className} · ${student.name} ${loaded.subjectName}错题集`;
-      state.subtitle = `来源：${loaded.examName}  |  学号：${student.code || '-'}  |  成绩：${student.score || '-'}分  |  日期：${todayStr()}`;
+      const examSummary = bundles.length === 1
+        ? bundles[0].examName
+        : `近 ${bundles.length} 场考试（${bundles.map(b => b.examName).join('、')}）`;
+      state.title = `${state.chenji.selectedClassName} · ${rosterStudent.name} ${state.chenji.selectedSubjectName}错题集`;
+      state.subtitle = `范围：${examSummary}  |  学号：${rosterStudent.code || '-'}  |  共 ${items.length} 题  |  日期：${todayStr()}`;
       el('mbDocTitle').value = state.title;
       el('mbDocSubtitle').value = state.subtitle;
-      notify(items.length ? `已生成「${student.name}」的 ${items.length} 道错题` : `「${student.name}」在当前筛选条件下没有错题`, items.length ? 'success' : 'info');
+      setChenjiStatus(`已生成「${rosterStudent.name}」在 ${bundles.length} 场考试中的 ${items.length} 道错题。`);
+      notify(items.length ? `已汇总「${rosterStudent.name}」${bundles.length} 场考试共 ${items.length} 道错题` : `「${rosterStudent.name}」在所选考试中没有符合条件的错题`, items.length ? 'success' : 'info');
+      renderAll();
+    } catch (err) {
+      setChenjiStatus(err?.message || '拉取错题失败', true);
+      notify(err?.message || '拉取错题失败', 'error');
+    } finally {
+      state.chenji.loading = false;
     }
-    renderChenjiStudentList();
-    renderAll();
   }
 
-  function buildBatchStudentDocs() {
-    const loaded = state.chenji.loadedExam;
-    if (!loaded) return;
-    const docs = [];
-    for (const student of loaded.students) {
-      if (!state.chenji.checkedStudentKeys.has(student.key)) continue;
-      const items = getStudentMistakeQuestions(student);
-      if (!items.length) continue;
-      docs.push({
-        title: `${loaded.className} · ${student.name} ${loaded.subjectName}错题集`,
-        subtitle: `来源：${loaded.examName}  |  学号：${student.code || '-'}  |  成绩：${student.score || '-'}分  |  错题：${items.length} 道  |  日期：${todayStr()}`,
-        questions: items
-      });
-    }
-    if (!docs.length) {
-      notify('所选学生均无符合条件的错题', 'info');
+  async function buildBatchStudentDocs() {
+    if (state.chenji.loading) return;
+    const selectedStudents = state.chenji.rosterStudents.filter(s => state.chenji.checkedStudentKeys.has(s.key));
+    if (!selectedStudents.length) {
+      notify('请先勾选至少 1 名学生', 'error');
       return;
     }
-    state.batchDocs = docs;
-    state.questions = docs[0].questions;
-    renderAll();
-    notify(`已生成 ${docs.length} 名学生的连续 A4 错题打印包，点击「打印 / 另存 A4 PDF」即可一次性输出！`, 'success');
+    if (selectedStudents.length === 1) {
+      return generateForSingleStudent(selectedStudents[0].key);
+    }
+    state.chenji.loading = true;
+    const btn = el('mbBatchBuildBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const bundles = await ensureCheckedExamsLoaded();
+      if (!bundles.length) return;
+      const examSummary = bundles.length === 1
+        ? bundles[0].examName
+        : `${bundles.length} 场考试汇总`;
+      const docs = [];
+      for (const rosterStudent of selectedStudents) {
+        let items = collectStudentMistakesAcrossBundles(rosterStudent, bundles);
+        if (!items.length) continue;
+        const doc = {
+          title: `${state.chenji.selectedClassName} · ${rosterStudent.name} ${state.chenji.selectedSubjectName}错题集`,
+          subtitle: `范围：${examSummary}  |  学号：${rosterStudent.code || '-'}  |  错题：${items.length} 道  |  日期：${todayStr()}`,
+          questions: items
+        };
+        if (state.chenji.batchAutoPack && items.length >= 2) {
+          doc.questions = computeCompactPackedOrder(doc);
+        }
+        docs.push(doc);
+      }
+      if (!docs.length) {
+        notify('所选学生在所选考试中均无符合条件的错题', 'info');
+        return;
+      }
+      state.batchDocs = docs;
+      state.questions = docs[0].questions;
+      renderAll();
+      setChenjiStatus(`已批量生成 ${docs.length} 名学生 × ${bundles.length} 场考试的连续 A4 打印包！`);
+      notify(`已批量生成 ${docs.length} 名学生（${bundles.length} 场考试）的 A4 错题打印包，点击「打印 / 另存 A4 PDF」即可一次输出！`, 'success');
+    } catch (err) {
+      setChenjiStatus(err?.message || '批量生成失败', true);
+      notify(err?.message || '批量生成失败', 'error');
+    } finally {
+      state.chenji.loading = false;
+      if (btn) btn.disabled = false;
+    }
   }
 
-  function applyClassHighErrorFilter() {
-    const loaded = state.chenji.loadedExam;
-    if (!loaded) return;
-    const threshold = state.chenji.rateThreshold;
-    const items = [];
-    loaded.questions.forEach((pq, idx) => {
-      const rateNum = Number.parseFloat(pq.classRate);
-      if (Number.isFinite(rateNum) && rateNum >= threshold && threshold < 100) return;
-      items.push(makeQuestion({
-        originalIndex: idx + 1,
-        no: pq.no,
-        source: `${loaded.examName} · 班级得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
-        stemHtml: sanitizeHtml(pq.stemHtml, loaded.imageMap),
-        options: pq.options.map(o => ({ title: o.title, html: sanitizeHtml(o.html, loaded.imageMap) })),
-        answer: sanitizeHtml(pq.answer, loaded.imageMap),
-        analysisHtml: sanitizeHtml(pq.analysisHtml, loaded.imageMap),
-        classRate: pq.classRate,
-        studentResult: pq.classRate ? `班级得分率 ${pq.classRate}%` : '',
-        isWrong: Number.isFinite(rateNum) && rateNum < 60
-      }));
-    });
-    state.batchDocs = null;
-    if (state.chenji.appendMode && state.questions.length) {
-      state.questions.push(...items);
-      notify(`已追加 ${items.length} 道班级高频错题`, 'success');
-    } else {
+  async function applyClassHighErrorFilter() {
+    if (state.chenji.loading) return;
+    state.chenji.loading = true;
+    try {
+      const bundles = await ensureCheckedExamsLoaded();
+      if (!bundles.length) return;
+      const threshold = state.chenji.rateThreshold;
+      const items = [];
+      let seq = 1;
+      for (const bundle of bundles) {
+        bundle.questions.forEach(pq => {
+          const rateNum = Number.parseFloat(pq.classRate);
+          if (Number.isFinite(rateNum) && rateNum >= threshold && threshold < 100) return;
+          const multiExam = bundles.length > 1;
+          items.push(makeQuestion({
+            originalIndex: seq++,
+            no: multiExam ? `${seq - 1}（原${pq.no}）` : pq.no,
+            source: `${bundle.examName} · 班级得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
+            stemHtml: sanitizeHtml(pq.stemHtml, bundle.imageMap),
+            options: pq.options.map(o => ({ title: o.title, html: sanitizeHtml(o.html, bundle.imageMap) })),
+            answer: sanitizeHtml(pq.answer, bundle.imageMap),
+            analysisHtml: sanitizeHtml(pq.analysisHtml, bundle.imageMap),
+            classRate: pq.classRate,
+            studentResult: pq.classRate ? `班级得分率 ${pq.classRate}%` : '',
+            isWrong: Number.isFinite(rateNum) && rateNum < 60
+          }));
+        });
+      }
+      state.batchDocs = null;
       state.questions = items;
-      state.title = `${loaded.className} ${loaded.subjectName}高频错题集`;
-      state.subtitle = `来源：${loaded.examName}  |  筛选：班级得分率 < ${threshold}%  |  日期：${todayStr()}`;
+      const examSummary = bundles.length === 1 ? bundles[0].examName : `近 ${bundles.length} 场考试`;
+      state.title = `${state.chenji.selectedClassName} ${state.chenji.selectedSubjectName}高频错题集`;
+      state.subtitle = `来源：${examSummary}  |  筛选：班级得分率 < ${threshold}%  |  共 ${items.length} 题  |  日期：${todayStr()}`;
       el('mbDocTitle').value = state.title;
       el('mbDocSubtitle').value = state.subtitle;
+      setChenjiStatus(`已汇总 ${bundles.length} 场考试中得分率 < ${threshold}% 的 ${items.length} 道高频错题。`);
       notify(`已筛选出 ${items.length} 道高频错题`, 'success');
+      renderAll();
+    } catch (err) {
+      setChenjiStatus(err?.message || '拉取班级高频错题失败', true);
+      notify(err?.message || '拉取班级高频错题失败', 'error');
+    } finally {
+      state.chenji.loading = false;
     }
-    renderAll();
   }
 
   // =========================================================================
@@ -1752,27 +1988,16 @@
   // =========================================================================
   // ⚡ 智能紧凑重排算法（First-Fit Decreasing + 空隙填充以最大化页面利用率）
   // =========================================================================
-  function optimizePacking() {
-    if (state.questions.length < 2) {
-      notify('至少需要 2 道题才能进行智能紧凑重排', 'info');
-      return;
-    }
-    state.batchDocs = null;
-    const doc = { title: state.title, subtitle: state.subtitle, questions: state.questions };
-    const before = paginateDocument(doc);
-    const beforePages = before.pages.length;
-    const beforeAvg = Math.round(before.pages.reduce((s, p) => s + p.utilization, 0) / Math.max(1, beforePages));
-
-    const heights = before.meta.qHeights;
+  function computeCompactPackedOrder(doc, measured = null) {
+    const info = measured || paginateDocument(doc);
+    const heights = info.meta.qHeights;
     const isTwoCol = state.layout.columns === 2;
     const gap = state.layout.gapPx;
-    const padPx = before.meta.padPx;
-    const usableFirst = Math.max(200, A4_H - padPx * 2 - before.meta.footerH - before.meta.headerH);
-    const usableNext = Math.max(200, A4_H - padPx * 2 - before.meta.footerH);
+    const padPx = info.meta.padPx;
+    const usableFirst = Math.max(200, A4_H - padPx * 2 - info.meta.footerH - info.meta.headerH);
+    const usableNext = Math.max(200, A4_H - padPx * 2 - info.meta.footerH);
 
-    // 保留强制换页与通栏题的相对锚点，仅对普通可流动题目执行 Best-Fit 高度装箱
-    const pool = state.questions.map(q => ({ q, h: heights.get(q.id) || 60 }));
-    // 按高度降序排列，高题优先，短题自动填入空隙
+    const pool = doc.questions.map(q => ({ q, h: heights.get(q.id) || 60 }));
     const remaining = [...pool].sort((a, b) => {
       if (a.q.spanFull !== b.q.spanFull) return a.q.spanFull ? -1 : 1;
       return b.h - a.h;
@@ -1789,7 +2014,6 @@
         let placedInCol = 0;
         while (remaining.length) {
           const extra = placedInCol > 0 ? gap : 0;
-          // 寻找能放进当前剩余高度的最高题目（Best-Fit Decreasing）
           const fitIdx = remaining.findIndex(item => item.h + extra <= remH);
           if (fitIdx !== -1) {
             const [picked] = remaining.splice(fitIdx, 1);
@@ -1797,7 +2021,6 @@
             remH -= (picked.h + extra);
             placedInCol++;
           } else if (placedInCol === 0) {
-            // 当前栏为空但所有题都超长，取最矮的一题避免死循环
             const [picked] = remaining.splice(remaining.length - 1, 1);
             ordered.push(picked.q);
             break;
@@ -1808,10 +2031,22 @@
       }
       pageIdx++;
     }
-
-    // 清除手动换页标记以充分压缩空白
     ordered.forEach(q => { q.pageBreakBefore = false; });
-    state.questions = ordered;
+    return ordered;
+  }
+
+  function optimizePacking() {
+    if (state.questions.length < 2) {
+      notify('至少需要 2 道题才能进行智能紧凑重排', 'info');
+      return;
+    }
+    state.batchDocs = null;
+    const doc = { title: state.title, subtitle: state.subtitle, questions: state.questions };
+    const before = paginateDocument(doc);
+    const beforePages = before.pages.length;
+    const beforeAvg = Math.round(before.pages.reduce((s, p) => s + p.utilization, 0) / Math.max(1, beforePages));
+
+    state.questions = computeCompactPackedOrder(doc, before);
 
     const after = paginateDocument({ title: state.title, subtitle: state.subtitle, questions: state.questions });
     const afterPages = after.pages.length;
@@ -2139,14 +2374,18 @@
       state.chenji.connected = false;
       state.chenji.session = null;
       state.chenji.exams = [];
-      state.chenji.loadedExam = null;
+      state.chenji.examMetaCache.clear();
+      state.chenji.examDataCache.clear();
+      state.chenji.rosterStudents = [];
+      state.chenji.checkedExamIds.clear();
       state.chenji.checkedStudentKeys.clear();
+      state.chenji.activeStudentKey = '';
       state.batchDocs = null;
       if (mounted) {
         el('mbChenjiControls').hidden = true;
         el('mbChenjiFilterArea').hidden = true;
         el('mbChenjiConnectBtn').textContent = '连接晨计';
-        setChenjiStatus('点击「连接晨计」即可直接拉取学生逐题作答与试题图片；也可直接点击上方「手动添加题目」或「载入示例错题」。');
+        setChenjiStatus('由浏览器直接请求晨计平台（后端无需联网）。点击「连接晨计」即可按学生/多场考试批量提取错题；也可手动添加题目或载入示例。');
       }
     }
   };
