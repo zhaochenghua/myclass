@@ -2982,7 +2982,7 @@ button[data-tool-icon]::before {
 .document-page canvas { display: block; width: 100%; height: 100%; }
 .document-page button { position: absolute; top: 40%; right: 10%; left: 10%; inset: 40% 10% auto; padding: 12px; border: 1px solid #b6c1c8; border-radius: 4px; background: #fff; color: #18232b; }
 .document-pages > img { display: block; width: 100%; height: auto; }
-.document-pages > video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+.document-pages > video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
 .quick-page-modal { position: absolute; top: 0; right: 0; bottom: 0; left: 0; inset: 0; z-index: 65; display: flex; align-items: center; justify-content: center; padding: calc(var(--safe-top) + 8px) calc(var(--safe-right) + 8px) calc(var(--safe-bottom) + 8px) calc(var(--safe-left) + 8px); background: rgba(0,0,0,0.45); }
 .quick-page-panel { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 720px; height: 78%; max-height: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: #1b2736; }
 .quick-page-label { flex: 0 0 auto; margin: 0; text-align: center; font-size: 14px; }
