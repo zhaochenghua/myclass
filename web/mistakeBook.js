@@ -32,6 +32,8 @@
   let resizeObserver = null;
   let dragFromIndex = -1;
   let nextQuestionSeq = 1;
+  const imageDimCache = new Map(); // src -> { w, h }
+  const imageProbePending = new Set();
 
   const state = {
     title: '学生错题集（A4 打印版）',
@@ -129,6 +131,8 @@
       for (const attr of Array.from(node.attributes)) {
         const name = attr.name.toLowerCase();
         if (!SAFE_ATTRS.has(name)) continue;
+        // 剥离原始 <img> 的 width/height 属性，交由自然分辨率智能排版引擎按栏宽等比缩放
+        if (tag === 'img' && (name === 'width' || name === 'height')) continue;
         let val = attr.value.trim();
         if (name === 'src') {
           if (imageMap && imageMap[val]) val = imageMap[val];
@@ -1683,12 +1687,156 @@
     return 1;
   }
 
-  function buildQuestionElement(q, idx, total, { interactive = false, isTwoCol = false } = {}) {
+  function clampNum(v, min, max) {
+    return Math.max(min, Math.min(max, v));
+  }
+
+  function probeImageSrc(src) {
+    if (!src || imageDimCache.has(src) || imageProbePending.has(src)) return;
+    imageProbePending.add(src);
+    const probe = new Image();
+    probe.decoding = 'async';
+    probe.onload = () => {
+      imageProbePending.delete(src);
+      if (probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+        imageDimCache.set(src, { w: probe.naturalWidth, h: probe.naturalHeight });
+        scheduleRelayout();
+      }
+    };
+    probe.onerror = () => {
+      imageProbePending.delete(src);
+    };
+    probe.src = src;
+  }
+
+  function isInlineFormulaDim(nw, nh) {
+    const ar = nw / Math.max(1, nh);
+    if (nh <= 56 && nw <= 440) return true;
+    if (nh <= 48 && ar >= 2.2) return true;
+    if (nw <= 52 && nh <= 52) return true;
+    return false;
+  }
+
+  function applySmartImageSizing(block, colW, q) {
+    const imgs = Array.from(block.querySelectorAll('img'));
+    if (!imgs.length) return;
+    const scale = clampNum((state.layout.imageScale / 100) * ((q.imageScale || 100) / 100), 0.25, 1.5);
+    const fontSizePx = state.layout.fontSize * (96 / 72);
+    const safeColW = Math.max(160, colW - 6);
+
+    // 统计题干中的常规块级配图数量（用于多图自动并排节省纵向空间）
+    const stemBlockImgs = imgs.filter(img => {
+      if (img.closest('.mb-q-option') || img.closest('.mb-q-answer')) return false;
+      const src = img.getAttribute('src') || '';
+      const dim = imageDimCache.get(src) || (img.naturalWidth > 0 ? { w: img.naturalWidth, h: img.naturalHeight } : null);
+      if (!dim) return false;
+      if (isInlineFormulaDim(dim.w, dim.h)) return false;
+      return (dim.w / Math.max(1, dim.h)) < 2.2;
+    });
+    const canPairStemFigures = stemBlockImgs.length >= 2;
+
+    for (const img of imgs) {
+      const src = img.getAttribute('src') || '';
+      let dim = imageDimCache.get(src);
+      if (!dim && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        dim = { w: img.naturalWidth, h: img.naturalHeight };
+        imageDimCache.set(src, dim);
+      }
+      if (!dim) {
+        probeImageSrc(src);
+        continue;
+      }
+
+      const nw = dim.w;
+      const nh = dim.h;
+      const ar = nw / Math.max(1, nh);
+      img.dataset.mbSized = '1';
+
+      // 1) 行内数学公式 / 小符号：按正文字号等比缩放，避免 2x/3x 高清公式图显得过大
+      if (isInlineFormulaDim(nw, nh)) {
+        const targetH = Math.round(clampNum(nh * 0.48, fontSizePx * 1.05, fontSizePx * 2.5));
+        img.style.width = 'auto';
+        img.style.height = `${targetH}px`;
+        img.style.maxWidth = '100%';
+        img.style.maxHeight = 'none';
+        img.style.display = 'inline-block';
+        img.style.verticalAlign = 'middle';
+        img.style.margin = '0 2px';
+        continue;
+      }
+
+      // 2) 选项内配图：按选项列宽等比适配
+      if (img.closest('.mb-q-option')) {
+        const optWrap = img.closest('.mb-q-options');
+        const cols = optWrap?.classList.contains('cols-4') ? 4 : (optWrap?.classList.contains('cols-2') ? 2 : 1);
+        const optMaxW = Math.max(70, Math.floor((safeColW - (cols - 1) * 10) / cols) - 22);
+        const targetW = Math.round(clampNum(nw * 0.58 * scale, Math.min(optMaxW, 64), optMaxW));
+        img.style.width = `${targetW}px`;
+        img.style.height = 'auto';
+        img.style.maxWidth = '100%';
+        img.style.maxHeight = `${Math.round(140 * scale)}px`;
+        img.style.display = 'inline-block';
+        img.style.verticalAlign = 'middle';
+        continue;
+      }
+
+      // 3) 题干 / 解析配图：识别原始宽高与长宽比，充分利用栏宽空间
+      if (canPairStemFigures && stemBlockImgs.includes(img)) {
+        const slotW = Math.floor((safeColW - 10) / 2);
+        const baseW = nw > slotW ? slotW * 0.96 : Math.min(slotW, Math.max(nw * 0.72, slotW * 0.76));
+        const targetW = Math.round(clampNum(baseW * scale, Math.min(slotW, 92), slotW));
+        img.style.width = `${targetW}px`;
+        img.style.height = 'auto';
+        img.style.maxWidth = `${slotW}px`;
+        img.style.maxHeight = `${Math.round(230 * scale)}px`;
+        img.style.display = 'inline-block';
+        img.style.verticalAlign = 'middle';
+        img.style.margin = '3px 6px 3px 0';
+        continue;
+      }
+
+      if (ar >= 1.75 || nw >= 600) {
+        // 宽幅图 / 扫描题干图：充分铺展至栏宽，防止过小看不清
+        const baseW = Math.max(safeColW * 0.84, Math.min(safeColW, nw * 0.58));
+        const targetW = Math.round(clampNum(baseW * scale, safeColW * 0.48, safeColW));
+        img.style.width = `${targetW}px`;
+        img.style.height = 'auto';
+        img.style.maxWidth = '100%';
+        img.style.maxHeight = `${Math.round(360 * scale)}px`;
+        img.style.display = 'block';
+        img.style.margin = '4px auto';
+      } else if (ar >= 0.65) {
+        // 常规几何图 / 电路图 / 统计图：按原始像素归一化后等比适配栏宽
+        const baseW = nw > safeColW
+          ? safeColW * 0.8
+          : (nw < 160 ? Math.min(safeColW * 0.56, nw * 1.25) : Math.min(safeColW * 0.82, nw * 0.74));
+        const targetW = Math.round(clampNum(baseW * scale, Math.min(safeColW, 108), safeColW));
+        img.style.width = `${targetW}px`;
+        img.style.height = 'auto';
+        img.style.maxWidth = '100%';
+        img.style.maxHeight = `${Math.round(290 * scale)}px`;
+        img.style.display = 'block';
+        img.style.margin = '4px auto';
+      } else {
+        // 竖长图：合理限制高度并保证可读宽度
+        const targetH = Math.min(Math.round(290 * scale), Math.max(150, Math.round(nh * 0.72)));
+        const targetW = Math.round(clampNum(targetH * ar, Math.min(safeColW * 0.36, 110), safeColW * 0.85));
+        img.style.width = `${targetW}px`;
+        img.style.height = 'auto';
+        img.style.maxWidth = '100%';
+        img.style.maxHeight = `${targetH}px`;
+        img.style.display = 'block';
+        img.style.margin = '4px auto';
+      }
+    }
+  }
+
+  function buildQuestionElement(q, idx, total, { interactive = false, isTwoCol = false, colWidth = 340 } = {}) {
     const block = document.createElement('article');
     block.className = 'mb-q-block';
     block.dataset.qid = q.id;
 
-    const imgMaxH = Math.round(210 * (state.layout.imageScale / 100) * ((q.imageScale || 100) / 100));
+    const imgMaxH = Math.round(260 * (state.layout.imageScale / 100) * ((q.imageScale || 100) / 100));
     block.style.setProperty('--mb-img-max-h', `${imgMaxH}px`);
 
     const metaParts = [];
@@ -1745,6 +1893,8 @@
       ${inlineAnsHtml}
       ${spaceHtml}
     `;
+
+    applySmartImageSizing(block, colWidth, q);
 
     if (interactive) {
       block.querySelector('.mb-q-tools')?.addEventListener('click', e => {
@@ -1826,9 +1976,10 @@
     // 测量每道题高度
     const qHeights = new Map();
     doc.questions.forEach((q, idx) => {
+      const itemW = (isTwoCol && !q.spanFull) ? colW : contentW;
       const box = document.createElement('div');
-      box.style.width = `${(isTwoCol && !q.spanFull) ? colW : contentW}px`;
-      const qEl = buildQuestionElement(q, idx, doc.questions.length, { interactive: false, isTwoCol });
+      box.style.width = `${itemW}px`;
+      const qEl = buildQuestionElement(q, idx, doc.questions.length, { interactive: false, isTwoCol, colWidth: itemW });
       box.appendChild(qEl);
       stage.appendChild(box);
       const h = Math.ceil(box.getBoundingClientRect().height) + 2;
@@ -2240,9 +2391,9 @@
         const body = document.createElement('div');
         body.className = 'mb-a4-body';
 
-        const renderItemNode = item => {
+        const renderItemNode = (item, itemColW) => {
           if (item.kind === 'question') {
-            return buildQuestionElement(item.q, item.idx, item.total, { interactive, isTwoCol });
+            return buildQuestionElement(item.q, item.idx, item.total, { interactive, isTwoCol, colWidth: itemColW });
           }
           if (item.kind === 'answerTitle') {
             const t = document.createElement('h2');
@@ -2261,16 +2412,16 @@
 
         for (const seg of page.segments) {
           if (seg.type === 'full') {
-            body.appendChild(renderItemNode(seg.item));
+            body.appendChild(renderItemNode(seg.item, layout.meta.contentW));
           } else {
             const colsEl = document.createElement('div');
             colsEl.className = 'mb-a4-columns';
             const leftEl = document.createElement('div');
             leftEl.className = 'mb-a4-col';
-            seg.left.forEach(it => leftEl.appendChild(renderItemNode(it)));
+            seg.left.forEach(it => leftEl.appendChild(renderItemNode(it, layout.meta.colW)));
             const rightEl = document.createElement('div');
             rightEl.className = 'mb-a4-col';
-            seg.right.forEach(it => rightEl.appendChild(renderItemNode(it)));
+            seg.right.forEach(it => rightEl.appendChild(renderItemNode(it, layout.meta.colW)));
             colsEl.appendChild(leftEl);
             colsEl.appendChild(rightEl);
             body.appendChild(colsEl);
@@ -2291,10 +2442,19 @@
     stage.innerHTML = '';
     stage.appendChild(frag);
 
-    // 图片异步加载完成后自动重新分页一次，确保高度精确
+    // 图片异步加载完成后记录自然分辨率并自动重新分页一次，确保宽高与分页精确
     stage.querySelectorAll('img').forEach(img => {
-      if (!img.complete) {
-        img.addEventListener('load', () => scheduleRelayout(), { once: true });
+      const src = img.getAttribute('src') || '';
+      if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0 && !imageDimCache.has(src)) {
+        imageDimCache.set(src, { w: img.naturalWidth, h: img.naturalHeight });
+        scheduleRelayout();
+      } else if (!img.complete) {
+        img.addEventListener('load', () => {
+          if (img.naturalWidth > 0 && img.naturalHeight > 0 && src) {
+            imageDimCache.set(src, { w: img.naturalWidth, h: img.naturalHeight });
+          }
+          scheduleRelayout();
+        }, { once: true });
       }
     });
 
