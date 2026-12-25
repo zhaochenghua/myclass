@@ -5,6 +5,52 @@ import { startSavedAdjustment } from './adjustmentSession.mjs?v=20261122-dialog'
 import { showAppDialog } from './dialogs.mjs?v=20261122-dialog';
 import { drawAnnotationStroke } from './annotation.js?v=20261223-hoverfade1';
 
+// 1×1 透明占位图：阻止 Android WebView 在未设置 poster 且未播放时绘制默认的「黑圈黑三角形」占位图标
+const BLANK_VIDEO_POSTER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+function isFrameMostlyBlack(ctx, width, height) {
+  try {
+    const data = ctx.getImageData(0, 0, width, height).data;
+    const step = Math.max(4, Math.floor(data.length / 400) * 4);
+    let total = 0;
+    let count = 0;
+    for (let i = 0; i < data.length; i += step) {
+      total += data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+      count += 1;
+    }
+    return count > 0 && (total / count) < 10;
+  } catch {
+    return false;
+  }
+}
+
+function captureVideoFrame(videoEl, maxEdge = 960) {
+  const vw = videoEl?.videoWidth || 0;
+  const vh = videoEl?.videoHeight || 0;
+  if (!vw || !vh) return null;
+  const scale = Math.min(1, maxEdge / Math.max(vw, vh));
+  const w = Math.max(1, Math.round(vw * scale));
+  const h = Math.max(1, Math.round(vh * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    canvas.width = canvas.height = 0;
+    return null;
+  }
+  try {
+    ctx.drawImage(videoEl, 0, 0, w, h);
+    const black = isFrameMostlyBlack(ctx, w, h);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    return { dataUrl, black };
+  } catch {
+    return null;
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
+}
+
 async function loadSavedAnnotations(item, session, signal) {
   const empty = { strokes: new Map(), images: new Map() };
   if (!item?.id || !session?.apiBase || !session?.token) return empty;
@@ -107,6 +153,7 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
     const controller = new AbortController();
     let pdf = null, observer = null, closed = false, busy = false, adjustment = null, openingAdjustment = false, generation = 0;
     let rows = [], cachedBytes = 0;
+    let cleanupVideo = null;
     let annotationsByPage = new Map();
     let imagesByPage = new Map();
     const cache = new Map();
@@ -129,6 +176,7 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
       if (closed) return;
       closed = true; controller.abort(); observer?.disconnect();
       adjustment?.close();
+      cleanupVideo?.(); cleanupVideo = null;
       modal.querySelector('video')?.pause();
       destroyPdfDocument(pdf);
       rows.forEach(row => {
@@ -208,6 +256,7 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
     list.addEventListener('scroll', updateVisible, { passive: true });
     async function load() {
       status.onclick = null; status.textContent = '加载中...';
+      cleanupVideo?.(); cleanupVideo = null;
       list.querySelector('video')?.pause(); list.replaceChildren();
       try {
         const annotPromise = (!local && item.id && getSession)
@@ -287,12 +336,132 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
           annotationsByPage = loadedAnnot.strokes;
           imagesByPage = loadedAnnot.images;
           if (closed) return;
-          const video = /\.(mp4|mov|m4v|webm)(?:[?#]|$)/i.test(url) || local?.type?.startsWith('video/');
+          const video = item.kind === 'video' || /\.(mp4|mov|m4v|webm|avi|mkv|3gp)(?:[?#]|$)/i.test(url) || local?.type?.startsWith('video/');
           const media = document.createElement(video ? 'video' : 'img');
           if (video) {
-            media.controls = true; media.playsInline = true;
+            media.controls = true;
+            media.playsInline = true;
+            media.setAttribute('playsinline', '');
+            media.setAttribute('webkit-playsinline', '');
+            media.preload = 'auto';
+            // 先设置占位 poster，彻底避免 Android WebView 未播放时画出黑圈黑三角形默认图标
+            media.poster = BLANK_VIDEO_POSTER;
             media.onerror = () => { status.textContent = '点击重试'; status.onclick = load; };
-            media.src = url; list.append(media); status.textContent = '视频';
+
+            let userPlayed = false;
+            let posterReady = false;
+            let nudgedOffZero = false;
+            let triedBrightSeek = false;
+            let probe = null;
+            let probeTimer = 0;
+
+            const stopProbe = () => {
+              if (probeTimer) {
+                clearTimeout(probeTimer);
+                probeTimer = 0;
+              }
+              if (probe) {
+                try {
+                  probe.pause();
+                  probe.removeAttribute('src');
+                  probe.load();
+                  probe.remove();
+                } catch {}
+                probe = null;
+              }
+            };
+
+            const applyCaptured = (frame) => {
+              if (!frame || !frame.dataUrl || closed || userPlayed) return false;
+              media.poster = frame.dataUrl;
+              if (!frame.black) {
+                posterReady = true;
+                stopProbe();
+              }
+              return true;
+            };
+
+            const handleMainFrame = () => {
+              if (closed || userPlayed || posterReady) return;
+              if (probeTimer) { clearTimeout(probeTimer); probeTimer = 0; }
+              const frame = captureVideoFrame(media);
+              if (frame) {
+                applyCaptured(frame);
+                if (frame.black && !triedBrightSeek && Number.isFinite(media.duration) && media.duration > 0.3) {
+                  triedBrightSeek = true;
+                  try {
+                    media.currentTime = Math.min(0.4, media.duration / 4);
+                  } catch {}
+                }
+              }
+            };
+
+            const startMutedProbe = () => {
+              probeTimer = 0;
+              if (closed || userPlayed || posterReady || probe) return;
+              const p = document.createElement('video');
+              probe = p;
+              p.muted = true;
+              p.playsInline = true;
+              p.setAttribute('playsinline', '');
+              p.setAttribute('webkit-playsinline', '');
+              p.preload = 'auto';
+              p.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0;pointer-events:none';
+              document.body.append(p);
+              let probeBrightSeek = false;
+              const captureFromProbe = () => {
+                if (closed || userPlayed || posterReady || probe !== p) { stopProbe(); return; }
+                const frame = captureVideoFrame(p);
+                if (frame) {
+                  applyCaptured(frame);
+                  if (frame.black && !probeBrightSeek && Number.isFinite(p.duration) && p.duration > 0.3) {
+                    probeBrightSeek = true;
+                    try { p.currentTime = Math.min(0.4, p.duration / 4); return; } catch {}
+                  }
+                }
+                stopProbe();
+              };
+              p.addEventListener('loadeddata', () => {
+                if (closed || userPlayed || posterReady || probe !== p) { stopProbe(); return; }
+                if (Number.isFinite(p.duration) && p.duration > 0.1) {
+                  try {
+                    p.currentTime = Math.min(0.1, p.duration / 2);
+                    return;
+                  } catch {}
+                }
+                captureFromProbe();
+              }, { once: true });
+              p.addEventListener('seeked', captureFromProbe);
+              p.addEventListener('error', stopProbe, { once: true });
+              p.src = url;
+              try { p.load(); } catch { stopProbe(); }
+            };
+
+            media.addEventListener('play', () => {
+              userPlayed = true;
+              stopProbe();
+            }, { once: true });
+            media.addEventListener('loadedmetadata', () => {
+              if (closed || userPlayed || posterReady || nudgedOffZero) return;
+              if (media.readyState < 2 && media.currentTime < 0.001 && Number.isFinite(media.duration) && media.duration > 0.01) {
+                nudgedOffZero = true;
+                try { media.currentTime = 0.001; } catch {}
+              }
+            });
+            media.addEventListener('loadeddata', handleMainFrame);
+            media.addEventListener('seeked', handleMainFrame);
+
+            cleanupVideo = () => {
+              stopProbe();
+              try { media.pause(); } catch {}
+            };
+
+            // 非本地 blob 附加 #t=0.001 触发 iOS Safari 与移动端浏览器首帧解码
+            media.src = (!local && !url.includes('#')) ? `${url}#t=0.001` : url;
+            list.append(media);
+            try { media.load(); } catch {}
+            probeTimer = window.setTimeout(startMutedProbe, 400);
+            status.textContent = '视频';
           } else {
             const wrap = document.createElement('div');
             wrap.className = 'document-page';
