@@ -241,6 +241,9 @@ const elements = {
   switchCoursewareMenuItem: document.getElementById('switchCoursewareMenuItem'),
   prevPageButton: document.getElementById('prevPageButton'),
   nextPageButton: document.getElementById('nextPageButton'),
+  startClassButton: document.getElementById('startClassButton'),
+  startClassModal: document.getElementById('startClassModal'),
+  startClassCancel: document.getElementById('startClassCancel'),
   directTeachButton: document.getElementById('directTeachButton'),
   directTeachUser: document.getElementById('directTeachUser'),
   directTeachLogout: document.getElementById('directTeachLogout'),
@@ -447,16 +450,25 @@ async function bootstrap() {
   try {
     state.config = await loadConfig();
     setupDownloadEntry();
-    // 直接上课
+    // 开始上课：先弹出「打开课件 / 电子黑板」二选一
+    elements.startClassButton.addEventListener('click', () => {
+      elements.startClassModal.hidden = false;
+    });
+    elements.startClassCancel.addEventListener('click', () => {
+      elements.startClassModal.hidden = true;
+    });
+    // 打开课件（未登录时先登录）
     elements.directTeachButton.addEventListener('click', () => {
+      elements.startClassModal.hidden = true;
       if (state.teacherToken) {
         showTeacherCoursewarePicker();
       } else {
         elements.loginModal.hidden = false;
       }
     });
-    // 主页快捷黑板
+    // 电子黑板
     elements.quickBlackboardButton.addEventListener('click', () => {
+      elements.startClassModal.hidden = true;
       toggleBlackboard(true);
     });
     elements.teacherLoginCancel.addEventListener('click', () => {
@@ -542,7 +554,7 @@ async function bootstrap() {
         document.removeEventListener('click', autoFullscreen);
         return;
       }
-      if (e.target.closest('#downloadAppButton, #downloadModal, #homeFullscreenButton, #action-btn-admin, #loginModal, #directTeachButton, #teacherLoginForm, #coursewarePicker, #coursewareDropdownMenu, #studentRollControls, #classPickerModal, #studentCountModal, .cj-cls-overlay, .action-btn-exam, .action-btn-exit')) return;
+      if (e.target.closest('#downloadAppButton, #downloadModal, #homeFullscreenButton, #action-btn-admin, #startClassButton, #startClassModal, #loginModal, #teacherLoginForm, #coursewarePicker, #coursewareDropdownMenu, #studentRollControls, #classPickerModal, #studentCountModal, .cj-cls-overlay, .action-btn-prepare, .action-btn-exam, .action-btn-exit')) return;
       document.documentElement.requestFullscreen().catch(() => {});
       document.removeEventListener('click', autoFullscreen);
     };
@@ -3820,6 +3832,7 @@ function hideDirectTeachUI() {
   elements.directTeachUser.hidden = true;
   elements.directTeachLogout.hidden = true;
   elements.coursewarePicker.hidden = true;
+  elements.startClassModal.hidden = true;
 }
 
 function showDirectTeachUI() {
