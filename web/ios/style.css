@@ -6829,7 +6829,10 @@ html.legacy-flex-gap .clipboard-actions > * + * { margin-left: 0.45rem; }
 
 #viewRecord.is-fullscreen-writing {
   padding: 0;
+  gap: 0;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: 'stage';
 }
 
 #viewRecord.is-fullscreen-writing > .list-header,
@@ -6843,9 +6846,14 @@ html.legacy-flex-gap .clipboard-actions > * + * { margin-left: 0.45rem; }
   border-radius: 0;
 }
 
+#viewRecord.is-fullscreen-writing .record-fullscreen-btn {
+  top: calc(var(--safe-top, 0px) + 0.5rem);
+  right: calc(var(--safe-right, 0px) + 0.5rem);
+}
+
 #viewRecord.is-fullscreen-writing .record-minimap {
-  bottom: 0.5rem;
-  right: 0.5rem;
+  bottom: calc(var(--safe-bottom, 0px) + 0.5rem);
+  right: calc(var(--safe-right, 0px) + 0.5rem);
 }
 
 /* 全屏书写时画布上的可拖动悬浮球与常用工具面板 */
@@ -7047,4 +7055,18 @@ html.legacy-flex-gap .clipboard-actions > * + * { margin-left: 0.45rem; }
   border-color: #fff;
   transform: scale(1.12);
   box-shadow: 0 0 0 2px rgba(94, 234, 212, 0.6);
+}
+
+/* Android 9 / Chrome 74 (legacy-flex-gap) 悬浮工具面板间距兼容 */
+html.legacy-flex-gap .record-float-widths > button + button,
+html.legacy-flex-gap .record-float-colors > button + button {
+  margin-left: 0.3rem;
+}
+
+html.legacy-flex-gap .record-float-widths button .width-dot {
+  margin-right: 4px;
+}
+
+html.legacy-flex-gap .record-float-grid .float-btn > svg + span {
+  margin-top: 3px;
 }

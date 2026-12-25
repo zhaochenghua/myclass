@@ -2,6 +2,8 @@ import { TeachingBoard } from './teachingBoard.mjs?v=20261224-wacompan2';
 import {
   bindStylusShortcuts,
   bindStylusShortcutTester,
+  extractStylusButtons,
+  maskToSignature,
   loadStylusShortcutConfig,
   saveStylusShortcutConfig,
   syncNativeStylusShortcutMode,
@@ -5039,6 +5041,8 @@ const recordSession = {
   viewSaveTimer: 0,
   pendingViewSave: null,
   instantViewSnapshot: null,
+  pendingResizeAnchor: null,
+  resetPanInput: null,
   // 录制合成画布是否需要重画：只有笔迹/翻页/缩放变化时才画，空闲时不占主线程
   composeDirty: true,
   lastComposeAt: 0,
@@ -6043,6 +6047,7 @@ async function startMicroLesson(item, { initialPage = 0, loadSavedPrep = false }
 
   state.screen = 'Record';
   showView('Record');
+  setRecordFullscreen(false);
   $('recordActions').hidden = isAnnotate;
   if (isAnnotate) {
     setAnnotateSaveStatus('saved', '已自动保存');
@@ -6091,7 +6096,7 @@ async function startMicroLesson(item, { initialPage = 0, loadSavedPrep = false }
       session.board.render();
       setAnnotateSaveStatus('saved', '空白白板 · 书写后自动存为课件');
       updateRecordPageBar();
-      if (!restoreRecordViewForCurrent()) setRecordWhiteboardInitialView();
+      setRecordWhiteboardInitialView();
       syncRecordCanvas();
       refreshRecordBar();
       return;
@@ -6195,6 +6200,7 @@ function recordSurface() {
 
 // 右下角缩略图导航：几何换算与当前画面/预览方块同步，拖动方块移动取景区域
 let recordMinimapRAF = 0;
+let recordMinimapLayer = null;
 function scheduleRecordMinimap() {
   if (recordMinimapRAF) return;
   recordMinimapRAF = requestAnimationFrame(() => {
@@ -6222,8 +6228,10 @@ function updateRecordMinimap(g) {
   const host = $('recordMinimap');
   if (!host) return;
   g ||= recordMinimapGeometry();
-  host.hidden = !g;
-  if (!g) return;
+  if (!g) {
+    host.hidden = true;
+    return;
+  }
   const { v, view, z, bW, bH, L0, T0, mapW, mapH } = g;
   const vx = bW / 2 + (v.left - L0 - bW / 2 - view.x) / z;
   const vy = bH / 2 + (v.top - T0 - bH / 2 - view.y) / z;
@@ -6231,6 +6239,12 @@ function updateRecordMinimap(g) {
   const ry = clamp(vy / bH * mapH, 0, mapH);
   const rw = clamp(v.width / z / bW * mapW, 0, mapW - rx);
   const rh = clamp(v.height / z / bH * mapH, 0, mapH - ry);
+  // 未放大且整页已完整可见时自动隐藏缩略图，避免遮挡课件右下角内容；放大或白板默认 2 倍时自动显示
+  if (z <= 1.02 && rw >= mapW - 2 && rh >= mapH - 2) {
+    host.hidden = true;
+    return;
+  }
+  host.hidden = false;
   host.style.width = mapW + 'px';
   host.style.height = mapH + 'px';
   const canvas = $('recordMinimapCanvas');
@@ -6247,15 +6261,18 @@ function updateRecordMinimap(g) {
       if (surface && surface.tagName === 'CANVAS' && surface.width && surface.height) {
         ctx.drawImage(surface, 0, 0, mapW, mapH);
       }
-      // 按完整笔迹数据重绘缩略图（只截屏幕标注画布会导致可视框外没有笔迹）
+      // 按完整笔迹数据重绘缩略图（只截屏幕标注画布会导致可视框外没有笔迹），复用离屏画布避免每帧分配 GPU 内存
       const board = recordSession.board;
       if (board && (board.strokes?.length || board.remoteStrokes?.size || board.activeStroke || board.images?.length)) {
-        const layer = document.createElement('canvas');
-        layer.width = cw;
-        layer.height = ch;
-        const lctx = layer.getContext('2d');
+        if (!recordMinimapLayer) recordMinimapLayer = document.createElement('canvas');
+        if (recordMinimapLayer.width !== cw || recordMinimapLayer.height !== ch) {
+          recordMinimapLayer.width = cw;
+          recordMinimapLayer.height = ch;
+        }
+        const lctx = recordMinimapLayer.getContext('2d');
         if (lctx) {
           lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          lctx.clearRect(0, 0, mapW, mapH);
           for (const item of board.images || []) {
             if (item.image && (item.image.naturalWidth || item.image.width)) {
               lctx.drawImage(item.image, item.x * mapW, item.y * mapH, item.w * mapW, item.h * mapH);
@@ -6265,7 +6282,7 @@ function updateRecordMinimap(g) {
           for (const stroke of board.strokes || []) drawAnnotationStroke(lctx, stroke, rect);
           for (const stroke of board.remoteStrokes?.values() || []) drawAnnotationStroke(lctx, stroke, rect);
           if (board.activeStroke) drawAnnotationStroke(lctx, board.activeStroke, rect);
-          ctx.drawImage(layer, 0, 0, mapW, mapH);
+          ctx.drawImage(recordMinimapLayer, 0, 0, mapW, mapH);
         }
       }
     } catch {}
@@ -6325,7 +6342,12 @@ function restoreRecordViewCenter(saved, anchor = 'center') {
 function recordViewStorageKey() {
   const s = recordSession;
   if (s.mode !== 'annotate') return '';
-  if (s.kind === 'whiteboard' || !s.item?.id || s.whiteboardActive) return 'wb';
+  if (s.kind === 'whiteboard' || s.whiteboardActive) return 'wb';
+  if (s.kind === 'image') {
+    const id = s.imageIds[(s.page || 1) - 1] || s.item?.id;
+    return id ? `img.${id}` : '';
+  }
+  if (!s.item?.id) return '';
   return `item.${s.item.id}.${s.page || 1}`;
 }
 function scheduleRecordViewSave() {
@@ -6334,6 +6356,8 @@ function scheduleRecordViewSave() {
   const snap = currentRecordViewSnapshot();
   if (!snap) return;
   recordSession.instantViewSnapshot = { ...snap, key };
+  // 空白新建白板只保留内存即时视角用于全屏/旋转稳定，不落 localStorage，避免下次新建空白白板错位到旧坐标
+  if (key === 'wb') return;
   recordSession.pendingViewSave = { key, snap: { cx: snap.cx, cy: snap.cy, zoom: snap.zoom } };
   if (recordSession.viewSaveTimer) return;
   recordSession.viewSaveTimer = setTimeout(() => {
@@ -6345,35 +6369,50 @@ function scheduleRecordViewSave() {
 }
 function restoreRecordViewForCurrent() {
   const key = recordViewStorageKey();
-  if (!key) return false;
+  if (!key || key === 'wb') return false;
   return restoreRecordViewCenter(storage.get(`recordView.${key}`));
+}
+function clampRecordFloatTools() {
+  const host = $('recordFloatTools'), stage = $('recordStage');
+  if (!host || host.hidden || !stage) return;
+  const sr = layoutRect(stage), hr = layoutRect(host);
+  if (!sr.width || !sr.height) return;
+  host.style.left = clamp(parseFloat(host.style.left) || 0, 0, Math.max(0, sr.width - hr.width - 6)) + 'px';
+  host.style.top = clamp(parseFloat(host.style.top) || 0, 0, Math.max(0, sr.height - hr.height - 6)) + 'px';
 }
 function setRecordFullscreen(active) {
   const view = $('viewRecord'), btn = $('recordFullscreenButton');
   if (!view || !btn) return;
-  const savedCenter = currentRecordViewSnapshot();
-  view.classList.toggle('is-fullscreen-writing', active);
-  btn.classList.toggle('is-active', active);
-  btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-  btn.title = active ? '退出全屏书写' : '全屏书写';
+  const next = Boolean(active);
+  if (view.classList.contains('is-fullscreen-writing') === next) return;
+  const savedCenter = state.screen === 'Record' ? currentRecordViewSnapshot() : null;
+  const anchor = next ? 'center' : 'top-left';
+  view.classList.toggle('is-fullscreen-writing', next);
+  btn.classList.toggle('is-active', next);
+  btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+  btn.title = next ? '退出全屏书写' : '全屏书写';
   btn.setAttribute('aria-label', btn.title);
   const floatHost = $('recordFloatTools');
   if (floatHost) {
-    floatHost.hidden = !active;
-    if (active) {
+    floatHost.hidden = !next;
+    if (next) {
       floatHost.style.left = '12px';
       floatHost.style.top = '12px';
       if ($('recordFloatPanel')) $('recordFloatPanel').hidden = true;
       $('recordFloatBall')?.setAttribute('aria-expanded', 'false');
+      clampRecordFloatTools();
     }
   }
   // 进入全屏时按中心还原，保证当前可见区域仍可见；退出全屏时以左上角为参考，
-  // 避免顶部内容被裁掉，底部多出的部分可拖动查看
-  if (savedCenter) restoreRecordViewCenter(savedCenter, active ? 'center' : 'top-left');
-  scheduleRecordMinimap();
+  // 避免顶部内容被裁掉，底部多出的部分可拖动查看；同时记住 anchor 供下一帧 ResizeObserver 沿用
+  if (savedCenter) {
+    recordSession.pendingResizeAnchor = { anchor, expiresAt: performance.now() + 400 };
+    restoreRecordViewCenter(savedCenter, anchor);
+  }
+  if (state.screen === 'Record') scheduleRecordMinimap();
   // 界面未处于浏览器全屏时一并请求全屏；不主动退出浏览器全屏
   try {
-    if (active && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+    if (next && !document.fullscreenElement && document.documentElement.requestFullscreen) {
       void document.documentElement.requestFullscreen().catch(() => {});
     }
   } catch {}
@@ -6470,23 +6509,20 @@ function bindRecordFloatTools() {
     } else if (action === 'insert') {
       $('recordInsertImage')?.click();
     } else if (action === 'reset') {
-      resetRecordViewport();
-      scheduleRecordViewSave();
+      if (recordSession.whiteboardActive) {
+        recordSession.infiniteBoard?.resetViewport();
+      } else {
+        resetRecordViewport();
+        scheduleRecordViewSave();
+      }
       refreshRecordBar();
     }
   });
-  const clampHost = () => {
-    const stage = $('recordStage');
-    if (!stage) return;
-    const sr = layoutRect(stage), hr = layoutRect(host);
-    host.style.left = clamp(parseFloat(host.style.left) || 0, 0, Math.max(0, sr.width - hr.width - 6)) + 'px';
-    host.style.top = clamp(parseFloat(host.style.top) || 0, 0, Math.max(0, sr.height - hr.height - 6)) + 'px';
-  };
   const setPanelOpen = open => {
     panel.hidden = !open;
     ball.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) syncRecordFloatTools();
-    clampHost();
+    clampRecordFloatTools();
   };
   $('recordFloatClose')?.addEventListener('click', () => setPanelOpen(false));
   let drag = null;
@@ -6505,7 +6541,7 @@ function bindRecordFloatTools() {
     drag.moved = true;
     host.style.left = (drag.left + dx) + 'px';
     host.style.top = (drag.top + dy) + 'px';
-    clampHost();
+    clampRecordFloatTools();
   });
   window.addEventListener('pointerup', event => {
     if (!drag || (drag.id !== undefined && event.pointerId !== drag.id)) return;
@@ -6556,11 +6592,11 @@ function bindRecordMinimap() {
         g.view.y - (my - by - bh / 2) * g.z * g.bH / g.mapH
       );
     }
-    drag = { mx, my, x: recordSession.view.x, y: recordSession.view.y, g };
-    host.setPointerCapture?.(event.pointerId);
+    drag = { id: event.pointerId, mx, my, x: recordSession.view.x, y: recordSession.view.y, g };
+    try { host.setPointerCapture?.(event.pointerId); } catch {}
   });
   host.addEventListener('pointermove', event => {
-    if (!drag) return;
+    if (!drag || (drag.id !== undefined && event.pointerId !== drag.id)) return;
     event.preventDefault();
     event.stopPropagation();
     const rect = layoutRect(host), pt = layoutPoint(event);
@@ -6573,7 +6609,10 @@ function bindRecordMinimap() {
       g
     );
   });
-  const end = () => { drag = null; };
+  const end = event => {
+    if (!drag || (event && drag.id !== undefined && event.pointerId !== drag.id)) return;
+    drag = null;
+  };
   host.addEventListener('pointerup', end);
   host.addEventListener('pointercancel', end);
 }
@@ -7554,6 +7593,12 @@ function hasAnyPrepContent(session) {
 
 function exitRecord() {
   const session = recordSession;
+  session.resetPanInput?.();
+  clearTimeout(session.viewSaveTimer);
+  session.viewSaveTimer = 0;
+  session.pendingViewSave = null;
+  session.instantViewSnapshot = null;
+  session.pendingResizeAnchor = null;
   setRecordFullscreen(false);
   const wasAnnotate = session.mode === 'annotate';
   session.board?.endActiveStroke(true);
@@ -7894,15 +7939,23 @@ function bindRecordTools() {
     );
     recordTouches=points;event.preventDefault();
   },{passive:false});
-  // 鼠标滚轮直接缩放当前手写备课画面（与双指缩放共用同一套 view/transform）
+  // 鼠标滚轮直接缩放当前手写备课画面；Wacom 上侧键默认「平移/卷动」在笔活跃且已放大时执行平移而非误缩放
   stage.addEventListener('wheel', event => {
     if (session.whiteboardActive || session.board?.editImages) return;
     const surface = recordSurface();
     if (!surface) return;
     event.preventDefault();
-    const r = layoutRect(surface), pt = layoutPoint(event);
     const view = session.view ||= { x: 0, y: 0, zoom: 1 };
-    const delta = Math.max(-240, Math.min(240, Number(event.deltaY) || 0));
+    const unit = event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? 400 : 1;
+    if (stylusBusy() && !event.ctrlKey && !event.metaKey && view.zoom > 1.02) {
+      let dx = (Number(event.deltaX) || 0) * unit;
+      let dy = (Number(event.deltaY) || 0) * unit;
+      if (event.shiftKey && !dx) { dx = dy; dy = 0; }
+      if (dx || dy) applyRecordView(view.x - dx, view.y - dy);
+      return;
+    }
+    const r = layoutRect(surface), pt = layoutPoint(event);
+    const delta = Math.max(-240, Math.min(240, (Number(event.deltaY) || 0) * unit));
     const zoom = clamp(view.zoom * Math.exp(-delta * 0.0016), 1, 8);
     const ratio = zoom / view.zoom;
     applyRecordView(
@@ -7911,13 +7964,30 @@ function bindRecordTools() {
       zoom
     );
   }, { passive: false });
-  // 中键 / Space+左键 / 专用笔模式下鼠标左键拖动平移画面，另支持 WASD 与方向键移动画布
+  // 中键 / Space+左键 / 专用笔模式下鼠标左键 / Wacom 平移键拖动平移画面，另支持 WASD 与方向键移动画布
   let spacePan = false, panDrag = null;
-  const isPanEvent = e => e.pointerType === 'mouse' && (e.button === 1 || (e.button === 0 && (spacePan || stylusOnly())));
+  const isPanEvent = e => {
+    if (e.pointerType === 'mouse') {
+      return e.button === 1 || (e.button === 0 && (spacePan || stylusOnly()));
+    }
+    if (e.pointerType === 'pen') {
+      const mask = extractStylusButtons(e);
+      if (!mask) return false;
+      const sig = maskToSignature(mask);
+      const cfg = loadStylusShortcutConfig();
+      const slot = resolveStylusSlot(sig, cfg);
+      return Boolean(slot && cfg[slot] === 'pan');
+    }
+    return false;
+  };
   const panKeys = new Set();
   let panKeyFrame = 0, panKeyLast = 0;
   const panKeyMove = now => {
-    if (!panKeys.size || state.screen !== 'Record') { panKeyFrame = 0; return; }
+    if (!panKeys.size || state.screen !== 'Record' || session.whiteboardActive || session.board?.editImages) {
+      panKeys.clear();
+      panKeyFrame = 0;
+      return;
+    }
     const speed = Math.min(50, now - (panKeyLast || now)) * 0.9;
     panKeyLast = now;
     const view = session.view ||= { x: 0, y: 0, zoom: 1 };
@@ -7929,14 +7999,39 @@ function bindRecordTools() {
     if (dx || dy) applyRecordView(view.x + dx, view.y + dy);
     panKeyFrame = requestAnimationFrame(panKeyMove);
   };
-  const isTyping = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+  const isTyping = () => {
+    const el = document.activeElement;
+    return Boolean(el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || '') || el.isContentEditable));
+  };
+  const hasOpenModal = () => Boolean(
+    document.querySelector('.app-dialog-shade, .cropper-modal, .quick-page-modal, .chenji-answer-modal') ||
+    ['recordInsertDialog', 'recordSavedDialog', 'recordLibraryDialog', 'prepActionDialog', 'updateDialog', 'classroomDialog']
+      .some(id => $(id) && !$(id).hidden)
+  );
+  session.resetPanInput = () => {
+    spacePan = false;
+    panDrag = null;
+    panKeys.clear();
+    stage.style.cursor = '';
+  };
   window.addEventListener('keydown', e => {
-    if (isTyping()) return;
-    if (e.code === 'Space') {
-      spacePan = true;
-      if (state.screen === 'Record') stage.style.cursor = 'grab';
+    if (state.screen !== 'Record' || isTyping() || hasOpenModal()) return;
+    if (e.code === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if ($('viewRecord')?.classList.contains('is-fullscreen-writing')) {
+        e.preventDefault();
+        setRecordFullscreen(false);
+      }
+      return;
     }
-    if (/^(KeyW|KeyA|KeyS|KeyD|ArrowUp|ArrowDown|ArrowLeft|ArrowRight)$/.test(e.code) && state.screen === 'Record') {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (session.whiteboardActive || session.board?.editImages) return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      spacePan = true;
+      stage.style.cursor = 'grab';
+      return;
+    }
+    if (/^(KeyW|KeyA|KeyS|KeyD|ArrowUp|ArrowDown|ArrowLeft|ArrowRight)$/.test(e.code)) {
       e.preventDefault();
       panKeys.add(e.code);
       if (!panKeyFrame) { panKeyLast = performance.now(); panKeyFrame = requestAnimationFrame(panKeyMove); }
@@ -7947,7 +8042,7 @@ function bindRecordTools() {
     panKeys.delete(e.code);
   });
   window.addEventListener('blur', () => {
-    spacePan = false; panDrag = null; panKeys.clear(); stage.style.cursor = '';
+    session.resetPanInput?.();
   });
   // 开始书写时自动收起悬浮球工具面板（保留悬浮球本身）
   stage.addEventListener('pointerdown', e => {
@@ -7964,18 +8059,22 @@ function bindRecordTools() {
     e.preventDefault();
     e.stopPropagation();
     const pt = layoutPoint(e), view = session.view ||= { x: 0, y: 0, zoom: 1 };
-    panDrag = { x: pt.x, y: pt.y, tx: view.x, ty: view.y };
-    stage.setPointerCapture?.(e.pointerId);
+    panDrag = { id: e.pointerId, x: pt.x, y: pt.y, tx: view.x, ty: view.y };
+    try { stage.setPointerCapture?.(e.pointerId); } catch {}
     stage.style.cursor = 'grabbing';
   }, { capture: true });
   stage.addEventListener('pointermove', e => {
-    if (!panDrag) return;
+    if (!panDrag || (panDrag.id !== undefined && e.pointerId !== panDrag.id)) return;
     e.preventDefault();
     e.stopPropagation();
     const pt = layoutPoint(e);
     applyRecordView(panDrag.tx + pt.x - panDrag.x, panDrag.ty + pt.y - panDrag.y);
   }, { capture: true });
-  const endPan = () => { panDrag = null; stage.style.cursor = spacePan ? 'grab' : ''; };
+  const endPan = e => {
+    if (!panDrag || (e && panDrag.id !== undefined && e.pointerId !== panDrag.id)) return;
+    panDrag = null;
+    stage.style.cursor = spacePan ? 'grab' : '';
+  };
   stage.addEventListener('pointerup', endPan, { capture: true });
   stage.addEventListener('pointercancel', endPan, { capture: true });
   for(const type of ['touchend','touchcancel'])stage.addEventListener(type,event=>{recordTouches=fingerTouches(event).map(layoutPoint);},{passive:true});
@@ -8766,7 +8865,7 @@ function bindStaticEvents() {
       hint.classList.remove('is-detected');
     }
   });
-  bindStylusShortcutTester(document.querySelector('.settings-card-pen'), {
+  bindStylusShortcutTester(document.querySelector('.settings-card-stylus'), {
     getLearningSlot: () => learningStylusSlot,
     onDetect: ({ sig, rawInfo }) => {
       const hint = $('settingsStylusKeyTest');
@@ -9299,7 +9398,12 @@ function bindStaticEvents() {
       session.board?.render();
       markRecordBaseDirty();
       const snap = session.instantViewSnapshot;
-      if (snap && snap.key && snap.key === recordViewStorageKey()) restoreRecordViewCenter(snap);
+      if (snap && snap.key && snap.key === recordViewStorageKey()) {
+        const pending = session.pendingResizeAnchor;
+        const anchor = pending && pending.expiresAt > performance.now() ? pending.anchor : 'center';
+        restoreRecordViewCenter(snap, anchor);
+      }
+      clampRecordFloatTools();
       scheduleRecordMinimap();
     }).observe($('recordStage'));
     const stage = coursewareStage();
