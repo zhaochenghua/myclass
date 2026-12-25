@@ -5,6 +5,17 @@
 //    切换回普通鼠标时自动恢复；
 // 3. 抬笔或静止离开感应区后平滑淡出，不残留画面；录制微课画布上避免与画布录制红点双重叠加。
 
+// 设置 → 专用笔设置 → 「显示笔位置」开关：只对本设备生效（localStorage，不同步账号/其他设备）
+const PEN_POSITION_KEY = 'myclass.showPenPosition';
+let penPositionVisible = true;
+try { penPositionVisible = localStorage.getItem(PEN_POSITION_KEY) !== 'false'; } catch {}
+export const showPenPosition = () => penPositionVisible;
+export function setShowPenPosition(value) {
+  penPositionVisible = !!value;
+  try { localStorage.setItem(PEN_POSITION_KEY, String(penPositionVisible)); } catch {}
+  document.dispatchEvent(new CustomEvent('stylus-position-change', { detail: penPositionVisible }));
+}
+
 export function setupGlobalStylusCursor() {
   if (typeof document === 'undefined' || !document.body) return () => {};
   if (document.getElementById('globalStylusCursor')) return () => {};
@@ -99,6 +110,11 @@ export function setupGlobalStylusCursor() {
       return;
     }
     if (event.pointerType !== 'pen') return;
+    if (!penPositionVisible) {
+      setSystemCursorHidden(false);
+      fadeOut(true);
+      return;
+    }
     setSystemCursorHidden(true);
     const touching = (event.buttons || 0) > 0;
     updatePosition(event, touching);
@@ -115,12 +131,22 @@ export function setupGlobalStylusCursor() {
       return;
     }
     if (event.pointerType !== 'pen') return;
+    if (!penPositionVisible) {
+      setSystemCursorHidden(false);
+      fadeOut(true);
+      return;
+    }
     setSystemCursorHidden(true);
     updatePosition(event, true);
   }
 
   function onPointerUp(event) {
     if (event.pointerType !== 'pen') return;
+    if (!penPositionVisible) {
+      setSystemCursorHidden(false);
+      fadeOut(true);
+      return;
+    }
     // Wacom 等数位板提笔后笔尖仍在悬停感应区内，不立刻隐藏圆点，改为保持当前位置并等待空闲淡出；
     // 只有笔真正离开感应区（pointerleave）或 800ms 无悬停事件时才自动淡出，避免每写一笔都闪烁。
     dot.classList.remove('is-down');
@@ -138,6 +164,12 @@ export function setupGlobalStylusCursor() {
     fadeOut(true);
   }
 
+  function onPositionChange() {
+    if (penPositionVisible) return;
+    setSystemCursorHidden(false);
+    fadeOut(true);
+  }
+
   const opts = { capture: true, passive: true };
   window.addEventListener('pointermove', onPointerMove, opts);
   window.addEventListener('pointerdown', onPointerDown, opts);
@@ -145,6 +177,7 @@ export function setupGlobalStylusCursor() {
   window.addEventListener('pointercancel', onPointerUp, opts);
   document.addEventListener('pointerleave', onPointerLeave, opts);
   window.addEventListener('blur', onBlur);
+  document.addEventListener('stylus-position-change', onPositionChange);
 
   return () => {
     clearTimers();
@@ -154,6 +187,7 @@ export function setupGlobalStylusCursor() {
     window.removeEventListener('pointercancel', onPointerUp, opts);
     document.removeEventListener('pointerleave', onPointerLeave, opts);
     window.removeEventListener('blur', onBlur);
+    document.removeEventListener('stylus-position-change', onPositionChange);
     setSystemCursorHidden(false);
     document.documentElement.classList.remove('has-global-stylus-cursor');
     dot.remove();

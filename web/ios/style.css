@@ -1359,7 +1359,7 @@ html.legacy-flex-gap .media-volume-row > * + * {
   margin: 0.5rem 0;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #000;
+  background: #10181c;
 }
 
 /* 白板：铺满整个画板，笔迹坐标正好覆盖整块背景 */
@@ -4621,10 +4621,6 @@ input::placeholder {
     align-items: start;
     gap: 1rem;
   }
-
-  .settings-card-pen {
-    height: 100%;
-  }
 }
 
 /* 窄竖屏手机（以及横屏双列下的手机）：缩小缩略图与内边距，让文件名占据整行剩余宽度。 */
@@ -6771,4 +6767,284 @@ html.legacy-flex-gap .clipboard-actions > * + * { margin-left: 0.45rem; }
     left: min(var(--reference-x), calc(100% - max(150px, var(--reference-w)))) !important;
     top: min(var(--reference-y), calc(100% - max(100px, var(--reference-h)))) !important;
   }
+}
+
+/* 手写备课右下角缩略图导航：显示当前画面与可视区域方块，可拖动方块改变预览区域 */
+.record-minimap {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  z-index: 5;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+  cursor: move;
+  touch-action: none;
+}
+
+.record-minimap[hidden] {
+  display: none !important;
+}
+
+.record-minimap canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.record-minimap-view {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #22d3ee;
+  background: rgba(34, 211, 238, 0.18);
+  pointer-events: none;
+}
+
+/* 全屏书写：隐藏标题栏与底部工具栏，画板铺满整个屏幕 */
+.record-fullscreen-btn {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 8;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 8px;
+  background: rgba(13, 18, 22, 0.82);
+  color: #eef5f8;
+  font: inherit;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.record-fullscreen-btn:hover,
+.record-fullscreen-btn.is-active {
+  background: rgba(94, 234, 212, 0.2);
+  color: #5eead4;
+}
+
+#viewRecord.is-fullscreen-writing {
+  padding: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+#viewRecord.is-fullscreen-writing > .list-header,
+#viewRecord.is-fullscreen-writing > .record-tools {
+  display: none;
+}
+
+#viewRecord.is-fullscreen-writing > .record-stage {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+#viewRecord.is-fullscreen-writing .record-minimap {
+  bottom: 0.5rem;
+  right: 0.5rem;
+}
+
+/* 全屏书写时画布上的可拖动悬浮球与常用工具面板 */
+.record-float-tools {
+  position: absolute;
+  left: 0.75rem;
+  top: 0.75rem;
+  z-index: 9;
+  touch-action: none;
+  user-select: none;
+}
+
+.record-float-tools[hidden] {
+  display: none !important;
+}
+
+.record-float-ball {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 1px solid rgba(94, 234, 212, 0.5);
+  border-radius: 50%;
+  background: rgba(13, 18, 22, 0.88);
+  color: #5eead4;
+  cursor: grab;
+  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(6px);
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.record-float-ball:hover {
+  border-color: #5eead4;
+}
+
+.record-float-ball:active {
+  cursor: grabbing;
+  transform: scale(0.96);
+}
+
+.record-float-panel {
+  position: relative;
+  width: 196px;
+  margin-top: 0.45rem;
+  padding: 0.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 12px;
+  background: rgba(13, 18, 22, 0.94);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(8px);
+}
+
+.record-float-panel[hidden] {
+  display: none !important;
+}
+
+.record-float-close {
+  position: absolute;
+  top: -9px;
+  right: -9px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 50%;
+  background: rgba(13, 18, 22, 0.96);
+  color: #eef5f8;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.record-float-close:hover {
+  border-color: #5eead4;
+  color: #5eead4;
+}
+
+.record-float-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.3rem;
+}
+
+.record-float-grid .float-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 48px;
+  padding: 0.28rem 0.1rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #eef5f8;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.record-float-grid .float-btn:hover:not(:disabled) {
+  border-color: rgba(94, 234, 212, 0.7);
+  color: #5eead4;
+}
+
+.record-float-grid .float-btn.is-active {
+  border-color: #5eead4;
+  background: rgba(94, 234, 212, 0.16);
+  color: #5eead4;
+}
+
+.record-float-grid .float-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.record-float-section-title {
+  margin: 0.5rem 0 0.28rem;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: rgba(238, 245, 248, 0.55);
+}
+
+.record-float-widths {
+  display: flex;
+  gap: 0.3rem;
+}
+
+.record-float-widths button {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 0 4px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #eef5f8;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.record-float-widths button:hover {
+  border-color: rgba(94, 234, 212, 0.7);
+  color: #5eead4;
+}
+
+.record-float-widths button.is-active {
+  border-color: #5eead4;
+  background: rgba(94, 234, 212, 0.16);
+  color: #5eead4;
+}
+
+.record-float-widths button .width-dot {
+  display: inline-block;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.record-float-widths button[data-width-index="0"] .width-dot { width: 4px; height: 4px; }
+.record-float-widths button[data-width-index="1"] .width-dot { width: 7px; height: 7px; }
+.record-float-widths button[data-width-index="2"] .width-dot { width: 11px; height: 11px; }
+
+.record-float-colors {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.3rem;
+}
+
+.record-float-colors button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  border-radius: 50%;
+  background: var(--float-color, transparent);
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.1s ease, box-shadow 0.1s ease;
+}
+
+.record-float-colors button[data-color="#222222"] {
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+.record-float-colors button:hover {
+  transform: scale(1.08);
+}
+
+.record-float-colors button.is-active {
+  border-color: #fff;
+  transform: scale(1.12);
+  box-shadow: 0 0 0 2px rgba(94, 234, 212, 0.6);
 }

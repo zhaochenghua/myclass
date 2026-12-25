@@ -10,7 +10,7 @@ import {
 } from './stylusShortcuts.mjs?v=20261224-wacompan2';
 import { RecordingBoard } from './recordingBoard.mjs?v=20261224-wacompan2';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
-import { setupGlobalStylusCursor } from './stylusCursor.mjs?v=20261224-stylus2';
+import { setupGlobalStylusCursor, showPenPosition, setShowPenPosition } from './stylusCursor.mjs?v=20261224-penpos1';
 import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261224-cwdock1';
 let lessonToolbars=[];
 import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261224-embedvid2';
@@ -2613,6 +2613,18 @@ function syncStylusOnlyUI() {
   }
 }
 
+// 「显示笔位置」开关只控制本设备上的笔尖指示点，只存本机 localStorage，不影响大屏显示和录课
+function syncPenPositionUI() {
+  const enabled = showPenPosition();
+  $('settingsPenPosition')?.setAttribute('aria-checked', String(enabled));
+  const hint = $('settingsPenPositionHint');
+  if (hint) {
+    hint.textContent = enabled
+      ? '手写笔悬停或书写时在本设备显示笔尖位置指示点；不影响大屏和录课，仅对本设备生效。'
+      : '已关闭本设备的笔尖位置指示点并恢复系统光标；大屏和录课仍会显示笔位置，仅对本设备生效。';
+  }
+}
+
 /** 设置页与书写工具栏共用 state / localStorage，任一处修改都通过这里刷新选中态 */
 function syncPenSettingsUI() {
   const type = PEN_TYPES.includes(state.penType) ? state.penType : 'pen';
@@ -2624,6 +2636,7 @@ function syncPenSettingsUI() {
     button.setAttribute('aria-pressed', String(Number(button.dataset.settingsPenWidth) === widthIndex));
   });
   syncStylusOnlyUI();
+  syncPenPositionUI();
 }
 
 function syncSettingsUI() {
@@ -5023,6 +5036,9 @@ const recordSession = {
   saveChain: Promise.resolve(),
   whiteboardDraft: null,
   whiteboardRunId: 0,
+  viewSaveTimer: 0,
+  pendingViewSave: null,
+  instantViewSnapshot: null,
   // 录制合成画布是否需要重画：只有笔迹/翻页/缩放变化时才画，空闲时不占主线程
   composeDirty: true,
   lastComposeAt: 0,
@@ -6075,6 +6091,7 @@ async function startMicroLesson(item, { initialPage = 0, loadSavedPrep = false }
       session.board.render();
       setAnnotateSaveStatus('saved', '空白白板 · 书写后自动存为课件');
       updateRecordPageBar();
+      if (!restoreRecordViewForCurrent()) setRecordWhiteboardInitialView();
       syncRecordCanvas();
       refreshRecordBar();
       return;
@@ -6174,6 +6191,391 @@ function recordSurface() {
   if (pageCanvas && !pageCanvas.hidden) return pageCanvas;
   const board = $('recordBoard');
   return board.hidden ? null : board;
+}
+
+// 右下角缩略图导航：几何换算与当前画面/预览方块同步，拖动方块移动取景区域
+let recordMinimapRAF = 0;
+function scheduleRecordMinimap() {
+  if (recordMinimapRAF) return;
+  recordMinimapRAF = requestAnimationFrame(() => {
+    recordMinimapRAF = 0;
+    updateRecordMinimap();
+  });
+}
+function recordMinimapGeometry(zoomOverride) {
+  const session = recordSession;
+  const stage = $('recordStage'), surface = recordSurface();
+  if (!stage || !surface || session.whiteboardActive || session.board?.editImages) return null;
+  const v = layoutRect(stage), r = layoutRect(surface);
+  if (!r.width || !r.height || !v.width || !v.height) return null;
+  const view = session.view ||= { x: 0, y: 0, zoom: 1 };
+  const domZ = view.zoom || 1, z = zoomOverride ?? domZ;
+  const bW = r.width / domZ, bH = r.height / domZ;
+  const L0 = r.left - view.x + (domZ - 1) * bW / 2;
+  const T0 = r.top - view.y + (domZ - 1) * bH / 2;
+  const scale = Math.min(168 / bW, 116 / bH);
+  const mapW = Math.max(64, Math.round(bW * scale));
+  const mapH = Math.max(48, Math.round(bH * scale));
+  return { v, view, z, bW, bH, L0, T0, mapW, mapH };
+}
+function updateRecordMinimap(g) {
+  const host = $('recordMinimap');
+  if (!host) return;
+  g ||= recordMinimapGeometry();
+  host.hidden = !g;
+  if (!g) return;
+  const { v, view, z, bW, bH, L0, T0, mapW, mapH } = g;
+  const vx = bW / 2 + (v.left - L0 - bW / 2 - view.x) / z;
+  const vy = bH / 2 + (v.top - T0 - bH / 2 - view.y) / z;
+  const rx = clamp(vx / bW * mapW, 0, mapW);
+  const ry = clamp(vy / bH * mapH, 0, mapH);
+  const rw = clamp(v.width / z / bW * mapW, 0, mapW - rx);
+  const rh = clamp(v.height / z / bH * mapH, 0, mapH - ry);
+  host.style.width = mapW + 'px';
+  host.style.height = mapH + 'px';
+  const canvas = $('recordMinimapCanvas');
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = Math.round(mapW * dpr), ch = Math.round(mapH * dpr);
+  if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, mapW, mapH);
+    const surface = recordSurface();
+    try {
+      if (surface && surface.tagName === 'CANVAS' && surface.width && surface.height) {
+        ctx.drawImage(surface, 0, 0, mapW, mapH);
+      }
+      // 按完整笔迹数据重绘缩略图（只截屏幕标注画布会导致可视框外没有笔迹）
+      const board = recordSession.board;
+      if (board && (board.strokes?.length || board.remoteStrokes?.size || board.activeStroke || board.images?.length)) {
+        const layer = document.createElement('canvas');
+        layer.width = cw;
+        layer.height = ch;
+        const lctx = layer.getContext('2d');
+        if (lctx) {
+          lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          for (const item of board.images || []) {
+            if (item.image && (item.image.naturalWidth || item.image.width)) {
+              lctx.drawImage(item.image, item.x * mapW, item.y * mapH, item.w * mapW, item.h * mapH);
+            }
+          }
+          const rect = { left: 0, top: 0, width: mapW, height: mapH };
+          for (const stroke of board.strokes || []) drawAnnotationStroke(lctx, stroke, rect);
+          for (const stroke of board.remoteStrokes?.values() || []) drawAnnotationStroke(lctx, stroke, rect);
+          if (board.activeStroke) drawAnnotationStroke(lctx, board.activeStroke, rect);
+          ctx.drawImage(layer, 0, 0, mapW, mapH);
+        }
+      }
+    } catch {}
+  }
+  const box = $('recordMinimapView');
+  box.style.left = rx + 'px';
+  box.style.top = ry + 'px';
+  box.style.width = rw + 'px';
+  box.style.height = rh + 'px';
+}
+// 手写备课白板默认放大 2 倍并定位到左上角 1/4，写满后可拖动缩略图方框或按住中键/Space 拖动继续写
+function setRecordWhiteboardInitialView() {
+  const g = recordMinimapGeometry(2);
+  if (!g) return;
+  const maxX = g.v.left - g.L0 + (g.z - 1) * g.bW / 2;
+  const maxY = g.v.top - g.T0 + (g.z - 1) * g.bH / 2;
+  applyRecordView(maxX, maxY, 2, g);
+}
+// 当前可视区域在整页中的归一化中心与缩放；pageWidthPx 记录整页当前屏幕显示宽度，
+// 切换全屏/尺寸变化时按它换算新缩放，保持屏幕上的书写比例不变，只多露出新区域而不裁掉左右
+function currentRecordViewSnapshot() {
+  const g = recordMinimapGeometry();
+  if (!g) return null;
+  const { v, view, z, bW, bH, L0, T0 } = g;
+  const vx = bW / 2 + (v.left - L0 - bW / 2 - view.x) / z;
+  const vy = bH / 2 + (v.top - T0 - bH / 2 - view.y) / z;
+  return {
+    cx: clamp((vx + v.width / z / 2) / bW, 0, 1),
+    cy: clamp((vy + v.height / z / 2) / bH, 0, 1),
+    left: clamp(vx / bW, 0, 1),
+    top: clamp(vy / bH, 0, 1),
+    zoom: z,
+    pageWidthPx: z * bW
+  };
+}
+function restoreRecordViewCenter(saved, anchor = 'center') {
+  if (!saved || !Number.isFinite(saved.cx) || !Number.isFinite(saved.cy) || !Number.isFinite(saved.zoom)) return false;
+  const base = recordMinimapGeometry(clamp(saved.zoom, 1, 8));
+  if (!base) return false;
+  const zoom = Number.isFinite(saved.pageWidthPx) && saved.pageWidthPx > 0
+    ? clamp(saved.pageWidthPx / base.bW, 1, 8)
+    : clamp(saved.zoom, 1, 8);
+  const g = recordMinimapGeometry(zoom);
+  if (!g) return false;
+  let tx, ty;
+  if (anchor === 'top-left' && Number.isFinite(saved.left) && Number.isFinite(saved.top)) {
+    // 以原可视区域左上角为参考：退出全屏后保持顶部内容完整可见
+    tx = g.v.left - g.L0 - g.bW / 2 - g.z * (saved.left * g.bW - g.bW / 2);
+    ty = g.v.top - g.T0 - g.bH / 2 - g.z * (saved.top * g.bH - g.bH / 2);
+  } else {
+    tx = g.v.left + g.v.width / 2 - g.L0 - g.bW / 2 - g.z * (saved.cx * g.bW - g.bW / 2);
+    ty = g.v.top + g.v.height / 2 - g.T0 - g.bH / 2 - g.z * (saved.cy * g.bH - g.bH / 2);
+  }
+  applyRecordView(tx, ty, zoom, g);
+  return true;
+}
+function recordViewStorageKey() {
+  const s = recordSession;
+  if (s.mode !== 'annotate') return '';
+  if (s.kind === 'whiteboard' || !s.item?.id || s.whiteboardActive) return 'wb';
+  return `item.${s.item.id}.${s.page || 1}`;
+}
+function scheduleRecordViewSave() {
+  const key = recordViewStorageKey();
+  if (!key) return;
+  const snap = currentRecordViewSnapshot();
+  if (!snap) return;
+  recordSession.instantViewSnapshot = { ...snap, key };
+  recordSession.pendingViewSave = { key, snap: { cx: snap.cx, cy: snap.cy, zoom: snap.zoom } };
+  if (recordSession.viewSaveTimer) return;
+  recordSession.viewSaveTimer = setTimeout(() => {
+    recordSession.viewSaveTimer = 0;
+    const pending = recordSession.pendingViewSave;
+    recordSession.pendingViewSave = null;
+    if (pending) storage.set(`recordView.${pending.key}`, pending.snap);
+  }, 200);
+}
+function restoreRecordViewForCurrent() {
+  const key = recordViewStorageKey();
+  if (!key) return false;
+  return restoreRecordViewCenter(storage.get(`recordView.${key}`));
+}
+function setRecordFullscreen(active) {
+  const view = $('viewRecord'), btn = $('recordFullscreenButton');
+  if (!view || !btn) return;
+  const savedCenter = currentRecordViewSnapshot();
+  view.classList.toggle('is-fullscreen-writing', active);
+  btn.classList.toggle('is-active', active);
+  btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  btn.title = active ? '退出全屏书写' : '全屏书写';
+  btn.setAttribute('aria-label', btn.title);
+  const floatHost = $('recordFloatTools');
+  if (floatHost) {
+    floatHost.hidden = !active;
+    if (active) {
+      floatHost.style.left = '12px';
+      floatHost.style.top = '12px';
+      if ($('recordFloatPanel')) $('recordFloatPanel').hidden = true;
+      $('recordFloatBall')?.setAttribute('aria-expanded', 'false');
+    }
+  }
+  // 进入全屏时按中心还原，保证当前可见区域仍可见；退出全屏时以左上角为参考，
+  // 避免顶部内容被裁掉，底部多出的部分可拖动查看
+  if (savedCenter) restoreRecordViewCenter(savedCenter, active ? 'center' : 'top-left');
+  scheduleRecordMinimap();
+  // 界面未处于浏览器全屏时一并请求全屏；不主动退出浏览器全屏
+  try {
+    if (active && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+      void document.documentElement.requestFullscreen().catch(() => {});
+    }
+  } catch {}
+}
+function syncRecordFloatTools() {
+  const panel = $('recordFloatPanel');
+  if (!panel || panel.hidden) return;
+  const board = recordSession.board;
+  const activeColor = board && !board.eraser ? board.color : '';
+  for (const btn of $('recordFloatColors')?.querySelectorAll('button') || []) {
+    btn.classList.toggle('is-active', btn.dataset.color === activeColor);
+  }
+  const widthIndex = PEN_WIDTH_LEVELS.indexOf(board?.penWidth ?? state.penWidth);
+  for (const btn of $('recordFloatWidths')?.querySelectorAll('button') || []) {
+    btn.classList.toggle('is-active', Number(btn.dataset.widthIndex) === widthIndex);
+  }
+  const hasStrokes = Boolean(board && board.count > 0);
+  for (const btn of panel.querySelectorAll('[data-float-action]')) {
+    const action = btn.dataset.floatAction;
+    if (action === 'pen') {
+      const active = Boolean(board?.penMode && !board?.eraser);
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    } else if (action === 'eraser') {
+      const active = Boolean(board?.eraser);
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    } else if (action === 'undo' || action === 'clear') {
+      btn.disabled = !hasStrokes;
+    } else if (action === 'redo') {
+      btn.disabled = !board?.canRedo;
+    }
+  }
+}
+function bindRecordFloatTools() {
+  const host = $('recordFloatTools'), ball = $('recordFloatBall'), panel = $('recordFloatPanel');
+  if (!host || !ball || !panel) return;
+  const widths = $('recordFloatWidths');
+  if (widths) {
+    PEN_WIDTH_LEVELS.forEach((width, index) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.widthIndex = String(index);
+      btn.title = `笔迹粗细：${PEN_WIDTH_LABELS[index]}`;
+      btn.innerHTML = `<span class="width-dot"></span>${PEN_WIDTH_LABELS[index]}`;
+      btn.addEventListener('click', () => {
+        setAnnotationPenWidth(width);
+        recordSession.board?.setPenWidth(state.penWidth);
+        refreshRecordBar();
+      });
+      widths.appendChild(btn);
+    });
+  }
+  const colors = $('recordFloatColors');
+  if (colors) {
+    for (const dot of $('recordColors')?.querySelectorAll('.annotation-color') || []) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.color = dot.dataset.color;
+      btn.style.setProperty('--float-color', dot.dataset.color);
+      btn.title = dot.getAttribute('aria-label') || '';
+      btn.addEventListener('click', () => {
+        recordSession.board?.setColor(dot.dataset.color);
+        refreshRecordBar();
+      });
+      colors.appendChild(btn);
+    }
+  }
+  panel.addEventListener('click', event => {
+    const btn = event.target.closest('[data-float-action]');
+    if (!btn || btn.disabled) return;
+    const board = recordSession.board;
+    const action = btn.dataset.floatAction;
+    if (action === 'pen') {
+      board?.setPenMode(true);
+      board?.setEraser(false);
+      markRecordDirty();
+      refreshRecordBar();
+    } else if (action === 'eraser') {
+      const next = !board?.eraser;
+      board?.setPenMode(true);
+      board?.setEraser(next);
+      refreshRecordBar();
+    } else if (action === 'undo') {
+      if (!board?.undo()) toast('没有可撤销的笔迹');
+      markRecordDirty();
+      refreshRecordBar();
+    } else if (action === 'redo') {
+      if (!board?.redo()) toast('没有可重做的笔迹');
+      markRecordDirty();
+      refreshRecordBar();
+    } else if (action === 'clear') {
+      $('recordClearButton')?.click();
+    } else if (action === 'insert') {
+      $('recordInsertImage')?.click();
+    } else if (action === 'reset') {
+      resetRecordViewport();
+      scheduleRecordViewSave();
+      refreshRecordBar();
+    }
+  });
+  const clampHost = () => {
+    const stage = $('recordStage');
+    if (!stage) return;
+    const sr = layoutRect(stage), hr = layoutRect(host);
+    host.style.left = clamp(parseFloat(host.style.left) || 0, 0, Math.max(0, sr.width - hr.width - 6)) + 'px';
+    host.style.top = clamp(parseFloat(host.style.top) || 0, 0, Math.max(0, sr.height - hr.height - 6)) + 'px';
+  };
+  const setPanelOpen = open => {
+    panel.hidden = !open;
+    ball.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) syncRecordFloatTools();
+    clampHost();
+  };
+  $('recordFloatClose')?.addEventListener('click', () => setPanelOpen(false));
+  let drag = null;
+  ball.addEventListener('pointerdown', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const pt = layoutPoint(event);
+    drag = { id: event.pointerId, x: pt.x, y: pt.y, left: parseFloat(host.style.left) || 0, top: parseFloat(host.style.top) || 0, moved: false };
+    try { ball.setPointerCapture?.(event.pointerId); } catch {}
+  });
+  window.addEventListener('pointermove', event => {
+    if (!drag || (drag.id !== undefined && event.pointerId !== drag.id)) return;
+    const pt = layoutPoint(event);
+    const dx = pt.x - drag.x, dy = pt.y - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    host.style.left = (drag.left + dx) + 'px';
+    host.style.top = (drag.top + dy) + 'px';
+    clampHost();
+  });
+  window.addEventListener('pointerup', event => {
+    if (!drag || (drag.id !== undefined && event.pointerId !== drag.id)) return;
+    const moved = drag.moved;
+    drag = null;
+    if (!moved) setPanelOpen(panel.hidden);
+  });
+  window.addEventListener('pointercancel', () => { drag = null; });
+}
+function applyRecordView(tx, ty, zoomOverride, g) {
+  g ||= recordMinimapGeometry(zoomOverride);
+  if (!g) return;
+  const maxX = g.v.left - g.L0 + (g.z - 1) * g.bW / 2;
+  const minX = maxX - (g.z * g.bW - g.v.width);
+  const maxY = g.v.top - g.T0 + (g.z - 1) * g.bH / 2;
+  const minY = maxY - (g.z * g.bH - g.v.height);
+  const nx = minX > maxX ? (minX + maxX) / 2 : clamp(tx, minX, maxX);
+  const ny = minY > maxY ? (minY + maxY) / 2 : clamp(ty, minY, maxY);
+  g.view.zoom = g.z;
+  g.view.x = nx;
+  g.view.y = ny;
+  const surface = recordSurface();
+  surface.style.transformOrigin = 'center';
+  surface.style.transform = `translate(${nx}px, ${ny}px) scale(${g.z})`;
+  recordSession.board?.invalidate();
+  markRecordBaseDirty();
+  updateRecordMinimap(g);
+  scheduleRecordViewSave();
+}
+function bindRecordMinimap() {
+  const host = $('recordMinimap');
+  if (!host) return;
+  let drag = null;
+  host.addEventListener('pointerdown', event => {
+    const g = recordMinimapGeometry();
+    if (!g) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = layoutRect(host), pt = layoutPoint(event);
+    const mx = pt.x - rect.left, my = pt.y - rect.top;
+    const box = $('recordMinimapView');
+    const bx = parseFloat(box.style.left) || 0, by = parseFloat(box.style.top) || 0;
+    const bw = parseFloat(box.style.width) || 0, bh = parseFloat(box.style.height) || 0;
+    // 点击方块外时先把预览区域中心移到点击处
+    if (mx < bx || mx > bx + bw || my < by || my > by + bh) {
+      applyRecordView(
+        g.view.x - (mx - bx - bw / 2) * g.z * g.bW / g.mapW,
+        g.view.y - (my - by - bh / 2) * g.z * g.bH / g.mapH
+      );
+    }
+    drag = { mx, my, x: recordSession.view.x, y: recordSession.view.y, g };
+    host.setPointerCapture?.(event.pointerId);
+  });
+  host.addEventListener('pointermove', event => {
+    if (!drag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = layoutRect(host), pt = layoutPoint(event);
+    const dx = pt.x - rect.left - drag.mx, dy = pt.y - rect.top - drag.my;
+    const g = drag.g;
+    applyRecordView(
+      drag.x - dx * g.z * g.bW / g.mapW,
+      drag.y - dy * g.z * g.bH / g.mapH,
+      undefined,
+      g
+    );
+  });
+  const end = () => { drag = null; };
+  host.addEventListener('pointerup', end);
+  host.addEventListener('pointercancel', end);
 }
 
 /** 元素相对画板的位置与尺寸（取景与合成都按这个口径） */
@@ -6336,6 +6738,7 @@ async function renderRecordPage(page) {
     session.rendering = false;
     updateRecordPageBar();
     refreshRecordBar();
+    restoreRecordViewForCurrent();
   }
 }
 
@@ -6719,6 +7122,7 @@ function formatRecordTime(ms) {
 }
 
 function refreshRecordBar() {
+  scheduleRecordMinimap();
   const session = recordSession;
   const board = session.board;
   const recorder = session.recorder;
@@ -6777,6 +7181,7 @@ function refreshRecordBar() {
     $('recordPenButton').classList.toggle('is-active', penMode);
     syncRecordCanvas();
   }
+  syncRecordFloatTools();
 }
 
 function syncRecordCanvas() {
@@ -6786,6 +7191,7 @@ function syncRecordCanvas() {
   canvas.hidden = recordSession.whiteboardActive || !(board.enabled || board.count > 0 || (board.images?.length || 0) > 0);
   $('recordInfiniteCanvas').hidden = !recordSession.whiteboardActive;
   canvas.classList.toggle('is-pen', board.penMode || board.editImages);
+  scheduleRecordMinimap();
 }
 
 async function finishRecord() {
@@ -7148,6 +7554,7 @@ function hasAnyPrepContent(session) {
 
 function exitRecord() {
   const session = recordSession;
+  setRecordFullscreen(false);
   const wasAnnotate = session.mode === 'annotate';
   session.board?.endActiveStroke(true);
   const draft = wasAnnotate ? session.whiteboardDraft : null;
@@ -7214,6 +7621,7 @@ function exitRecord() {
   $('recordBoard').hidden = true;
   $('recordInfiniteCanvas').hidden = true;
   $('recordImageTools').hidden = true;
+  $('recordMinimap').hidden = true;
   if ($('recordInsertDialog')) $('recordInsertDialog').hidden = true;
   $('recordActions').hidden = false;
   $('recordTimer').textContent = '00:00';
@@ -7229,7 +7637,9 @@ function exitRecord() {
 
 function resetRecordViewport() {
   recordSession.view={x:0,y:0,zoom:1};
+  recordSession.instantViewSnapshot=null;
   for(const id of ['recordPageCanvas','recordImageCanvas','recordBoard'])$(id).style.transform='';
+  scheduleRecordMinimap();
 }
 
 function captureRecordPicture() {
@@ -7269,6 +7679,11 @@ function setRecordWhiteboard(active, picture = null) {
 
 function bindRecordTools() {
   const session = recordSession;
+  bindRecordMinimap();
+  bindRecordFloatTools();
+  $('recordFullscreenButton').addEventListener('click', () => {
+    setRecordFullscreen(!$('viewRecord').classList.contains('is-fullscreen-writing'));
+  });
   $('recordTimer').addEventListener('click', () => {
     if (session.mode === 'annotate') void retryFailedAnnotateSaves();
   });
@@ -7472,11 +7887,97 @@ function bindRecordTools() {
     const span=p=>Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);
     const next=points.length>1?clamp(view.zoom*span(points)/Math.max(1,span(recordTouches)),1,8):view.zoom;
     const ratio=next/view.zoom;
-    view.x+=(1-ratio)*(before.x-r.left-r.width/2)+after.x-before.x;
-    view.y+=(1-ratio)*(before.y-r.top-r.height/2)+after.y-before.y;view.zoom=next;
-    surface.style.transformOrigin='center';surface.style.transform=`translate(${view.x}px,${view.y}px) scale(${view.zoom})`;
-    session.board?.invalidate();markRecordBaseDirty();recordTouches=points;event.preventDefault();
+    applyRecordView(
+      view.x + (1-ratio)*(before.x-r.left-r.width/2)+after.x-before.x,
+      view.y + (1-ratio)*(before.y-r.top-r.height/2)+after.y-before.y,
+      next
+    );
+    recordTouches=points;event.preventDefault();
   },{passive:false});
+  // 鼠标滚轮直接缩放当前手写备课画面（与双指缩放共用同一套 view/transform）
+  stage.addEventListener('wheel', event => {
+    if (session.whiteboardActive || session.board?.editImages) return;
+    const surface = recordSurface();
+    if (!surface) return;
+    event.preventDefault();
+    const r = layoutRect(surface), pt = layoutPoint(event);
+    const view = session.view ||= { x: 0, y: 0, zoom: 1 };
+    const delta = Math.max(-240, Math.min(240, Number(event.deltaY) || 0));
+    const zoom = clamp(view.zoom * Math.exp(-delta * 0.0016), 1, 8);
+    const ratio = zoom / view.zoom;
+    applyRecordView(
+      view.x + (1 - ratio) * (pt.x - r.left - r.width / 2),
+      view.y + (1 - ratio) * (pt.y - r.top - r.height / 2),
+      zoom
+    );
+  }, { passive: false });
+  // 中键 / Space+左键 / 专用笔模式下鼠标左键拖动平移画面，另支持 WASD 与方向键移动画布
+  let spacePan = false, panDrag = null;
+  const isPanEvent = e => e.pointerType === 'mouse' && (e.button === 1 || (e.button === 0 && (spacePan || stylusOnly())));
+  const panKeys = new Set();
+  let panKeyFrame = 0, panKeyLast = 0;
+  const panKeyMove = now => {
+    if (!panKeys.size || state.screen !== 'Record') { panKeyFrame = 0; return; }
+    const speed = Math.min(50, now - (panKeyLast || now)) * 0.9;
+    panKeyLast = now;
+    const view = session.view ||= { x: 0, y: 0, zoom: 1 };
+    let dx = 0, dy = 0;
+    if (panKeys.has('KeyW') || panKeys.has('ArrowUp')) dy += speed;
+    if (panKeys.has('KeyS') || panKeys.has('ArrowDown')) dy -= speed;
+    if (panKeys.has('KeyA') || panKeys.has('ArrowLeft')) dx += speed;
+    if (panKeys.has('KeyD') || panKeys.has('ArrowRight')) dx -= speed;
+    if (dx || dy) applyRecordView(view.x + dx, view.y + dy);
+    panKeyFrame = requestAnimationFrame(panKeyMove);
+  };
+  const isTyping = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+  window.addEventListener('keydown', e => {
+    if (isTyping()) return;
+    if (e.code === 'Space') {
+      spacePan = true;
+      if (state.screen === 'Record') stage.style.cursor = 'grab';
+    }
+    if (/^(KeyW|KeyA|KeyS|KeyD|ArrowUp|ArrowDown|ArrowLeft|ArrowRight)$/.test(e.code) && state.screen === 'Record') {
+      e.preventDefault();
+      panKeys.add(e.code);
+      if (!panKeyFrame) { panKeyLast = performance.now(); panKeyFrame = requestAnimationFrame(panKeyMove); }
+    }
+  });
+  window.addEventListener('keyup', e => {
+    if (e.code === 'Space') { spacePan = false; stage.style.cursor = ''; }
+    panKeys.delete(e.code);
+  });
+  window.addEventListener('blur', () => {
+    spacePan = false; panDrag = null; panKeys.clear(); stage.style.cursor = '';
+  });
+  // 开始书写时自动收起悬浮球工具面板（保留悬浮球本身）
+  stage.addEventListener('pointerdown', e => {
+    if (e.target.closest?.('.record-minimap, .record-float-tools, .record-fullscreen-btn')) return;
+    const panel = $('recordFloatPanel');
+    if (panel && !panel.hidden) {
+      panel.hidden = true;
+      $('recordFloatBall')?.setAttribute('aria-expanded', 'false');
+    }
+  }, { capture: true });
+  stage.addEventListener('pointerdown', e => {
+    if (session.whiteboardActive || session.board?.editImages || !isPanEvent(e)) return;
+    if (e.target.closest?.('.record-minimap, .record-float-tools, .record-fullscreen-btn')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const pt = layoutPoint(e), view = session.view ||= { x: 0, y: 0, zoom: 1 };
+    panDrag = { x: pt.x, y: pt.y, tx: view.x, ty: view.y };
+    stage.setPointerCapture?.(e.pointerId);
+    stage.style.cursor = 'grabbing';
+  }, { capture: true });
+  stage.addEventListener('pointermove', e => {
+    if (!panDrag) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const pt = layoutPoint(e);
+    applyRecordView(panDrag.tx + pt.x - panDrag.x, panDrag.ty + pt.y - panDrag.y);
+  }, { capture: true });
+  const endPan = () => { panDrag = null; stage.style.cursor = spacePan ? 'grab' : ''; };
+  stage.addEventListener('pointerup', endPan, { capture: true });
+  stage.addEventListener('pointercancel', endPan, { capture: true });
   for(const type of ['touchend','touchcancel'])stage.addEventListener(type,event=>{recordTouches=fingerTouches(event).map(layoutPoint);},{passive:true});
   if (stage) {
     ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'].forEach((type) => {
@@ -8203,6 +8704,10 @@ function bindStaticEvents() {
     });
   });
   $('settingsStylusOnly').addEventListener('click', toggleStylusOnlyMode);
+  $('settingsPenPosition').addEventListener('click', () => {
+    setShowPenPosition(!showPenPosition());
+    syncPenPositionUI();
+  });
 
   // Wacom / 手写笔笔身双按键快捷功能配置、一键学习绑定与原始信号诊断
   let learningStylusSlot = null;
@@ -8793,6 +9298,9 @@ function bindStaticEvents() {
       session.board?.requestFullRedraw();
       session.board?.render();
       markRecordBaseDirty();
+      const snap = session.instantViewSnapshot;
+      if (snap && snap.key && snap.key === recordViewStorageKey()) restoreRecordViewCenter(snap);
+      scheduleRecordMinimap();
     }).observe($('recordStage'));
     const stage = coursewareStage();
     if (stage) {
