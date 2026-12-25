@@ -249,6 +249,18 @@ function createClassStore(filename) {
   return {
     async list(ownerId) { return (await load()).filter(item => item.ownerId === ownerId).map(publicItem); },
     async get(ownerId, id) { return publicItem(find(await load(), ownerId, id)); },
+    async summary() {
+      const items = await load();
+      let studentCount = 0;
+      let homeworkCount = 0;
+      const owners = new Set();
+      for (const item of items) {
+        if (item.ownerId) owners.add(item.ownerId);
+        studentCount += Array.isArray(item.students) ? item.students.length : 0;
+        homeworkCount += Array.isArray(item.homework) ? item.homework.length : 0;
+      }
+      return { classCount: items.length, studentCount, homeworkCount, teacherCount: owners.size };
+    },
     draw(ownerId, id, mode) {
       if (!['name', 'number'].includes(mode)) throw fail(400, '抽取方式无效');
       return change(items => {

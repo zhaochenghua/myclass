@@ -116,6 +116,7 @@ function showLogin() {
   usageData = null;
   $('#usageTableBody').replaceChildren();
   $('#usageSummary').replaceChildren();
+  $('#usagePlatformSummary')?.replaceChildren();
   $('#usageTrend').replaceChildren();
   $('#onlineTeachersBody').replaceChildren();
   $('#onlineTeachersStatus').textContent = '';
@@ -512,6 +513,7 @@ async function loadUsage() {
   usageData = null;
   $('#exportUsageButton').disabled = true;
   $('#usageSummary').replaceChildren();
+  $('#usagePlatformSummary')?.replaceChildren();
   $('#usageTrend').replaceChildren();
   $('#usageTableBody').replaceChildren();
   $('#usageStatus').classList.remove('usage-error');
@@ -529,13 +531,44 @@ async function loadUsage() {
       ['活跃账号 / 注册账号', `${t.activeUsers} / ${t.registeredUsers}`],
       ['课堂连接次数', t.connections], ['投屏打开次数', t.presentations], ['实时投屏协商次数', t.realtime],
       ['上传次数', t.uploads], ['抽选完成次数', t.rolls],
-      ['当前在线教师账号', data.online.users], ['当前在线大屏', data.online.classrooms]
+      ['晨计生成课件', t.chenjiCourseware || 0], ['错题集打印 (份)', t.mistakePrints || 0],
+      ['备课 / 白板活跃', t.prepSaves || 0], ['批注 / 白板导出', t.exports || 0],
+      ['新建作业登记', t.homeworks || 0],
+      ['当前在线教师 / 大屏', `${data.online.users} / ${data.online.classrooms}`]
     ];
     for (const [label, value] of cards) {
       const card = document.createElement('div'); card.className = 'usage-card';
       const title = document.createElement('span'); title.textContent = label;
       const number = document.createElement('strong'); number.textContent = String(value);
       card.append(title, number); $('#usageSummary').append(card);
+    }
+    const platformBox = $('#usagePlatformSummary');
+    if (platformBox && data.platform) {
+      const p = data.platform;
+      const types = p.coursewareTypes || {};
+      const typeParts = [
+        types.document ? `文档 ${types.document}` : '',
+        types.image ? `图片 ${types.image}` : '',
+        types.video ? `视频 ${types.video}` : '',
+        types.html ? `网页 ${types.html}` : ''
+      ].filter(Boolean).join(' · ') || '暂无';
+      const platformCards = [
+        ['全站课件总数', p.coursewareCount],
+        ['课件存储占用', formatBytes(p.coursewareBytes)],
+        ['课件类型分布', typeParts],
+        ['任教班级 / 学生人次', `${p.classCount} 班 / ${p.studentCount} 人`],
+        ['累计作业登记', p.homeworkCount],
+        ['已绑定晨计教师', `${p.chenjiBoundUsers} 人`],
+        ['教师上传字体', p.uploadedFonts]
+      ];
+      for (const [label, value] of platformCards) {
+        const card = document.createElement('div'); card.className = 'usage-card';
+        const title = document.createElement('span'); title.textContent = label;
+        const number = document.createElement('strong');
+        number.textContent = String(value);
+        if (label === '课件类型分布') number.style.fontSize = '0.96rem';
+        card.append(title, number); platformBox.append(card);
+      }
     }
     const max = Math.max(1, ...data.daily.map(day => day.presentations));
     const fragment = document.createDocumentFragment();
@@ -544,7 +577,12 @@ async function loadUsage() {
       const date = document.createElement('span'); date.textContent = day.date;
       const track = document.createElement('div'); track.className = 'usage-bar'; track.setAttribute('aria-hidden', 'true');
       const bar = document.createElement('i'); bar.style.width = `${day.presentations / max * 100}%`; track.append(bar);
-      const count = document.createElement('small'); count.textContent = `${day.activeUsers} 活跃 · ${day.presentations} 次投屏`;
+      const extras = [];
+      if (day.prepSaves) extras.push(`${day.prepSaves} 备课`);
+      if (day.chenjiCourseware) extras.push(`${day.chenjiCourseware} 晨计`);
+      if (day.mistakePrints) extras.push(`${day.mistakePrints} 错题`);
+      const count = document.createElement('small');
+      count.textContent = `${day.activeUsers} 活跃 · ${day.presentations} 投屏${extras.length ? ` · ${extras.join(' · ')}` : ''}`;
       row.append(date, track, count); fragment.append(row);
     }
     $('#usageTrend').append(fragment);
@@ -591,15 +629,19 @@ function filteredUsageUsers() {
   return (usageData?.users || []).filter(user => user.username.toLocaleLowerCase().includes(query));
 }
 function usageCells(user) {
-  return [user.username, usageRoles[user.role] || user.role, user.activeDays, user.logins, user.connections,
-    user.presentations, user.realtime, user.uploads, formatBytes(user.uploadBytes), user.rolls, usageTime(user.lastAt)];
+  return [
+    user.username, usageRoles[user.role] || user.role, user.activeDays, user.logins, user.connections,
+    user.presentations, user.realtime, user.uploads, formatBytes(user.uploadBytes),
+    user.chenjiCourseware || 0, user.mistakePrints || 0, user.prepSaves || 0,
+    user.exports || 0, user.homeworks || 0, user.rolls, usageTime(user.lastAt)
+  ];
 }
 function renderUsageUsers() {
   const body = $('#usageTableBody'); body.replaceChildren();
   const users = filteredUsageUsers();
   if (!users.length) {
     const row = document.createElement('tr'); const cell = document.createElement('td');
-    cell.colSpan = 11; cell.textContent = '暂无匹配账号'; row.append(cell); body.append(row); return;
+    cell.colSpan = 16; cell.textContent = '暂无匹配账号'; row.append(cell); body.append(row); return;
   }
   for (const user of users) {
     const row = document.createElement('tr');
@@ -612,7 +654,7 @@ $$('[data-usage-days]').forEach(button => button.addEventListener('click', () =>
 $('#usageSearch').addEventListener('input', renderUsageUsers);
 $('#exportUsageButton').addEventListener('click', () => {
   if (!usageData || currentUser?.role !== 'admin') return;
-  const headers = ['账号', '角色', '活跃天数', '登录', '课堂连接', '投屏打开', '实时投屏协商', '上传', '上传大小', '抽选完成', '期间最后使用'];
+  const headers = ['账号', '角色', '活跃天数', '登录', '课堂连接', '投屏打开', '实时投屏协商', '上传', '上传大小', '晨计课件', '错题打印', '备课/白板', '导出', '作业登记', '抽选完成', '期间最后使用'];
   const quote = value => `"${String(value).replace(/^[=+@\-\t\r]/, match => `'${match}`).replaceAll('"', '""')}"`;
   const csv = '\uFEFF' + [headers, ...filteredUsageUsers().map(usageCells)].map(row => row.map(quote).join(',')).join('\r\n');
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
