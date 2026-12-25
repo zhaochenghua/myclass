@@ -33,6 +33,7 @@
   let dragFromIndex = -1;
   let nextQuestionSeq = 1;
   let currentPreviewScale = 1;
+  let classRefreshToken = 0;
   const imageDimCache = new Map(); // src -> { w, h }
   const imageProbePending = new Set();
 
@@ -708,7 +709,7 @@
     el('mbSubjectSelect').addEventListener('change', onSubjectChanged);
     el('mbClassSelect').addEventListener('change', onClassChanged);
 
-    el('mbExamQuickBar').addEventListener('click', e => {
+    el('mbExamQuickBar').addEventListener('click', async e => {
       const btn = e.target.closest('button[data-recent]');
       if (!btn) return;
       const list = getSubjectExams();
@@ -721,10 +722,7 @@
         list.slice(0, n).forEach(ex => state.chenji.checkedExamIds.add(String(ex.id)));
       }
       renderChenjiExamList();
-      updateBatchBtn();
-      if (state.chenji.activeStudentKey && state.chenji.checkedExamIds.size) {
-        generateForSingleStudent(state.chenji.activeStudentKey);
-      }
+      await refreshClassesForCheckedExams();
     });
 
     el('mbSourceModeSeg').addEventListener('click', e => {
@@ -965,24 +963,98 @@
       return;
     }
 
-    setChenjiStatus(`正在读取「${exams[0].name}」的班级列表...`);
+    await refreshClassesForCheckedExams();
+  }
+
+  function intersectClassesAcrossExams(perExamClassLists) {
+    if (!perExamClassLists.length) return [];
+    let common = [...perExamClassLists[0]];
+    for (let i = 1; i < perExamClassLists.length; i++) {
+      const list = perExamClassLists[i];
+      const byId = new Set(list.map(c => String(c.id)));
+      const byName = new Set(list.map(c => String(c.name).trim()));
+      common = common.filter(c => byId.has(String(c.id)) || byName.has(String(c.name).trim()));
+      if (!common.length) break;
+    }
+    return common;
+  }
+
+  async function refreshClassesForCheckedExams() {
+    const token = ++classRefreshToken;
+    const checkedExams = getCheckedExams();
+    const clsSel = el('mbClassSelect');
+
+    if (!checkedExams.length) {
+      state.chenji.classes = [];
+      state.chenji.selectedClassId = '';
+      state.chenji.selectedClassName = '';
+      state.chenji.rosterStudents = [];
+      state.chenji.checkedStudentKeys.clear();
+      state.chenji.activeStudentKey = '';
+      if (clsSel) clsSel.innerHTML = '<option value="">请先勾选考试</option>';
+      el('mbChenjiFilterArea').hidden = true;
+      updateBatchBtn();
+      setChenjiStatus('请先勾选至少 1 场考试，系统将自动筛选所选考试的公共班级。');
+      return;
+    }
+
+    setChenjiStatus(checkedExams.length > 1
+      ? `正在计算所选 ${checkedExams.length} 场考试的公共班级...`
+      : `正在读取「${checkedExams[0].name}」的班级列表...`);
+
     try {
-      const meta = await getExamMeta(exams[0]);
-      const subject = (meta.subjects || []).find(s => s.name === state.chenji.selectedSubjectName) || (meta.subjects || [])[0];
-      const classes = subject?.classes || [];
-      state.chenji.classes = classes;
-      const clsSel = el('mbClassSelect');
-      clsSel.innerHTML = classes.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('');
-      state.chenji.selectedClassId = classes[0] ? String(classes[0].id) : '';
-      state.chenji.selectedClassName = classes[0] ? classes[0].name : '';
-      if (classes.length) {
+      const metas = await Promise.all(checkedExams.map(ex => getExamMeta(ex)));
+      if (token !== classRefreshToken) return;
+
+      const perExamLists = metas.map(meta => {
+        const subject = (meta?.subjects || []).find(s => s.name === state.chenji.selectedSubjectName) || (meta?.subjects || [])[0];
+        return Array.isArray(subject?.classes) ? subject.classes : [];
+      });
+      const common = intersectClassesAcrossExams(perExamLists);
+      state.chenji.classes = common;
+
+      if (!common.length) {
+        state.chenji.selectedClassId = '';
+        state.chenji.selectedClassName = '';
+        state.chenji.rosterStudents = [];
+        state.chenji.checkedStudentKeys.clear();
+        state.chenji.activeStudentKey = '';
+        if (clsSel) clsSel.innerHTML = '<option value="">所选考试无公共班级</option>';
+        el('mbChenjiFilterArea').hidden = true;
+        updateBatchBtn();
+        setChenjiStatus(`所选的 ${checkedExams.length} 场考试没有公共班级（可能分属不同年级或教学班），请调整勾选的考试。`, true);
+        return;
+      }
+
+      const prevId = String(state.chenji.selectedClassId || '');
+      const prevName = String(state.chenji.selectedClassName || '');
+      const kept = common.find(c => String(c.id) === prevId)
+        || (prevName ? common.find(c => c.name === prevName) : null)
+        || common[0];
+      const classChanged = !prevName || (kept.name !== prevName && String(kept.id) !== prevId);
+
+      if (clsSel) {
+        clsSel.innerHTML = common.map(c =>
+          `<option value="${escapeHtml(c.id)}"${String(c.id) === String(kept.id) ? ' selected' : ''}>${escapeHtml(c.name)}</option>`
+        ).join('');
+      }
+      state.chenji.selectedClassId = String(kept.id);
+      state.chenji.selectedClassName = kept.name;
+
+      if (classChanged || !state.chenji.rosterStudents.length) {
         await onClassChanged();
       } else {
-        el('mbChenjiFilterArea').hidden = true;
-        setChenjiStatus('最近一场考试暂无已上传成绩的班级。');
+        renderChenjiExamList();
+        updateBatchBtn();
+        if (state.chenji.activeStudentKey) {
+          await generateForSingleStudent(state.chenji.activeStudentKey);
+        } else {
+          setChenjiStatus(`已选 ${checkedExams.length} 场考试，公共班级 ${common.length} 个，当前「${kept.name}」（${state.chenji.rosterStudents.length} 人）。`);
+        }
       }
     } catch (err) {
-      setChenjiStatus(err?.message || '读取班级列表失败', true);
+      if (token !== classRefreshToken) return;
+      setChenjiStatus(err?.message || '读取考试公共班级失败', true);
     }
   }
 
@@ -999,11 +1071,11 @@
   }
 
   async function loadRosterForSelectedClass() {
-    const exams = getSubjectExams();
-    if (!exams.length || !state.chenji.selectedClassId) return;
+    const checkedExams = getCheckedExams();
+    const exam = checkedExams[0] || getSubjectExams()[0];
+    if (!exam || !state.chenji.selectedClassId) return;
     setChenjiStatus(`正在读取「${state.chenji.selectedClassName}」学生名单...`);
     try {
-      const exam = exams[0];
       const meta = await getExamMeta(exam);
       const resolved = resolveSubjectAndClass(meta, exam);
       if (!resolved) throw new Error('未能匹配当前班级，请切换班级重试');
@@ -1080,15 +1152,12 @@
     }).join('') || '<p class="class-help" style="margin:0.3rem 0">暂无考试</p>';
 
     listEl.querySelectorAll('input[data-exam-id]').forEach(cb => {
-      cb.addEventListener('change', () => {
+      cb.addEventListener('change', async () => {
         const id = cb.dataset.examId;
         if (cb.checked) state.chenji.checkedExamIds.add(id);
         else state.chenji.checkedExamIds.delete(id);
         renderChenjiExamList();
-        updateBatchBtn();
-        if (state.chenji.activeStudentKey && state.chenji.checkedExamIds.size) {
-          generateForSingleStudent(state.chenji.activeStudentKey);
-        }
+        await refreshClassesForCheckedExams();
       });
     });
   }
