@@ -17,8 +17,6 @@ const HANDOFF_MS = 180;
 const HANDOFF_DIST = 80;
 
 let stylusActiveUntil = 0;
-let lastInputDevice = '';
-let lastInputAt = 0;
 
 /** 手写笔是否仍在书写或刚抬笔的屏蔽期内 */
 export function stylusBusy() {
@@ -27,32 +25,12 @@ export function stylusBusy() {
 
 function markStylus() {
   stylusActiveUntil = performance.now() + STYLUS_GUARD_MS;
-  lastInputDevice = 'pen';
-  lastInputAt = performance.now();
 }
 
 /** 刷新手写笔活跃时间（含悬停、落笔、移动、抬笔） */
 export function notePenEvent(event) {
   if (!event) return;
   if (event.pointerType === 'pen' || event.touchType === 'stylus') markStylus();
-}
-
-/** 刷新普通鼠标活跃时间；最后活动的设备决定滚轮归属（Wacom 侧键 vs 鼠标滚轮） */
-export function noteMouseEvent(event) {
-  if (!event || event.pointerType !== 'mouse') return;
-  lastInputDevice = 'mouse';
-  lastInputAt = performance.now();
-}
-
-/** 滚轮是否来自 Wacom 笔身键（笔仍在感应区且鼠标未接管） */
-export function isStylusWheel() {
-  return lastInputDevice === 'pen' && performance.now() - lastInputAt < 1200;
-}
-
-if (typeof window !== 'undefined') {
-  for (const type of ['pointermove', 'pointerdown']) {
-    window.addEventListener(type, noteMouseEvent, { capture: true, passive: true });
-  }
 }
 
 function isFinitePoint(event) {

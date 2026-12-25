@@ -2,7 +2,7 @@
 import getStroke from './perfect-freehand.mjs';
 import { canWrite } from './stylusInput.mjs?v=20261118';
 import { layoutPoint, layoutRect } from './orientation.mjs?v=20261221-fs1';
-import { notePenEvent, stylusBusy, isStylusWheel } from './strokeInput.mjs?v=20261224-desktopzoom1';
+import { notePenEvent, stylusBusy } from './strokeInput.mjs?v=20261224-wacomkeys3';
 
 export class TeachingBoard {
   constructor({ canvas, emit, onChange, onHover = () => {}, control = () => {} }) {
@@ -35,8 +35,8 @@ export class TeachingBoard {
     canvas.addEventListener('pointerleave', e => {
       if (e.pointerType !== 'touch') this.clearHover();
     }, { signal: this.abort.signal });
-    // Wacom 上侧键默认「平移/卷动」会向浏览器发送 wheel 事件；鼠标滚轮同为 wheel。
-    // 按最近活动设备区分：笔身键滚轮平移画布，鼠标滚轮以指针为中心缩放（Ctrl 时一律缩放）。
+    // Wacom 上侧键默认「平移/卷动」会向浏览器发送 wheel 事件（触控板双指与鼠标滚轮同理）：
+    // 直接平移无限白板画布（按住 Ctrl 时以指针为中心缩放），无需老师改 Wacom 设置。
     canvas.addEventListener('wheel', e => this.wheelInput(e), { passive: false, signal: this.abort.signal });
     const interrupt = () => {
       if (this.active) this.finish();
@@ -344,32 +344,23 @@ export class TeachingBoard {
     let dx = (Number(e.deltaX) || 0) * unit;
     let dy = (Number(e.deltaY) || 0) * unit;
     if (!dx && !dy) return;
-    const g = this.geometry();
-    const pt = layoutPoint(e);
-    const cx = pt.x - g.r.left;
-    const cy = pt.y - g.r.top;
-    // 手写笔仍在感应区时保留 Wacom 上侧键「平移/卷动」直接平移（Ctrl 缩放）；
-    // 普通鼠标滚轮则直接以指针为中心平滑缩放，Shift+滚轮横向平移。
-    if (e.ctrlKey || e.metaKey || (!isStylusWheel() && !e.shiftKey)) {
-      this.zoomBy(Math.exp(-Math.max(-240, Math.min(240, dy)) * 0.0016), cx, cy);
+    if (e.ctrlKey || e.metaKey) {
+      const g = this.geometry();
+      const pt = layoutPoint(e);
+      const cx = pt.x - g.r.left;
+      const cy = pt.y - g.r.top;
+      const worldX = (cx - g.x) / g.scale;
+      const worldY = (cy - g.y) / g.scale;
+      const factor = Math.exp(-dy * 0.0025);
+      this.zoom = Math.max(.1, Math.min(8, this.zoom * factor));
+      const next = this.geometry();
+      this.panX += cx - next.x - worldX * next.scale;
+      this.panY += cy - next.y - worldY * next.scale;
     } else {
       if (e.shiftKey && !dx) { dx = dy; dy = 0; }
       this.panX -= dx;
       this.panY -= dy;
-      this.notifyViewport();
-      this.draw();
     }
-  }
-  zoomBy(factor, cx, cy) {
-    const g = this.geometry();
-    const px = Number.isFinite(cx) ? cx : g.r.width / 2;
-    const py = Number.isFinite(cy) ? cy : g.r.height / 2;
-    const worldX = (px - g.x) / g.scale;
-    const worldY = (py - g.y) / g.scale;
-    this.zoom = Math.max(.1, Math.min(8, this.zoom * factor));
-    const next = this.geometry();
-    this.panX += px - next.x - worldX * next.scale;
-    this.panY += py - next.y - worldY * next.scale;
     this.notifyViewport();
     this.draw();
   }
@@ -507,13 +498,12 @@ export class TeachingBoard {
   notifyViewport() {
     const {scale}=this.geometry();
     this.viewport={x:.5-this.panX/(1600*scale),y:.5-this.panY/(900*scale),zoom:this.zoom};
-    this.onZoom?.(this.zoom);
     if(this.ready)this.control('viewport',{viewport:this.viewport});
   }
   applyViewport(v) {
     if(this.pointers.size || !v || ![v.x,v.y,v.zoom].every(Number.isFinite))return;
     this.viewport=v;this.zoom=Math.max(.1,Math.min(8,v.zoom));const {scale}=this.geometry();
-    this.panX=(.5-v.x)*1600*scale;this.panY=(.5-v.y)*900*scale;this.onZoom?.(this.zoom);this.draw();
+    this.panX=(.5-v.x)*1600*scale;this.panY=(.5-v.y)*900*scale;this.draw();
   }
   receive(message) {
     if(message.action==='viewport'){this.applyViewport(message.viewport);return;}
