@@ -59,6 +59,7 @@
       showFooter: true
     },
     questions: [],
+    selectedQuestionId: null,
     batchDocs: null, // [{ studentName, studentCode, title, subtitle, questions }]
     batchIndex: 0,
     chenji: {
@@ -453,7 +454,7 @@
                 <button type="button" class="btn-secondary btn-sm" id="mbRestoreOrderBtn">恢复原题序</button>
                 <button type="button" class="btn-secondary btn-sm" id="mbResetOverridesBtn">重置单题微调</button>
               </div>
-              <p class="class-help" style="margin:0 0 0.65rem;font-size:0.79rem">提示：可拖动下方题目排序，或直接在右侧 A4 纸张上悬停题目进行「跨双栏 / 缩图 / 调留白 / 强制换页」。</p>
+              <p class="class-help" style="margin:0 0 0.65rem;font-size:0.79rem">提示：拖动「⠿」手柄可直接调序（支持触屏与鼠标）；点击 A4 纸上的题目即可展开排版菜单与图片缩放手柄。</p>
               <div class="mb-q-list" id="mbQuestionList"></div>
             </section>
           </aside>
@@ -696,6 +697,14 @@
       syncActiveBatchDoc();
       renderAll();
       notify('已重置所有单题排版微调', 'info');
+    });
+
+    // 点击 A4 预览空白处取消当前选中题目
+    el('mbCanvasStage').addEventListener('click', e => {
+      if (e.target.closest('.mb-q-block')) return;
+      if (state.selectedQuestionId) {
+        selectQuestionOnPage(null);
+      }
     });
 
     // 预览缩放
@@ -1980,6 +1989,7 @@
     if (interactive) {
       toolsHtml = `
         <div class="mb-q-tools" data-qid="${escapeHtml(q.id)}">
+          <span class="mb-q-drag-handle" data-drag-idx="${idx}" title="按住拖动调整题目顺序">⠿ 拖动</span>
           ${idx > 0 ? '<button type="button" data-act="up" title="上移一题">↑</button>' : ''}
           ${idx < total - 1 ? '<button type="button" data-act="down" title="下移一题">↓</button>' : ''}
           ${state.layout.columns === 2 ? `<button type="button" data-act="span" class="${q.spanFull ? 'is-on' : ''}" title="切换通栏/单栏">${q.spanFull ? '通栏' : '单栏'}</button>` : ''}
@@ -2009,7 +2019,17 @@
     applySmartImageSizing(block, colWidth, q);
 
     if (interactive) {
+      if (state.selectedQuestionId === q.id) {
+        block.classList.add('is-selected');
+      }
       attachInteractiveImageResizers(block, colWidth, q);
+      block.addEventListener('click', e => {
+        if (e.target.closest('.mb-q-tools') || e.target.closest('.mb-img-resizer')) return;
+        selectQuestionOnPage(q.id);
+      });
+      block.querySelector('.mb-q-drag-handle')?.addEventListener('pointerdown', e => {
+        startQuestionPointerDrag(e, idx, 'page', block);
+      });
       block.querySelector('.mb-q-tools')?.addEventListener('click', e => {
         const btn = e.target.closest('button[data-act]');
         if (!btn) return;
@@ -2018,6 +2038,101 @@
       });
     }
     return block;
+  }
+
+  function selectQuestionOnPage(qid) {
+    state.selectedQuestionId = qid || null;
+    document.querySelectorAll('#mbCanvasStage .mb-q-block').forEach(node => {
+      node.classList.toggle('is-selected', Boolean(qid && node.dataset.qid === qid));
+    });
+    document.querySelectorAll('#mbQuestionList .mb-q-list-item').forEach(node => {
+      node.classList.toggle('is-selected', Boolean(qid && node.dataset.qid === qid));
+    });
+  }
+
+  // 统一 Pointer Events 拖动调序（同时支持平板触屏与桌面鼠标）
+  function startQuestionPointerDrag(e, fromIdx, mode, sourceEl) {
+    if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const q = state.questions[fromIdx];
+    if (!q) return;
+
+    const selector = mode === 'page' ? '#mbCanvasStage .mb-q-block' : '#mbQuestionList .mb-q-list-item';
+    const ghost = document.createElement('div');
+    ghost.className = 'mb-drag-ghost';
+    ghost.textContent = `拖动调整：第 ${q.no} 题`;
+    ghost.style.left = `${e.clientX}px`;
+    ghost.style.top = `${e.clientY}px`;
+    document.body.appendChild(ghost);
+    document.body.classList.add('mb-is-q-dragging');
+    sourceEl?.classList.add('is-dragging');
+
+    let dropTargetIdx = -1;
+    let dropAfter = false;
+    let lastTargetEl = null;
+
+    const clearHighlight = () => {
+      if (lastTargetEl) {
+        lastTargetEl.classList.remove('is-drop-before', 'is-drop-after');
+        lastTargetEl = null;
+      }
+    };
+
+    const onMove = ev => {
+      ghost.style.left = `${ev.clientX}px`;
+      ghost.style.top = `${ev.clientY}px`;
+      const hitList = document.elementsFromPoint(ev.clientX, ev.clientY);
+      const targetEl = hitList.find(elNode => elNode.matches?.(selector));
+      clearHighlight();
+      if (!targetEl) {
+        dropTargetIdx = -1;
+        return;
+      }
+      const targetQid = targetEl.dataset.qid;
+      const idx = state.questions.findIndex(item => item.id === targetQid);
+      if (idx === -1 || idx === fromIdx) {
+        dropTargetIdx = -1;
+        return;
+      }
+      const rect = targetEl.getBoundingClientRect();
+      dropAfter = ev.clientY > rect.top + rect.height / 2;
+      dropTargetIdx = idx;
+      lastTargetEl = targetEl;
+      targetEl.classList.add(dropAfter ? 'is-drop-after' : 'is-drop-before');
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      clearHighlight();
+      sourceEl?.classList.remove('is-dragging');
+      document.body.classList.remove('mb-is-q-dragging');
+      ghost.remove();
+    };
+
+    const onUp = () => {
+      const targetIdx = dropTargetIdx;
+      const after = dropAfter;
+      cleanup();
+      if (targetIdx >= 0 && targetIdx !== fromIdx) {
+        let insertAt = after ? targetIdx + 1 : targetIdx;
+        const [moved] = state.questions.splice(fromIdx, 1);
+        if (fromIdx < insertAt) insertAt -= 1;
+        state.questions.splice(insertAt, 0, moved);
+        state.selectedQuestionId = moved.id;
+        syncActiveBatchDoc();
+        renderAll();
+      }
+    };
+
+    const onCancel = () => cleanup();
+
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerup', onUp, { once: true });
+    window.addEventListener('pointercancel', onCancel, { once: true });
   }
 
   function attachInteractiveImageResizers(block, colWidth, q) {
@@ -2447,8 +2562,9 @@
       if (q.spacePx !== null) tags.push(`<span class="mb-mini-tag">留白${q.spacePx}px</span>`);
       if (q.pageBreakBefore) tags.push('<span class="mb-mini-tag is-accent">前换页</span>');
       return `
-        <div class="mb-q-list-item" draggable="true" data-index="${idx}" data-qid="${escapeHtml(q.id)}">
+        <div class="mb-q-list-item${state.selectedQuestionId === q.id ? ' is-selected' : ''}" data-index="${idx}" data-qid="${escapeHtml(q.id)}">
           <div class="mb-q-list-top">
+            <span class="mb-q-list-drag" title="按住拖动调整顺序">⠿</span>
             <span class="mb-q-list-no">${escapeHtml(q.no)}.</span>
             <span class="mb-q-list-snippet" title="${escapeHtml(snippet)}">${escapeHtml(snippet)}</span>
           </div>
@@ -2470,33 +2586,16 @@
 
     listEl.querySelectorAll('.mb-q-list-item').forEach(item => {
       const qid = item.dataset.qid;
+      const idx = Number(item.dataset.index);
+      item.addEventListener('click', e => {
+        if (e.target.closest('button[data-act]') || e.target.closest('.mb-q-list-drag')) return;
+        selectQuestionOnPage(qid);
+      });
+      item.querySelector('.mb-q-list-drag')?.addEventListener('pointerdown', e => {
+        startQuestionPointerDrag(e, idx, 'list', item);
+      });
       item.querySelectorAll('button[data-act]').forEach(btn => {
         btn.addEventListener('click', () => handleQuestionAction(qid, btn.dataset.act));
-      });
-      item.addEventListener('dragstart', e => {
-        dragFromIndex = Number(item.dataset.index);
-        item.classList.add('is-dragging');
-        e.dataTransfer.effectAllowed = 'move';
-      });
-      item.addEventListener('dragend', () => {
-        dragFromIndex = -1;
-        item.classList.remove('is-dragging');
-        listEl.querySelectorAll('.is-drag-over').forEach(x => x.classList.remove('is-drag-over'));
-      });
-      item.addEventListener('dragover', e => {
-        e.preventDefault();
-        item.classList.add('is-drag-over');
-      });
-      item.addEventListener('dragleave', () => item.classList.remove('is-drag-over'));
-      item.addEventListener('drop', e => {
-        e.preventDefault();
-        const toIndex = Number(item.dataset.index);
-        if (dragFromIndex >= 0 && toIndex >= 0 && dragFromIndex !== toIndex) {
-          const [moved] = state.questions.splice(dragFromIndex, 1);
-          state.questions.splice(toIndex, 0, moved);
-          syncActiveBatchDoc();
-          renderAll();
-        }
       });
     });
   }
