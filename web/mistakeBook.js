@@ -32,6 +32,7 @@
   let resizeObserver = null;
   let dragFromIndex = -1;
   let nextQuestionSeq = 1;
+  let currentPreviewScale = 1;
   const imageDimCache = new Map(); // src -> { w, h }
   const imageProbePending = new Set();
 
@@ -173,6 +174,7 @@
       isWrong: raw.isWrong !== false,
       spanFull: Boolean(raw.spanFull),
       imageScale: Number(raw.imageScale) || 100, // percentage multiplier on top of global imageScale
+      imageWidths: raw.imageWidths && typeof raw.imageWidths === 'object' ? { ...raw.imageWidths } : {},
       spacePx: raw.spacePx === undefined ? null : Number(raw.spacePx), // null = use global default
       pageBreakBefore: Boolean(raw.pageBreakBefore)
     };
@@ -670,6 +672,7 @@
       for (const q of state.questions) {
         q.spanFull = false;
         q.imageScale = 100;
+        q.imageWidths = {};
         q.spacePx = null;
         q.pageBreakBefore = false;
       }
@@ -1735,7 +1738,9 @@
     });
     const canPairStemFigures = stemBlockImgs.length >= 2;
 
-    for (const img of imgs) {
+    for (let imgIdx = 0; imgIdx < imgs.length; imgIdx++) {
+      const img = imgs[imgIdx];
+      img.dataset.mbImgIdx = String(imgIdx);
       const src = img.getAttribute('src') || '';
       let dim = imageDimCache.get(src);
       if (!dim && img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -1751,6 +1756,25 @@
       const nh = dim.h;
       const ar = nw / Math.max(1, nh);
       img.dataset.mbSized = '1';
+
+      // 若用户已手动拖拽指定本题该图宽度，优先使用手动宽度
+      const manualW = q.imageWidths && Number(q.imageWidths[imgIdx]);
+      if (Number.isFinite(manualW) && manualW > 0) {
+        const clampedW = Math.round(clampNum(manualW, 24, safeColW));
+        img.style.width = `${clampedW}px`;
+        img.style.height = 'auto';
+        img.style.maxWidth = '100%';
+        img.style.maxHeight = 'none';
+        if (isInlineFormulaDim(nw, nh) || img.closest('.mb-q-option') || (canPairStemFigures && stemBlockImgs.includes(img))) {
+          img.style.display = 'inline-block';
+          img.style.verticalAlign = 'middle';
+          img.style.margin = '2px 4px 2px 0';
+        } else {
+          img.style.display = 'block';
+          img.style.margin = '4px auto';
+        }
+        continue;
+      }
 
       // 1) 行内数学公式 / 小符号：按正文字号等比缩放，避免 2x/3x 高清公式图显得过大
       if (isInlineFormulaDim(nw, nh)) {
@@ -1897,6 +1921,7 @@
     applySmartImageSizing(block, colWidth, q);
 
     if (interactive) {
+      attachInteractiveImageResizers(block, colWidth, q);
       block.querySelector('.mb-q-tools')?.addEventListener('click', e => {
         const btn = e.target.closest('button[data-act]');
         if (!btn) return;
@@ -1905,6 +1930,84 @@
       });
     }
     return block;
+  }
+
+  function attachInteractiveImageResizers(block, colWidth, q) {
+    const safeColW = Math.max(160, colWidth - 6);
+    const imgs = Array.from(block.querySelectorAll('img'));
+    for (const img of imgs) {
+      if (!img.parentNode || img.parentNode.classList?.contains('mb-img-wrap')) continue;
+      const imgIdx = Number(img.dataset.mbImgIdx ?? 0);
+      const isBlockImg = img.style.display === 'block';
+      const wrap = document.createElement('span');
+      wrap.className = `mb-img-wrap${isBlockImg ? ' is-block' : ''}`;
+      img.parentNode.insertBefore(wrap, img);
+      wrap.appendChild(img);
+      if (isBlockImg) {
+        img.style.margin = '0';
+      }
+
+      const tip = document.createElement('span');
+      tip.className = 'mb-img-size-tip';
+      wrap.appendChild(tip);
+
+      const handle = document.createElement('span');
+      handle.className = 'mb-img-resizer';
+      handle.title = '拖动右下角调整图片大小，双击恢复自动大小';
+      wrap.appendChild(handle);
+
+      handle.addEventListener('dblclick', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (q.imageWidths && q.imageWidths[imgIdx] !== undefined) {
+          delete q.imageWidths[imgIdx];
+          state.batchDocs = null;
+          renderAll();
+          notify('已恢复该图片自动大小', 'info');
+        }
+      });
+
+      handle.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const scale = Math.max(0.2, currentPreviewScale || 1);
+        const rect = img.getBoundingClientRect();
+        const startW = Math.max(24, rect.width / scale);
+        const startX = e.clientX;
+        let latestW = Math.round(startW);
+
+        wrap.classList.add('is-resizing');
+        document.body.classList.add('mb-is-img-resizing');
+        tip.textContent = `${latestW}px`;
+        try { handle.setPointerCapture(e.pointerId); } catch {}
+
+        const onMove = ev => {
+          const dx = (ev.clientX - startX) / scale;
+          latestW = Math.round(clampNum(startW + dx, 24, safeColW));
+          img.style.width = `${latestW}px`;
+          img.style.height = 'auto';
+          img.style.maxHeight = 'none';
+          tip.textContent = `${latestW}px`;
+        };
+
+        const onUp = ev => {
+          try { handle.releasePointerCapture(ev.pointerId); } catch {}
+          handle.removeEventListener('pointermove', onMove);
+          handle.removeEventListener('pointerup', onUp);
+          handle.removeEventListener('pointercancel', onUp);
+          wrap.classList.remove('is-resizing');
+          document.body.classList.remove('mb-is-img-resizing');
+          if (!q.imageWidths || typeof q.imageWidths !== 'object') q.imageWidths = {};
+          q.imageWidths[imgIdx] = latestW;
+          state.batchDocs = null;
+          scheduleRelayout();
+        };
+
+        handle.addEventListener('pointermove', onMove);
+        handle.addEventListener('pointerup', onUp);
+        handle.addEventListener('pointercancel', onUp);
+      });
+    }
   }
 
   function handleQuestionAction(qid, act) {
@@ -2484,6 +2587,7 @@
     } else {
       scale = Number(state.zoomMode) || 1;
     }
+    currentPreviewScale = scale;
     stage.querySelectorAll('.mb-page-wrap').forEach(wrap => {
       const scaler = wrap.querySelector('.mb-page-scaler');
       if (!scaler) return;
