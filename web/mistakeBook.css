@@ -289,8 +289,83 @@
   display: flex;
   flex-direction: column;
   gap: 0.32rem;
-  margin-top: 0.5rem;
+  margin-top: 0.45rem;
   padding-right: 0.15rem;
+}
+
+.mb-exam-list {
+  max-height: 165px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  margin-top: 0.35rem;
+  padding-right: 0.15rem;
+}
+
+.mb-exam-item {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.36rem 0.52rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.025);
+  cursor: pointer;
+  font-size: 0.81rem;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.mb-exam-item:hover {
+  border-color: rgba(101, 240, 200, 0.3);
+}
+
+.mb-exam-item.is-checked {
+  border-color: rgba(101, 240, 200, 0.42);
+  background: rgba(101, 240, 200, 0.09);
+}
+
+.mb-exam-item input[type="checkbox"] {
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+
+.mb-exam-name {
+  flex: 1;
+  min-width: 0;
+  color: #e2f1f5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mb-exam-tag {
+  color: var(--muted);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.mb-quick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.3rem;
+}
+
+.mb-quick-bar button {
+  padding: 0.2rem 0.48rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #cfe0e6;
+  font: inherit;
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+.mb-quick-bar button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .mb-student-item {
