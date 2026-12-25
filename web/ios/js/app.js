@@ -5599,11 +5599,27 @@ function recordListRow(item, title, subtitle) {
   const press = item ? attachCoursewareLongPress(row, item) : null;
   main.addEventListener('click', () => {
     if (press?.consumeLongPress()) return;
-    startMicroLesson(item).catch((error) => toast(error.message || '课件打开失败', { warn: true }));
+    openMicroLessonItem(item).catch((error) => toast(error.message || '课件打开失败', { warn: true }));
   });
   row.appendChild(item ? buildCoursewareThumbCol(item, thumb) : thumb);
   row.appendChild(main);
   return row;
+}
+
+/** 微课录制入口：若课件已有备课笔迹或插图，由老师决定「带笔迹和插图录制」还是「全新空白录制」。 */
+async function openMicroLessonItem(item) {
+  let loadSavedPrep = false;
+  if (recordSession.mode === 'record' && item && (Number(item.annotatedPages) || 0) > 0) {
+    const choice = await showAppDialog({
+      title: '选择微课录制方式',
+      message: '该课件已有备课笔迹或插图，请选择录制起点：\n• 带笔迹和插图录制：载入已保存的笔迹与插图，在此基础上继续讲解\n• 全新空白录制：在无笔迹无插图的原课件上全新开始（不会删除已保存的备课内容）',
+      confirmText: '带笔迹和插图录制',
+      cancelText: '全新空白录制'
+    });
+    if (choice === null) return;
+    loadSavedPrep = choice === true;
+  }
+  await startMicroLesson(item, { loadSavedPrep });
 }
 
 let prepActionItem = null;
@@ -5970,13 +5986,15 @@ async function deleteCoursewareItem(item) {
   }
 }
 
-async function startMicroLesson(item, { initialPage = 0 } = {}) {
+async function startMicroLesson(item, { initialPage = 0, loadSavedPrep = false } = {}) {
   const isAnnotate = recordSession.mode === 'annotate';
+  const shouldLoadSaved = isAnnotate || Boolean(loadSavedPrep);
   if (!isAnnotate && !microLessonRecordingSupported()) {
     toast('当前浏览器不支持录制微课，请升级系统后重试', { warn: true });
     return;
   }
   const session = recordSession;
+  session.loadSavedPrep = shouldLoadSaved;
   session.infiniteBoard?.destroy();
   session.infiniteBoard = null;
   session.whiteboardActive = false;
@@ -6089,7 +6107,7 @@ async function startMicroLesson(item, { initialPage = 0 } = {}) {
   try {
     const [doc, savedData] = await Promise.all([
       openPdfDocument(recordPdfUrl(item)),
-      isAnnotate && item.id ? fetchCoursewareAnnotationsMap(item.id) : Promise.resolve({ strokes: new Map(), images: new Map() })
+      shouldLoadSaved && item.id ? fetchCoursewareAnnotationsMap(item.id) : Promise.resolve({ strokes: new Map(), images: new Map() })
     ]);
     if (state.screen !== 'Record' || session.item !== item) {
       destroyPdfDocument(doc);
@@ -6099,7 +6117,7 @@ async function startMicroLesson(item, { initialPage = 0 } = {}) {
     session.pageCount = Math.max(1, doc.numPages || 1);
     session.mapping = await loadPageMapping(item.url, session.pageCount).catch(() => null);
     if (state.screen !== 'Record' || session.item !== item) return;
-    if (isAnnotate) {
+    if (shouldLoadSaved) {
       for (const [pg, list] of savedData.strokes) session.strokes.set(pg, list);
       for (const [pg, list] of savedData.images) session.pageImages.set(pg, list);
     }
@@ -6254,7 +6272,7 @@ async function renderRecordPage(page) {
   try {
     if (session.kind === 'image') {
       const imageId = session.imageIds[page - 1];
-      const needAnnotations = session.mode === 'annotate' && imageId && !session.loadedImagePages.has(page);
+      const needAnnotations = Boolean(session.loadSavedPrep) && imageId && !session.loadedImagePages.has(page);
       const [image, savedData] = await Promise.all([
         loadRecordImage(page),
         needAnnotations ? fetchCoursewareAnnotationsMap(imageId) : Promise.resolve(null)
@@ -6451,26 +6469,32 @@ async function switchPrepToMicroLesson() {
   }
   session.board?.endActiveStroke(true);
   await Promise.all([flushCoursewareAnnotations(), flushCoursewareImagesSave()]);
-  const hasCurrentInk = (session.board?.count || 0) > 0;
-  let keepInk = true;
-  if (hasCurrentInk) {
+  const hasAnyPrep = (session.board?.count || 0) > 0
+    || (session.board?.images?.length || 0) > 0
+    || session.strokes.size > 0
+    || session.pageImages.size > 0;
+  let keepPrep = true;
+  if (hasAnyPrep) {
     const choice = await showAppDialog({
       title: '转入微课录制',
-      message: '已保存当前备课批注。录制时是否保留当前画面的批注？（选择「空白开录」不会删除服务器上已保存的备课批注）',
-      confirmText: '保留批注开录',
-      cancelText: '空白开录'
+      message: '已保存当前备课笔迹和插图，请选择录制起点：\n• 带笔迹和插图录制：保留当前笔迹与插图继续讲解\n• 全新空白录制：在无笔迹无插图的原课件上重新录制（不会删除已保存的备课内容）',
+      confirmText: '带笔迹和插图录制',
+      cancelText: '全新空白录制'
     });
     if (choice === null) return;
-    keepInk = choice === true;
+    keepPrep = choice === true;
   }
   session.mode = 'record';
+  session.loadSavedPrep = keepPrep;
   $('recordActions').hidden = false;
   $('recordTimer').textContent = '00:00';
   $('recordTimer').classList.remove('is-recording', 'is-saved', 'is-saving', 'is-save-error');
   if (session.whiteboardActive) $('recordTitle').textContent = '白板';
-  if (!keepInk) {
+  if (!keepPrep) {
     session.strokes.clear();
+    session.pageImages.clear();
     session.board?.replaceStrokes([]);
+    session.board?.setImages?.([]);
     session.board?.render();
     markRecordBaseDirty();
   }
