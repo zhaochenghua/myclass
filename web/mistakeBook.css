@@ -804,11 +804,17 @@
 .mb-q-stem svg {
   max-width: 100%;
   height: auto;
-  max-height: var(--mb-img-max-h, 180px);
   display: inline-block;
   vertical-align: middle;
   margin: 3px 2px;
   object-fit: contain;
+}
+
+.mb-q-stem img:not([data-mb-sized="1"]),
+.mb-q-options img:not([data-mb-sized="1"]),
+.mb-q-answer img:not([data-mb-sized="1"]),
+.mb-q-stem svg {
+  max-height: var(--mb-img-max-h, 240px);
 }
 
 .mb-q-stem table {
