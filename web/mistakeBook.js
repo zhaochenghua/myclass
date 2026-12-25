@@ -1,0 +1,2153 @@
+(function () {
+  'use strict';
+
+  const A4_W = 794;
+  const A4_H = 1123;
+  const MM_TO_PX = 96 / 25.4;
+  const CHENJI_APP_ID = '5';
+  const CHENJI_MODULE_URL = './ios/js/chenji.mjs?v=20261223-cjmatrix1';
+
+  const DENSITY_PRESETS = {
+    compact: { fontSize: 9.5, lineHeight: 1.32, gapPx: 6, marginMm: 9, imageScale: 70, defaultSpacePx: 0 },
+    standard: { fontSize: 10.5, lineHeight: 1.46, gapPx: 11, marginMm: 12, imageScale: 85, defaultSpacePx: 24 },
+    spacious: { fontSize: 11.5, lineHeight: 1.62, gapPx: 16, marginMm: 15, imageScale: 100, defaultSpacePx: 56 }
+  };
+
+  const ALLOWED_TAGS = new Set([
+    'p', 'br', 'div', 'span', 'strong', 'b', 'em', 'i', 'u', 'sub', 'sup',
+    'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'ul', 'ol', 'li',
+    'hr', 'blockquote', 'pre', 'code', 'img', 'svg', 'path', 'line', 'rect',
+    'circle', 'polygon', 'polyline', 'text', 'g'
+  ]);
+  const SAFE_ATTRS = new Set([
+    'src', 'alt', 'colspan', 'rowspan', 'viewbox', 'width', 'height',
+    'd', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'points',
+    'fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'font-size', 'text-anchor'
+  ]);
+
+  let hostCtx = null;
+  let mounted = false;
+  let chenjiModPromise = null;
+  let relayoutTimer = null;
+  let resizeObserver = null;
+  let dragFromIndex = -1;
+  let nextQuestionSeq = 1;
+
+  const state = {
+    title: '学生错题集（A4 打印版）',
+    subtitle: '',
+    mobileView: 'controls',
+    zoomMode: 'auto',
+    layout: {
+      columns: 2,
+      density: 'standard',
+      fontSize: 10.5,
+      lineHeight: 1.46,
+      gapPx: 11,
+      marginMm: 12,
+      imageScale: 85,
+      defaultSpacePx: 24,
+      answerMode: 'end', // 'none' | 'inline' | 'end'
+      showAnalysis: false,
+      showMeta: true,
+      autoOptionGrid: true,
+      showHeader: true,
+      showFooter: true
+    },
+    questions: [],
+    batchDocs: null, // [{ title, subtitle, questions }] when batch-printing multiple students
+    chenji: {
+      connected: false,
+      loading: false,
+      status: '',
+      error: '',
+      session: null,
+      exams: [],
+      selectedExamId: '',
+      examInfo: null,
+      subjects: [],
+      selectedSubjectId: '',
+      selectedClassId: '',
+      mode: 'student', // 'student' | 'class'
+      includePartial: true,
+      includeBlank: true,
+      appendMode: false,
+      rateThreshold: 70,
+      studentQuery: '',
+      activeStudentKey: '',
+      checkedStudentKeys: new Set(),
+      loadedExam: null // { examName, subjectName, className, questions, students, imageMap }
+    },
+    editingQuestionId: null,
+    draftImages: [],
+    lastStats: { pages: 0, avgUtil: 0, questionCount: 0 }
+  };
+
+  function el(id) {
+    return document.getElementById(id);
+  }
+
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+  }
+
+  function stripText(html) {
+    const div = document.createElement('div');
+    div.innerHTML = String(html || '');
+    return (div.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function sanitizeHtml(rawHtml, imageMap = {}) {
+    if (!rawHtml) return '';
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(`<div>${String(rawHtml)}</div>`, 'text/html');
+    const root = doc.body.firstElementChild;
+    if (!root) return '';
+
+    function cleanNode(node) {
+      if (node.nodeType === Node.TEXT_NODE) return node.cloneNode(true);
+      if (node.nodeType !== Node.ELEMENT_NODE) return null;
+      const tag = node.tagName.toLowerCase();
+      if (tag === 'script' || tag === 'style' || tag === 'iframe' || tag === 'object') return null;
+      if (!ALLOWED_TAGS.has(tag)) {
+        const frag = document.createDocumentFragment();
+        for (const child of node.childNodes) {
+          const cleaned = cleanNode(child);
+          if (cleaned) frag.appendChild(cleaned);
+        }
+        return frag;
+      }
+      const isSvg = ['svg', 'path', 'line', 'rect', 'circle', 'polygon', 'polyline', 'text', 'g'].includes(tag);
+      const out = isSvg
+        ? document.createElementNS('http://www.w3.org/2000/svg', tag)
+        : document.createElement(tag);
+      for (const attr of Array.from(node.attributes)) {
+        const name = attr.name.toLowerCase();
+        if (!SAFE_ATTRS.has(name)) continue;
+        let val = attr.value.trim();
+        if (name === 'src') {
+          if (imageMap && imageMap[val]) val = imageMap[val];
+          if (!/^data:image\/(png|jpeg|jpg|gif|webp|bmp|svg\+xml);/i.test(val) && !/^https?:\/\//i.test(val)) {
+            continue;
+          }
+        }
+        out.setAttribute(attr.name, val);
+      }
+      for (const child of node.childNodes) {
+        const cleaned = cleanNode(child);
+        if (cleaned) out.appendChild(cleaned);
+      }
+      return out;
+    }
+
+    const wrapper = document.createElement('div');
+    for (const child of root.childNodes) {
+      const cleaned = cleanNode(child);
+      if (cleaned) wrapper.appendChild(cleaned);
+    }
+    return wrapper.innerHTML;
+  }
+
+  function makeQuestion(raw) {
+    const seq = nextQuestionSeq++;
+    return {
+      id: raw.id || `q-${Date.now()}-${seq}`,
+      originalIndex: raw.originalIndex ?? seq,
+      no: String(raw.no || seq).trim(),
+      source: String(raw.source || '').trim(),
+      stemHtml: String(raw.stemHtml || ''),
+      options: Array.isArray(raw.options) ? raw.options : [],
+      answer: String(raw.answer || ''),
+      analysisHtml: String(raw.analysisHtml || ''),
+      classRate: String(raw.classRate || ''),
+      studentResult: String(raw.studentResult || ''), // e.g. '作答: B' or '得分: 2/6'
+      isWrong: raw.isWrong !== false,
+      spanFull: Boolean(raw.spanFull),
+      imageScale: Number(raw.imageScale) || 100, // percentage multiplier on top of global imageScale
+      spacePx: raw.spacePx === undefined ? null : Number(raw.spacePx), // null = use global default
+      pageBreakBefore: Boolean(raw.pageBreakBefore)
+    };
+  }
+
+  function loadChenjiModule() {
+    if (!chenjiModPromise) chenjiModPromise = import(CHENJI_MODULE_URL);
+    return chenjiModPromise;
+  }
+
+  async function chenjiPostDirect(session, pathname, body) {
+    const mod = await loadChenjiModule();
+    const url = new URL(mod.CHENJI_ORIGIN + pathname);
+    url.searchParams.set('tenant_id', session.tenantId);
+    const res = await fetch(url.href, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-APP-ID': CHENJI_APP_ID,
+        'X-TOKEN': session.token
+      },
+      body: JSON.stringify(body),
+      cache: 'no-store'
+    });
+    const payload = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(payload?.message || `晨计请求失败（HTTP ${res.status}）`);
+    const code = Number(payload?.code);
+    if (code !== 200 && code !== 0) {
+      if (code === 401) throw new Error('晨计登录已过期，请重新连接晨计');
+      throw new Error(payload?.message || `晨计接口返回异常（${payload?.code ?? '未知'}）`);
+    }
+    return payload?.data ?? payload;
+  }
+
+  function collectPaperQuestions(tree) {
+    const out = [];
+    function walk(nodes, section) {
+      for (const node of Array.isArray(nodes) ? nodes : []) {
+        if (!node || typeof node !== 'object') continue;
+        const pq = node.paper_question;
+        const hasStem = Boolean(pq?.question?.stem?.content || (pq?.question?.option_groups || []).length);
+        const children = Array.isArray(node.children) ? node.children : [];
+        if (hasStem) {
+          out.push({ node, section });
+        } else if (children.length) {
+          walk(children, String(node.question_title || section || '').trim());
+        }
+      }
+    }
+    walk(tree, '');
+    return out;
+  }
+
+  function collectLeafQuestionIds(node) {
+    const ids = [];
+    function walk(cur) {
+      if (!cur || typeof cur !== 'object') return;
+      const qid = String(cur.question_id || cur.paper_question?.id || cur.paper_question?.question?.id || '').trim();
+      if (qid) ids.push(qid);
+      if (Array.isArray(cur.children)) {
+        for (const child of cur.children) walk(child);
+      }
+    }
+    walk(node);
+    return [...new Set(ids)];
+  }
+
+  function todayStr() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function notify(msg, type = 'info') {
+    if (hostCtx?.toast) hostCtx.toast(msg, type);
+  }
+
+  // =========================================================================
+  // UI 挂载与骨架渲染
+  // =========================================================================
+  function ensureMounted() {
+    const root = el('tab-mistakes');
+    if (!root || mounted) return;
+    mounted = true;
+
+    root.innerHTML = `
+      <div class="mb-root" id="mbRoot" data-mobile-view="controls">
+        <div class="mb-topbar">
+          <div class="mb-topbar-title">
+            <h2>学生错题集 A4 打印版生成</h2>
+            <p>支持从晨计一键提取学生个人/班级高频错题，或手动粘贴截图；实时双栏排版与智能紧凑装箱，最大化 A4 页面利用率。</p>
+          </div>
+          <div class="mb-topbar-actions">
+            <button type="button" class="btn-secondary" id="mbDemoBtn">载入示例错题</button>
+            <button type="button" class="btn-secondary" id="mbAddManualBtn">+ 手动添加题目</button>
+            <button type="button" class="btn-secondary" id="mbClearAllBtn">清空错题</button>
+            <button type="button" class="btn-primary" id="mbPrintTopBtn">打印 / 导出 A4 PDF</button>
+          </div>
+        </div>
+
+        <div class="mb-mobile-switch" id="mbMobileSwitch" role="tablist" aria-label="移动端视图切换">
+          <button type="button" class="is-active" data-view="controls">选题与排版设置</button>
+          <button type="button" data-view="preview">A4 实时预览 <span id="mbMobilePageBadge"></span></button>
+        </div>
+
+        <div class="mb-workspace">
+          <!-- 左侧控制面板 -->
+          <aside class="mb-sidebar">
+            <!-- 1. 从晨计导入 -->
+            <section class="mb-card">
+              <div class="mb-card-header">
+                <h3>1. 从晨计提取错题</h3>
+                <button type="button" class="btn-secondary btn-sm" id="mbChenjiConnectBtn">连接晨计</button>
+              </div>
+              <div id="mbChenjiControls" hidden>
+                <label class="mb-field">
+                  <span>选择考试</span>
+                  <select id="mbExamSelect"></select>
+                </label>
+                <div class="mb-row-2">
+                  <label class="mb-field">
+                    <span>学科</span>
+                    <select id="mbSubjectSelect"></select>
+                  </label>
+                  <label class="mb-field">
+                    <span>班级</span>
+                    <select id="mbClassSelect"></select>
+                  </label>
+                </div>
+                <div style="display:flex;gap:0.5rem;align-items:center;margin-top:0.45rem;flex-wrap:wrap">
+                  <button type="button" class="btn-primary" id="mbLoadExamDataBtn" style="width:auto;padding:0.46rem 0.9rem;font-size:0.84rem">加载本班错题数据</button>
+                  <label class="mb-check" title="勾选后可把多次考试的错题合并到同一份错题集">
+                    <input type="checkbox" id="mbAppendMode"> 追加合并
+                  </label>
+                </div>
+              </div>
+              <p class="mb-chenji-status" id="mbChenjiStatus">点击「连接晨计」即可直接拉取学生逐题作答与试题图片；也可直接点击上方「手动添加题目」或「载入示例错题」。</p>
+
+              <!-- 晨计数据加载后的筛选区 -->
+              <div id="mbChenjiFilterArea" hidden style="margin-top:0.75rem;padding-top:0.75rem;border-top:1px solid rgba(255,255,255,0.08)">
+                <div class="mb-seg" id="mbSourceModeSeg" style="margin-bottom:0.65rem">
+                  <button type="button" class="is-active" data-mode="student">按学生个人错题</button>
+                  <button type="button" data-mode="class">按班级高频错题</button>
+                </div>
+
+                <!-- 按学生模式 -->
+                <div id="mbStudentModePane">
+                  <div class="mb-checks" style="margin-bottom:0.55rem">
+                    <label class="mb-check"><input type="checkbox" id="mbIncludePartial" checked> 含部分得分</label>
+                    <label class="mb-check"><input type="checkbox" id="mbIncludeBlank" checked> 含未作答</label>
+                  </div>
+                  <label class="mb-field">
+                    <input type="search" id="mbStudentSearch" placeholder="搜索学生姓名或学号...">
+                  </label>
+                  <div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.35rem">
+                    <button type="button" class="btn-secondary btn-sm" id="mbCheckAllMistakeStudentsBtn">全选有错题学生</button>
+                    <button type="button" class="btn-secondary btn-sm" id="mbUncheckAllStudentsBtn">取消全选</button>
+                    <button type="button" class="btn-primary btn-sm" id="mbBatchBuildBtn" style="width:auto;margin-left:auto" hidden>批量生成所选 (0人)</button>
+                  </div>
+                  <div class="mb-student-list" id="mbStudentList"></div>
+                </div>
+
+                <!-- 按班级高频错题模式 -->
+                <div id="mbClassModePane" hidden>
+                  <div class="mb-range-row">
+                    <div class="mb-range-head">
+                      <span>班级得分率低于</span>
+                      <strong id="mbRateThresholdVal">70%</strong>
+                    </div>
+                    <input type="range" id="mbRateThreshold" min="20" max="100" step="5" value="70">
+                  </div>
+                  <button type="button" class="btn-primary" id="mbApplyClassFilterBtn" style="padding:0.48rem;font-size:0.85rem">生成班级高频错题集</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- 2. 标题与 A4 排版设置 -->
+            <section class="mb-card">
+              <div class="mb-card-header">
+                <h3>2. A4 排版与页面利用率</h3>
+                <span class="mb-badge" id="mbSidebarUtilBadge">--</span>
+              </div>
+
+              <label class="mb-field">
+                <span>错题集标题</span>
+                <input type="text" id="mbDocTitle" value="学生错题集（A4 打印版）" maxlength="80">
+              </label>
+              <label class="mb-field">
+                <span>页眉副标题（班级 / 姓名 / 日期）</span>
+                <input type="text" id="mbDocSubtitle" placeholder="留空自动显示日期与题数" maxlength="120">
+              </label>
+
+              <div class="mb-row-2" style="margin-bottom:0.7rem">
+                <div class="mb-field" style="margin:0">
+                  <span>分栏模式</span>
+                  <div class="mb-seg" id="mbColumnsSeg">
+                    <button type="button" data-cols="1">单栏</button>
+                    <button type="button" class="is-active" data-cols="2">双栏省纸</button>
+                  </div>
+                </div>
+                <div class="mb-field" style="margin:0">
+                  <span>密度预设</span>
+                  <div class="mb-seg" id="mbDensitySeg">
+                    <button type="button" data-density="compact">紧凑</button>
+                    <button type="button" class="is-active" data-density="standard">标准</button>
+                    <button type="button" data-density="spacious">宽松</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mb-range-row">
+                <div class="mb-range-head"><span>正文字号</span><strong id="mbFontSizeVal">10.5 pt</strong></div>
+                <input type="range" id="mbFontSize" min="8.5" max="13" step="0.5" value="10.5">
+              </div>
+              <div class="mb-range-row">
+                <div class="mb-range-head"><span>行距倍率</span><strong id="mbLineHeightVal">1.46</strong></div>
+                <input type="range" id="mbLineHeight" min="1.2" max="1.8" step="0.04" value="1.46">
+              </div>
+              <div class="mb-range-row">
+                <div class="mb-range-head"><span>题目间距</span><strong id="mbGapPxVal">11 px</strong></div>
+                <input type="range" id="mbGapPx" min="4" max="24" step="1" value="11">
+              </div>
+              <div class="mb-range-row">
+                <div class="mb-range-head"><span>A4 页边距</span><strong id="mbMarginMmVal">12 mm</strong></div>
+                <input type="range" id="mbMarginMm" min="7" max="20" step="1" value="12">
+              </div>
+              <div class="mb-range-row">
+                <div class="mb-range-head"><span>配图全局缩放</span><strong id="mbImageScaleVal">85%</strong></div>
+                <input type="range" id="mbImageScale" min="35" max="100" step="5" value="85">
+              </div>
+
+              <div class="mb-row-2" style="margin-bottom:0.6rem">
+                <label class="mb-field" style="margin:0">
+                  <span>参考答案位置</span>
+                  <select id="mbAnswerMode">
+                    <option value="end" selected>文末汇总（推荐重做）</option>
+                    <option value="inline">紧跟每题下方</option>
+                    <option value="none">不显示答案</option>
+                  </select>
+                </label>
+                <label class="mb-field" style="margin:0">
+                  <span>默认作答留白</span>
+                  <select id="mbDefaultSpace">
+                    <option value="0">无留白（最省纸）</option>
+                    <option value="24" selected>小留白（24px）</option>
+                    <option value="52">中留白（52px）</option>
+                    <option value="88">大留白（88px）</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="mb-checks">
+                <label class="mb-check"><input type="checkbox" id="mbShowAnalysis"> 显示题目解析</label>
+                <label class="mb-check"><input type="checkbox" id="mbShowMeta" checked> 显示得分率/作答</label>
+                <label class="mb-check"><input type="checkbox" id="mbAutoOptionGrid" checked> 短选项自动横排</label>
+                <label class="mb-check"><input type="checkbox" id="mbShowHeader" checked> 显示页眉信息</label>
+                <label class="mb-check"><input type="checkbox" id="mbShowFooter" checked> 显示页脚页码</label>
+              </div>
+            </section>
+
+            <!-- 3. 智能页面利用率优化 -->
+            <section class="mb-card">
+              <div class="mb-card-header">
+                <h3>3. 智能排版与题序调整</h3>
+                <span class="mb-badge" id="mbQuestionCountBadge">0 题</span>
+              </div>
+              <div class="mb-opt-actions" style="margin-bottom:0.75rem">
+                <button type="button" class="btn-primary" id="mbSmartPackBtn">智能紧凑重排（提高页面利用率）</button>
+                <button type="button" class="btn-secondary btn-sm" id="mbRestoreOrderBtn">恢复原题序</button>
+                <button type="button" class="btn-secondary btn-sm" id="mbResetOverridesBtn">重置单题微调</button>
+              </div>
+              <p class="class-help" style="margin:0 0 0.65rem;font-size:0.79rem">提示：可拖动下方题目排序，或直接在右侧 A4 纸张上悬停题目进行「跨双栏 / 缩图 / 调留白 / 强制换页」。</p>
+              <div class="mb-q-list" id="mbQuestionList"></div>
+            </section>
+          </aside>
+
+          <!-- 右侧 A4 实时预览区 -->
+          <section class="mb-preview-col">
+            <div class="mb-preview-toolbar">
+              <div class="mb-metrics" id="mbPreviewMetrics">
+                <span>尚未添加错题</span>
+              </div>
+              <div class="mb-preview-actions">
+                <select class="mb-zoom-select" id="mbZoomSelect" aria-label="预览缩放比例">
+                  <option value="auto" selected>自动适配宽度</option>
+                  <option value="0.6">60%</option>
+                  <option value="0.75">75%</option>
+                  <option value="0.9">90%</option>
+                  <option value="1">100%（原尺寸）</option>
+                </select>
+                <button type="button" class="btn-primary" id="mbPrintBtn">打印 / 另存 A4 PDF</button>
+              </div>
+            </div>
+
+            <div class="mb-canvas-stage" id="mbCanvasStage"></div>
+          </section>
+        </div>
+
+        <!-- 离屏 A4 高度测量舞台 -->
+        <div class="mb-measure-stage" id="mbMeasureStage" aria-hidden="true"></div>
+      </div>
+
+      <!-- 晨计账号登录弹窗 -->
+      <div class="modal-overlay" id="mbChenjiLoginModal" hidden>
+        <div class="modal-card">
+          <h3>连接晨计教师账号</h3>
+          <p class="class-help" style="margin:0 0 0.9rem">凭据会加密保存在当前教师账号下，用于直接从晨计拉取考试错题与学生作答。</p>
+          <form id="mbChenjiLoginForm">
+            <label>
+              <span>晨计账号 / 手机号</span>
+              <input type="text" id="mbChenjiAccountInput" required autocomplete="username">
+            </label>
+            <label>
+              <span>晨计密码</span>
+              <input type="password" id="mbChenjiPasswordInput" required autocomplete="current-password">
+            </label>
+            <p class="form-error" id="mbChenjiLoginError" hidden></p>
+            <div class="modal-actions">
+              <button type="button" class="btn-secondary" id="mbChenjiLoginCancel">取消</button>
+              <button type="submit" class="btn-primary" id="mbChenjiLoginSubmit">登录并连接</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- 手动添加 / 编辑题目弹窗 -->
+      <div class="modal-overlay" id="mbQuestionModal" hidden>
+        <div class="modal-card mb-modal-wide">
+          <h3 id="mbQuestionModalTitle">手动添加错题</h3>
+          <form id="mbQuestionForm">
+            <div class="mb-row-2">
+              <label class="mb-field">
+                <span>题号</span>
+                <input type="text" id="mbQNoInput" placeholder="如：1 或 T12" maxlength="30">
+              </label>
+              <label class="mb-field">
+                <span>来源 / 备注（可选）</span>
+                <input type="text" id="mbQSourceInput" placeholder="如：期中卷 · 得分率 42%" maxlength="60">
+              </label>
+            </div>
+            <label class="mb-field">
+              <span>题干内容（支持直接在此处 Ctrl+V 粘贴题目截图）</span>
+              <textarea id="mbQStemInput" rows="4" placeholder="输入题目文字，或直接 Ctrl+V 粘贴截图..."></textarea>
+            </label>
+            <div class="mb-paste-zone" id="mbPasteZone">
+              <div>支持 <strong>Ctrl+V</strong> 粘贴截图，或 <label style="color:var(--accent);cursor:pointer;text-decoration:underline;display:inline;margin:0"><input type="file" id="mbQImageFile" accept="image/*" multiple hidden>选择本地图片</label></div>
+              <div class="mb-paste-thumbs" id="mbPasteThumbs"></div>
+            </div>
+            <label class="mb-field">
+              <span>选项（可选，每行一个，如 A. 选项内容）</span>
+              <textarea id="mbQOptionsInput" rows="3" placeholder="A. 选项一&#10;B. 选项二&#10;C. 选项三&#10;D. 选项四"></textarea>
+            </label>
+            <div class="mb-row-2">
+              <label class="mb-field">
+                <span>参考答案（可选）</span>
+                <input type="text" id="mbQAnswerInput" placeholder="如：C 或 x = 3">
+              </label>
+              <label class="mb-field">
+                <span>本题留白高度</span>
+                <select id="mbQSpaceInput">
+                  <option value="">跟随全局默认</option>
+                  <option value="0">无留白 (0px)</option>
+                  <option value="24">小留白 (24px)</option>
+                  <option value="52">中留白 (52px)</option>
+                  <option value="88">大留白 (88px)</option>
+                  <option value="130">超大留白 (130px)</option>
+                </select>
+              </label>
+            </div>
+            <label class="mb-field">
+              <span>解析（可选）</span>
+              <textarea id="mbQAnalysisInput" rows="2" placeholder="可选填写解题思路或易错点..."></textarea>
+            </label>
+            <div class="modal-actions">
+              <button type="button" class="btn-secondary" id="mbQCancelBtn">取消</button>
+              <button type="submit" class="btn-primary" id="mbQSaveBtn">保存题目</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+
+    bindEvents();
+    setupResizeObserver();
+    renderAll();
+  }
+
+  function bindEvents() {
+    el('mbDemoBtn').addEventListener('click', loadDemoQuestions);
+    el('mbAddManualBtn').addEventListener('click', () => openQuestionModal(null));
+    el('mbClearAllBtn').addEventListener('click', () => {
+      if (!state.questions.length && !state.batchDocs) return;
+      if (!confirm('确定清空当前错题集中的所有题目吗？')) return;
+      state.questions = [];
+      state.batchDocs = null;
+      renderAll();
+    });
+    el('mbPrintTopBtn').addEventListener('click', triggerPrint);
+    el('mbPrintBtn').addEventListener('click', triggerPrint);
+
+    // 移动端切换
+    el('mbMobileSwitch').addEventListener('click', e => {
+      const btn = e.target.closest('button[data-view]');
+      if (!btn) return;
+      state.mobileView = btn.dataset.view;
+      el('mbRoot').dataset.mobileView = state.mobileView;
+      el('mbMobileSwitch').querySelectorAll('button').forEach(b => b.classList.toggle('is-active', b === btn));
+      if (state.mobileView === 'preview') applyPreviewZoom();
+    });
+
+    // 文档标题与副标题
+    el('mbDocTitle').addEventListener('input', e => {
+      state.title = e.target.value;
+      state.batchDocs = null;
+      scheduleRelayout();
+    });
+    el('mbDocSubtitle').addEventListener('input', e => {
+      state.subtitle = e.target.value;
+      state.batchDocs = null;
+      scheduleRelayout();
+    });
+
+    // 栏数切换
+    el('mbColumnsSeg').addEventListener('click', e => {
+      const btn = e.target.closest('button[data-cols]');
+      if (!btn) return;
+      state.layout.columns = Number(btn.dataset.cols) === 1 ? 1 : 2;
+      syncLayoutControls();
+      scheduleRelayout();
+    });
+
+    // 密度预设
+    el('mbDensitySeg').addEventListener('click', e => {
+      const btn = e.target.closest('button[data-density]');
+      if (!btn) return;
+      const preset = DENSITY_PRESETS[btn.dataset.density];
+      if (!preset) return;
+      state.layout.density = btn.dataset.density;
+      Object.assign(state.layout, preset);
+      syncLayoutControls();
+      scheduleRelayout();
+    });
+
+    // 精细滑块
+    const bindRange = (id, key, valId, fmt) => {
+      el(id).addEventListener('input', e => {
+        state.layout[key] = Number(e.target.value);
+        el(valId).textContent = fmt(state.layout[key]);
+        scheduleRelayout();
+      });
+    };
+    bindRange('mbFontSize', 'fontSize', 'mbFontSizeVal', v => `${v} pt`);
+    bindRange('mbLineHeight', 'lineHeight', 'mbLineHeightVal', v => v.toFixed(2));
+    bindRange('mbGapPx', 'gapPx', 'mbGapPxVal', v => `${v} px`);
+    bindRange('mbMarginMm', 'marginMm', 'mbMarginMmVal', v => `${v} mm`);
+    bindRange('mbImageScale', 'imageScale', 'mbImageScaleVal', v => `${v}%`);
+
+    el('mbAnswerMode').addEventListener('change', e => {
+      state.layout.answerMode = e.target.value;
+      scheduleRelayout();
+    });
+    el('mbDefaultSpace').addEventListener('change', e => {
+      state.layout.defaultSpacePx = Number(e.target.value) || 0;
+      scheduleRelayout();
+    });
+
+    const bindCheck = (id, key) => {
+      el(id).addEventListener('change', e => {
+        state.layout[key] = e.target.checked;
+        scheduleRelayout();
+      });
+    };
+    bindCheck('mbShowAnalysis', 'showAnalysis');
+    bindCheck('mbShowMeta', 'showMeta');
+    bindCheck('mbAutoOptionGrid', 'autoOptionGrid');
+    bindCheck('mbShowHeader', 'showHeader');
+    bindCheck('mbShowFooter', 'showFooter');
+
+    // 智能优化与重置
+    el('mbSmartPackBtn').addEventListener('click', optimizePacking);
+    el('mbRestoreOrderBtn').addEventListener('click', () => {
+      if (!state.questions.length) return;
+      state.questions.sort((a, b) => a.originalIndex - b.originalIndex);
+      state.batchDocs = null;
+      renderAll();
+      notify('已恢复原始题号顺序', 'info');
+    });
+    el('mbResetOverridesBtn').addEventListener('click', () => {
+      if (!state.questions.length) return;
+      for (const q of state.questions) {
+        q.spanFull = false;
+        q.imageScale = 100;
+        q.spacePx = null;
+        q.pageBreakBefore = false;
+      }
+      state.batchDocs = null;
+      renderAll();
+      notify('已重置所有单题排版微调', 'info');
+    });
+
+    // 预览缩放
+    el('mbZoomSelect').addEventListener('change', e => {
+      state.zoomMode = e.target.value;
+      applyPreviewZoom();
+    });
+
+    // 晨计连接与筛选
+    el('mbChenjiConnectBtn').addEventListener('click', () => connectChenji());
+    el('mbExamSelect').addEventListener('change', onExamSelected);
+    el('mbSubjectSelect').addEventListener('change', onSubjectSelected);
+    el('mbClassSelect').addEventListener('change', e => { state.chenji.selectedClassId = e.target.value; });
+    el('mbAppendMode').addEventListener('change', e => { state.chenji.appendMode = e.target.checked; });
+    el('mbLoadExamDataBtn').addEventListener('click', loadSelectedExamMistakes);
+
+    el('mbSourceModeSeg').addEventListener('click', e => {
+      const btn = e.target.closest('button[data-mode]');
+      if (!btn) return;
+      state.chenji.mode = btn.dataset.mode;
+      el('mbSourceModeSeg').querySelectorAll('button').forEach(b => b.classList.toggle('is-active', b === btn));
+      el('mbStudentModePane').hidden = state.chenji.mode !== 'student';
+      el('mbClassModePane').hidden = state.chenji.mode !== 'class';
+    });
+
+    el('mbIncludePartial').addEventListener('change', e => {
+      state.chenji.includePartial = e.target.checked;
+      renderChenjiStudentList();
+      if (state.chenji.activeStudentKey) applyStudentMistakes(state.chenji.activeStudentKey);
+    });
+    el('mbIncludeBlank').addEventListener('change', e => {
+      state.chenji.includeBlank = e.target.checked;
+      renderChenjiStudentList();
+      if (state.chenji.activeStudentKey) applyStudentMistakes(state.chenji.activeStudentKey);
+    });
+    el('mbStudentSearch').addEventListener('input', e => {
+      state.chenji.studentQuery = e.target.value.trim().toLowerCase();
+      renderChenjiStudentList();
+    });
+    el('mbCheckAllMistakeStudentsBtn').addEventListener('click', () => {
+      const loaded = state.chenji.loadedExam;
+      if (!loaded) return;
+      state.chenji.checkedStudentKeys.clear();
+      for (const s of loaded.students) {
+        if (getStudentMistakeQuestions(s).length > 0) state.chenji.checkedStudentKeys.add(s.key);
+      }
+      renderChenjiStudentList();
+    });
+    el('mbUncheckAllStudentsBtn').addEventListener('click', () => {
+      state.chenji.checkedStudentKeys.clear();
+      renderChenjiStudentList();
+    });
+    el('mbBatchBuildBtn').addEventListener('click', buildBatchStudentDocs);
+
+    el('mbRateThreshold').addEventListener('input', e => {
+      state.chenji.rateThreshold = Number(e.target.value);
+      el('mbRateThresholdVal').textContent = `${state.chenji.rateThreshold}%`;
+    });
+    el('mbApplyClassFilterBtn').addEventListener('click', applyClassHighErrorFilter);
+
+    // 晨计登录弹窗
+    el('mbChenjiLoginCancel').addEventListener('click', () => { el('mbChenjiLoginModal').hidden = true; });
+    el('mbChenjiLoginForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      const account = el('mbChenjiAccountInput').value.trim();
+      const password = el('mbChenjiPasswordInput').value;
+      const errEl = el('mbChenjiLoginError');
+      errEl.hidden = true;
+      const btn = el('mbChenjiLoginSubmit');
+      btn.disabled = true;
+      btn.textContent = '连接中...';
+      try {
+        await connectChenji({ account, password });
+        el('mbChenjiLoginModal').hidden = true;
+        el('mbChenjiPasswordInput').value = '';
+      } catch (err) {
+        errEl.textContent = err?.message || '晨计登录失败';
+        errEl.hidden = false;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '登录并连接';
+      }
+    });
+
+    // 手动添加/编辑题目弹窗
+    el('mbQCancelBtn').addEventListener('click', () => { el('mbQuestionModal').hidden = true; });
+    el('mbQImageFile').addEventListener('change', e => {
+      handleImageFiles(Array.from(e.target.files || []));
+      e.target.value = '';
+    });
+    el('mbQuestionModal').addEventListener('paste', e => {
+      const items = Array.from(e.clipboardData?.items || []);
+      const files = items.filter(it => it.type.startsWith('image/')).map(it => it.getAsFile()).filter(Boolean);
+      if (files.length) {
+        e.preventDefault();
+        handleImageFiles(files);
+      }
+    });
+    el('mbQuestionForm').addEventListener('submit', saveQuestionFromModal);
+  }
+
+  function setupResizeObserver() {
+    const stage = el('mbCanvasStage');
+    if (!stage || typeof ResizeObserver === 'undefined') return;
+    resizeObserver = new ResizeObserver(() => requestAnimationFrame(() => applyPreviewZoom()));
+    resizeObserver.observe(stage);
+  }
+
+  function syncLayoutControls() {
+    el('mbColumnsSeg').querySelectorAll('button').forEach(b => {
+      b.classList.toggle('is-active', Number(b.dataset.cols) === state.layout.columns);
+    });
+    el('mbDensitySeg').querySelectorAll('button').forEach(b => {
+      b.classList.toggle('is-active', b.dataset.density === state.layout.density);
+    });
+    el('mbFontSize').value = state.layout.fontSize;
+    el('mbFontSizeVal').textContent = `${state.layout.fontSize} pt`;
+    el('mbLineHeight').value = state.layout.lineHeight;
+    el('mbLineHeightVal').textContent = state.layout.lineHeight.toFixed(2);
+    el('mbGapPx').value = state.layout.gapPx;
+    el('mbGapPxVal').textContent = `${state.layout.gapPx} px`;
+    el('mbMarginMm').value = state.layout.marginMm;
+    el('mbMarginMmVal').textContent = `${state.layout.marginMm} mm`;
+    el('mbImageScale').value = state.layout.imageScale;
+    el('mbImageScaleVal').textContent = `${state.layout.imageScale}%`;
+    el('mbAnswerMode').value = state.layout.answerMode;
+    el('mbDefaultSpace').value = String(state.layout.defaultSpacePx);
+    el('mbShowAnalysis').checked = state.layout.showAnalysis;
+    el('mbShowMeta').checked = state.layout.showMeta;
+    el('mbAutoOptionGrid').checked = state.layout.autoOptionGrid;
+    el('mbShowHeader').checked = state.layout.showHeader;
+    el('mbShowFooter').checked = state.layout.showFooter;
+  }
+
+  function setChenjiStatus(text, isError = false) {
+    const node = el('mbChenjiStatus');
+    if (!node) return;
+    node.textContent = text;
+    node.classList.toggle('is-error', isError);
+  }
+
+  // =========================================================================
+  // 晨计连接与考试错题加载
+  // =========================================================================
+  async function connectChenji(creds = null) {
+    const token = hostCtx?.getToken?.();
+    if (!token) {
+      notify('请先登录管理后台', 'error');
+      return;
+    }
+    const btn = el('mbChenjiConnectBtn');
+    btn.disabled = true;
+    btn.textContent = '连接中...';
+    setChenjiStatus('正在连接晨计并获取考试列表...');
+    try {
+      const mod = await loadChenjiModule();
+      const res = await mod.loadChenjiExams({
+        apiBase: hostCtx.apiBase,
+        token,
+        ...(creds ? { account: creds.account, password: creds.password } : {})
+      });
+      state.chenji.connected = true;
+      state.chenji.session = res.session;
+      state.chenji.exams = res.exams || [];
+      el('mbChenjiControls').hidden = false;
+      btn.textContent = '刷新考试';
+
+      const examSel = el('mbExamSelect');
+      examSel.innerHTML = state.chenji.exams.length
+        ? state.chenji.exams.map(ex => `<option value="${escapeHtml(ex.id)}">${escapeHtml(ex.name)}</option>`).join('')
+        : '<option value="">暂无考试</option>';
+
+      if (state.chenji.exams.length) {
+        state.chenji.selectedExamId = state.chenji.exams[0].id;
+        setChenjiStatus(`已连接晨计（${res.session.userName || res.session.account}），共 ${state.chenji.exams.length} 场考试。`);
+        await onExamSelected();
+      } else {
+        setChenjiStatus('已连接晨计，但未查询到可用考试。');
+      }
+    } catch (error) {
+      if (error?.needsCredentials || error?.code === 'CHENJI_CREDENTIALS_REQUIRED') {
+        el('mbChenjiAccountInput').value = error.account || '';
+        el('mbChenjiLoginError').hidden = true;
+        el('mbChenjiLoginModal').hidden = false;
+        setChenjiStatus('首次使用请在弹窗中输入你的晨计账号密码。');
+      } else {
+        setChenjiStatus(error?.message || '连接晨计失败', true);
+        if (creds) throw error;
+      }
+    } finally {
+      btn.disabled = false;
+      if (!state.chenji.connected) btn.textContent = '连接晨计';
+    }
+  }
+
+  async function onExamSelected() {
+    const examId = el('mbExamSelect').value;
+    state.chenji.selectedExamId = examId;
+    const exam = state.chenji.exams.find(x => String(x.id) === String(examId));
+    if (!exam || !state.chenji.session) return;
+    setChenjiStatus(`正在读取「${exam.name}」的学科与班级...`);
+    try {
+      const mod = await loadChenjiModule();
+      const res = await mod.loadChenjiClasses({ session: state.chenji.session, exam });
+      state.chenji.examInfo = res.examInfo;
+      state.chenji.subjects = res.subjects || [];
+      const subSel = el('mbSubjectSelect');
+      subSel.innerHTML = state.chenji.subjects.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('');
+      if (state.chenji.subjects.length) {
+        state.chenji.selectedSubjectId = String(state.chenji.subjects[0].id);
+        onSubjectSelected();
+      }
+      setChenjiStatus(`已就绪：${exam.name}，请选择学科与班级后点击「加载本班错题数据」。`);
+    } catch (err) {
+      setChenjiStatus(err?.message || '读取学科与班级失败', true);
+    }
+  }
+
+  function onSubjectSelected() {
+    const subId = el('mbSubjectSelect').value;
+    state.chenji.selectedSubjectId = subId;
+    const sub = state.chenji.subjects.find(s => String(s.id) === String(subId));
+    const classes = sub?.classes || [];
+    const clsSel = el('mbClassSelect');
+    clsSel.innerHTML = classes.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('');
+    state.chenji.selectedClassId = classes[0] ? String(classes[0].id) : '';
+  }
+
+  async function loadSelectedExamMistakes() {
+    const exam = state.chenji.exams.find(x => String(x.id) === String(state.chenji.selectedExamId));
+    const subject = state.chenji.subjects.find(s => String(s.id) === String(state.chenji.selectedSubjectId));
+    const classInfo = (subject?.classes || []).find(c => String(c.id) === String(state.chenji.selectedClassId));
+    const session = state.chenji.session;
+    if (!exam || !subject || !classInfo || !session) {
+      notify('请先选择考试、学科和班级', 'error');
+      return;
+    }
+
+    const btn = el('mbLoadExamDataBtn');
+    btn.disabled = true;
+    btn.textContent = '拉取中...';
+    setChenjiStatus('正在拉取试卷题目与本班学生逐题作答...');
+
+    try {
+      const mod = await loadChenjiModule();
+      const reportBody = {
+        report_id: exam.id,
+        choice_label_code: '0',
+        exam_subject: Number(subject.id) || subject.id,
+        config_group_id: exam.configGroupId,
+        version: state.chenji.examInfo?.version || '',
+        with_assign_score: false,
+        with_weight_score: false,
+        with_convert_score: false,
+        with_visit_student: true,
+        with_art_student: true,
+        with_sport_student: true,
+        campus_ids: [session.campusId],
+        class_ids: [classInfo.id],
+        class_dim: classInfo.classDim === 2 ? 2 : 1,
+        school_id: session.schoolId,
+        report_level: 1
+      };
+
+      const [sheet, statsSheet] = await Promise.all([
+        chenjiPostDirect(session, '/api/edu/halo/get_report_sheet', { ...reportBody, sheet_types: [22] }),
+        chenjiPostDirect(session, '/api/edu/halo/get_report_sheet', { ...reportBody, sheet_types: [1, 7, 15] })
+      ]);
+
+      const tree = sheet?.question_answer_detail?.questions;
+      const collected = collectPaperQuestions(tree);
+      if (!collected.length) throw new Error('该班级暂无逐题分析数据');
+
+      const paperQuestions = collected.map(({ node, section }, idx) => {
+        const pq = node.paper_question || {};
+        const q = pq.question || {};
+        const options = [];
+        for (const group of Array.isArray(q.option_groups) ? q.option_groups : []) {
+          for (const opt of Array.isArray(group?.options) ? group.options : []) {
+            options.push({
+              title: String(opt?.title ?? '').trim() || String(options.length + 1),
+              html: String(opt?.content ?? '')
+            });
+          }
+        }
+        const answer = (Array.isArray(q.answers) ? q.answers : [])
+          .map(it => String(it?.content ?? '').trim()).filter(Boolean).join(' / ');
+        const analysisHtml = (Array.isArray(q.analyses) ? q.analyses : [])
+          .map(it => String(it?.content ?? '').trim()).filter(Boolean).join('<br>');
+        const leafIds = collectLeafQuestionIds(node);
+        const primaryId = String(node.question_id || pq.id || q.id || '');
+        return {
+          idx,
+          questionId: primaryId,
+          leafIds: leafIds.length ? leafIds : (primaryId ? [primaryId] : []),
+          no: String(node.question_title || pq.name || idx + 1).trim(),
+          section,
+          stemHtml: String(q.stem?.content ?? ''),
+          options,
+          answer,
+          analysisHtml,
+          score: String(node.full_score ?? pq.score ?? '').trim(),
+          classRate: String(node.class_score_rate ?? '').trim()
+        };
+      });
+
+      const markingPoints = mod.collectMarkingPointNodes(tree);
+      const allDistIds = [...new Set([
+        ...paperQuestions.flatMap(q => q.leafIds),
+        ...markingPoints.map(mp => mp.questionId).filter(Boolean)
+      ])];
+
+      let distMap = {};
+      if (allDistIds.length) {
+        const distRes = await chenjiPostDirect(session, '/api/edu/halo/get_question_student_answer_distribute', {
+          question_ids: allDistIds,
+          report_id: exam.id,
+          exam_subject: Number(subject.id) || subject.id,
+          version: state.chenji.examInfo?.version || '',
+          config_group_id: exam.configGroupId,
+          choice_label_code: '0',
+          class_ids: [classInfo.id]
+        });
+        distMap = distRes?.question_distribute_map || {};
+      }
+
+      setChenjiStatus(`已拉取 ${paperQuestions.length} 道题，正在缓存试题配图...`);
+      const imgRes = await mod.prefetchChenjiImages(paperQuestions, {
+        onProgress: p => {
+          if (p.total) setChenjiStatus(`正在缓存试题配图 ${p.done}/${p.total}...`);
+        }
+      });
+
+      // 解析学生列表与逐题矩阵
+      const clean = v => (v === undefined || v === null ? '' : String(v).trim());
+      const rawStudents = Array.isArray(statsSheet?.student_score?.student_reports)
+        ? statsSheet.student_score.student_reports
+        : [];
+      const studentsWithId = rawStudents.map(item => {
+        const rows = Array.isArray(item?.subject_data_list) ? item.subject_data_list : [];
+        const data = rows.find(r => Number(r.subject_id) === Number(subject.id)) || rows[0] || {};
+        const absent = Number(data.status) === 2 || data.score === '' || data.score === null || data.score === undefined;
+        return {
+          studentId: clean(item?.student_id),
+          name: clean(item?.student_name),
+          code: clean(item?.student_code),
+          score: absent ? '' : clean(data.score),
+          classRank: absent ? '' : clean(data.class_rank),
+          campusRank: absent ? '' : clean(data.campus_rank),
+          absent
+        };
+      }).filter(s => s.name);
+
+      const mpList = markingPoints.length ? markingPoints : paperQuestions.map(q => ({
+        questionId: q.questionId,
+        title: q.no,
+        questionType: q.options.length ? 1 : 3,
+        fullScore: q.score,
+        classRate: q.classRate
+      }));
+      const matrix = mod.buildChenjiScoreMatrix({ markingPoints: mpList, distMap, studentsWithId });
+
+      // 将 markingPoints 映射回 paperQuestions
+      const mpIndexByQid = new Map();
+      mpList.forEach((mp, idx) => {
+        if (mp.questionId) mpIndexByQid.set(String(mp.questionId), idx);
+      });
+
+      const students = matrix.students.map((st, sIdx) => {
+        const key = `${st.code || sIdx}-${st.name}`;
+        const perQ = paperQuestions.map(pq => {
+          if (st.absent || !Array.isArray(st.cells) || !st.cells.length) return { status: 'r', text: '' };
+          const matchedCells = [];
+          for (const lid of pq.leafIds) {
+            const cIdx = mpIndexByQid.get(String(lid));
+            if (cIdx !== undefined && st.cells[cIdx]) matchedCells.push({ mp: mpList[cIdx], cell: st.cells[cIdx] });
+          }
+          if (!matchedCells.length) {
+            // 兜底按题号前缀匹配
+            mpList.forEach((mp, cIdx) => {
+              if (st.cells[cIdx] && (mp.title === pq.no || String(mp.title).startsWith(`${pq.no}(`) || String(mp.title).startsWith(`${pq.no}.`))) {
+                matchedCells.push({ mp, cell: st.cells[cIdx] });
+              }
+            });
+          }
+          if (!matchedCells.length) return { status: 'r', text: '' };
+          const hasWrong = matchedCells.some(m => m.cell.s === 'w');
+          const hasPartial = matchedCells.some(m => m.cell.s === 'p');
+          const hasBlank = matchedCells.some(m => m.cell.s === 'b');
+          const status = hasWrong ? 'w' : (hasPartial ? 'p' : (hasBlank ? 'b' : 'r'));
+          const text = matchedCells.map(m => {
+            if (m.cell.s === 'b') return '未作答';
+            return m.mp?.questionType === 1 ? `选${m.cell.t}` : `${m.cell.t}分`;
+          }).join(' / ');
+          return { status, text };
+        });
+        return { key, ...st, perQ };
+      });
+
+      state.chenji.loadedExam = {
+        examName: exam.name,
+        subjectName: subject.name,
+        className: classInfo.name,
+        questions: paperQuestions,
+        students,
+        imageMap: imgRes.images || {}
+      };
+      state.chenji.activeStudentKey = '';
+      state.chenji.checkedStudentKeys.clear();
+      el('mbChenjiFilterArea').hidden = false;
+      renderChenjiStudentList();
+      setChenjiStatus(`已加载「${classInfo.name} · ${subject.name}」：共 ${paperQuestions.length} 题、${students.length} 名学生。点击下方学生即可一键生成其个人错题集！`);
+      notify(`已加载 ${paperQuestions.length} 道题与 ${students.length} 名学生作答`, 'success');
+    } catch (err) {
+      setChenjiStatus(err?.message || '加载考试数据失败', true);
+      notify(err?.message || '加载考试数据失败', 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '加载本班错题数据';
+    }
+  }
+
+  function getStudentMistakeQuestions(student) {
+    const loaded = state.chenji.loadedExam;
+    if (!loaded || !student || student.absent) return [];
+    const results = [];
+    loaded.questions.forEach((pq, idx) => {
+      const info = student.perQ[idx];
+      if (!info) return;
+      const pick = info.status === 'w'
+        || (state.chenji.includePartial && info.status === 'p')
+        || (state.chenji.includeBlank && info.status === 'b');
+      if (!pick) return;
+      results.push(makeQuestion({
+        originalIndex: idx + 1,
+        no: pq.no,
+        source: `${loaded.examName} · 得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
+        stemHtml: sanitizeHtml(pq.stemHtml, loaded.imageMap),
+        options: pq.options.map(o => ({ title: o.title, html: sanitizeHtml(o.html, loaded.imageMap) })),
+        answer: sanitizeHtml(pq.answer, loaded.imageMap),
+        analysisHtml: sanitizeHtml(pq.analysisHtml, loaded.imageMap),
+        classRate: pq.classRate,
+        studentResult: info.text,
+        isWrong: true
+      }));
+    });
+    return results;
+  }
+
+  function renderChenjiStudentList() {
+    const listEl = el('mbStudentList');
+    const loaded = state.chenji.loadedExam;
+    if (!listEl || !loaded) return;
+    const q = state.chenji.studentQuery;
+    const filtered = loaded.students.filter(s => !q || s.name.toLowerCase().includes(q) || String(s.code || '').toLowerCase().includes(q));
+
+    listEl.innerHTML = filtered.map(s => {
+      const count = getStudentMistakeQuestions(s).length;
+      const checked = state.chenji.checkedStudentKeys.has(s.key);
+      const active = state.chenji.activeStudentKey === s.key;
+      const meta = s.absent ? '缺考' : `${s.score ? s.score + '分 · ' : ''}错 ${count} 题`;
+      return `
+        <div class="mb-student-item${active ? ' is-active' : ''}" data-student-key="${escapeHtml(s.key)}">
+          <input type="checkbox" data-check-key="${escapeHtml(s.key)}" ${checked ? 'checked' : ''} ${s.absent || !count ? 'disabled' : ''}>
+          <span class="mb-student-name">${escapeHtml(s.name)}</span>
+          <span class="mb-student-meta">${escapeHtml(meta)}</span>
+        </div>
+      `;
+    }).join('') || '<p class="class-help" style="margin:0.4rem 0">未找到匹配的学生</p>';
+
+    listEl.querySelectorAll('.mb-student-item').forEach(row => {
+      row.addEventListener('click', e => {
+        if (e.target.matches('input[type="checkbox"]')) {
+          const key = e.target.dataset.checkKey;
+          if (e.target.checked) state.chenji.checkedStudentKeys.add(key);
+          else state.chenji.checkedStudentKeys.delete(key);
+          updateBatchBtn();
+          return;
+        }
+        applyStudentMistakes(row.dataset.studentKey);
+      });
+    });
+    updateBatchBtn();
+  }
+
+  function updateBatchBtn() {
+    const btn = el('mbBatchBuildBtn');
+    if (!btn) return;
+    const n = state.chenji.checkedStudentKeys.size;
+    btn.hidden = n < 2;
+    btn.textContent = `批量生成所选 (${n}人)`;
+  }
+
+  function applyStudentMistakes(studentKey) {
+    const loaded = state.chenji.loadedExam;
+    if (!loaded) return;
+    const student = loaded.students.find(s => s.key === studentKey);
+    if (!student) return;
+    const items = getStudentMistakeQuestions(student);
+    state.chenji.activeStudentKey = studentKey;
+    state.batchDocs = null;
+    if (state.chenji.appendMode && state.questions.length) {
+      state.questions.push(...items);
+      notify(`已为「${student.name}」追加 ${items.length} 道错题`, 'success');
+    } else {
+      state.questions = items;
+      state.title = `${loaded.className} · ${student.name} ${loaded.subjectName}错题集`;
+      state.subtitle = `来源：${loaded.examName}  |  学号：${student.code || '-'}  |  成绩：${student.score || '-'}分  |  日期：${todayStr()}`;
+      el('mbDocTitle').value = state.title;
+      el('mbDocSubtitle').value = state.subtitle;
+      notify(items.length ? `已生成「${student.name}」的 ${items.length} 道错题` : `「${student.name}」在当前筛选条件下没有错题`, items.length ? 'success' : 'info');
+    }
+    renderChenjiStudentList();
+    renderAll();
+  }
+
+  function buildBatchStudentDocs() {
+    const loaded = state.chenji.loadedExam;
+    if (!loaded) return;
+    const docs = [];
+    for (const student of loaded.students) {
+      if (!state.chenji.checkedStudentKeys.has(student.key)) continue;
+      const items = getStudentMistakeQuestions(student);
+      if (!items.length) continue;
+      docs.push({
+        title: `${loaded.className} · ${student.name} ${loaded.subjectName}错题集`,
+        subtitle: `来源：${loaded.examName}  |  学号：${student.code || '-'}  |  成绩：${student.score || '-'}分  |  错题：${items.length} 道  |  日期：${todayStr()}`,
+        questions: items
+      });
+    }
+    if (!docs.length) {
+      notify('所选学生均无符合条件的错题', 'info');
+      return;
+    }
+    state.batchDocs = docs;
+    state.questions = docs[0].questions;
+    renderAll();
+    notify(`已生成 ${docs.length} 名学生的连续 A4 错题打印包，点击「打印 / 另存 A4 PDF」即可一次性输出！`, 'success');
+  }
+
+  function applyClassHighErrorFilter() {
+    const loaded = state.chenji.loadedExam;
+    if (!loaded) return;
+    const threshold = state.chenji.rateThreshold;
+    const items = [];
+    loaded.questions.forEach((pq, idx) => {
+      const rateNum = Number.parseFloat(pq.classRate);
+      if (Number.isFinite(rateNum) && rateNum >= threshold && threshold < 100) return;
+      items.push(makeQuestion({
+        originalIndex: idx + 1,
+        no: pq.no,
+        source: `${loaded.examName} · 班级得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
+        stemHtml: sanitizeHtml(pq.stemHtml, loaded.imageMap),
+        options: pq.options.map(o => ({ title: o.title, html: sanitizeHtml(o.html, loaded.imageMap) })),
+        answer: sanitizeHtml(pq.answer, loaded.imageMap),
+        analysisHtml: sanitizeHtml(pq.analysisHtml, loaded.imageMap),
+        classRate: pq.classRate,
+        studentResult: pq.classRate ? `班级得分率 ${pq.classRate}%` : '',
+        isWrong: Number.isFinite(rateNum) && rateNum < 60
+      }));
+    });
+    state.batchDocs = null;
+    if (state.chenji.appendMode && state.questions.length) {
+      state.questions.push(...items);
+      notify(`已追加 ${items.length} 道班级高频错题`, 'success');
+    } else {
+      state.questions = items;
+      state.title = `${loaded.className} ${loaded.subjectName}高频错题集`;
+      state.subtitle = `来源：${loaded.examName}  |  筛选：班级得分率 < ${threshold}%  |  日期：${todayStr()}`;
+      el('mbDocTitle').value = state.title;
+      el('mbDocSubtitle').value = state.subtitle;
+      notify(`已筛选出 ${items.length} 道高频错题`, 'success');
+    }
+    renderAll();
+  }
+
+  // =========================================================================
+  // 手动添加 / 编辑题目（支持 Ctrl+V 粘贴截图）
+  // =========================================================================
+  function openQuestionModal(questionId) {
+    state.editingQuestionId = questionId;
+    state.draftImages = [];
+    const existing = questionId ? state.questions.find(q => q.id === questionId) : null;
+    el('mbQuestionModalTitle').textContent = existing ? '编辑题目' : '手动添加错题';
+    el('mbQNoInput').value = existing ? existing.no : String(state.questions.length + 1);
+    el('mbQSourceInput').value = existing ? existing.source : '';
+    el('mbQStemInput').value = existing ? stripText(existing.stemHtml) : '';
+    if (existing) {
+      const div = document.createElement('div');
+      div.innerHTML = existing.stemHtml;
+      div.querySelectorAll('img').forEach(img => {
+        if (img.src) state.draftImages.push(img.src);
+      });
+    }
+    el('mbQOptionsInput').value = existing
+      ? existing.options.map(o => `${o.title}. ${stripText(o.html)}`).join('\n')
+      : '';
+    el('mbQAnswerInput').value = existing ? stripText(existing.answer) : '';
+    el('mbQAnalysisInput').value = existing ? stripText(existing.analysisHtml) : '';
+    el('mbQSpaceInput').value = existing && existing.spacePx !== null ? String(existing.spacePx) : '';
+    renderDraftThumbs();
+    el('mbQuestionModal').hidden = false;
+    el('mbQStemInput').focus();
+  }
+
+  function handleImageFiles(files) {
+    for (const file of files) {
+      if (!file.type.startsWith('image/')) continue;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          state.draftImages.push(reader.result);
+          renderDraftThumbs();
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+  }
+
+  function renderDraftThumbs() {
+    const box = el('mbPasteThumbs');
+    if (!box) return;
+    box.innerHTML = state.draftImages.map((src, i) => `
+      <div class="mb-paste-thumb">
+        <img src="${src}" alt="题目配图">
+        <button type="button" data-rm-img="${i}" aria-label="移除图片">×</button>
+      </div>
+    `).join('');
+    box.querySelectorAll('button[data-rm-img]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.draftImages.splice(Number(btn.dataset.rmImg), 1);
+        renderDraftThumbs();
+      });
+    });
+  }
+
+  function saveQuestionFromModal(e) {
+    e.preventDefault();
+    const no = el('mbQNoInput').value.trim() || String(state.questions.length + 1);
+    const source = el('mbQSourceInput').value.trim();
+    const rawStem = el('mbQStemInput').value.trim();
+    if (!rawStem && !state.draftImages.length) {
+      notify('请输入题干文字或粘贴题目截图', 'error');
+      return;
+    }
+    const stemParts = [];
+    if (rawStem) {
+      stemParts.push(`<p>${escapeHtml(rawStem).replace(/\n/g, '<br>')}</p>`);
+    }
+    for (const src of state.draftImages) {
+      stemParts.push(`<div><img src="${src}" alt="题目配图"></div>`);
+    }
+    const options = el('mbQOptionsInput').value
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean)
+      .map((line, i) => {
+        const m = line.match(/^([A-H])[\.\、\s:：]+(.*)$/i);
+        return {
+          title: m ? m[1].toUpperCase() : String.fromCharCode(65 + i),
+          html: escapeHtml(m ? m[2].trim() : line)
+        };
+      });
+    const answer = escapeHtml(el('mbQAnswerInput').value.trim());
+    const analysisHtml = escapeHtml(el('mbQAnalysisInput').value.trim()).replace(/\n/g, '<br>');
+    const spaceRaw = el('mbQSpaceInput').value;
+    const spacePx = spaceRaw === '' ? null : Number(spaceRaw);
+
+    state.batchDocs = null;
+    if (state.editingQuestionId) {
+      const target = state.questions.find(q => q.id === state.editingQuestionId);
+      if (target) {
+        target.no = no;
+        target.source = source;
+        target.stemHtml = stemParts.join('');
+        target.options = options;
+        target.answer = answer;
+        target.analysisHtml = analysisHtml;
+        target.spacePx = spacePx;
+      }
+      notify('题目已更新', 'success');
+    } else {
+      state.questions.push(makeQuestion({
+        no, source, stemHtml: stemParts.join(''), options, answer, analysisHtml, spacePx
+      }));
+      notify('已添加到错题集', 'success');
+    }
+    el('mbQuestionModal').hidden = true;
+    renderAll();
+  }
+
+  // =========================================================================
+  // 演示示例错题（含短选择、配图几何、长解答题，便于直观体验 A4 排版优化）
+  // =========================================================================
+  function loadDemoQuestions() {
+    const geoSvg = `<svg viewBox="0 0 180 110" width="160" height="98" xmlns="http://www.w3.org/2000/svg"><polygon points="20,95 160,95 95,18" fill="none" stroke="#111827" stroke-width="1.8"/><line x1="95" y1="18" x2="95" y2="95" stroke="#374151" stroke-width="1.2" stroke-dasharray="4 3"/><rect x="95" y="85" width="10" height="10" fill="none" stroke="#374151" stroke-width="1"/><text x="10" y="102" font-size="12" fill="#111">B</text><text x="163" y="102" font-size="12" fill="#111">C</text><text x="91" y="13" font-size="12" fill="#111">A</text><text x="91" y="108" font-size="12" fill="#111">D</text></svg>`;
+    const circuitSvg = `<svg viewBox="0 0 210 100" width="185" height="88" xmlns="http://www.w3.org/2000/svg"><rect x="20" y="20" width="170" height="62" fill="none" stroke="#111827" stroke-width="1.6"/><rect x="52" y="12" width="38" height="16" fill="#fff" stroke="#111827" stroke-width="1.6"/><text x="64" y="24" font-size="11" fill="#111">R1</text><rect x="122" y="12" width="38" height="16" fill="#fff" stroke="#111827" stroke-width="1.6"/><text x="134" y="24" font-size="11" fill="#111">R2</text><circle cx="105" cy="82" r="10" fill="#fff" stroke="#111827" stroke-width="1.6"/><text x="101" y="86" font-size="11" fill="#111">A</text></svg>`;
+
+    state.batchDocs = null;
+    state.title = '九年级（3）班 · 示例学生 理科综合错题集';
+    state.subtitle = `来源：期中诊断测试  |  日期：${todayStr()}`;
+    el('mbDocTitle').value = state.title;
+    el('mbDocSubtitle').value = state.subtitle;
+
+    state.questions = [
+      makeQuestion({
+        originalIndex: 1, no: '1', source: '期中测试 · 得分率 52%', studentResult: '作答: B',
+        stemHtml: '<p>已知关于 x 的一元二次方程 x<sup>2</sup> - 4x + k = 0 有两个不相等的实数根，则实数 k 的取值范围是（　）</p>',
+        options: [{ title: 'A', html: 'k &lt; 4' }, { title: 'B', html: 'k ≤ 4' }, { title: 'C', html: 'k &gt; 4' }, { title: 'D', html: 'k ≥ 4' }],
+        answer: 'A', analysisHtml: '判别式 Δ = (-4)² - 4k = 16 - 4k &gt; 0，解得 k &lt; 4。'
+      }),
+      makeQuestion({
+        originalIndex: 2, no: '2', source: '期中测试 · 得分率 46%', studentResult: '作答: C',
+        stemHtml: '<p>将抛物线 y = 2x<sup>2</sup> 向左平移 1 个单位，再向下平移 3 个单位后，所得抛物线的解析式为（　）</p>',
+        options: [
+          { title: 'A', html: 'y = 2(x + 1)<sup>2</sup> - 3' },
+          { title: 'B', html: 'y = 2(x - 1)<sup>2</sup> - 3' },
+          { title: 'C', html: 'y = 2(x + 1)<sup>2</sup> + 3' },
+          { title: 'D', html: 'y = 2(x - 1)<sup>2</sup> + 3' }
+        ],
+        answer: 'A', analysisHtml: '遵循“左加右减，上加下减”规律。'
+      }),
+      makeQuestion({
+        originalIndex: 3, no: '3', source: '期中测试 · 得分率 38%', studentResult: '得分: 2/8',
+        stemHtml: `<p>如图，在 △ABC 中，AD ⊥ BC 于点 D，已知 AB = 13，AC = 15，BC = 14。</p><div>${geoSvg}</div><p>(1) 求高 AD 的长度；(2) 求 △ABC 的面积及边 AB 上的高。</p>`,
+        options: [],
+        answer: '(1) AD = 12；(2) S = 84，AB 边上的高为 168/13',
+        analysisHtml: '设 BD = x，则 CD = 14 - x，由勾股定理 13² - x² = 15² - (14 - x)²，解得 x = 5，故 AD = 12。',
+        spacePx: 56
+      }),
+      makeQuestion({
+        originalIndex: 4, no: '4', source: '期中测试 · 得分率 58%', studentResult: '作答: A',
+        stemHtml: '<p>若反比例函数 y = (m - 2)/x 的图像在第二、四象限，则 m 的取值范围是（　）</p>',
+        options: [{ title: 'A', html: 'm &gt; 2' }, { title: 'B', html: 'm &lt; 2' }, { title: 'C', html: 'm ≥ 2' }, { title: 'D', html: 'm ≠ 2' }],
+        answer: 'B', analysisHtml: '图像位于二、四象限等价于比例系数 m - 2 &lt; 0，即 m &lt; 2。'
+      }),
+      makeQuestion({
+        originalIndex: 5, no: '5', source: '期中测试 · 得分率 41%', studentResult: '得分: 3/10',
+        stemHtml: `<p>如图所示串联电路中，电源电压恒为 12V，定值电阻 R<sub>1</sub> = 10Ω，闭合开关后电流表示数为 0.4A。</p><div>${circuitSvg}</div><p>(1) 求电阻 R<sub>2</sub> 的阻值；(2) 求通电 1 分钟内 R<sub>1</sub> 产生的热量；(3) 若将 R<sub>1</sub> 与 R<sub>2</sub> 改为并联接入同一电源，求干路总电流。</p>`,
+        options: [],
+        answer: '(1) 20Ω；(2) 96J；(3) 1.8A',
+        analysisHtml: '总电阻 R = U/I = 30Ω，故 R₂ = 20Ω；Q₁ = I²R₁t = 0.16 × 10 × 60 = 96J。',
+        spacePx: 68
+      }),
+      makeQuestion({
+        originalIndex: 6, no: '6', source: '期中测试 · 得分率 55%', studentResult: '未作答',
+        stemHtml: '<p>已知 sin α = 3/5，且 α 为锐角，则 cos α = ______，tan α = ______。</p>',
+        options: [],
+        answer: 'cos α = 4/5，tan α = 3/4',
+        analysisHtml: '由 sin²α + cos²α = 1 且 α 为锐角得 cos α = 4/5。',
+        spacePx: 20
+      }),
+      makeQuestion({
+        originalIndex: 7, no: '7', source: '期中测试 · 得分率 49%', studentResult: '作答: D',
+        stemHtml: '<p>从标有 1、2、3、4 的四张卡片中随机抽取两张，抽到的两张卡片数字之和为奇数的概率是（　）</p>',
+        options: [{ title: 'A', html: '1/3' }, { title: 'B', html: '1/2' }, { title: 'C', html: '2/3' }, { title: 'D', html: '3/4' }],
+        answer: 'C', analysisHtml: '共 6 种组合，其中一奇一偶有 2×2 = 4 种，概率为 4/6 = 2/3。'
+      }),
+      makeQuestion({
+        originalIndex: 8, no: '8', source: '期中测试 · 得分率 35%', studentResult: '得分: 0/8',
+        stemHtml: '<p>某商场销售一种进价为 40 元/件的商品，当售价为 60 元/件时，每周可卖出 200 件。市场调查表明：售价每降低 1 元，每周可多卖出 20 件。设降价 x 元（x &gt; 0），每周销售利润为 W 元。</p><p>(1) 写出 W 关于 x 的函数关系式；(2) 当售价定为多少元时，每周利润最大？最大利润是多少？</p>',
+        options: [],
+        answer: '(1) W = -20x² + 200x + 4000；(2) 售价 55 元时利润最大，为 4500 元',
+        analysisHtml: 'W = (20 - x)(200 + 20x) = -20(x - 5)² + 4500，当 x = 5 即售价 55 元时取最大值 4500 元。',
+        spacePx: 60
+      })
+    ];
+    renderAll();
+    notify('已载入 8 道示例错题，可体验双栏排版、拖拽调序与智能紧凑重排！', 'success');
+  }
+
+  // =========================================================================
+  // 题目块 DOM 构建（用于离屏测量与真实 A4 渲染）
+  // =========================================================================
+  function decideOptionCols(options, isTwoColPage) {
+    if (!state.layout.autoOptionGrid || !options.length) return 1;
+    const hasImg = options.some(o => /<(img|svg|table)\b/i.test(o.html));
+    if (hasImg) return options.length >= 2 ? 2 : 1;
+    const maxLen = Math.max(...options.map(o => stripText(o.html).length));
+    if (options.length === 4 && maxLen <= (isTwoColPage ? 8 : 14)) return 4;
+    if (maxLen <= (isTwoColPage ? 16 : 32)) return 2;
+    return 1;
+  }
+
+  function buildQuestionElement(q, idx, total, { interactive = false, isTwoCol = false } = {}) {
+    const block = document.createElement('article');
+    block.className = 'mb-q-block';
+    block.dataset.qid = q.id;
+
+    const imgMaxH = Math.round(210 * (state.layout.imageScale / 100) * ((q.imageScale || 100) / 100));
+    block.style.setProperty('--mb-img-max-h', `${imgMaxH}px`);
+
+    const metaParts = [];
+    if (state.layout.showMeta) {
+      if (q.source) metaParts.push(`<span class="mb-q-meta">${escapeHtml(q.source)}</span>`);
+      if (q.studentResult) metaParts.push(`<span class="mb-q-meta${q.isWrong ? ' is-wrong' : ''}">${escapeHtml(q.studentResult)}</span>`);
+    }
+
+    let optionsHtml = '';
+    if (q.options && q.options.length) {
+      const optCols = decideOptionCols(q.options, isTwoCol && !q.spanFull);
+      optionsHtml = `<div class="mb-q-options cols-${optCols}">` + q.options.map(o =>
+        `<div class="mb-q-option"><span class="mb-q-opt-label">${escapeHtml(o.title)}.</span><div class="mb-q-opt-body">${o.html}</div></div>`
+      ).join('') + '</div>';
+    }
+
+    let inlineAnsHtml = '';
+    if (state.layout.answerMode === 'inline' && (q.answer || (state.layout.showAnalysis && q.analysisHtml))) {
+      const parts = [];
+      if (q.answer) parts.push(`<strong>答案：</strong>${q.answer}`);
+      if (state.layout.showAnalysis && q.analysisHtml) parts.push(`<strong>解析：</strong>${q.analysisHtml}`);
+      inlineAnsHtml = `<div class="mb-q-answer">${parts.join('<br>')}</div>`;
+    }
+
+    const spaceH = q.spacePx === null || q.spacePx === undefined ? state.layout.defaultSpacePx : q.spacePx;
+    const spaceHtml = spaceH > 0 ? `<div class="mb-q-space" style="height:${spaceH}px"></div>` : '';
+
+    let toolsHtml = '';
+    if (interactive) {
+      toolsHtml = `
+        <div class="mb-q-tools" data-qid="${escapeHtml(q.id)}">
+          ${idx > 0 ? '<button type="button" data-act="up" title="上移一题">↑</button>' : ''}
+          ${idx < total - 1 ? '<button type="button" data-act="down" title="下移一题">↓</button>' : ''}
+          ${state.layout.columns === 2 ? `<button type="button" data-act="span" class="${q.spanFull ? 'is-on' : ''}" title="切换通栏/单栏">${q.spanFull ? '通栏' : '单栏'}</button>` : ''}
+          <button type="button" data-act="img-" title="缩小本题配图">图-</button>
+          <button type="button" data-act="img+" title="放大本题配图">图+</button>
+          <button type="button" data-act="sp-" title="减少本题留白">白-</button>
+          <button type="button" data-act="sp+" title="增加本题留白">白+</button>
+          <button type="button" data-act="brk" class="${q.pageBreakBefore ? 'is-on' : ''}" title="在此题前强制换页">换页</button>
+          <button type="button" data-act="edit" title="编辑本题">编</button>
+          <button type="button" data-act="del" class="is-del" title="移除本题">删</button>
+        </div>
+      `;
+    }
+
+    block.innerHTML = `
+      ${toolsHtml}
+      <div class="mb-q-head">
+        <span class="mb-q-no">${escapeHtml(q.no)}.</span>
+        ${metaParts.join('')}
+      </div>
+      <div class="mb-q-stem">${q.stemHtml}</div>
+      ${optionsHtml}
+      ${inlineAnsHtml}
+      ${spaceHtml}
+    `;
+
+    if (interactive) {
+      block.querySelector('.mb-q-tools')?.addEventListener('click', e => {
+        const btn = e.target.closest('button[data-act]');
+        if (!btn) return;
+        e.stopPropagation();
+        handleQuestionAction(q.id, btn.dataset.act);
+      });
+    }
+    return block;
+  }
+
+  function handleQuestionAction(qid, act) {
+    const idx = state.questions.findIndex(q => q.id === qid);
+    if (idx === -1) return;
+    const q = state.questions[idx];
+    state.batchDocs = null;
+
+    if (act === 'up' && idx > 0) {
+      [state.questions[idx - 1], state.questions[idx]] = [state.questions[idx], state.questions[idx - 1]];
+    } else if (act === 'down' && idx < state.questions.length - 1) {
+      [state.questions[idx + 1], state.questions[idx]] = [state.questions[idx], state.questions[idx + 1]];
+    } else if (act === 'span') {
+      q.spanFull = !q.spanFull;
+    } else if (act === 'img-') {
+      q.imageScale = Math.max(30, (q.imageScale || 100) - 15);
+    } else if (act === 'img+') {
+      q.imageScale = Math.min(130, (q.imageScale || 100) + 15);
+    } else if (act === 'sp-') {
+      const cur = q.spacePx === null ? state.layout.defaultSpacePx : q.spacePx;
+      q.spacePx = Math.max(0, cur - 16);
+    } else if (act === 'sp+') {
+      const cur = q.spacePx === null ? state.layout.defaultSpacePx : q.spacePx;
+      q.spacePx = Math.min(200, cur + 16);
+    } else if (act === 'brk') {
+      q.pageBreakBefore = !q.pageBreakBefore;
+    } else if (act === 'edit') {
+      openQuestionModal(q.id);
+      return;
+    } else if (act === 'del') {
+      state.questions.splice(idx, 1);
+    }
+    renderAll();
+  }
+
+  // =========================================================================
+  // 精确测量与 A4 自动分页引擎（支持单栏、双栏、通栏跨列、文末答案汇总）
+  // =========================================================================
+  function measureDocItems(doc) {
+    const stage = el('mbMeasureStage');
+    const padPx = Math.round(state.layout.marginMm * MM_TO_PX);
+    const contentW = A4_W - padPx * 2;
+    const isTwoCol = state.layout.columns === 2;
+    const colW = isTwoCol ? Math.floor((contentW - 18) / 2) : contentW;
+
+    stage.style.setProperty('--mb-font-size', `${state.layout.fontSize}pt`);
+    stage.style.setProperty('--mb-line-height', String(state.layout.lineHeight));
+    stage.style.setProperty('--mb-gap', `${state.layout.gapPx}px`);
+    stage.innerHTML = '';
+
+    // 测量页眉
+    let headerH = 0;
+    if (state.layout.showHeader) {
+      const hdr = buildHeaderEl(doc);
+      hdr.style.width = `${contentW}px`;
+      stage.appendChild(hdr);
+      headerH = Math.ceil(hdr.getBoundingClientRect().height) + 10;
+    }
+
+    // 测量页脚
+    let footerH = 0;
+    if (state.layout.showFooter) {
+      const ftr = buildFooterEl(1, 1);
+      ftr.style.width = `${contentW}px`;
+      stage.appendChild(ftr);
+      footerH = Math.ceil(ftr.getBoundingClientRect().height) + 6;
+    }
+
+    // 测量每道题高度
+    const qHeights = new Map();
+    doc.questions.forEach((q, idx) => {
+      const box = document.createElement('div');
+      box.style.width = `${(isTwoCol && !q.spanFull) ? colW : contentW}px`;
+      const qEl = buildQuestionElement(q, idx, doc.questions.length, { interactive: false, isTwoCol });
+      box.appendChild(qEl);
+      stage.appendChild(box);
+      const h = Math.ceil(box.getBoundingClientRect().height) + 2;
+      qHeights.set(q.id, h);
+    });
+
+    // 测量文末参考答案项
+    const answerItems = [];
+    let answerTitleH = 0;
+    if (state.layout.answerMode === 'end') {
+      const ansList = doc.questions.filter(q => q.answer || (state.layout.showAnalysis && q.analysisHtml));
+      if (ansList.length) {
+        const titleEl = document.createElement('div');
+        titleEl.className = 'mb-answer-key-title';
+        titleEl.style.width = `${contentW}px`;
+        titleEl.textContent = '参考答案与解析';
+        stage.appendChild(titleEl);
+        answerTitleH = Math.ceil(titleEl.getBoundingClientRect().height) + 6;
+
+        for (const q of ansList) {
+          const itemEl = document.createElement('div');
+          itemEl.className = 'mb-answer-key-item';
+          itemEl.style.width = `${isTwoCol ? colW : contentW}px`;
+          const parts = [];
+          if (q.answer) parts.push(`<strong>${escapeHtml(q.no)}.</strong> ${q.answer}`);
+          else parts.push(`<strong>${escapeHtml(q.no)}.</strong>`);
+          if (state.layout.showAnalysis && q.analysisHtml) parts.push(`<span style="color:#4b5563">（解析：${q.analysisHtml}）</span>`);
+          itemEl.innerHTML = parts.join(' ');
+          stage.appendChild(itemEl);
+          answerItems.push({ q, html: itemEl.innerHTML, height: Math.ceil(itemEl.getBoundingClientRect().height) + 4 });
+        }
+      }
+    }
+
+    stage.innerHTML = '';
+    return { padPx, contentW, colW, headerH, footerH, qHeights, answerTitleH, answerItems };
+  }
+
+  function paginateDocument(doc) {
+    const m = measureDocItems(doc);
+    const isTwoCol = state.layout.columns === 2;
+    const gap = state.layout.gapPx;
+    const baseUsableH = A4_H - m.padPx * 2 - m.footerH;
+
+    const pages = [];
+    let curPage = null;
+
+    function startPage(isFirst) {
+      const usableH = Math.max(200, baseUsableH - (isFirst ? m.headerH : 0));
+      curPage = {
+        isFirst,
+        usableH,
+        y: 0,
+        usedArea: 0,
+        totalArea: usableH * m.contentW,
+        segments: [], // { type: 'full', kind, item } | { type: 'cols', left: [], right: [], leftH, rightH }
+        activeCols: null
+      };
+      pages.push(curPage);
+    }
+
+    function flushCols() {
+      if (!curPage || !curPage.activeCols) return;
+      const seg = curPage.activeCols;
+      const segH = Math.max(seg.leftH, seg.rightH);
+      curPage.y += (curPage.segments.length > 1 ? gap : 0) + segH;
+      curPage.activeCols = null;
+    }
+
+    function ensureCols() {
+      if (!curPage.activeCols) {
+        const seg = { type: 'cols', left: [], right: [], leftH: 0, rightH: 0 };
+        curPage.segments.push(seg);
+        curPage.activeCols = seg;
+      }
+      return curPage.activeCols;
+    }
+
+    function placeFlowItem(item, h, spanFull, forceBreak) {
+      if (!curPage) startPage(true);
+      if (forceBreak && curPage.segments.length > 0) {
+        flushCols();
+        startPage(false);
+      }
+
+      if (!isTwoCol || spanFull) {
+        flushCols();
+        const needed = (curPage.segments.length > 0 ? gap : 0) + h;
+        if (curPage.y + needed > curPage.usableH && curPage.segments.length > 0) {
+          startPage(false);
+        }
+        const addGap = curPage.segments.length > 0 ? gap : 0;
+        curPage.segments.push({ type: 'full', item });
+        curPage.y += addGap + h;
+        curPage.usedArea += Math.min(h, curPage.usableH) * m.contentW;
+        return;
+      }
+
+      // 双栏流式排版：先填满左栏，再填右栏；都不够则换页
+      let seg = ensureCols();
+      const segBaseY = curPage.y + (curPage.segments.length > 1 ? gap : 0);
+      const availH = curPage.usableH - segBaseY;
+      const leftNeed = seg.left.length ? seg.leftH + gap + h : h;
+      if (leftNeed <= availH) {
+        seg.left.push(item);
+        seg.leftH = leftNeed;
+        curPage.usedArea += h * m.colW;
+        return;
+      }
+      const rightNeed = seg.right.length ? seg.rightH + gap + h : h;
+      if (rightNeed <= availH) {
+        seg.right.push(item);
+        seg.rightH = rightNeed;
+        curPage.usedArea += h * m.colW;
+        return;
+      }
+      // 如果当前页是空的但单题比整页高，硬放入左栏避免死循环
+      if (curPage.segments.length === 1 && !seg.left.length && !seg.right.length) {
+        seg.left.push(item);
+        seg.leftH = h;
+        curPage.usedArea += Math.min(h, availH) * m.colW;
+        return;
+      }
+      flushCols();
+      startPage(false);
+      seg = ensureCols();
+      seg.left.push(item);
+      seg.leftH = h;
+      curPage.usedArea += Math.min(h, curPage.usableH) * m.colW;
+    }
+
+    doc.questions.forEach((q, idx) => {
+      const h = m.qHeights.get(q.id) || 60;
+      placeFlowItem({ kind: 'question', q, idx, total: doc.questions.length }, h, q.spanFull, q.pageBreakBefore);
+    });
+
+    // 文末参考答案汇总
+    if (m.answerItems.length) {
+      placeFlowItem({ kind: 'answerTitle' }, m.answerTitleH, true, false);
+      for (const ans of m.answerItems) {
+        placeFlowItem({ kind: 'answerItem', html: ans.html }, ans.height, false, false);
+      }
+    }
+
+    flushCols();
+
+    const pageResults = pages.map((p, i) => ({
+      ...p,
+      pageNo: i + 1,
+      pageCount: pages.length,
+      utilization: Math.min(100, Math.round((p.usedArea / Math.max(1, p.totalArea)) * 100))
+    }));
+
+    return { meta: m, pages: pageResults };
+  }
+
+  // =========================================================================
+  // ⚡ 智能紧凑重排算法（First-Fit Decreasing + 空隙填充以最大化页面利用率）
+  // =========================================================================
+  function optimizePacking() {
+    if (state.questions.length < 2) {
+      notify('至少需要 2 道题才能进行智能紧凑重排', 'info');
+      return;
+    }
+    state.batchDocs = null;
+    const doc = { title: state.title, subtitle: state.subtitle, questions: state.questions };
+    const before = paginateDocument(doc);
+    const beforePages = before.pages.length;
+    const beforeAvg = Math.round(before.pages.reduce((s, p) => s + p.utilization, 0) / Math.max(1, beforePages));
+
+    const heights = before.meta.qHeights;
+    const isTwoCol = state.layout.columns === 2;
+    const gap = state.layout.gapPx;
+    const padPx = before.meta.padPx;
+    const usableFirst = Math.max(200, A4_H - padPx * 2 - before.meta.footerH - before.meta.headerH);
+    const usableNext = Math.max(200, A4_H - padPx * 2 - before.meta.footerH);
+
+    // 保留强制换页与通栏题的相对锚点，仅对普通可流动题目执行 Best-Fit 高度装箱
+    const pool = state.questions.map(q => ({ q, h: heights.get(q.id) || 60 }));
+    // 按高度降序排列，高题优先，短题自动填入空隙
+    const remaining = [...pool].sort((a, b) => {
+      if (a.q.spanFull !== b.q.spanFull) return a.q.spanFull ? -1 : 1;
+      return b.h - a.h;
+    });
+
+    const ordered = [];
+    let pageIdx = 0;
+    const slotsPerPage = isTwoCol ? 2 : 1;
+
+    while (remaining.length) {
+      const cap = pageIdx === 0 ? usableFirst : usableNext;
+      for (let col = 0; col < slotsPerPage && remaining.length; col++) {
+        let remH = cap;
+        let placedInCol = 0;
+        while (remaining.length) {
+          const extra = placedInCol > 0 ? gap : 0;
+          // 寻找能放进当前剩余高度的最高题目（Best-Fit Decreasing）
+          const fitIdx = remaining.findIndex(item => item.h + extra <= remH);
+          if (fitIdx !== -1) {
+            const [picked] = remaining.splice(fitIdx, 1);
+            ordered.push(picked.q);
+            remH -= (picked.h + extra);
+            placedInCol++;
+          } else if (placedInCol === 0) {
+            // 当前栏为空但所有题都超长，取最矮的一题避免死循环
+            const [picked] = remaining.splice(remaining.length - 1, 1);
+            ordered.push(picked.q);
+            break;
+          } else {
+            break;
+          }
+        }
+      }
+      pageIdx++;
+    }
+
+    // 清除手动换页标记以充分压缩空白
+    ordered.forEach(q => { q.pageBreakBefore = false; });
+    state.questions = ordered;
+
+    const after = paginateDocument({ title: state.title, subtitle: state.subtitle, questions: state.questions });
+    const afterPages = after.pages.length;
+    const afterAvg = Math.round(after.pages.reduce((s, p) => s + p.utilization, 0) / Math.max(1, afterPages));
+
+    renderAll();
+    if (afterPages < beforePages) {
+      notify(`智能紧凑重排完成：页数由 ${beforePages} 页压缩至 ${afterPages} 页，平均利用率 ${beforeAvg}% → ${afterAvg}%！`, 'success');
+    } else if (afterAvg > beforeAvg) {
+      notify(`智能紧凑重排完成：平均页面利用率提升 ${beforeAvg}% → ${afterAvg}%`, 'success');
+    } else {
+      notify(`当前排版已较紧凑（共 ${afterPages} 页，平均利用率 ${afterAvg}%）`, 'info');
+    }
+  }
+
+  // =========================================================================
+  // 渲染：左侧题单 + 右侧真实 A4 纸张
+  // =========================================================================
+  function buildHeaderEl(doc) {
+    const hdr = document.createElement('header');
+    hdr.className = 'mb-a4-header';
+    const sub = doc.subtitle || `日期：${todayStr()}  |  共 ${doc.questions.length} 道错题`;
+    hdr.innerHTML = `
+      <h1 class="mb-a4-header-title">${escapeHtml(doc.title || '学生错题集')}</h1>
+      <div class="mb-a4-header-meta"><span>${escapeHtml(sub)}</span></div>
+    `;
+    return hdr;
+  }
+
+  function buildFooterEl(pageNo, pageCount) {
+    const ftr = document.createElement('footer');
+    ftr.className = 'mb-a4-footer';
+    ftr.innerHTML = `
+      <span>MyClass 学生错题集 · A4 打印版</span>
+      <span>第 ${pageNo} 页 / 共 ${pageCount} 页</span>
+    `;
+    return ftr;
+  }
+
+  function renderQuestionList() {
+    const listEl = el('mbQuestionList');
+    const badge = el('mbQuestionCountBadge');
+    if (!listEl) return;
+    badge.textContent = `${state.questions.length} 题`;
+
+    if (!state.questions.length) {
+      listEl.innerHTML = '<p class="class-help" style="margin:0.2rem 0">暂无题目，可从晨计导入、手动添加或载入示例。</p>';
+      return;
+    }
+
+    listEl.innerHTML = state.questions.map((q, idx) => {
+      const snippet = stripText(q.stemHtml) || '（图片题）';
+      const tags = [];
+      if (q.spanFull) tags.push('<span class="mb-mini-tag is-accent">通栏</span>');
+      if (q.imageScale !== 100) tags.push(`<span class="mb-mini-tag">图${q.imageScale}%</span>`);
+      if (q.spacePx !== null) tags.push(`<span class="mb-mini-tag">留白${q.spacePx}px</span>`);
+      if (q.pageBreakBefore) tags.push('<span class="mb-mini-tag is-accent">前换页</span>');
+      return `
+        <div class="mb-q-list-item" draggable="true" data-index="${idx}" data-qid="${escapeHtml(q.id)}">
+          <div class="mb-q-list-top">
+            <span class="mb-q-list-no">${escapeHtml(q.no)}.</span>
+            <span class="mb-q-list-snippet" title="${escapeHtml(snippet)}">${escapeHtml(snippet)}</span>
+          </div>
+          ${tags.length ? `<div class="mb-q-list-tags">${tags.join('')}</div>` : ''}
+          <div class="mb-q-list-controls">
+            <button type="button" data-act="up" ${idx === 0 ? 'disabled' : ''}>↑</button>
+            <button type="button" data-act="down" ${idx === state.questions.length - 1 ? 'disabled' : ''}>↓</button>
+            ${state.layout.columns === 2 ? `<button type="button" data-act="span" class="${q.spanFull ? 'is-on' : ''}">${q.spanFull ? '通栏' : '单栏'}</button>` : ''}
+            <button type="button" data-act="img-">图-</button>
+            <button type="button" data-act="img+">图+</button>
+            <button type="button" data-act="sp+">留白+</button>
+            <button type="button" data-act="brk" class="${q.pageBreakBefore ? 'is-on' : ''}">换页</button>
+            <button type="button" data-act="edit">编辑</button>
+            <button type="button" data-act="del" class="is-del">删</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('.mb-q-list-item').forEach(item => {
+      const qid = item.dataset.qid;
+      item.querySelectorAll('button[data-act]').forEach(btn => {
+        btn.addEventListener('click', () => handleQuestionAction(qid, btn.dataset.act));
+      });
+      item.addEventListener('dragstart', e => {
+        dragFromIndex = Number(item.dataset.index);
+        item.classList.add('is-dragging');
+        e.dataTransfer.effectAllowed = 'move';
+      });
+      item.addEventListener('dragend', () => {
+        dragFromIndex = -1;
+        item.classList.remove('is-dragging');
+        listEl.querySelectorAll('.is-drag-over').forEach(x => x.classList.remove('is-drag-over'));
+      });
+      item.addEventListener('dragover', e => {
+        e.preventDefault();
+        item.classList.add('is-drag-over');
+      });
+      item.addEventListener('dragleave', () => item.classList.remove('is-drag-over'));
+      item.addEventListener('drop', e => {
+        e.preventDefault();
+        const toIndex = Number(item.dataset.index);
+        if (dragFromIndex >= 0 && toIndex >= 0 && dragFromIndex !== toIndex) {
+          const [moved] = state.questions.splice(dragFromIndex, 1);
+          state.questions.splice(toIndex, 0, moved);
+          state.batchDocs = null;
+          renderAll();
+        }
+      });
+    });
+  }
+
+  function renderPreview() {
+    const stage = el('mbCanvasStage');
+    const metricsEl = el('mbPreviewMetrics');
+    const sidebarBadge = el('mbSidebarUtilBadge');
+    const mobileBadge = el('mbMobilePageBadge');
+    if (!stage) return;
+
+    const docs = state.batchDocs && state.batchDocs.length
+      ? state.batchDocs
+      : (state.questions.length ? [{ title: state.title, subtitle: state.subtitle, questions: state.questions }] : []);
+
+    if (!docs.length) {
+      stage.innerHTML = `
+        <div class="mb-empty-state">
+          <h3>开始生成你的 A4 错题集</h3>
+          <p>点击左侧「连接晨计」自动拉取学生错题，或点击「手动添加题目」粘贴截图，也可先载入示例体验双栏智能排版。</p>
+          <div class="mb-empty-actions">
+            <button type="button" class="btn-primary" id="mbEmptyDemoBtn">载入示例错题</button>
+            <button type="button" class="btn-secondary" id="mbEmptyAddBtn">+ 手动添加题目</button>
+          </div>
+        </div>
+      `;
+      stage.querySelector('#mbEmptyDemoBtn')?.addEventListener('click', loadDemoQuestions);
+      stage.querySelector('#mbEmptyAddBtn')?.addEventListener('click', () => openQuestionModal(null));
+      metricsEl.innerHTML = '<span>尚未添加错题</span>';
+      sidebarBadge.textContent = '--';
+      sidebarBadge.className = 'mb-badge';
+      mobileBadge.textContent = '';
+      return;
+    }
+
+    const interactive = !state.batchDocs;
+    const isTwoCol = state.layout.columns === 2;
+    const frag = document.createDocumentFragment();
+
+    let totalPages = 0;
+    let totalUtil = 0;
+    let totalQ = 0;
+
+    docs.forEach((doc, docIdx) => {
+      totalQ += doc.questions.length;
+      const layout = paginateDocument(doc);
+      const padMm = state.layout.marginMm;
+
+      layout.pages.forEach(page => {
+        totalPages++;
+        totalUtil += page.utilization;
+
+        const wrap = document.createElement('div');
+        wrap.className = 'mb-page-wrap';
+
+        const utilClass = page.utilization >= 78 ? '' : (page.utilization >= 55 ? ' is-warn' : ' is-low');
+        const badge = document.createElement('div');
+        badge.className = 'mb-page-badge';
+        const docLabel = docs.length > 1 ? `学生 ${docIdx + 1}/${docs.length} · ` : '';
+        badge.innerHTML = `
+          <span>${docLabel}第 ${page.pageNo} 页 / 共 ${page.pageCount} 页（A4 210×297mm）</span>
+          <span class="mb-badge${utilClass}">页面利用率 ${page.utilization}%</span>
+        `;
+        wrap.appendChild(badge);
+
+        const scaler = document.createElement('div');
+        scaler.className = 'mb-page-scaler';
+
+        const sheet = document.createElement('section');
+        sheet.className = 'mb-a4-page';
+        sheet.style.padding = `${padMm}mm`;
+        sheet.style.setProperty('--mb-font-size', `${state.layout.fontSize}pt`);
+        sheet.style.setProperty('--mb-line-height', String(state.layout.lineHeight));
+        sheet.style.setProperty('--mb-gap', `${state.layout.gapPx}px`);
+
+        const inner = document.createElement('div');
+        inner.className = 'mb-a4-inner';
+
+        if (page.isFirst && state.layout.showHeader) {
+          inner.appendChild(buildHeaderEl(doc));
+        }
+
+        const body = document.createElement('div');
+        body.className = 'mb-a4-body';
+
+        const renderItemNode = item => {
+          if (item.kind === 'question') {
+            return buildQuestionElement(item.q, item.idx, item.total, { interactive, isTwoCol });
+          }
+          if (item.kind === 'answerTitle') {
+            const t = document.createElement('h2');
+            t.className = 'mb-answer-key-title';
+            t.textContent = '参考答案与解析';
+            return t;
+          }
+          if (item.kind === 'answerItem') {
+            const a = document.createElement('div');
+            a.className = 'mb-answer-key-item';
+            a.innerHTML = item.html;
+            return a;
+          }
+          return document.createElement('div');
+        };
+
+        for (const seg of page.segments) {
+          if (seg.type === 'full') {
+            body.appendChild(renderItemNode(seg.item));
+          } else {
+            const colsEl = document.createElement('div');
+            colsEl.className = 'mb-a4-columns';
+            const leftEl = document.createElement('div');
+            leftEl.className = 'mb-a4-col';
+            seg.left.forEach(it => leftEl.appendChild(renderItemNode(it)));
+            const rightEl = document.createElement('div');
+            rightEl.className = 'mb-a4-col';
+            seg.right.forEach(it => rightEl.appendChild(renderItemNode(it)));
+            colsEl.appendChild(leftEl);
+            colsEl.appendChild(rightEl);
+            body.appendChild(colsEl);
+          }
+        }
+
+        inner.appendChild(body);
+        if (state.layout.showFooter) {
+          inner.appendChild(buildFooterEl(page.pageNo, page.pageCount));
+        }
+        sheet.appendChild(inner);
+        scaler.appendChild(sheet);
+        wrap.appendChild(scaler);
+        frag.appendChild(wrap);
+      });
+    });
+
+    stage.innerHTML = '';
+    stage.appendChild(frag);
+
+    // 图片异步加载完成后自动重新分页一次，确保高度精确
+    stage.querySelectorAll('img').forEach(img => {
+      if (!img.complete) {
+        img.addEventListener('load', () => scheduleRelayout(), { once: true });
+      }
+    });
+
+    const avgUtil = Math.round(totalUtil / Math.max(1, totalPages));
+    state.lastStats = { pages: totalPages, avgUtil, questionCount: totalQ };
+    const utilClass = avgUtil >= 78 ? '' : (avgUtil >= 55 ? ' is-warn' : ' is-low');
+    const batchTag = docs.length > 1 ? `<span class="mb-badge">批量 ${docs.length} 名学生</span>` : '';
+    metricsEl.innerHTML = `
+      ${batchTag}
+      <span>共 <strong>${totalPages}</strong> 页 A4 · <strong>${totalQ}</strong> 题</span>
+      <span class="mb-badge${utilClass}">平均利用率 ${avgUtil}%</span>
+    `;
+    sidebarBadge.textContent = `利用率 ${avgUtil}%`;
+    sidebarBadge.className = `mb-badge${utilClass}`;
+    mobileBadge.textContent = `(${totalPages}页)`;
+
+    applyPreviewZoom();
+  }
+
+  function applyPreviewZoom() {
+    const stage = el('mbCanvasStage');
+    if (!stage) return;
+    const availW = Math.max(260, stage.clientWidth - 28);
+    let scale = 1;
+    if (state.zoomMode === 'auto') {
+      scale = Math.min(1, availW / A4_W);
+    } else {
+      scale = Number(state.zoomMode) || 1;
+    }
+    stage.querySelectorAll('.mb-page-wrap').forEach(wrap => {
+      const scaler = wrap.querySelector('.mb-page-scaler');
+      if (!scaler) return;
+      scaler.style.transform = `scale(${scale})`;
+      scaler.style.width = `${A4_W}px`;
+      scaler.style.height = `${A4_H}px`;
+      wrap.style.width = `${Math.round(A4_W * scale)}px`;
+      wrap.style.height = `${Math.round(A4_H * scale) + 28}px`;
+    });
+  }
+
+  function scheduleRelayout() {
+    clearTimeout(relayoutTimer);
+    relayoutTimer = setTimeout(() => {
+      renderPreview();
+    }, 60);
+  }
+
+  function renderAll() {
+    renderQuestionList();
+    renderPreview();
+  }
+
+  function triggerPrint() {
+    if (!state.questions.length && !state.batchDocs?.length) {
+      notify('请先添加或导入错题后再打印', 'error');
+      return;
+    }
+    // 移动端若停留在设置页，打印前自动切到预览视图确保 DOM 可见
+    if (state.mobileView !== 'preview' && window.innerWidth <= 960) {
+      state.mobileView = 'preview';
+      el('mbRoot').dataset.mobileView = 'preview';
+      el('mbMobileSwitch').querySelectorAll('button').forEach(b => {
+        b.classList.toggle('is-active', b.dataset.view === 'preview');
+      });
+    }
+    window.print();
+  }
+
+  window.MyClassMistakeBook = {
+    open(ctx) {
+      hostCtx = ctx;
+      ensureMounted();
+      syncLayoutControls();
+      requestAnimationFrame(() => applyPreviewZoom());
+    },
+    reset() {
+      state.chenji.connected = false;
+      state.chenji.session = null;
+      state.chenji.exams = [];
+      state.chenji.loadedExam = null;
+      state.chenji.checkedStudentKeys.clear();
+      state.batchDocs = null;
+      if (mounted) {
+        el('mbChenjiControls').hidden = true;
+        el('mbChenjiFilterArea').hidden = true;
+        el('mbChenjiConnectBtn').textContent = '连接晨计';
+        setChenjiStatus('点击「连接晨计」即可直接拉取学生逐题作答与试题图片；也可直接点击上方「手动添加题目」或「载入示例错题」。');
+      }
+    }
+  };
+})();

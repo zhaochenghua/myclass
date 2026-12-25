@@ -5,16 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>管理后台 - 上课投屏平台</title>
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./admin.css?v=20261223-batchdel1">
-  <link rel="stylesheet" href="./research.css?v=20261123a">
+  <link rel="stylesheet" href="./admin.css?v=20261225-ui2">
+  <link rel="stylesheet" href="./mistakeBook.css?v=20261225-mb1">
 </head>
 <body>
   <main class="admin-page">
     <header class="admin-header">
-      <h1>管理后台</h1>
-      <div class="admin-user" id="adminUser"></div>
-      <button class="logout-btn" id="homeButton">回到主页</button>
-      <button class="logout-btn" id="logoutButton">退出登录</button>
+      <div class="admin-brand">
+        <span class="admin-brand-mark" aria-hidden="true">MC</span>
+        <div class="admin-brand-text">
+          <h1>管理后台</h1>
+          <span class="admin-brand-sub">MyClass 教学与班级工作台</span>
+        </div>
+      </div>
+      <div class="admin-header-right">
+        <div class="admin-user" id="adminUser"></div>
+        <div class="admin-header-actions">
+          <button class="logout-btn" id="homeButton" type="button">回到主页</button>
+          <button class="logout-btn" id="logoutButton" type="button">退出登录</button>
+        </div>
+      </div>
     </header>
 
     <!-- 登录面板 -->
@@ -60,8 +70,8 @@
     <!-- 主面板（登录后显示） -->
     <section class="admin-main" id="mainPanel" hidden>
       <!-- 标签切换（根据角色动态渲染） -->
-      <nav class="admin-tabs" id="adminTabs"></nav>
-      <div class="tab-panel research" id="tab-research" hidden></div>
+      <nav class="admin-tabs" id="adminTabs" aria-label="后台功能导航"></nav>
+      <div class="tab-panel mistake-book-panel" id="tab-mistakes" hidden></div>
 
       <div class="tab-panel" id="tab-usage" hidden>
         <div class="panel-header">
@@ -436,7 +446,7 @@
   </main>
 
   <script src="./studentRoster.js?v=20260919a"></script>
-  <script src="./research.js?v=20261124-https-entry"></script>
-  <script src="./admin.js?v=20261223-zipbatch1"></script>
+  <script src="./mistakeBook.js?v=20261225-mb1"></script>
+  <script src="./admin.js?v=20261225-ui2"></script>
 </body>
 </html>
