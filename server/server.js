@@ -613,9 +613,56 @@ app.get(`${PATH_PREFIX}/api/admin/usage`, requireAuth, requireAdmin, async (req,
       users: new Set(teachers.filter(teacher => teacher.id).map(teacher => teacher.id)).size,
       teachers
     };
+    try {
+      const [cwList, classSum, fontInfo, chenjiFiles] = await Promise.all([
+        coursewareStore.list(null).catch(() => []),
+        classStore.summary().catch(() => ({ classCount: 0, studentCount: 0, homeworkCount: 0, teacherCount: 0 })),
+        fontStore.list({ id: req.user.id, role: 'admin' }).catch(() => ({ items: [] })),
+        fs.promises.readdir(path.join(dataDir, 'chenji-accounts')).catch(() => [])
+      ]);
+      const typeCounts = { document: 0, image: 0, video: 0, html: 0, link: 0, other: 0 };
+      let coursewareBytes = 0;
+      for (const cw of Array.isArray(cwList) ? cwList : []) {
+        coursewareBytes += Number(cw.size) || 0;
+        const kind = cw.kind || 'other';
+        if (kind === 'document' || kind === 'pdf' || kind === 'ppt') typeCounts.document++;
+        else if (kind === 'image') typeCounts.image++;
+        else if (kind === 'video') typeCounts.video++;
+        else if (kind === 'html') typeCounts.html++;
+        else if (kind === 'link') typeCounts.link++;
+        else typeCounts.other++;
+      }
+      const uploadedFonts = (Array.isArray(fontInfo?.items) ? fontInfo.items : []).filter(f => f.source === 'uploaded').length;
+      const chenjiBoundUsers = chenjiFiles.filter(name => name.endsWith('.json') && !name.startsWith('.')).length;
+      report.platform = {
+        coursewareCount: Array.isArray(cwList) ? cwList.length : 0,
+        coursewareBytes,
+        coursewareTypes: typeCounts,
+        classCount: classSum.classCount,
+        studentCount: classSum.studentCount,
+        homeworkCount: classSum.homeworkCount,
+        classTeacherCount: classSum.teacherCount,
+        chenjiBoundUsers,
+        uploadedFonts
+      };
+    } catch {
+      report.platform = null;
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.json(report);
   } catch (error) { next(error); }
+});
+
+// 客户端功能使用埋点（如错题集打印、微课导出等纯前端操作）
+app.post(`${PATH_PREFIX}/api/usage/event`, requireAuth, async (req, res) => {
+  const metric = String(req.body?.metric || '').trim();
+  if (!['mistakePrints', 'exports'].includes(metric)) {
+    res.status(400).json({ error: '无效统计事件' });
+    return;
+  }
+  const count = Number(req.body?.count);
+  recordUsage(req.user, metric, { count: Number.isFinite(count) ? count : 1 });
+  res.json({ ok: true });
 });
 
 app.get(`${PATH_PREFIX}/api/admin/users`, requireAuth, requireAdmin, async (req, res, next) => {
@@ -715,7 +762,11 @@ app.get(`${PATH_PREFIX}/api/classes/:id/homework`, requireAuth, async (req, res,
   catch (error) { next(error); }
 });
 app.post(`${PATH_PREFIX}/api/classes/:id/homework`, requireAuth, async (req, res, next) => {
-  try { res.status(201).json({ item: await classStore.createHomework(req.user.id, req.params.id, req.body) }); }
+  try {
+    const item = await classStore.createHomework(req.user.id, req.params.id, req.body);
+    recordUsage(req.user, 'homeworks', { uniqueId: item.id });
+    res.status(201).json({ item });
+  }
   catch (error) { next(error); }
 });
 app.get(`${PATH_PREFIX}/api/classes/:id/homework/:homeworkId`, requireAuth, async (req, res, next) => {
@@ -894,6 +945,7 @@ app.post(`${PATH_PREFIX}/api/courseware/:id/annotations`, requireAuth, async (re
       const saved = await coursewareStore.fileNotes(req.user.id, item.url, normalized, 'teacher');
       if (!saved) return res.status(400).json({ error: '该文件类型不支持手写批注' });
     }
+    recordUsage(req.user, 'prepSaves', { uniqueId: `cw:${item.id}` });
     res.json({ ok: true });
   } catch (error) { next(error); }
 });
@@ -933,6 +985,7 @@ app.post(`${PATH_PREFIX}/api/courseware/:id/export`, requireAuth, async (req, re
     const result = await coursewareStore.exportAnnotatedPdf(item, {
       overlays: req.body?.overlays || {}
     });
+    recordUsage(req.user, 'exports');
     res.set({
       'Content-Type': 'application/pdf',
       'Cache-Control': 'no-store',
@@ -951,6 +1004,7 @@ app.post(`${PATH_PREFIX}/api/prep-board/to-pdf`, requireAuth, async (req, res, n
       pageCount: req.body?.pageCount,
       coursewareId: req.body?.coursewareId
     });
+    recordUsage(req.user, 'exports');
     res.json({ ok: true, ...result });
   } catch (error) { next(error); }
 });
@@ -966,6 +1020,7 @@ app.get(`${PATH_PREFIX}/api/prep-board/annotations`, requireAuth, async (req, re
 app.put(`${PATH_PREFIX}/api/prep-board/annotations`, requireAuth, async (req, res, next) => {
   try {
     const result = await coursewareStore.savePrepBoard(req.user.id, req.body?.strokes, req.body?.images);
+    recordUsage(req.user, 'prepSaves', { uniqueId: 'prep-board' });
     res.json({ ok: true, ...result });
   } catch (error) { next(error); }
 });
@@ -1319,6 +1374,7 @@ app.post(`${PATH_PREFIX}/api/chenji/courseware`, requireAuth, async (req, res, n
     if (req.user.temporary) return res.status(403).json({ error: '晨计生成课件仅供正式账号使用' });
     const result = await chenjiCourseware.generate(req.user.id, req.body);
     recordUsage(req.user, 'uploads', { bytes: result.item.size, uniqueId: result.item.id });
+    recordUsage(req.user, 'chenjiCourseware', { uniqueId: result.item.id });
     res.set('Cache-Control', 'no-store').json(result);
   } catch (error) { next(error); }
 });

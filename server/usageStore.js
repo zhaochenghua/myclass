@@ -3,7 +3,10 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const DAY = 86400000;
-const METRICS = ['logins', 'connections', 'presentations', 'realtime', 'uploads', 'rolls', 'uploadBytes'];
+const METRICS = [
+  'logins', 'connections', 'presentations', 'realtime', 'uploads', 'rolls', 'uploadBytes',
+  'chenjiCourseware', 'mistakePrints', 'prepSaves', 'exports', 'homeworks'
+];
 const emptyCounts = () => Object.fromEntries(METRICS.map(key => [key, 0]));
 const chinaDay = time => new Date(time + 8 * 3600000).toISOString().slice(0, 10);
 
@@ -52,8 +55,9 @@ function createUsageStore(root, { now = Date.now } = {}) {
     queue = result.catch(() => {});
     return result;
   }
-  function record(user, metric, { bytes = 0, uniqueId = '' } = {}) {
+  function record(user, metric, { bytes = 0, uniqueId = '', count = 1 } = {}) {
     if (!METRICS.includes(metric) || metric === 'uploadBytes') return Promise.reject(new Error('Invalid usage metric'));
+    const delta = Number.isFinite(Number(count)) ? Math.max(1, Math.min(500, Math.floor(Number(count)))) : 1;
     const at = now();
     // Snapshot trusted identity now; don't hold live user objects or credentials.
     const id = user?.id || '__anonymous__';
@@ -68,8 +72,8 @@ function createUsageStore(root, { now = Date.now } = {}) {
       let row = daily.users.find(item => item.id === id);
       if (!row) { row = { id, username, ...emptyCounts(), lastAt: '' }; daily.users.push(row); }
       row.username = username;
-      row[metric]++;
-      if (metric === 'uploads' && Number.isFinite(bytes) && bytes > 0) row.uploadBytes += bytes;
+      row[metric] = (Number(row[metric]) || 0) + delta;
+      if (metric === 'uploads' && Number.isFinite(bytes) && bytes > 0) row.uploadBytes = (Number(row.uploadBytes) || 0) + bytes;
       row.lastAt = new Date(at).toISOString();
       if (dedup) daily.seen.push(dedup);
       await write(file, daily);
@@ -96,7 +100,12 @@ function createUsageStore(root, { now = Date.now } = {}) {
               ...emptyCounts(), activeDays: 0, lastAt: null };
             rows.set(item.id, row);
           }
-          for (const key of METRICS) { row[key] += item[key]; day[key] += item[key]; totals[key] += item[key]; }
+          for (const key of METRICS) {
+            const val = Number(item[key]) || 0;
+            row[key] += val;
+            day[key] += val;
+            totals[key] += val;
+          }
           row.activeDays++;
           row.lastAt = item.lastAt;
           if (item.id !== '__anonymous__') day.activeUsers++;

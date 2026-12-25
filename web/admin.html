@@ -87,7 +87,10 @@
           <button class="btn-secondary" id="refreshUsageButton" type="submit">查询 / 刷新</button>
         </form>
         <p id="usageStatus" class="class-help" role="status" aria-live="polite"></p>
+        <h3>期间核心使用指标</h3>
         <div id="usageSummary" class="usage-summary"></div>
+        <h3>平台教学资产概览（实时存量）</h3>
+        <div id="usagePlatformSummary" class="usage-summary"></div>
         <h3>当前在线教师</h3>
         <p id="onlineTeachersStatus" class="class-help" role="status" aria-live="polite"></p>
         <div class="table-scroll">
@@ -105,7 +108,7 @@
         </div>
         <div class="table-scroll">
           <table class="data-table">
-            <thead><tr><th>账号</th><th>角色</th><th>活跃天数</th><th>登录</th><th>课堂连接</th><th>投屏打开</th><th>实时投屏协商</th><th>上传</th><th>上传大小</th><th>抽选完成</th><th>期间最后使用</th></tr></thead>
+            <thead><tr><th>账号</th><th>角色</th><th>活跃天数</th><th>登录</th><th>课堂连接</th><th>投屏打开</th><th>实时投屏协商</th><th>上传</th><th>上传大小</th><th>晨计课件</th><th>错题打印</th><th>备课/白板</th><th>导出</th><th>作业登记</th><th>抽选完成</th><th>期间最后使用</th></tr></thead>
             <tbody id="usageTableBody"></tbody>
           </table>
         </div>
@@ -116,7 +119,8 @@
             <li>登录仅计成功的登录请求；课堂连接包含断线重连。投屏打开统计成功转发的打开指令，包含重复打开，不等同于实际上课节数或完整播放次数。</li>
             <li>实时投屏协商包含摄像头、屏幕等 WebRTC 协商与重协商，不计翻页、画笔移动及心跳。</li>
             <li>上传包含文件和链接，同账号同日同一上传结果只计一次，链接大小为零；抽选只计大屏返回完成的结果，同日相同请求去重。</li>
-            <li>在线情况为刷新时的即时状态，不受日期筛选影响。未记录授课时长；仅凭连接无法判断老师是否正在授课。</li>
+            <li>新增指标（2026-12-25 起开始累计）：<strong>晨计课件</strong>计从晨计一键生成并发布的讲评课件数；<strong>错题打印</strong>计错题集 A4 打印/导出份数（批量打印按学生人数计）；<strong>备课/白板</strong>按同账号同日同课件/白板去重，反映真实备课活跃度；<strong>导出</strong>计带批注 PDF 与白板转 PDF 导出次数；<strong>作业登记</strong>计新建作业登记次数。</li>
+            <li>平台教学资产概览与在线情况均为刷新时的即时存量状态，不受日期筛选影响。</li>
           </ul>
         </details>
       </div>
@@ -446,7 +450,7 @@
   </main>
 
   <script src="./studentRoster.js?v=20260919a"></script>
-  <script src="./mistakeBook.js?v=20261225-mb5"></script>
-  <script src="./admin.js?v=20261225-ui2"></script>
+  <script src="./mistakeBook.js?v=20261225-mb6"></script>
+  <script src="./admin.js?v=20261225-ui3"></script>
 </body>
 </html>

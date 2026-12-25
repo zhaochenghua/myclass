@@ -2678,6 +2678,16 @@
     renderPreview();
   }
 
+  function reportMistakePrintUsage(count) {
+    const token = hostCtx?.getToken?.();
+    if (!token || !hostCtx?.apiBase) return;
+    fetch(`${hostCtx.apiBase}/usage/event`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ metric: 'mistakePrints', count: Math.max(1, count || 1) })
+    }).catch(() => {});
+  }
+
   function triggerPrint(printAllBatch = false) {
     if (!state.questions.length && !state.batchDocs?.length) {
       notify('请先添加或导入错题后再打印', 'error');
@@ -2696,9 +2706,10 @@
 
     const printStage = el('mbPrintAllStage');
     if (printAllBatch && Array.isArray(state.batchDocs) && state.batchDocs.length > 1 && printStage) {
+      const activeDocs = state.batchDocs.filter(d => d.questions?.length);
+      reportMistakePrintUsage(activeDocs.length);
       const frag = document.createDocumentFragment();
-      for (const doc of state.batchDocs) {
-        if (!doc.questions?.length) continue;
+      for (const doc of activeDocs) {
         const built = buildDocPagesFragment(doc, { interactive: false });
         frag.appendChild(built.frag);
       }
@@ -2719,6 +2730,7 @@
       return;
     }
 
+    reportMistakePrintUsage(1);
     window.print();
   }
 
