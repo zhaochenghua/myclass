@@ -86,7 +86,7 @@ async function bootstrap() {
 }
 
 function showLogin() {
-  window.MyClassResearch?.reset();
+  window.MyClassMistakeBook?.reset();
   fontRequest++;
   fontItems = [];
   fontSupported = false;
@@ -126,18 +126,28 @@ function showLogin() {
 }
 
 function showMain(user) {
-  window.MyClassResearch?.reset();
+  window.MyClassMistakeBook?.reset();
   resetClassEditor();
   currentUser = user;
   $('#loginPanel').hidden = true;
   $('#mainPanel').hidden = false;
   const roleLabel = user.role === 'admin' ? '管理员' : '普通用户';
-  $('#adminUser').textContent = `当前用户：${user.username}（${roleLabel}）`;
+  $('#adminUser').textContent = `${user.username} · ${roleLabel}`;
   renderTabs(user.role);
   // 默认激活第一个标签
   const firstTab = $('#adminTabs .tab-btn');
   if (firstTab) firstTab.click();
 }
+
+const TAB_ICONS = {
+  usage: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M7 16V9m5 7V5m5 11v-4"/></svg>',
+  users: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+  courseware: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+  classes: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"/></svg>',
+  mistakes: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>',
+  fonts: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>',
+  account: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>'
+};
 
 // --- 根据角色动态渲染标签 ---
 function renderTabs(role) {
@@ -151,36 +161,45 @@ function renderTabs(role) {
     items.push({ id: 'courseware', label: '我的课件' });
   }
   items.push({ id: 'classes', label: '任教班级' });
-  items.push({ id: 'research', label: '课题研究' });
+  items.push({ id: 'mistakes', label: '错题集打印' });
   items.push({ id: 'fonts', label: '字体管理' });
   items.push({ id: 'account', label: '账户设置' });
 
   tabs.innerHTML = items.map((t, i) =>
-    `<button class="tab-btn${i === 0 ? ' is-active' : ''}" data-tab="${t.id}">${t.label}</button>`
+    `<button class="tab-btn${i === 0 ? ' is-active' : ''}" data-tab="${t.id}" type="button">${TAB_ICONS[t.id] || ''}<span>${t.label}</span></button>`
   ).join('');
 
   tabs.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (classBusy || (rosterDirty && !confirm('名单尚未保存，确定离开并放弃修改吗？'))) return;
-      if (window.MyClassResearch?.canLeave() === false) return;
       rosterDirty = false;
       tabs.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('is-active'));
       btn.classList.add('is-active');
+      btn.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
       const tab = btn.dataset.tab;
+      $('#mainPanel').classList.toggle('is-wide-panel', tab === 'mistakes');
       $('#tab-users').hidden = tab !== 'users';
       $('#tab-usage').hidden = tab !== 'usage';
       $('#tab-courseware').hidden = tab !== 'courseware';
       $('#tab-account').hidden = tab !== 'account';
       $('#tab-classes').hidden = tab !== 'classes';
       $('#tab-fonts').hidden = tab !== 'fonts';
-      $('#tab-research').hidden = tab !== 'research';
+      $('#tab-mistakes').hidden = tab !== 'mistakes';
       if (tab === 'users') loadUsers();
       if (tab === 'usage') loadUsage();
       if (tab === 'courseware') loadCourseware();
       if (tab === 'account') loadProfile();
       if (tab === 'classes') loadTeachingClasses();
       if (tab === 'fonts') loadFonts();
-      if (tab === 'research') window.MyClassResearch.open({ apiBase: API_BASE, getToken: () => token });
+      if (tab === 'mistakes') {
+        window.MyClassMistakeBook?.open({
+          apiBase: API_BASE,
+          getToken: () => token,
+          getUser: () => currentUser,
+          getClasses: () => teachingClasses,
+          toast
+        });
+      }
     });
   });
 }
@@ -219,7 +238,6 @@ $('#loginForm').addEventListener('submit', async (e) => {
 });
 
 $('#logoutButton').addEventListener('click', async () => {
-  if (window.MyClassResearch?.canLeave() === false) return;
   if (homeworkPending.size) await flushAllHomework();
   token = '';
   currentUser = null;
@@ -229,7 +247,6 @@ $('#logoutButton').addEventListener('click', async () => {
 
 // --- 回到主页（安全退出会话并跳转） ---
 $('#homeButton').addEventListener('click', async () => {
-  if (window.MyClassResearch?.canLeave() === false) return;
   if (homeworkPending.size) await flushAllHomework();
   token = '';
   currentUser = null;
@@ -238,7 +255,7 @@ $('#homeButton').addEventListener('click', async () => {
   // 只把明确的返回主界面意图带回 iOS；普通刷新仍默认停在“上课”。
   const fromParams = new URLSearchParams(window.location.search);
   const fromIos = fromParams.get('from') === 'ios';
-  window.MyClassResearch?.reset();
+  window.MyClassMistakeBook?.reset();
   if (fromIos) {
     const home = fromParams.get('home');
     const target = new URL('./ios/', window.location.href);

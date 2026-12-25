@@ -21,8 +21,6 @@ const { createPdfPageRenderer, isServerPdfRenderAvailable } = require('./pdfPage
 const { createCoursewareAdjustments } = require('./coursewareAdjustments');
 const { expandAnimations, PROFILE: ANIMATION_PROFILE, STATIC_PROFILE } = require('./expandAnimations');
 const { createClassStore } = require('./classStore');
-const { createResearchStore } = require('./researchStore');
-const { mountResearchRoutes } = require('./researchHttp');
 const { createUsageStore, chinaDay } = require('./usageStore');
 const { createGuestAccounts } = require('./guestAccounts');
 const { createFontStore } = require('./fontStore');
@@ -191,7 +189,6 @@ const INACTIVE_USER_DELETE_DAYS = Number(process.env.INACTIVE_USER_DELETE_DAYS |
 const usersPath = path.join(dataDir, 'users.json');
 const { readUsers, writeUsers } = require('./userStore').createUserStore(usersPath);
 const classStore = createClassStore(path.join(dataDir, 'classes.json'));
-const researchStore = createResearchStore(path.join(dataDir, 'research'));
 const usageStore = createUsageStore(path.join(dataDir, 'usage'));
 usageStore.initialize().catch(error => console.error('Usage statistics unavailable:', error.message));
 function recordUsage(user, metric, details) {
@@ -312,8 +309,7 @@ app.use(`${PATH_PREFIX}/api/courseware/:id/pages`, express.json({ limit: '16mb' 
 app.use(`${PATH_PREFIX}/api/courseware/:id/export`, express.json({ limit: '48mb' }));
 app.use(`${PATH_PREFIX}/api/prep-board/annotations`, express.json({ limit: '16mb' }));
 app.use(`${PATH_PREFIX}/api/prep-board/to-pdf`, express.json({ limit: '16mb' }));
-const parseDefaultJson = express.json({ limit: '256kb' });
-app.use((req, res, next) => req.path.startsWith(`${PATH_PREFIX}/api/research/`) ? next() : parseDefaultJson(req, res, next));
+app.use(express.json({ limit: '256kb' }));
 
 app.use((req, res, next) => {
   if (!isAllowedHost(req.headers.host)) {
@@ -344,7 +340,6 @@ app.use((req, res, next) => {
 
 mountFontRoutes(app, { prefix: PATH_PREFIX, requireAuth, store: fontStore, tempRoot,
   missingState: fontRegeneration.state, regenerate: fontRegeneration.regenerate });
-const researchRoutes = mountResearchRoutes(app, { prefix: PATH_PREFIX, requireAuth, store: researchStore, classStore });
 
 app.get('/', (req, res) => {
   res.redirect(`${PATH_PREFIX}/`);
@@ -659,8 +654,6 @@ app.delete(`${PATH_PREFIX}/api/admin/users/:id`, requireAuth, requireAdmin, asyn
     if (index === -1) { res.status(404).json({ error: '用户不存在' }); return; }
     const removed = users.splice(index, 1)[0];
     await classStore.removeOwner(removed.id);
-    await researchStore.removeOwner(removed.id);
-    researchRoutes.clearOwner(removed.id);
     await writeUsers(users);
 
     res.json({ ok: true });
