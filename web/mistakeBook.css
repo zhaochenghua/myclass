@@ -585,6 +585,51 @@
   font-size: 0.87rem;
 }
 
+/* 批量模式：单学生切换条 */
+.mb-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid rgba(101, 240, 200, 0.28);
+  border-radius: 11px;
+  background: rgba(101, 240, 200, 0.08);
+}
+
+.mb-batch-bar[hidden] {
+  display: none;
+}
+
+.mb-batch-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.mb-batch-select {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  background: var(--admin-input-bg, #091218);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.mb-batch-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.mb-print-all-stage {
+  display: none;
+}
+
 .mb-zoom-select {
   padding: 0.42rem 0.6rem;
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -1150,11 +1195,20 @@ body.mb-is-img-resizing * {
   .mb-mobile-switch,
   .mb-sidebar,
   .mb-preview-toolbar,
+  .mb-batch-bar,
   .mb-page-badge,
   .mb-q-tools,
   .mb-measure-stage,
   .mb-empty-state {
     display: none !important;
+  }
+
+  body.mb-printing-batch .mb-canvas-stage {
+    display: none !important;
+  }
+
+  body.mb-printing-batch .mb-print-all-stage {
+    display: block !important;
   }
 
   .mb-root,
