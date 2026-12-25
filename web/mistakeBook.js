@@ -58,7 +58,8 @@
       showFooter: true
     },
     questions: [],
-    batchDocs: null, // [{ title, subtitle, questions }] when batch-printing multiple students
+    batchDocs: null, // [{ studentName, studentCode, title, subtitle, questions }]
+    batchIndex: 0,
     chenji: {
       connected: false,
       loading: false,
@@ -458,6 +459,16 @@
 
           <!-- 右侧 A4 实时预览区 -->
           <section class="mb-preview-col">
+            <div class="mb-batch-bar" id="mbBatchBar" hidden>
+              <span class="mb-batch-label" id="mbBatchLabel">批量学生 (0/0)</span>
+              <div class="mb-batch-nav">
+                <button type="button" class="btn-secondary btn-sm" id="mbBatchPrevBtn">上一位</button>
+                <button type="button" class="btn-secondary btn-sm" id="mbBatchNextBtn">下一位</button>
+              </div>
+              <select class="mb-batch-select" id="mbBatchStudentSelect" aria-label="切换查看编辑的学生"></select>
+              <button type="button" class="btn-primary btn-sm" id="mbBatchPrintAllBtn" style="width:auto">批量打印/导出全部</button>
+            </div>
+
             <div class="mb-preview-toolbar">
               <div class="mb-metrics" id="mbPreviewMetrics">
                 <span>尚未添加错题</span>
@@ -470,11 +481,12 @@
                   <option value="0.9">90%</option>
                   <option value="1">100%（原尺寸）</option>
                 </select>
-                <button type="button" class="btn-primary" id="mbPrintBtn">打印 / 另存 A4 PDF</button>
+                <button type="button" class="btn-primary" id="mbPrintBtn">打印 / 导出当前 A4 PDF</button>
               </div>
             </div>
 
             <div class="mb-canvas-stage" id="mbCanvasStage"></div>
+            <div class="mb-print-all-stage" id="mbPrintAllStage" aria-hidden="true"></div>
           </section>
         </div>
 
@@ -577,8 +589,12 @@
       state.batchDocs = null;
       renderAll();
     });
-    el('mbPrintTopBtn').addEventListener('click', triggerPrint);
-    el('mbPrintBtn').addEventListener('click', triggerPrint);
+    el('mbPrintTopBtn').addEventListener('click', () => triggerPrint(false));
+    el('mbPrintBtn').addEventListener('click', () => triggerPrint(false));
+    el('mbBatchPrintAllBtn').addEventListener('click', () => triggerPrint(true));
+    el('mbBatchPrevBtn').addEventListener('click', () => selectBatchStudent(state.batchIndex - 1));
+    el('mbBatchNextBtn').addEventListener('click', () => selectBatchStudent(state.batchIndex + 1));
+    el('mbBatchStudentSelect').addEventListener('change', e => selectBatchStudent(Number(e.target.value)));
 
     // 移动端切换
     el('mbMobileSwitch').addEventListener('click', e => {
@@ -590,15 +606,15 @@
       if (state.mobileView === 'preview') applyPreviewZoom();
     });
 
-    // 文档标题与副标题
+    // 文档标题与副标题（批量模式下同步更新当前学生文档）
     el('mbDocTitle').addEventListener('input', e => {
       state.title = e.target.value;
-      state.batchDocs = null;
+      syncActiveBatchDoc();
       scheduleRelayout();
     });
     el('mbDocSubtitle').addEventListener('input', e => {
       state.subtitle = e.target.value;
-      state.batchDocs = null;
+      syncActiveBatchDoc();
       scheduleRelayout();
     });
 
@@ -663,7 +679,7 @@
     el('mbRestoreOrderBtn').addEventListener('click', () => {
       if (!state.questions.length) return;
       state.questions.sort((a, b) => a.originalIndex - b.originalIndex);
-      state.batchDocs = null;
+      syncActiveBatchDoc();
       renderAll();
       notify('已恢复原始题号顺序', 'info');
     });
@@ -676,7 +692,7 @@
         q.spacePx = null;
         q.pageBreakBefore = false;
       }
-      state.batchDocs = null;
+      syncActiveBatchDoc();
       renderAll();
       notify('已重置所有单题排版微调', 'info');
     });
@@ -1409,6 +1425,8 @@
         let items = collectStudentMistakesAcrossBundles(rosterStudent, bundles);
         if (!items.length) continue;
         const doc = {
+          studentName: rosterStudent.name,
+          studentCode: rosterStudent.code || '',
           title: `${state.chenji.selectedClassName} · ${rosterStudent.name} ${state.chenji.selectedSubjectName}错题集`,
           subtitle: `范围：${examSummary}  |  学号：${rosterStudent.code || '-'}  |  错题：${items.length} 道  |  日期：${todayStr()}`,
           questions: items
@@ -1423,10 +1441,11 @@
         return;
       }
       state.batchDocs = docs;
-      state.questions = docs[0].questions;
+      state.batchIndex = 0;
+      loadActiveBatchDocIntoEditor();
       renderAll();
-      setChenjiStatus(`已批量生成 ${docs.length} 名学生 × ${bundles.length} 场考试的连续 A4 打印包！`);
-      notify(`已批量生成 ${docs.length} 名学生（${bundles.length} 场考试）的 A4 错题打印包，点击「打印 / 另存 A4 PDF」即可一次输出！`, 'success');
+      setChenjiStatus(`已批量生成 ${docs.length} 名学生 × ${bundles.length} 场考试！当前展示第 1 位，可在上方切换学生逐一微调，或一键批量导出全部。`);
+      notify(`已生成 ${docs.length} 名学生错题集，可切换查看编辑并单独或批量导出！`, 'success');
     } catch (err) {
       setChenjiStatus(err?.message || '批量生成失败', true);
       notify(err?.message || '批量生成失败', 'error');
@@ -1574,7 +1593,6 @@
     const spaceRaw = el('mbQSpaceInput').value;
     const spacePx = spaceRaw === '' ? null : Number(spaceRaw);
 
-    state.batchDocs = null;
     if (state.editingQuestionId) {
       const target = state.questions.find(q => q.id === state.editingQuestionId);
       if (target) {
@@ -1593,6 +1611,7 @@
       }));
       notify('已添加到错题集', 'success');
     }
+    syncActiveBatchDoc();
     el('mbQuestionModal').hidden = true;
     renderAll();
   }
@@ -1961,7 +1980,7 @@
         e.stopPropagation();
         if (q.imageWidths && q.imageWidths[imgIdx] !== undefined) {
           delete q.imageWidths[imgIdx];
-          state.batchDocs = null;
+          syncActiveBatchDoc();
           renderAll();
           notify('已恢复该图片自动大小', 'info');
         }
@@ -1999,7 +2018,7 @@
           document.body.classList.remove('mb-is-img-resizing');
           if (!q.imageWidths || typeof q.imageWidths !== 'object') q.imageWidths = {};
           q.imageWidths[imgIdx] = latestW;
-          state.batchDocs = null;
+          syncActiveBatchDoc();
           scheduleRelayout();
         };
 
@@ -2014,7 +2033,6 @@
     const idx = state.questions.findIndex(q => q.id === qid);
     if (idx === -1) return;
     const q = state.questions[idx];
-    state.batchDocs = null;
 
     if (act === 'up' && idx > 0) {
       [state.questions[idx - 1], state.questions[idx]] = [state.questions[idx], state.questions[idx - 1]];
@@ -2040,6 +2058,7 @@
     } else if (act === 'del') {
       state.questions.splice(idx, 1);
     }
+    syncActiveBatchDoc();
     renderAll();
   }
 
@@ -2294,13 +2313,13 @@
       notify('至少需要 2 道题才能进行智能紧凑重排', 'info');
       return;
     }
-    state.batchDocs = null;
     const doc = { title: state.title, subtitle: state.subtitle, questions: state.questions };
     const before = paginateDocument(doc);
     const beforePages = before.pages.length;
     const beforeAvg = Math.round(before.pages.reduce((s, p) => s + p.utilization, 0) / Math.max(1, beforePages));
 
     state.questions = computeCompactPackedOrder(doc, before);
+    syncActiveBatchDoc();
 
     const after = paginateDocument({ title: state.title, subtitle: state.subtitle, questions: state.questions });
     const afterPages = after.pages.length;
@@ -2406,11 +2425,150 @@
         if (dragFromIndex >= 0 && toIndex >= 0 && dragFromIndex !== toIndex) {
           const [moved] = state.questions.splice(dragFromIndex, 1);
           state.questions.splice(toIndex, 0, moved);
-          state.batchDocs = null;
+          syncActiveBatchDoc();
           renderAll();
         }
       });
     });
+  }
+
+  function syncActiveBatchDoc() {
+    if (!state.batchDocs || !state.batchDocs.length) return;
+    const cur = state.batchDocs[state.batchIndex];
+    if (!cur) return;
+    cur.title = state.title;
+    cur.subtitle = state.subtitle;
+    cur.questions = state.questions;
+  }
+
+  function loadActiveBatchDocIntoEditor() {
+    if (!state.batchDocs || !state.batchDocs.length) return;
+    state.batchIndex = clampNum(state.batchIndex, 0, state.batchDocs.length - 1);
+    const cur = state.batchDocs[state.batchIndex];
+    state.title = cur.title;
+    state.subtitle = cur.subtitle;
+    state.questions = cur.questions;
+    if (el('mbDocTitle')) el('mbDocTitle').value = state.title;
+    if (el('mbDocSubtitle')) el('mbDocSubtitle').value = state.subtitle;
+  }
+
+  function selectBatchStudent(nextIdx) {
+    if (!state.batchDocs || !state.batchDocs.length) return;
+    syncActiveBatchDoc();
+    state.batchIndex = clampNum(nextIdx, 0, state.batchDocs.length - 1);
+    loadActiveBatchDocIntoEditor();
+    renderAll();
+  }
+
+  function renderBatchBar() {
+    const bar = el('mbBatchBar');
+    if (!bar) return;
+    const hasBatch = Array.isArray(state.batchDocs) && state.batchDocs.length > 1;
+    bar.hidden = !hasBatch;
+    if (!hasBatch) return;
+    const total = state.batchDocs.length;
+    el('mbBatchLabel').textContent = `批量学生 (${state.batchIndex + 1}/${total})`;
+    el('mbBatchPrevBtn').disabled = state.batchIndex <= 0;
+    el('mbBatchNextBtn').disabled = state.batchIndex >= total - 1;
+    el('mbBatchPrintAllBtn').textContent = `批量打印/导出全部 (${total}人)`;
+    const sel = el('mbBatchStudentSelect');
+    sel.innerHTML = state.batchDocs.map((d, i) => {
+      const label = `${i + 1}. ${d.studentName || d.title}${d.studentCode ? ` (${d.studentCode})` : ''} · ${d.questions.length}题`;
+      return `<option value="${i}"${i === state.batchIndex ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+    }).join('');
+  }
+
+  function buildDocPagesFragment(doc, { interactive = true, docPrefix = '' } = {}) {
+    const isTwoCol = state.layout.columns === 2;
+    const layout = paginateDocument(doc);
+    const padMm = state.layout.marginMm;
+    const frag = document.createDocumentFragment();
+
+    let totalUtil = 0;
+    layout.pages.forEach(page => {
+      totalUtil += page.utilization;
+      const wrap = document.createElement('div');
+      wrap.className = 'mb-page-wrap';
+
+      if (interactive) {
+        const utilClass = page.utilization >= 78 ? '' : (page.utilization >= 55 ? ' is-warn' : ' is-low');
+        const badge = document.createElement('div');
+        badge.className = 'mb-page-badge';
+        badge.innerHTML = `
+          <span>${docPrefix}第 ${page.pageNo} 页 / 共 ${page.pageCount} 页（A4 210×297mm）</span>
+          <span class="mb-badge${utilClass}">页面利用率 ${page.utilization}%</span>
+        `;
+        wrap.appendChild(badge);
+      }
+
+      const scaler = document.createElement('div');
+      scaler.className = 'mb-page-scaler';
+
+      const sheet = document.createElement('section');
+      sheet.className = 'mb-a4-page';
+      sheet.style.padding = `${padMm}mm`;
+      sheet.style.setProperty('--mb-font-size', `${state.layout.fontSize}pt`);
+      sheet.style.setProperty('--mb-line-height', String(state.layout.lineHeight));
+      sheet.style.setProperty('--mb-gap', `${state.layout.gapPx}px`);
+
+      const inner = document.createElement('div');
+      inner.className = 'mb-a4-inner';
+
+      if (page.isFirst && state.layout.showHeader) {
+        inner.appendChild(buildHeaderEl(doc));
+      }
+
+      const body = document.createElement('div');
+      body.className = 'mb-a4-body';
+
+      const renderItemNode = (item, itemColW) => {
+        if (item.kind === 'question') {
+          return buildQuestionElement(item.q, item.idx, item.total, { interactive, isTwoCol, colWidth: itemColW });
+        }
+        if (item.kind === 'answerTitle') {
+          const t = document.createElement('h2');
+          t.className = 'mb-answer-key-title';
+          t.textContent = '参考答案与解析';
+          return t;
+        }
+        if (item.kind === 'answerItem') {
+          const a = document.createElement('div');
+          a.className = 'mb-answer-key-item';
+          a.innerHTML = item.html;
+          return a;
+        }
+        return document.createElement('div');
+      };
+
+      for (const seg of page.segments) {
+        if (seg.type === 'full') {
+          body.appendChild(renderItemNode(seg.item, layout.meta.contentW));
+        } else {
+          const colsEl = document.createElement('div');
+          colsEl.className = 'mb-a4-columns';
+          const leftEl = document.createElement('div');
+          leftEl.className = 'mb-a4-col';
+          seg.left.forEach(it => leftEl.appendChild(renderItemNode(it, layout.meta.colW)));
+          const rightEl = document.createElement('div');
+          rightEl.className = 'mb-a4-col';
+          seg.right.forEach(it => rightEl.appendChild(renderItemNode(it, layout.meta.colW)));
+          colsEl.appendChild(leftEl);
+          colsEl.appendChild(rightEl);
+          body.appendChild(colsEl);
+        }
+      }
+
+      inner.appendChild(body);
+      if (state.layout.showFooter) {
+        inner.appendChild(buildFooterEl(page.pageNo, page.pageCount));
+      }
+      sheet.appendChild(inner);
+      scaler.appendChild(sheet);
+      wrap.appendChild(scaler);
+      frag.appendChild(wrap);
+    });
+
+    return { frag, pageCount: layout.pages.length, totalUtil };
   }
 
   function renderPreview() {
@@ -2420,11 +2578,13 @@
     const mobileBadge = el('mbMobilePageBadge');
     if (!stage) return;
 
-    const docs = state.batchDocs && state.batchDocs.length
-      ? state.batchDocs
-      : (state.questions.length ? [{ title: state.title, subtitle: state.subtitle, questions: state.questions }] : []);
+    renderBatchBar();
+    const hasBatch = Array.isArray(state.batchDocs) && state.batchDocs.length > 1;
+    const activeDoc = state.questions.length
+      ? { title: state.title, subtitle: state.subtitle, questions: state.questions }
+      : null;
 
-    if (!docs.length) {
+    if (!activeDoc) {
       stage.innerHTML = `
         <div class="mb-empty-state">
           <h3>开始生成你的 A4 错题集</h3>
@@ -2444,106 +2604,11 @@
       return;
     }
 
-    const interactive = !state.batchDocs;
-    const isTwoCol = state.layout.columns === 2;
-    const frag = document.createDocumentFragment();
-
-    let totalPages = 0;
-    let totalUtil = 0;
-    let totalQ = 0;
-
-    docs.forEach((doc, docIdx) => {
-      totalQ += doc.questions.length;
-      const layout = paginateDocument(doc);
-      const padMm = state.layout.marginMm;
-
-      layout.pages.forEach(page => {
-        totalPages++;
-        totalUtil += page.utilization;
-
-        const wrap = document.createElement('div');
-        wrap.className = 'mb-page-wrap';
-
-        const utilClass = page.utilization >= 78 ? '' : (page.utilization >= 55 ? ' is-warn' : ' is-low');
-        const badge = document.createElement('div');
-        badge.className = 'mb-page-badge';
-        const docLabel = docs.length > 1 ? `学生 ${docIdx + 1}/${docs.length} · ` : '';
-        badge.innerHTML = `
-          <span>${docLabel}第 ${page.pageNo} 页 / 共 ${page.pageCount} 页（A4 210×297mm）</span>
-          <span class="mb-badge${utilClass}">页面利用率 ${page.utilization}%</span>
-        `;
-        wrap.appendChild(badge);
-
-        const scaler = document.createElement('div');
-        scaler.className = 'mb-page-scaler';
-
-        const sheet = document.createElement('section');
-        sheet.className = 'mb-a4-page';
-        sheet.style.padding = `${padMm}mm`;
-        sheet.style.setProperty('--mb-font-size', `${state.layout.fontSize}pt`);
-        sheet.style.setProperty('--mb-line-height', String(state.layout.lineHeight));
-        sheet.style.setProperty('--mb-gap', `${state.layout.gapPx}px`);
-
-        const inner = document.createElement('div');
-        inner.className = 'mb-a4-inner';
-
-        if (page.isFirst && state.layout.showHeader) {
-          inner.appendChild(buildHeaderEl(doc));
-        }
-
-        const body = document.createElement('div');
-        body.className = 'mb-a4-body';
-
-        const renderItemNode = (item, itemColW) => {
-          if (item.kind === 'question') {
-            return buildQuestionElement(item.q, item.idx, item.total, { interactive, isTwoCol, colWidth: itemColW });
-          }
-          if (item.kind === 'answerTitle') {
-            const t = document.createElement('h2');
-            t.className = 'mb-answer-key-title';
-            t.textContent = '参考答案与解析';
-            return t;
-          }
-          if (item.kind === 'answerItem') {
-            const a = document.createElement('div');
-            a.className = 'mb-answer-key-item';
-            a.innerHTML = item.html;
-            return a;
-          }
-          return document.createElement('div');
-        };
-
-        for (const seg of page.segments) {
-          if (seg.type === 'full') {
-            body.appendChild(renderItemNode(seg.item, layout.meta.contentW));
-          } else {
-            const colsEl = document.createElement('div');
-            colsEl.className = 'mb-a4-columns';
-            const leftEl = document.createElement('div');
-            leftEl.className = 'mb-a4-col';
-            seg.left.forEach(it => leftEl.appendChild(renderItemNode(it, layout.meta.colW)));
-            const rightEl = document.createElement('div');
-            rightEl.className = 'mb-a4-col';
-            seg.right.forEach(it => rightEl.appendChild(renderItemNode(it, layout.meta.colW)));
-            colsEl.appendChild(leftEl);
-            colsEl.appendChild(rightEl);
-            body.appendChild(colsEl);
-          }
-        }
-
-        inner.appendChild(body);
-        if (state.layout.showFooter) {
-          inner.appendChild(buildFooterEl(page.pageNo, page.pageCount));
-        }
-        sheet.appendChild(inner);
-        scaler.appendChild(sheet);
-        wrap.appendChild(scaler);
-        frag.appendChild(wrap);
-      });
-    });
-
+    const curBatch = hasBatch ? state.batchDocs[state.batchIndex] : null;
+    const docPrefix = curBatch ? `${curBatch.studentName || ''} · ` : '';
+    const built = buildDocPagesFragment(activeDoc, { interactive: true, docPrefix });
     stage.innerHTML = '';
-    stage.appendChild(frag);
+    stage.appendChild(built.frag);
 
     // 图片异步加载完成后记录自然分辨率并自动重新分页一次，确保宽高与分页精确
     stage.querySelectorAll('img').forEach(img => {
@@ -2561,12 +2626,14 @@
       }
     });
 
-    const avgUtil = Math.round(totalUtil / Math.max(1, totalPages));
+    const totalPages = built.pageCount;
+    const totalQ = activeDoc.questions.length;
+    const avgUtil = Math.round(built.totalUtil / Math.max(1, totalPages));
     state.lastStats = { pages: totalPages, avgUtil, questionCount: totalQ };
     const utilClass = avgUtil >= 78 ? '' : (avgUtil >= 55 ? ' is-warn' : ' is-low');
-    const batchTag = docs.length > 1 ? `<span class="mb-badge">批量 ${docs.length} 名学生</span>` : '';
+    const studentTag = curBatch ? `<span class="mb-badge">${escapeHtml(curBatch.studentName || '当前学生')}</span>` : '';
     metricsEl.innerHTML = `
-      ${batchTag}
+      ${studentTag}
       <span>共 <strong>${totalPages}</strong> 页 A4 · <strong>${totalQ}</strong> 题</span>
       <span class="mb-badge${utilClass}">平均利用率 ${avgUtil}%</span>
     `;
@@ -2611,11 +2678,13 @@
     renderPreview();
   }
 
-  function triggerPrint() {
+  function triggerPrint(printAllBatch = false) {
     if (!state.questions.length && !state.batchDocs?.length) {
       notify('请先添加或导入错题后再打印', 'error');
       return;
     }
+    syncActiveBatchDoc();
+
     // 移动端若停留在设置页，打印前自动切到预览视图确保 DOM 可见
     if (state.mobileView !== 'preview' && window.innerWidth <= 960) {
       state.mobileView = 'preview';
@@ -2624,6 +2693,32 @@
         b.classList.toggle('is-active', b.dataset.view === 'preview');
       });
     }
+
+    const printStage = el('mbPrintAllStage');
+    if (printAllBatch && Array.isArray(state.batchDocs) && state.batchDocs.length > 1 && printStage) {
+      const frag = document.createDocumentFragment();
+      for (const doc of state.batchDocs) {
+        if (!doc.questions?.length) continue;
+        const built = buildDocPagesFragment(doc, { interactive: false });
+        frag.appendChild(built.frag);
+      }
+      printStage.innerHTML = '';
+      printStage.appendChild(frag);
+      document.body.classList.add('mb-printing-batch');
+
+      const cleanup = () => {
+        document.body.classList.remove('mb-printing-batch');
+        printStage.innerHTML = '';
+        window.removeEventListener('afterprint', cleanup);
+      };
+      window.addEventListener('afterprint', cleanup, { once: true });
+      requestAnimationFrame(() => {
+        window.print();
+        setTimeout(cleanup, 1500);
+      });
+      return;
+    }
+
     window.print();
   }
 
