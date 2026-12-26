@@ -5,7 +5,7 @@
   const A4_H = 1123;
   const MM_TO_PX = 96 / 25.4;
   const CHENJI_APP_ID = '5';
-  const CHENJI_MODULE_URL = './ios/js/chenji.mjs?v=20261223-cjmatrix1';
+  const CHENJI_MODULE_URL = './ios/js/chenji.mjs?v=20261226-cjfix1';
   const SHARED_OVERRIDES_KEY = 'myclass.mistakeBook.qOverrides.v1';
   const MAX_STORED_OVERRIDES = 800;
 
