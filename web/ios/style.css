@@ -2933,6 +2933,27 @@ button[data-tool-icon]::before {
 .preview-status { font-size: 13px; }
 .preview-prep-btn { flex: 0 0 auto; padding: 6px 12px; border: 0; border-radius: 999px; background: #1d4ed8; color: #fff; font: inherit; font-size: 13px; font-weight: 700; min-height: 34px; white-space: nowrap; cursor: pointer; }
 .preview-prep-btn:active { opacity: .85; }
+.preview-video-btn { flex: 0 0 auto; padding: 6px 12px; border: 0; border-radius: 999px; background: #0f766e; color: #fff; font: inherit; font-size: 13px; font-weight: 700; min-height: 34px; white-space: nowrap; cursor: pointer; }
+.preview-video-btn:active { opacity: .85; }
+.slide-video-entry { position: absolute; left: 6px; bottom: 6px; z-index: 2; padding: 4px 10px; border: 1px solid rgba(15, 118, 110, 0.35); border-radius: 999px; background: rgba(15, 118, 110, 0.9); color: #fff; font: 700 12px/1.2 system-ui, -apple-system, sans-serif; min-height: 28px; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22); }
+.slide-video-entry:active { opacity: .85; }
+.preview-video-modal { position: absolute; top: 0; right: 0; bottom: 0; left: 0; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; padding: 14px; background: rgba(6, 12, 20, 0.88); box-sizing: border-box; }
+.preview-video-card { width: 100%; max-width: 900px; max-height: 100%; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.14); background: #0d1620; color: #f8fafc; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65); box-sizing: border-box; }
+.preview-video-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.preview-video-title { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 15px; font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-video-close { flex: 0 0 auto; min-height: 36px; padding: 6px 14px; border-radius: 999px; border: 1px solid rgba(148, 163, 184, 0.38); background: rgba(30, 41, 59, 0.9); color: #f8fafc; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.preview-video-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.preview-video-tabs button { padding: 5px 12px; border-radius: 999px; border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(30, 41, 59, 0.72); color: #cbd5e1; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.preview-video-tabs button.is-active { border-color: #2dd4bf; background: rgba(15, 118, 110, 0.85); color: #fff; }
+.preview-video-stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #000; border-radius: 10px; overflow: hidden; }
+.preview-video-stage video { display: block; width: 100%; max-height: 70vh; background: #000; object-fit: contain; }
+.preview-video-status { margin: 8px 12px; color: #fca5a5; font-size: 13px; text-align: center; }
+.cw-upload-divider { margin: 6px 2px 2px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.22); color: #94a3b8; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.02em; }
+.tool.tool-video-accent { background: #0f766e !important; border-color: rgba(45, 212, 191, 0.45) !important; color: #ffffff !important; font-weight: 700; }
+.record-video-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; vertical-align: middle; background: rgba(45, 212, 191, 0.16); color: #5eead4; }
+.record-video-tag.is-pptx { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
+.record-page-videos-foot { margin-top: 10px; display: flex; justify-content: flex-end; }
+.record-page-videos-foot .btn { width: 100%; }
 .cw-item.is-batch-item { cursor: pointer; align-items: center; }
 .cw-item.is-batch-selected { border-color: rgba(94, 234, 212, .75); background: rgba(45, 212, 191, .14); box-shadow: inset 0 0 0 1px rgba(94, 234, 212, .25); }
 .cw-item-check { flex: 0 0 auto; align-self: center; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; cursor: pointer; position: relative; }

@@ -51,6 +51,24 @@ function captureVideoFrame(videoEl, maxEdge = 960) {
   }
 }
 
+async function loadEmbeddedVideos(pdfUrl, signal) {
+  if (!pdfUrl) return { conversion: null, videos: [] };
+  try {
+    const endpoint = new URL(pdfUrl, location.href);
+    endpoint.pathname += '.metadata';
+    endpoint.searchParams.set('embedded', '1');
+    const res = await fetch(endpoint, { cache: 'no-store', signal });
+    if (!res.ok) return { conversion: null, videos: [] };
+    const data = await res.json();
+    return {
+      conversion: data?.conversion || null,
+      videos: Array.isArray(data?.videos) ? data.videos : []
+    };
+  } catch {
+    return { conversion: null, videos: [] };
+  }
+}
+
 async function loadSavedAnnotations(item, session, signal) {
   const empty = { strokes: new Map(), images: new Map() };
   if (!item?.id || !session?.apiBase || !session?.token) return empty;
@@ -137,8 +155,16 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
     const title = document.createElement('h2'); title.textContent = item.title || item.fileName || '课件预览';
     const status = document.createElement('button'); status.className = 'preview-status'; status.textContent = '加载中...';
     status.setAttribute('aria-label', '预览状态');
+    const videoBtn = document.createElement('button');
+    videoBtn.type = 'button';
+    videoBtn.className = 'preview-video-btn';
+    videoBtn.textContent = '▶ 预览视频';
+    videoBtn.hidden = true;
     let prepBtn = null;
     let currentPdfPage = 1;
+    let currentVideos = [];
+    let currentVideoSlide = 1;
+    let videoOverlay = null;
     if (options.showPrep && typeof onOpenPrep === 'function') {
       prepBtn = document.createElement('button');
       prepBtn.type = 'button';
@@ -147,7 +173,7 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
     }
     const list = document.createElement('div'); list.className = 'document-pages'; list.tabIndex = 0;
     list.setAttribute('aria-label', '课件连续预览');
-    header.append(back, title, status);
+    header.append(back, title, status, videoBtn);
     if (prepBtn) header.append(prepBtn);
     modal.append(header, list); root.append(modal); back.focus();
     const controller = new AbortController();
@@ -156,6 +182,8 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
     let cleanupVideo = null;
     let annotationsByPage = new Map();
     let imagesByPage = new Map();
+    let videosBySlide = new Map();
+    let videoConversion = null;
     const cache = new Map();
     const local = item.preparedFile || item.file;
     let url = local ? URL.createObjectURL(local) : item.url;
@@ -172,10 +200,103 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
     }
     const strokesForEntry = (page) => lookupEntry(annotationsByPage, page);
     const imagesForEntry = (page) => lookupEntry(imagesByPage, page);
+    function videosForEntry(page) {
+      if (!page || !videosBySlide.size) return [];
+      const slideNum = videoConversion?.statePages?.[page.last - 1] || page.slide || page.last;
+      return videosBySlide.get(slideNum) || [];
+    }
+    function closeVideoOverlay() {
+      if (!videoOverlay) return;
+      const vid = videoOverlay.querySelector('video');
+      if (vid) {
+        try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch {}
+      }
+      videoOverlay.remove();
+      videoOverlay = null;
+    }
+    function openVideoOverlay(videos, slideNo) {
+      if (closed || !Array.isArray(videos) || !videos.length) return;
+      closeVideoOverlay();
+      const wrap = document.createElement('div');
+      wrap.className = 'preview-video-modal';
+      wrap.setAttribute('role', 'dialog');
+      wrap.setAttribute('aria-modal', 'true');
+      wrap.setAttribute('aria-label', '预览本页视频');
+      const card = document.createElement('section');
+      card.className = 'preview-video-card';
+      const vHead = document.createElement('header');
+      vHead.className = 'preview-video-head';
+      const vTitle = document.createElement('h3');
+      vTitle.className = 'preview-video-title';
+      const vClose = document.createElement('button');
+      vClose.type = 'button';
+      vClose.className = 'preview-video-close';
+      vClose.textContent = '返回预览';
+      vHead.append(vTitle, vClose);
+      const tabs = document.createElement('div');
+      tabs.className = 'preview-video-tabs';
+      tabs.hidden = videos.length <= 1;
+      const stage = document.createElement('div');
+      stage.className = 'preview-video-stage';
+      const player = document.createElement('video');
+      player.controls = true;
+      player.playsInline = true;
+      player.setAttribute('playsinline', '');
+      player.setAttribute('webkit-playsinline', '');
+      player.preload = 'auto';
+      player.poster = BLANK_VIDEO_POSTER;
+      const vStatus = document.createElement('p');
+      vStatus.className = 'preview-video-status';
+      vStatus.hidden = true;
+      stage.append(player, vStatus);
+      card.append(vHead, tabs, stage);
+      wrap.append(card);
+      modal.append(wrap);
+      videoOverlay = wrap;
+
+      const selectIndex = (idx) => {
+        const chosen = videos[idx];
+        if (!chosen) return;
+        vTitle.textContent = chosen.title || `第 ${slideNo || 1} 页视频 ${idx + 1}`;
+        vStatus.hidden = true;
+        vStatus.textContent = '';
+        tabs.querySelectorAll('button').forEach((b, i) => b.classList.toggle('is-active', i === idx));
+        let absUrl = chosen.url;
+        try { absUrl = new URL(chosen.url, new URL(url, location.href)).href; } catch {}
+        player.pause();
+        player.src = absUrl;
+        player.load();
+        player.play().catch(() => {
+          // 移动端或浏览器策略阻止自动播放时，留给用户点播放控件即可
+        });
+      };
+
+      if (videos.length > 1) {
+        videos.forEach((v, idx) => {
+          const tab = document.createElement('button');
+          tab.type = 'button';
+          tab.textContent = v.title || `视频 ${idx + 1}`;
+          tab.onclick = () => selectIndex(idx);
+          tabs.append(tab);
+        });
+      }
+      player.onerror = () => {
+        vStatus.textContent = '视频暂时无法播放，请检查网络或确认视频格式为 MP4 (H.264/AAC)。';
+        vStatus.hidden = false;
+      };
+      vClose.onclick = closeVideoOverlay;
+      wrap.addEventListener('click', (event) => {
+        if (event.target === wrap) closeVideoOverlay();
+      });
+      selectIndex(0);
+      vClose.focus();
+    }
+    videoBtn.onclick = () => openVideoOverlay(currentVideos, currentVideoSlide);
     function close() {
       if (closed) return;
       closed = true; controller.abort(); observer?.disconnect();
       adjustment?.close();
+      closeVideoOverlay();
       cleanupVideo?.(); cleanupVideo = null;
       modal.querySelector('video')?.pause();
       destroyPdfDocument(pdf);
@@ -190,7 +311,12 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
     }
     function keydown(event) {
       if (adjustment) return;
-      if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); close(); }
+      if (event.key === 'Escape') {
+        event.preventDefault(); event.stopImmediatePropagation();
+        if (videoOverlay) closeVideoOverlay();
+        else close();
+        return;
+      }
       if (event.key === 'Tab') {
         const buttons = [...modal.querySelectorAll('button, video, .document-pages')].filter(node => !node.disabled && node.getClientRects().length && !node.hidden);
         if (!buttons.length) return;
@@ -250,12 +376,23 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
       if (first) {
         status.textContent = `${rows.indexOf(first) + 1} / ${rows.length}`;
         currentPdfPage = first.page?.last || 1;
+        currentVideos = videosForEntry(first.page);
+        currentVideoSlide = first.page?.slide || currentPdfPage;
+        videoBtn.hidden = currentVideos.length === 0;
+        if (currentVideos.length > 0) {
+          videoBtn.textContent = currentVideos.length > 1 ? `▶ 本页视频(${currentVideos.length})` : '▶ 预览视频';
+        }
+      } else {
+        currentVideos = [];
+        videoBtn.hidden = true;
       }
       evict(); pump();
     }
     list.addEventListener('scroll', updateVisible, { passive: true });
     async function load() {
       status.onclick = null; status.textContent = '加载中...';
+      videoBtn.hidden = true; currentVideos = [];
+      closeVideoOverlay();
       cleanupVideo?.(); cleanupVideo = null;
       list.querySelector('video')?.pause(); list.replaceChildren();
       try {
@@ -263,13 +400,25 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
           ? loadSavedAnnotations(item, getSession(), controller.signal)
           : Promise.resolve({ strokes: new Map(), images: new Map() });
         if (/\.pdf(?:[?#]|$)/i.test(url) || local?.type === 'application/pdf' || /\.pdf$/i.test(local?.name || '')) {
-          let loadedAnnot;
-          [pdf, loadedAnnot] = await Promise.all([
+          const videosPromise = !local
+            ? loadEmbeddedVideos(url, controller.signal)
+            : Promise.resolve({ conversion: null, videos: [] });
+          let loadedAnnot, loadedVideos;
+          [pdf, loadedAnnot, loadedVideos] = await Promise.all([
             openPdfDocument(url, { signal: controller.signal }),
-            annotPromise
+            annotPromise,
+            videosPromise
           ]);
           annotationsByPage = loadedAnnot.strokes;
           imagesByPage = loadedAnnot.images;
+          videoConversion = loadedVideos.conversion;
+          videosBySlide = new Map();
+          for (const v of (loadedVideos.videos || [])) {
+            const slideNum = Number(v?.slide) || 1;
+            const arr = videosBySlide.get(slideNum) || [];
+            arr.push(v);
+            videosBySlide.set(slideNum, arr);
+          }
           if (closed) return void destroyPdfDocument(pdf);
           const mapping = await loadPageMapping(url, pdf.numPages);
           if (closed) return;
@@ -306,7 +455,20 @@ export function createDocumentPreview(root, {getSession, onSaved, onOpenPrep} = 
               }catch(error){if(!closed)await showAppDialog({title:'无法调整课件',message:error.message,confirmText:'知道了',cancelText:null,root,signal:controller.signal});}
               finally{openingAdjustment=false;edit.disabled=false;}
             };
-            node.style.position='relative';node.append(canvas, ink, retry, edit); list.append(node); return row;
+            node.style.position='relative';
+            const pageVideos = videosForEntry(page);
+            if (pageVideos.length > 0) {
+              const vEntry = document.createElement('button');
+              vEntry.type = 'button';
+              vEntry.className = 'slide-video-entry';
+              vEntry.textContent = pageVideos.length > 1 ? `▶ 本页视频(${pageVideos.length})` : '▶ 预览视频';
+              vEntry.setAttribute('aria-label', `预览第 ${page.slide} 页视频`);
+              vEntry.onclick = () => openVideoOverlay(pageVideos, page.slide);
+              node.append(canvas, ink, retry, vEntry, edit);
+            } else {
+              node.append(canvas, ink, retry, edit);
+            }
+            list.append(node); return row;
           });
           const savedPhysical = Math.floor(Number(item?.playbackProgress?.page) || 0);
           const targetPhysical = currentPdfPage > 1 ? currentPdfPage : savedPhysical;
