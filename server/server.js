@@ -1098,7 +1098,8 @@ app.post(`${PATH_PREFIX}/api/courseware/:id/pages`, requireAuth, async (req, res
       {
         action: req.body?.action,
         page: req.body?.page,
-        firstPageDataUrl: req.body?.firstPageDataUrl
+        firstPageDataUrl: req.body?.firstPageDataUrl,
+        blankPageDataUrl: req.body?.blankPageDataUrl
       }
     );
     res.json({ ok: true, ...result });
@@ -1128,6 +1129,7 @@ app.post(`${PATH_PREFIX}/api/prep-board/to-pdf`, requireAuth, async (req, res, n
     const result = await coursewareStore.createPdfFromWhiteboard(req.user.id, {
       title: req.body?.title,
       firstPageDataUrl: req.body?.firstPageDataUrl,
+      blankPageDataUrl: req.body?.blankPageDataUrl,
       pageCount: req.body?.pageCount,
       coursewareId: req.body?.coursewareId
     });

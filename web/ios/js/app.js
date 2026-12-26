@@ -10,7 +10,15 @@ import {
   resolveStylusSlot,
   STYLUS_SHORTCUT_ACTIONS
 } from './stylusShortcuts.mjs?v=20261224-wacompan2';
-import { RecordingBoard } from './recordingBoard.mjs?v=20261224-wacompan2';
+import { RecordingBoard } from './recordingBoard.mjs?v=20261226-wbpat1';
+import {
+  WHITEBOARD_PATTERNS,
+  getWhiteboardPattern,
+  loadSavedWhiteboardPattern,
+  saveWhiteboardPattern,
+  drawWhiteboardPattern,
+  renderWhiteboardPatternDataUrl
+} from './whiteboardPatterns.mjs?v=20261226-wbpat1';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
 import { setupGlobalStylusCursor, showPenPosition, setShowPenPosition } from './stylusCursor.mjs?v=20261224-penpos1';
 import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261224-cwdock1';
@@ -5040,6 +5048,7 @@ const recordSession = {
   saveChain: Promise.resolve(),
   whiteboardDraft: null,
   whiteboardRunId: 0,
+  bgPattern: loadSavedWhiteboardPattern(),
   viewSaveTimer: 0,
   pendingViewSave: null,
   instantViewSnapshot: null,
@@ -5084,9 +5093,19 @@ function renderBlankWhiteboardPageCanvas() {
   canvas.width = 1600;
   canvas.height = 900;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawWhiteboardPattern(ctx, recordSession.bgPattern, canvas.width, canvas.height);
   canvas.hidden = false;
+}
+
+function isCurrentRecordPageEditableBg() {
+  const s = recordSession;
+  if (s.whiteboardActive) return true;
+  if (s.kind === 'whiteboard') return true;
+  if (s.kind === 'pdf' && s.item?.id) {
+    const inserted = Array.isArray(s.item.insertedPages) ? s.item.insertedPages : [];
+    if (inserted.includes(Number(s.page) || 1)) return true;
+  }
+  return false;
 }
 
 async function resolveAnnotateItemId(itemId, draft, { apiBase, token }) {
@@ -5095,13 +5114,14 @@ async function resolveAnnotateItemId(itemId, draft, { apiBase, token }) {
   if (draft.itemId) return draft.itemId;
   if (!draft.promise) {
     draft.promise = (async () => {
+      const blankPageDataUrl = renderWhiteboardPatternDataUrl(recordSession.bgPattern, 1600, 900);
       const res = await fetch(`${apiBase}/prep-board/to-pdf`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({ pageCount: 1 })
+        body: JSON.stringify({ pageCount: 1, blankPageDataUrl })
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.item?.id) throw new Error(data?.error || `HTTP ${res.status}`);
@@ -5432,12 +5452,13 @@ async function insertRecordPage() {
     session.board?.endActiveStroke(true);
     await Promise.all([flushCoursewareAnnotations(), flushCoursewareImagesSave()]);
 
-    // 若用户在空白白板上尚未落笔就直接点「插入页」，创建一个纯白 2 页 PDF（不合并笔迹）
+    // 若用户在空白白板上尚未落笔就直接点「插入页」，创建一个含所选底纹的 2 页 PDF（不合并笔迹）
+    const blankPageDataUrl = renderWhiteboardPatternDataUrl(session.bgPattern, 1600, 900);
     if (session.kind === 'whiteboard' && !session.item?.id) {
       const res = await fetch(`${state.apiBase}/prep-board/to-pdf`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}` },
-        body: JSON.stringify({ pageCount: 2 })
+        body: JSON.stringify({ pageCount: 2, blankPageDataUrl })
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.error || `生成失败（HTTP ${res.status}）`);
@@ -5447,14 +5468,15 @@ async function insertRecordPage() {
       }
       recordListItems = sortCoursewareItems([data.item, ...recordListItems.filter((it) => it.id !== data.item.id)]);
       await reloadRecordPdfAfterPageChange(data.item, data.targetPage || 2, data.revision);
-      toast('已生成 2 页空白 PDF 课件并跳至第 2 页');
+      const pName = getWhiteboardPattern(session.bgPattern).name;
+      toast(`已生成 2 页「${pName}」课件并跳至第 2 页`);
       return;
     }
 
     const oldPage = session.page || 1;
     const targetId = session.kind === 'image' ? session.imageIds[oldPage - 1] : session.item?.id;
     if (!targetId) throw new Error('当前课件不支持插入页面');
-    const body = { action: 'insert', page: session.kind === 'image' ? 1 : oldPage };
+    const body = { action: 'insert', page: session.kind === 'image' ? 1 : oldPage, blankPageDataUrl };
     if (session.kind === 'image') {
       body.firstPageDataUrl = captureCanvasJpeg($('recordImageCanvas'));
     }
@@ -5471,7 +5493,8 @@ async function insertRecordPage() {
       else recordListItems = sortCoursewareItems([data.item, ...recordListItems]);
     }
     await reloadRecordPdfAfterPageChange(data.item, data.targetPage || oldPage + 1, data.revision);
-    toast(data.converted ? '已将图片转为 2 页 PDF 课件并跳至第 2 页' : `已在第 ${oldPage} 页后插入空白页`);
+    const pName = getWhiteboardPattern(session.bgPattern).name;
+    toast(data.converted ? `已将图片转为 2 页 PDF 课件并附带「${pName}」页` : `已在第 ${oldPage} 页后插入「${pName}」页`);
   } catch (error) {
     toast(error?.message || '插入页失败，请重试', { warn: true, duration: 3500 });
   } finally {
@@ -6120,6 +6143,7 @@ async function startMicroLesson(item, { initialPage = 0, loadSavedPrep = false }
   session.infiniteBoard.setPenWidth(state.penWidth);
   session.infiniteBoard.setPenType(state.penType);
   session.infiniteBoard.setColor(session.pageBoard.color);
+  session.infiniteBoard.setPattern(session.bgPattern);
   session.infiniteBoard.setEnabled(false);
 
   if (session.kind === 'whiteboard') {
@@ -7019,7 +7043,7 @@ function drawRecordFrame() {
   if (session.whiteboardActive) {
     session.infiniteBoard.draw();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = getWhiteboardPattern(session.bgPattern).bg; ctx.fillRect(0, 0, canvas.width, canvas.height);
     const source = $('recordInfiniteCanvas');
     const fit = Math.min(canvas.width / source.width, canvas.height / source.height);
     ctx.drawImage(source, (canvas.width - source.width * fit) / 2, (canvas.height - source.height * fit) / 2, source.width * fit, source.height * fit);
@@ -7235,6 +7259,18 @@ function refreshRecordBar() {
     if (pageVids.length > 0) {
       $('recordPageVideosBtn').textContent = pageVids.length > 1 ? `▶ 本页视频(${pageVids.length})` : '▶ 本页视频';
     }
+  }
+  const canChangePattern = whiteboard || session.mode === 'annotate';
+  if ($('recordBgPattern')) {
+    const curPat = getWhiteboardPattern(session.bgPattern);
+    $('recordBgPattern').hidden = !canChangePattern;
+    $('recordBgPattern').disabled = session.busy || session.rendering;
+    $('recordBgPattern').classList.toggle('is-active', curPat.id !== 'blank');
+    $('recordBgPattern').title = `白板底纹：${curPat.name}（${curPat.subject}）`;
+  }
+  if ($('recordChalkWhite')) {
+    const showChalk = getWhiteboardPattern(session.bgPattern).isDark || board?.color === '#FFFFFF';
+    $('recordChalkWhite').hidden = !showChalk;
   }
   const canInsertPage = session.mode === 'annotate' && !whiteboard && (
     session.kind === 'whiteboard' || session.kind === 'pdf' || session.kind === 'image'
@@ -8154,6 +8190,140 @@ function bindRecordTools() {
   $('recordPageVideosAdd')?.addEventListener('click', () => {
     closePageVideosDialog();
     $('recordInsertImage')?.click();
+  });
+
+  async function replaceCurrentPagePattern(patternId) {
+    if (!session.item?.id || !state.apiBase || !state.token) return;
+    session.busy = true;
+    refreshRecordBar();
+    showOverlay(`正在切换为「${getWhiteboardPattern(patternId).name}」底纹…`);
+    try {
+      session.board?.endActiveStroke(true);
+      await Promise.all([flushCoursewareAnnotations(), flushCoursewareImagesSave()]);
+      const blankPageDataUrl = renderWhiteboardPatternDataUrl(patternId, 1600, 900);
+      const res = await fetch(`${state.apiBase}/courseware/${encodeURIComponent(session.item.id)}/pages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}` },
+        body: JSON.stringify({ action: 'replace-bg', page: session.page || 1, blankPageDataUrl })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || `切换底纹失败（HTTP ${res.status}）`);
+      if (data?.item?.id) {
+        const idx = recordListItems.findIndex((it) => it.id === data.item.id);
+        if (idx >= 0) recordListItems[idx] = { ...recordListItems[idx], ...data.item };
+      }
+      await reloadRecordPdfAfterPageChange(data.item, session.page || 1, data.revision);
+      toast(`本页底纹已切换为「${getWhiteboardPattern(patternId).name}」`);
+    } catch (error) {
+      toast(error?.message || '切换底纹失败，请重试', { warn: true });
+    } finally {
+      hideOverlay();
+      session.busy = false;
+      refreshRecordBar();
+    }
+  }
+
+  async function selectWhiteboardPattern(patternId) {
+    const pattern = getWhiteboardPattern(saveWhiteboardPattern(patternId));
+    session.bgPattern = pattern.id;
+    // 切换深色黑板时自动给暗灰笔切到粉笔白；切回浅色底纹时把粉笔白切回深红，避免看不清笔迹
+    const activeBoard = session.board;
+    if (pattern.isDark && activeBoard?.color === '#222222') {
+      activeBoard.setColor('#FFFFFF');
+    } else if (!pattern.isDark && activeBoard?.color === '#FFFFFF') {
+      activeBoard.setColor('#D00000');
+    }
+    if (session.whiteboardActive) {
+      session.infiniteBoard?.setPattern(pattern.id);
+      markRecordDirty();
+      refreshRecordBar();
+      toast(`白板底纹已切换为「${pattern.name}」`);
+      return;
+    }
+    if (session.kind === 'whiteboard') {
+      renderBlankWhiteboardPageCanvas();
+      markRecordBaseDirty();
+      refreshRecordBar();
+      toast(`白板底纹已切换为「${pattern.name}」`);
+      return;
+    }
+    if (isCurrentRecordPageEditableBg()) {
+      await replaceCurrentPagePattern(pattern.id);
+      return;
+    }
+    refreshRecordBar();
+    toast(`已设为「插入页」默认底纹：${pattern.name}（点「插入页」即可新增该底纹页）`);
+  }
+
+  function openWhiteboardPatternDialog() {
+    const dialog = $('recordPatternDialog');
+    const grid = $('recordPatternGrid');
+    const hint = $('recordPatternHint');
+    const foot = $('recordPatternFoot');
+    const insertNowBtn = $('recordPatternInsertNow');
+    if (!dialog || !grid) return;
+    const directEditable = isCurrentRecordPageEditableBg();
+    const canInsertNew = session.mode === 'annotate' && !session.whiteboardActive && (session.kind === 'pdf' || session.kind === 'image');
+    if (hint) {
+      hint.textContent = directEditable
+        ? '点击立即切换当前白板页底纹（不同学科按需选用，自动记忆）：'
+        : '当前页为原课件内容，选择底纹后点「插入页」或下方按钮即可在当前页后插入该学科底纹页：';
+    }
+    if (foot) foot.hidden = directEditable || !canInsertNew;
+    if (insertNowBtn) {
+      const cur = getWhiteboardPattern(session.bgPattern);
+      insertNowBtn.textContent = `用「${cur.name}」底纹立即插入新页`;
+    }
+    grid.replaceChildren();
+    for (const p of WHITEBOARD_PATTERNS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `wb-pattern-item${p.id === session.bgPattern ? ' is-selected' : ''}`;
+      btn.dataset.patternId = p.id;
+      const thumb = document.createElement('canvas');
+      thumb.className = 'wb-pattern-thumb';
+      thumb.width = 240;
+      thumb.height = 135;
+      drawWhiteboardPattern(thumb.getContext('2d'), p.id, thumb.width, thumb.height);
+      const meta = document.createElement('div');
+      meta.className = 'wb-pattern-meta';
+      const strong = document.createElement('strong');
+      strong.textContent = p.name;
+      const tag = document.createElement('span');
+      tag.textContent = p.subject;
+      meta.append(strong, tag);
+      btn.append(thumb, meta);
+      btn.addEventListener('click', async () => {
+        if (directEditable) {
+          dialog.hidden = true;
+          await selectWhiteboardPattern(p.id);
+        } else {
+          session.bgPattern = saveWhiteboardPattern(p.id);
+          grid.querySelectorAll('.wb-pattern-item').forEach((el) => {
+            el.classList.toggle('is-selected', el.dataset.patternId === p.id);
+          });
+          if (insertNowBtn) insertNowBtn.textContent = `用「${p.name}」底纹立即插入新页`;
+          refreshRecordBar();
+        }
+      });
+      grid.appendChild(btn);
+    }
+    dialog.hidden = false;
+  }
+
+  $('recordBgPattern')?.addEventListener('click', () => {
+    if (session.busy || session.rendering) return;
+    openWhiteboardPatternDialog();
+  });
+  $('recordPatternClose')?.addEventListener('click', () => {
+    if ($('recordPatternDialog')) $('recordPatternDialog').hidden = true;
+  });
+  $('recordPatternDialog')?.addEventListener('click', (event) => {
+    if (event.target === $('recordPatternDialog')) $('recordPatternDialog').hidden = true;
+  });
+  $('recordPatternInsertNow')?.addEventListener('click', () => {
+    if ($('recordPatternDialog')) $('recordPatternDialog').hidden = true;
+    void insertRecordPage();
   });
   $('recordInsertLocal')?.addEventListener('click', () => {
     $('recordInsertDialog').hidden = true;
