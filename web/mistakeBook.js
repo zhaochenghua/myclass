@@ -198,7 +198,8 @@
       selectedClassId: '',
       selectedClassName: '',
       examMetaCache: new Map(), // examId -> { version, subjects }
-      examDataCache: new Map(), // `${examId}::${subjectId}::${classId}` -> { examName, subjectName, className, questions, students, imageMap }
+      examDataCache: new Map(), // `${examId}::${subjectId}::${classId}` -> bundle | null
+      noPaperExamIds: new Set(), // 未上传试题的考试 ID 集合
       rosterStudents: [], // [{ key, studentId, name, code, score }]
       mode: 'student', // 'student' | 'class'
       includePartial: true,
@@ -342,15 +343,34 @@
     return payload?.data ?? payload;
   }
 
+  function hasRealQuestionContent(rawStemHtml, rawOptions = []) {
+    if (hasRichOptionHtml(rawStemHtml)) return true;
+    for (const opt of Array.isArray(rawOptions) ? rawOptions : []) {
+      const html = String(opt?.html ?? opt?.content ?? '');
+      if (/<(?:img|svg|table)\b/i.test(html)) return true;
+      const text = stripText(html).replace(/^[\.\、:：\s]+|[\.\、:：\s]+$/g, '');
+      const title = String(opt?.title ?? '').trim();
+      if (text && text.toUpperCase() !== title.toUpperCase()) return true;
+    }
+    return false;
+  }
+
   function collectPaperQuestions(tree) {
     const out = [];
     function walk(nodes, section) {
       for (const node of Array.isArray(nodes) ? nodes : []) {
         if (!node || typeof node !== 'object') continue;
         const pq = node.paper_question;
-        const hasStem = Boolean(pq?.question?.stem?.content || (pq?.question?.option_groups || []).length);
+        const q = pq?.question;
+        const rawOpts = [];
+        for (const group of Array.isArray(q?.option_groups) ? q.option_groups : []) {
+          for (const opt of Array.isArray(group?.options) ? group.options : []) {
+            rawOpts.push({ title: opt?.title, content: opt?.content });
+          }
+        }
+        const hasRealContent = Boolean(pq && hasRealQuestionContent(q?.stem?.content, rawOpts));
         const children = Array.isArray(node.children) ? node.children : [];
-        if (hasStem) {
+        if (hasRealContent) {
           out.push({ node, section });
         } else if (children.length) {
           walk(children, String(node.question_title || section || '').trim());
@@ -549,6 +569,7 @@
                   <span>参考答案位置</span>
                   <select id="mbAnswerMode">
                     <option value="end" selected>文末汇总（推荐重做）</option>
+                    <option value="endPage">文末汇总（另起一页）</option>
                     <option value="inline">紧跟每题下方</option>
                     <option value="none">不显示答案</option>
                   </select>
@@ -1055,6 +1076,7 @@
       state.chenji.exams = res.exams || [];
       state.chenji.examMetaCache.clear();
       state.chenji.examDataCache.clear();
+      state.chenji.noPaperExamIds.clear();
       state.chenji.rosterStudents = [];
       state.chenji.checkedStudentKeys.clear();
       state.chenji.activeStudentKey = '';
@@ -1282,13 +1304,17 @@
     listEl.innerHTML = exams.map(ex => {
       const id = String(ex.id);
       const checked = state.chenji.checkedExamIds.has(id);
+      const isNoPaper = state.chenji.noPaperExamIds.has(id);
       const cacheKeyPrefix = `${id}::`;
-      const isCached = [...state.chenji.examDataCache.keys()].some(k => k.startsWith(cacheKeyPrefix) && k.endsWith(`::${state.chenji.selectedClassName}`));
+      const isCached = !isNoPaper && [...state.chenji.examDataCache.entries()].some(([k, v]) => v && k.startsWith(cacheKeyPrefix) && k.endsWith(`::${state.chenji.selectedClassName}`));
+      const rightTag = isNoPaper
+        ? '<span class="mb-exam-tag" style="color:#ffd166">未上传试题</span>'
+        : (isCached ? '<span class="mb-exam-tag" style="color:var(--accent)">已缓存</span>' : (ex.gradeName ? `<span class="mb-exam-tag">${escapeHtml(ex.gradeName)}</span>` : ''));
       return `
         <label class="mb-exam-item${checked ? ' is-checked' : ''}">
           <input type="checkbox" data-exam-id="${escapeHtml(id)}" ${checked ? 'checked' : ''}>
           <span class="mb-exam-name" title="${escapeHtml(ex.name)}">${escapeHtml(ex.name)}</span>
-          ${isCached ? '<span class="mb-exam-tag" style="color:var(--accent)">已缓存</span>' : (ex.gradeName ? `<span class="mb-exam-tag">${escapeHtml(ex.gradeName)}</span>` : '')}
+          ${rightTag}
         </label>
       `;
     }).join('') || '<p class="class-help" style="margin:0.3rem 0">暂无考试</p>';
@@ -1341,7 +1367,12 @@
 
     const tree = sheet?.question_answer_detail?.questions;
     const collected = collectPaperQuestions(tree);
-    if (!collected.length) return null;
+    if (!collected.length) {
+      state.chenji.noPaperExamIds.add(String(exam.id));
+      state.chenji.examDataCache.set(cacheKey, null);
+      renderChenjiExamList();
+      return null;
+    }
 
     const paperQuestions = collected.map(({ node, section }, idx) => {
       const pq = node.paper_question || {};
@@ -1494,10 +1525,17 @@
       return [];
     }
     const bundles = [];
+    const skippedNoPaper = [];
     for (let i = 0; i < exams.length; i++) {
       const prefix = exams.length > 1 ? `[${i + 1}/${exams.length}] ` : '';
       const bundle = await ensureExamLoaded(exams[i], prefix);
       if (bundle) bundles.push(bundle);
+      else if (state.chenji.noPaperExamIds.has(String(exams[i].id))) skippedNoPaper.push(exams[i].name);
+    }
+    if (skippedNoPaper.length) {
+      const msg = `已跳过未上传试题的考试：${skippedNoPaper.join('、')}`;
+      setChenjiStatus(msg, !bundles.length);
+      notify(msg, bundles.length ? 'info' : 'error');
     }
     return bundles;
   }
@@ -1547,15 +1585,17 @@
           || (state.chenji.includePartial && info.status === 'p')
           || (state.chenji.includeBlank && info.status === 'b');
         if (!pick) return;
-        const multiExam = bundles.length > 1;
         const cleanStem = sanitizeHtml(pq.stemHtml, bundle.imageMap);
+        const cleanOptions = filterImportedOptions(pq.options, cleanStem, bundle.imageMap);
+        if (!hasRealQuestionContent(cleanStem, cleanOptions)) return;
+        const seqNo = seq++;
         items.push(makeQuestion({
           sharedKey: `cj:${bundle.examId}:${pq.questionId || pq.no}`,
-          originalIndex: seq++,
-          no: multiExam ? `${seq - 1}（原${pq.no}）` : pq.no,
-          source: `${bundle.examName} · 得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
+          originalIndex: seqNo,
+          no: String(seqNo),
+          source: `${bundle.examName} 原第${pq.no}题 · 得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
           stemHtml: cleanStem,
-          options: filterImportedOptions(pq.options, cleanStem, bundle.imageMap),
+          options: cleanOptions,
           answer: sanitizeHtml(pq.answer, bundle.imageMap),
           analysisHtml: sanitizeHtml(pq.analysisHtml, bundle.imageMap),
           classRate: pq.classRate,
@@ -1713,15 +1753,17 @@
         bundle.questions.forEach(pq => {
           const rateNum = Number.parseFloat(pq.classRate);
           if (Number.isFinite(rateNum) && rateNum >= threshold && threshold < 100) return;
-          const multiExam = bundles.length > 1;
           const cleanStem = sanitizeHtml(pq.stemHtml, bundle.imageMap);
+          const cleanOptions = filterImportedOptions(pq.options, cleanStem, bundle.imageMap);
+          if (!hasRealQuestionContent(cleanStem, cleanOptions)) return;
+          const seqNo = seq++;
           items.push(makeQuestion({
             sharedKey: `cj:${bundle.examId}:${pq.questionId || pq.no}`,
-            originalIndex: seq++,
-            no: multiExam ? `${seq - 1}（原${pq.no}）` : pq.no,
-            source: `${bundle.examName} · 班级得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
+            originalIndex: seqNo,
+            no: String(seqNo),
+            source: `${bundle.examName} 原第${pq.no}题 · 班级得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
             stemHtml: cleanStem,
-            options: filterImportedOptions(pq.options, cleanStem, bundle.imageMap),
+            options: cleanOptions,
             answer: sanitizeHtml(pq.answer, bundle.imageMap),
             analysisHtml: sanitizeHtml(pq.analysisHtml, bundle.imageMap),
             classRate: pq.classRate,
@@ -2312,7 +2354,7 @@
     block.innerHTML = `
       ${toolsHtml}
       <div class="mb-q-head">
-        <span class="mb-q-no">${escapeHtml(q.no)}.</span>
+        <span class="mb-q-no">${idx + 1}.</span>
         ${metaParts.join('')}
       </div>
       <div class="mb-q-stem">${q.stemHtml}</div>
@@ -2367,7 +2409,7 @@
     const selector = mode === 'page' ? '#mbCanvasStage .mb-q-block' : '#mbQuestionList .mb-q-list-item';
     const ghost = document.createElement('div');
     ghost.className = 'mb-drag-ghost';
-    ghost.textContent = `拖动调整：第 ${q.no} 题`;
+    ghost.textContent = `拖动调整：第 ${fromIdx + 1} 题`;
     ghost.style.left = `${e.clientX}px`;
     ghost.style.top = `${e.clientY}px`;
     document.body.appendChild(ghost);
@@ -2711,26 +2753,32 @@
       qHeights.set(q.id, h);
     });
 
-    // 测量文末参考答案项
+    // 测量文末参考答案项（支持文末紧接汇总与文末另起一页汇总，题号严格按重排后的 1, 2, 3... 对应）
     const answerItems = [];
     let answerTitleH = 0;
-    if (state.layout.answerMode === 'end') {
-      const ansList = doc.questions.filter(q => q.answer || (state.layout.showAnalysis && q.analysisHtml));
+    const isEndAnswer = state.layout.answerMode === 'end' || state.layout.answerMode === 'endPage';
+    const answerHeadingText = state.layout.answerMode === 'endPage' && doc.title
+      ? `参考答案与解析 · ${doc.title}`
+      : '参考答案与解析';
+    if (isEndAnswer) {
+      const ansList = doc.questions
+        .map((q, idx) => ({ q, displayNo: idx + 1 }))
+        .filter(({ q }) => q.answer || (state.layout.showAnalysis && q.analysisHtml));
       if (ansList.length) {
         const titleEl = document.createElement('div');
         titleEl.className = 'mb-answer-key-title';
         titleEl.style.width = `${contentW}px`;
-        titleEl.textContent = '参考答案与解析';
+        titleEl.textContent = answerHeadingText;
         stage.appendChild(titleEl);
         answerTitleH = Math.ceil(titleEl.getBoundingClientRect().height) + 6;
 
-        for (const q of ansList) {
+        for (const { q, displayNo } of ansList) {
           const itemEl = document.createElement('div');
           itemEl.className = 'mb-answer-key-item';
           itemEl.style.width = `${isTwoCol ? colW : contentW}px`;
           const parts = [];
-          if (q.answer) parts.push(`<strong>${escapeHtml(q.no)}.</strong> ${q.answer}`);
-          else parts.push(`<strong>${escapeHtml(q.no)}.</strong>`);
+          if (q.answer) parts.push(`<strong>${displayNo}.</strong> ${q.answer}`);
+          else parts.push(`<strong>${displayNo}.</strong>`);
           if (state.layout.showAnalysis && q.analysisHtml) parts.push(`<span style="color:#4b5563">（解析：${q.analysisHtml}）</span>`);
           itemEl.innerHTML = parts.join(' ');
           stage.appendChild(itemEl);
@@ -2740,7 +2788,7 @@
     }
 
     stage.innerHTML = '';
-    return { padPx, contentW, colW, headerH, footerH, qHeights, answerTitleH, answerItems };
+    return { padPx, contentW, colW, headerH, footerH, qHeights, answerTitleH, answerHeadingText, answerItems };
   }
 
   function paginateDocument(doc) {
@@ -2841,9 +2889,10 @@
       placeFlowItem({ kind: 'question', q, idx, total: doc.questions.length }, h, q.spanFull, q.pageBreakBefore);
     });
 
-    // 文末参考答案汇总
+    // 文末参考答案汇总（endPage 模式强制另起一页）
     if (m.answerItems.length) {
-      placeFlowItem({ kind: 'answerTitle' }, m.answerTitleH, true, false);
+      const startNewPageForAnswers = state.layout.answerMode === 'endPage';
+      placeFlowItem({ kind: 'answerTitle', text: m.answerHeadingText }, m.answerTitleH, true, startNewPageForAnswers);
       for (const ans of m.answerItems) {
         placeFlowItem({ kind: 'answerItem', html: ans.html }, ans.height, false, false);
       }
@@ -2987,7 +3036,7 @@
         <div class="mb-q-list-item${state.selectedQuestionId === q.id ? ' is-selected' : ''}" data-index="${idx}" data-qid="${escapeHtml(q.id)}">
           <div class="mb-q-list-top">
             <span class="mb-q-list-drag" title="按住拖动调整顺序">⠿</span>
-            <span class="mb-q-list-no">${escapeHtml(q.no)}.</span>
+            <span class="mb-q-list-no">${idx + 1}.</span>
             <span class="mb-q-list-snippet" title="${escapeHtml(snippet)}">${escapeHtml(snippet)}</span>
           </div>
           ${tags.length ? `<div class="mb-q-list-tags">${tags.join('')}</div>` : ''}
@@ -3118,7 +3167,7 @@
         if (item.kind === 'answerTitle') {
           const t = document.createElement('h2');
           t.className = 'mb-answer-key-title';
-          t.textContent = '参考答案与解析';
+          t.textContent = item.text || '参考答案与解析';
           return t;
         }
         if (item.kind === 'answerItem') {
@@ -3337,6 +3386,7 @@
       state.chenji.exams = [];
       state.chenji.examMetaCache.clear();
       state.chenji.examDataCache.clear();
+      state.chenji.noPaperExamIds.clear();
       state.chenji.rosterStudents = [];
       state.chenji.checkedExamIds.clear();
       state.chenji.checkedStudentKeys.clear();
