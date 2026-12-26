@@ -1,5 +1,6 @@
 import { TeachingBoard } from './teachingBoard.mjs?v=20261224-wacompan2';
 import { layoutPoint } from './orientation.mjs?v=20261221-fs1';
+import { drawInfiniteWhiteboardPattern, getWhiteboardPattern } from './whiteboardPatterns.mjs?v=20261226-wbpat1';
 
 function canvasToDataUrl(source) {
   if (typeof source?.toDataURL === 'function') {
@@ -24,6 +25,7 @@ export class RecordingBoard extends TeachingBoard {
     super({ canvas, emit: () => {}, onChange: changed, onHover: changed });
     this.ready = true;
     this.light = true;
+    this.patternId = 'blank';
     this.images = [];
     this.editImages = false;
     this.redoStack = [];
@@ -54,6 +56,12 @@ export class RecordingBoard extends TeachingBoard {
   setPenType(type) { this.finish(); this.penType = ['pen', 'calligraphy', 'highlighter'].includes(type) ? type : 'pen'; this.eraser = false; this.editImages = false; }
   setEraser(value) { this.finish(); this.eraser = value; this.editImages = false; }
   setPenWidth(width) { this.width = width; }
+  setPattern(patternId) {
+    const pattern = getWhiteboardPattern(patternId);
+    this.patternId = pattern.id;
+    this.light = !pattern.isDark;
+    this.draw();
+  }
   endActiveStroke() { this.finish(); this.pointers.clear(); }
   currentStrokes() { this.finish(); return structuredClone(this.strokes); }
   replaceStrokes(strokes) { this.strokes = structuredClone(strokes); this.redoStack = []; this.draw(); }
@@ -269,7 +277,14 @@ export class RecordingBoard extends TeachingBoard {
     this.onChange?.();
   }
 
-  drawBackground(ctx, { scale, x, y }) {
+  drawBackground(ctx, { r, scale, x, y }) {
+    drawInfiniteWhiteboardPattern(ctx, this.patternId, {
+      width: r?.width || 1600,
+      height: r?.height || 900,
+      scale,
+      offsetX: x,
+      offsetY: y
+    });
     for (const i of this.images || []) {
       ctx.drawImage(i.image, x + i.x * scale, y + i.y * scale, i.w * scale, i.h * scale);
       if (this.editImages && i === this.selected) {

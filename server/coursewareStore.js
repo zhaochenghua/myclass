@@ -1261,9 +1261,9 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     throw storageError(400, '页面图片格式暂不支持，请重试');
   }
 
-  function modifyPages(id, ownerUserId, { action, page = 1, firstPageDataUrl = '' } = {}) {
+  function modifyPages(id, ownerUserId, { action, page = 1, firstPageDataUrl = '', blankPageDataUrl = '' } = {}) {
     checkId(id);
-    if (!['insert', 'delete'].includes(action)) throw storageError(400, '无效页面操作');
+    if (!['insert', 'delete', 'replace-bg'].includes(action)) throw storageError(400, '无效页面操作');
     const pageNum = Number(page);
     if (!Number.isInteger(pageNum) || pageNum < 1 || pageNum > 100000) throw storageError(400, '页码无效');
     return mutate(async () => {
@@ -1278,9 +1278,9 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
       const ext = path.extname(pathname).toLowerCase();
       const { PDFDocument } = require('pdf-lib');
 
-      // 单张图片课件点「插入页」：原图转为第 1 页，后附空白第 2 页，升级为 2 页 PDF 课件
+      // 单张图片课件点「插入页」：原图转为第 1 页，后附空白/底纹第 2 页，升级为 2 页 PDF 课件
       if (IMAGE.has(ext)) {
-        if (action === 'delete') throw storageError(400, '至少保留 1 页，无法删除最后一页');
+        if (action !== 'insert') throw storageError(400, '至少保留 1 页，无法删除最后一页');
         const pdf = await PDFDocument.create();
         let embedded = null;
         const decoded = decodeDataUrlImage(firstPageDataUrl);
@@ -1294,7 +1294,12 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
         const pageH = Math.max(240, Math.min(3600, Math.round(pageW * (embedded.height / Math.max(1, embedded.width)))));
         const p1 = pdf.addPage([pageW, pageH]);
         p1.drawImage(embedded, { x: 0, y: 0, width: pageW, height: pageH });
-        pdf.addPage([pageW, pageH]);
+        const p2 = pdf.addPage([pageW, pageH]);
+        const bgDecoded = decodeDataUrlImage(blankPageDataUrl);
+        if (bgDecoded) {
+          const bgEmb = await embedImageIntoPdf(pdf, bgDecoded);
+          p2.drawImage(bgEmb, { x: 0, y: 0, width: pageW, height: pageH });
+        }
         const outBytes = await pdf.save();
         const pdfPath = path.join(root, `${id}.pdf`);
         const tmp = `${pdfPath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
@@ -1312,6 +1317,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
           size: outBytes.length,
           originalSize: outBytes.length,
           pageCount: 2,
+          insertedPages: [2],
           pageRevision: revision
         };
         delete updated.imageUrl;
@@ -1329,6 +1335,43 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
       const pdf = await PDFDocument.load(pdfBytes);
       const total = pdf.getPageCount();
       if (pageNum > total) throw storageError(400, '页码超出课件总页数');
+
+      // 更换空白/白板页底纹（保持页数、批注、插图与视频完全不变）
+      if (action === 'replace-bg') {
+        const { width, height } = pdf.getPage(pageNum - 1).getSize();
+        pdf.removePage(pageNum - 1);
+        const freshPage = pdf.insertPage(pageNum - 1, [width, height]);
+        const bgDecoded = decodeDataUrlImage(blankPageDataUrl);
+        if (bgDecoded) {
+          const bgEmb = await embedImageIntoPdf(pdf, bgDecoded);
+          freshPage.drawImage(bgEmb, { x: 0, y: 0, width, height });
+        }
+        const outBytes = await pdf.save();
+        const tmp = `${pdfPath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+        await fs.promises.writeFile(tmp, outBytes);
+        await fs.promises.rename(tmp, pdfPath);
+        const revision = Date.now();
+        const existingInserted = Array.isArray(item.insertedPages) ? item.insertedPages : [];
+        const insertedPages = [...new Set([...existingInserted, pageNum])].sort((a, b) => a - b);
+        const updated = {
+          ...item,
+          size: outBytes.length,
+          pageCount: pdf.getPageCount(),
+          pageRevision: revision,
+          insertedPages
+        };
+        items[index] = updated;
+        await saveIndex(items);
+        const { playbackByUser, playbackByClass, pinnedByUser, ...publicItem } = updated;
+        return {
+          item: publicItem,
+          converted: false,
+          pageCount: pdf.getPageCount(),
+          targetPage: pageNum,
+          revision
+        };
+      }
+
       if (action === 'delete' && total <= 1) throw storageError(400, '至少保留 1 页，无法删除最后一页');
       if (action === 'insert' && total >= 500) throw storageError(400, '课件页数已达上限');
 
@@ -1336,7 +1379,12 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
       let mapper;
       if (action === 'insert') {
         const { width, height } = pdf.getPage(pageNum - 1).getSize();
-        pdf.insertPage(pageNum, [width, height]);
+        const addedPage = pdf.insertPage(pageNum, [width, height]);
+        const bgDecoded = decodeDataUrlImage(blankPageDataUrl);
+        if (bgDecoded) {
+          const bgEmb = await embedImageIntoPdf(pdf, bgDecoded);
+          addedPage.drawImage(bgEmb, { x: 0, y: 0, width, height });
+        }
         targetPage = pageNum + 1;
         mapper = (p) => (p > pageNum ? p + 1 : p);
       } else {
@@ -1406,7 +1454,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     });
   }
 
-  async function createPdfFromWhiteboard(userId, { title = '', firstPageDataUrl = '', pageCount = 2, coursewareId = '' } = {}) {
+  async function createPdfFromWhiteboard(userId, { title = '', firstPageDataUrl = '', blankPageDataUrl = '', pageCount = 2, coursewareId = '' } = {}) {
     checkUserId(userId);
     const totalPages = Number(pageCount) === 1 ? 1 : 2;
     const { PDFDocument } = require('pdf-lib');
@@ -1415,18 +1463,26 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     const pageH = 540;
     const p1 = pdf.addPage([pageW, pageH]);
     const decoded = decodeDataUrlImage(firstPageDataUrl);
+    const bgDecoded = decodeDataUrlImage(blankPageDataUrl);
+    const bgEmbedded = bgDecoded ? await embedImageIntoPdf(pdf, bgDecoded) : null;
     if (decoded) {
       const embedded = await embedImageIntoPdf(pdf, decoded);
       const scale = Math.min(pageW / Math.max(1, embedded.width), pageH / Math.max(1, embedded.height));
       const drawW = embedded.width * scale;
       const drawH = embedded.height * scale;
       p1.drawImage(embedded, { x: (pageW - drawW) / 2, y: (pageH - drawH) / 2, width: drawW, height: drawH });
+    } else if (bgEmbedded) {
+      p1.drawImage(bgEmbedded, { x: 0, y: 0, width: pageW, height: pageH });
     }
     if (totalPages === 2) {
-      pdf.addPage([pageW, pageH]);
+      const p2 = pdf.addPage([pageW, pageH]);
+      if (bgEmbedded) {
+        p2.drawImage(bgEmbedded, { x: 0, y: 0, width: pageW, height: pageH });
+      }
     }
     const outBytes = await pdf.save();
     const revision = Date.now();
+    const wbInsertedPages = totalPages === 2 ? [1, 2] : [1];
 
     // 同一次白板会话内重复自动保存或升级为 2 页 PDF 时，原地更新已有课件避免生成重复条目。
     const targetId = String(coursewareId || '').trim();
@@ -1445,6 +1501,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
           ...item,
           size: outBytes.length,
           pageCount: totalPages,
+          insertedPages: wbInsertedPages,
           pageRevision: revision
         };
         items[index] = updated;
@@ -1467,9 +1524,19 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     try {
       await fs.promises.writeFile(tmp, outBytes);
       const item = await publish({ path: tmp }, `${cleanTitle}.pdf`, userId);
+      await mutate(async () => {
+        const items = await readIndex();
+        const cur = items.find((it) => it.id === item.id);
+        if (cur) {
+          cur.pageCount = totalPages;
+          cur.insertedPages = wbInsertedPages;
+          cur.pageRevision = revision;
+          await saveIndex(items);
+        }
+      });
       const { playbackByUser, playbackByClass, pinnedByUser, ...publicItem } = item;
       return {
-        item: { ...publicItem, pageCount: totalPages, pageRevision: revision },
+        item: { ...publicItem, pageCount: totalPages, insertedPages: wbInsertedPages, pageRevision: revision },
         converted: totalPages === 2,
         pageCount: totalPages,
         targetPage: totalPages,

@@ -2950,8 +2950,89 @@ button[data-tool-icon]::before {
 .preview-video-status { margin: 8px 12px; color: #fca5a5; font-size: 13px; text-align: center; }
 .cw-upload-divider { margin: 6px 2px 2px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.22); color: #94a3b8; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.02em; }
 #recordInsertImage,
-#recordPageVideosBtn {
+#recordPageVideosBtn,
+#recordBgPattern {
   white-space: nowrap;
+}
+#recordChalkWhite {
+  background: #ffffff;
+  border: 2px solid rgba(148, 163, 184, 0.7);
+}
+.wb-pattern-card {
+  max-width: 36rem;
+}
+.wb-pattern-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+@media (max-width: 480px) {
+  .wb-pattern-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.wb-pattern-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.45rem;
+  border-radius: 12px;
+  border: 1.5px solid rgba(148, 163, 184, 0.25);
+  background: rgba(15, 23, 42, 0.72);
+  color: #e2e8f0;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.12s ease;
+}
+.wb-pattern-item:active {
+  transform: scale(0.98);
+}
+.wb-pattern-item.is-selected {
+  border-color: #2dd4bf;
+  background: rgba(15, 118, 110, 0.28);
+  box-shadow: 0 0 0 1px rgba(45, 212, 191, 0.35);
+}
+.wb-pattern-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 7px;
+  display: block;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: #fff;
+}
+.wb-pattern-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 0 2px;
+}
+.wb-pattern-meta strong {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wb-pattern-meta span {
+  flex: 0 0 auto;
+  font-size: 0.68rem;
+  font-weight: 650;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.18);
+  color: #cbd5e1;
+}
+.wb-pattern-item.is-selected .wb-pattern-meta span {
+  background: rgba(45, 212, 191, 0.24);
+  color: #99f6e4;
+}
+.wb-pattern-foot {
+  margin-top: 0.8rem;
+}
+.wb-pattern-foot .btn {
+  width: 100%;
 }
 .tool.tool-video-accent { background: #0f766e !important; border-color: rgba(45, 212, 191, 0.45) !important; color: #ffffff !important; font-weight: 700; }
 .record-video-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; vertical-align: middle; background: rgba(45, 212, 191, 0.16); color: #5eead4; }

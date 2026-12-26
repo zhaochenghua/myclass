@@ -22,7 +22,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261226-vidins2" />
+    <link rel="stylesheet" href="./style.css?v=20261226-wbpat1" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -845,6 +845,7 @@
         <footer class="record-tools">
           <div class="annotation-bar record-pen-bar" id="recordPenBar">
             <div class="annotation-colors" id="recordColors">
+              <button class="annotation-color" id="recordChalkWhite" data-color="#FFFFFF" type="button" aria-label="粉笔白" hidden></button>
               <button class="annotation-color" data-color="#222222" type="button" aria-label="深灰色"></button>
               <button class="annotation-color" data-color="#E87500" type="button" aria-label="橙色"></button>
               <button class="annotation-color is-active" data-color="#D00000" type="button" aria-label="深红色"></button>
@@ -872,6 +873,7 @@
               <button class="tool" id="recordInsertImage" type="button" hidden>插图/微课</button>
               <button class="tool" id="recordEditImage" type="button" hidden>调整图片</button>
               <button class="tool tool-video-accent" id="recordPageVideosBtn" type="button" hidden>▶ 本页视频</button>
+              <button class="tool" id="recordBgPattern" type="button" hidden>底纹</button>
               <button class="tool" id="recordInsertPage" type="button" hidden>插入页</button>
               <button class="tool" id="recordDeletePage" type="button" hidden>删除页</button>
               <button class="tool" id="recordResetBoard" type="button" hidden>回到中心</button>
@@ -893,6 +895,21 @@
         <input type="file" id="recordVideoInput" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi,.3gp" hidden />
       </section>
     </main>
+
+    <!-- 白板学科底纹选择弹窗 -->
+    <div class="classroom-modal" id="recordPatternDialog" hidden>
+      <section class="classroom-card wb-pattern-card" role="dialog" aria-modal="true" aria-labelledby="recordPatternTitle">
+        <header class="user-menu-header">
+          <h2 id="recordPatternTitle">选择白板底纹</h2>
+          <button class="user-menu-close" id="recordPatternClose" type="button" aria-label="关闭">×</button>
+        </header>
+        <p class="cw-upload-hint" id="recordPatternHint">按学科选择合适底纹，备课白板、插入页与微课录制均可直接使用：</p>
+        <div class="wb-pattern-grid" id="recordPatternGrid"></div>
+        <div class="wb-pattern-foot" id="recordPatternFoot" hidden>
+          <button class="btn btn-primary" id="recordPatternInsertNow" type="button">用所选底纹立即插入新页</button>
+        </div>
+      </section>
+    </div>
 
     <!-- 插入图片 / 微课方式选择 -->
     <div class="classroom-modal" id="recordInsertDialog" hidden>
@@ -1198,7 +1215,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261224-webview74"></script>
-    <script src="./js/legacy-boot.js?v=20261226-vidins2" data-app-version="20261226-vidins2"></script>
+    <script src="./js/legacy-boot.js?v=20261226-wbpat1" data-app-version="20261226-wbpat1"></script>
   </body>
 </html>
 
