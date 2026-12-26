@@ -23,7 +23,7 @@ test('manual video insertion attaches to PDF pages, exposes metadata, remaps on 
   assert.ok(pdfItem.id);
 
   // Initially no videos in metadata
-  const initMeta = await (await fetch(`${server.base}${pdfItem.url}.metadata?embedded=1`)).json();
+  const initMeta = await (await fetch(new URL(`${pdfItem.url}.metadata?embedded=1`, server.base))).json();
   assert.deepEqual(initMeta.videos, []);
 
   // 2. Upload a local micro-lesson video onto page 2
@@ -46,13 +46,13 @@ test('manual video insertion attaches to PDF pages, exposes metadata, remaps on 
   assert.equal(inserted.videos.length, 1);
 
   // Verify public .metadata?embedded=1 exposes it for both preview and classroom playback
-  const meta1 = await (await fetch(`${server.base}${pdfItem.url}.metadata?embedded=1`)).json();
+  const meta1 = await (await fetch(new URL(`${pdfItem.url}.metadata?embedded=1`, server.base))).json();
   assert.equal(meta1.videos.length, 1);
   assert.equal(meta1.videos[0].slide, 2);
   assert.equal(meta1.videos[0].title, '气动夹爪实验微课');
 
   // Verify video stream endpoint serves the exact bytes
-  const streamRes = await fetch(`${server.base}${meta1.videos[0].url}`);
+  const streamRes = await fetch(new URL(meta1.videos[0].url, server.base));
   assert.equal(streamRes.status, 200);
   const streamed = Buffer.from(await streamRes.arrayBuffer());
   assert.deepEqual(streamed, fakeMp4);
