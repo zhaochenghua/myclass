@@ -3617,6 +3617,72 @@
     }).catch(() => {});
   }
 
+  function sanitizePrintFileName(raw) {
+    return String(raw || '')
+      .replace(/[\\/:*?"<>|\r\n]+/g, '_')
+      .replace(/[\s·•]+/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_|_$/g, '')
+      .slice(0, 96);
+  }
+
+  function compactExamTag() {
+    const checkedIds = state.chenji?.checkedExamIds;
+    if (!checkedIds || !checkedIds.size) return '';
+    const exams = getSubjectExams().filter(ex => checkedIds.has(String(ex.id)));
+    if (!exams.length) return '';
+    if (exams.length > 1) return `近${exams.length}场考试`;
+    return String(exams[0].name || '')
+      .replace(/^20\d{2}学年第[一二]学期/, '')
+      .trim()
+      .slice(0, 28);
+  }
+
+  function buildMistakePrintTitle({ printAllBatch = false, activeDocs = [] } = {}) {
+    const dateTag = todayStr();
+    const cls = String(state.chenji?.selectedClassName || '').trim();
+    const subj = String(state.chenji?.selectedSubjectName || '').trim();
+    const examTag = compactExamTag();
+
+    if (printAllBatch && activeDocs.length > 1) {
+      const parts = [
+        cls || '班级',
+        `${subj}批量错题集`,
+        `${activeDocs.length}人`,
+        examTag,
+        dateTag
+      ].filter(Boolean);
+      return sanitizePrintFileName(parts.join('_')) || `学生批量错题集_${dateTag}`;
+    }
+
+    const activeBatchDoc = Array.isArray(state.batchDocs) ? state.batchDocs[state.batchIndex] : null;
+    const rawTitle = String(state.title || '').trim();
+    const defaultSingleTitle = activeBatchDoc?.title || '';
+    const titleWasCustomized = Boolean(
+      rawTitle
+      && rawTitle !== '学生错题集（A4 打印版）'
+      && (!defaultSingleTitle || rawTitle !== defaultSingleTitle)
+    );
+
+    if (activeBatchDoc && !titleWasCustomized) {
+      const parts = [
+        cls,
+        activeBatchDoc.studentName,
+        activeBatchDoc.studentCode,
+        `${subj}错题集`,
+        examTag,
+        dateTag
+      ].filter(Boolean);
+      return sanitizePrintFileName(parts.join('_')) || `学生错题集_${dateTag}`;
+    }
+
+    const baseTitle = rawTitle || `${cls}${subj ? `_${subj}` : ''}错题集`;
+    const parts = [baseTitle];
+    if (examTag && !baseTitle.includes(examTag)) parts.push(examTag);
+    if (!baseTitle.includes(dateTag)) parts.push(dateTag);
+    return sanitizePrintFileName(parts.join('_')) || `学生错题集_${dateTag}`;
+  }
+
   function triggerPrint(printAllBatch = false) {
     if (!state.questions.length && !state.batchDocs?.length) {
       notify('请先添加或导入错题后再打印', 'error');
@@ -3633,10 +3699,16 @@
       });
     }
 
+    const prevDocTitle = document.title;
+    const restoreTitle = () => {
+      if (document.title !== prevDocTitle) document.title = prevDocTitle;
+    };
+
     const printStage = el('mbPrintAllStage');
     if (printAllBatch && Array.isArray(state.batchDocs) && state.batchDocs.length > 1 && printStage) {
       const activeDocs = state.batchDocs.filter(d => d.questions?.length);
       reportMistakePrintUsage(activeDocs.length);
+      document.title = buildMistakePrintTitle({ printAllBatch: true, activeDocs });
       const frag = document.createDocumentFragment();
       for (const doc of activeDocs) {
         const built = buildDocPagesFragment(doc, { interactive: false });
@@ -3646,9 +3718,13 @@
       printStage.appendChild(frag);
       document.body.classList.add('mb-printing-batch');
 
+      let cleaned = false;
       const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
         document.body.classList.remove('mb-printing-batch');
         printStage.innerHTML = '';
+        restoreTitle();
         window.removeEventListener('afterprint', cleanup);
       };
       window.addEventListener('afterprint', cleanup, { once: true });
@@ -3660,7 +3736,16 @@
     }
 
     reportMistakePrintUsage(1);
-    window.print();
+    document.title = buildMistakePrintTitle({ printAllBatch: false });
+    const cleanupSingle = () => {
+      restoreTitle();
+      window.removeEventListener('afterprint', cleanupSingle);
+    };
+    window.addEventListener('afterprint', cleanupSingle, { once: true });
+    requestAnimationFrame(() => {
+      window.print();
+      setTimeout(cleanupSingle, 1500);
+    });
   }
 
   window.MyClassMistakeBook = {
