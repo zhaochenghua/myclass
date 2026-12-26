@@ -6,6 +6,8 @@
   const MM_TO_PX = 96 / 25.4;
   const CHENJI_APP_ID = '5';
   const CHENJI_MODULE_URL = './ios/js/chenji.mjs?v=20261223-cjmatrix1';
+  const SHARED_OVERRIDES_KEY = 'myclass.mistakeBook.qOverrides.v1';
+  const MAX_STORED_OVERRIDES = 800;
 
   const DENSITY_PRESETS = {
     compact: { fontSize: 9.5, lineHeight: 1.32, gapPx: 6, marginMm: 9, imageScale: 92, defaultSpacePx: 0 },
@@ -36,6 +38,126 @@
   let classRefreshToken = 0;
   const imageDimCache = new Map(); // src -> { w, h }
   const imageProbePending = new Set();
+  const sharedQuestionOverrides = loadSharedOverridesFromStorage();
+
+  function loadSharedOverridesFromStorage() {
+    const map = new Map();
+    try {
+      const raw = localStorage.getItem(SHARED_OVERRIDES_KEY);
+      if (!raw) return map;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (k && v && typeof v === 'object') map.set(k, v);
+        }
+      }
+    } catch {}
+    return map;
+  }
+
+  function persistSharedOverridesToStorage() {
+    try {
+      const entries = [...sharedQuestionOverrides.entries()];
+      const trimmed = entries.length > MAX_STORED_OVERRIDES
+        ? entries.slice(entries.length - MAX_STORED_OVERRIDES)
+        : entries;
+      const out = {};
+      for (const [k, v] of trimmed) {
+        // 避免将超大 base64 题干写进 localStorage 撑爆配额；排版微调参数则完整持久化
+        const safeCopy = {
+          spanFull: Boolean(v.spanFull),
+          imageScale: Number(v.imageScale) || 100,
+          imageWidths: v.imageWidths || {},
+          imageOffsets: v.imageOffsets || {},
+          spacePx: v.spacePx === null || v.spacePx === undefined ? null : Number(v.spacePx),
+          updatedAt: v.updatedAt || Date.now()
+        };
+        if (typeof v.answer === 'string' && v.answer.length < 4000) safeCopy.answer = v.answer;
+        if (typeof v.analysisHtml === 'string' && v.analysisHtml.length < 8000) safeCopy.analysisHtml = v.analysisHtml;
+        if (typeof v.stemHtml === 'string' && v.stemHtml.length < 12000) safeCopy.stemHtml = v.stemHtml;
+        if (Array.isArray(v.options) && JSON.stringify(v.options).length < 6000) safeCopy.options = v.options;
+        out[k] = safeCopy;
+      }
+      localStorage.setItem(SHARED_OVERRIDES_KEY, JSON.stringify(out));
+    } catch {}
+  }
+
+  function clonePlain(obj) {
+    return obj && typeof obj === 'object' ? JSON.parse(JSON.stringify(obj)) : {};
+  }
+
+  function hasQuestionCustomAdjustment(q) {
+    if (!q) return false;
+    return Boolean(
+      q.spanFull
+      || (Number(q.imageScale) && Number(q.imageScale) !== 100)
+      || q.spacePx !== null
+      || (q.imageWidths && Object.keys(q.imageWidths).length > 0)
+      || (q.imageOffsets && Object.keys(q.imageOffsets).length > 0)
+      || q._contentEdited
+    );
+  }
+
+  function applyOverrideToQuestion(q, ov) {
+    if (!q || !ov || typeof ov !== 'object') return q;
+    if (ov.spanFull !== undefined) q.spanFull = Boolean(ov.spanFull);
+    if (ov.imageScale !== undefined) q.imageScale = Number(ov.imageScale) || 100;
+    if (ov.spacePx !== undefined) q.spacePx = ov.spacePx === null ? null : Number(ov.spacePx);
+    if (ov.imageWidths && typeof ov.imageWidths === 'object') q.imageWidths = clonePlain(ov.imageWidths);
+    if (ov.imageOffsets && typeof ov.imageOffsets === 'object') q.imageOffsets = clonePlain(ov.imageOffsets);
+    if (ov._contentEdited) {
+      if (typeof ov.stemHtml === 'string') q.stemHtml = ov.stemHtml;
+      if (Array.isArray(ov.options)) q.options = clonePlain(ov.options);
+      if (typeof ov.answer === 'string') q.answer = ov.answer;
+      if (typeof ov.analysisHtml === 'string') q.analysisHtml = ov.analysisHtml;
+      q._contentEdited = true;
+    }
+    return q;
+  }
+
+  function recordAndSyncSharedOverride(q) {
+    if (!q || !q.sharedKey) return;
+    if (!hasQuestionCustomAdjustment(q)) {
+      sharedQuestionOverrides.delete(q.sharedKey);
+    } else {
+      const ov = {
+        spanFull: Boolean(q.spanFull),
+        imageScale: Number(q.imageScale) || 100,
+        spacePx: q.spacePx === null || q.spacePx === undefined ? null : Number(q.spacePx),
+        imageWidths: clonePlain(q.imageWidths),
+        imageOffsets: clonePlain(q.imageOffsets),
+        _contentEdited: Boolean(q._contentEdited),
+        updatedAt: Date.now()
+      };
+      if (q._contentEdited) {
+        ov.stemHtml = q.stemHtml;
+        ov.options = clonePlain(q.options);
+        ov.answer = q.answer;
+        ov.analysisHtml = q.analysisHtml;
+      }
+      sharedQuestionOverrides.set(q.sharedKey, ov);
+    }
+    persistSharedOverridesToStorage();
+
+    // 实时同步到当前已批量生成的其他所有同学的同一道题
+    if (Array.isArray(state.batchDocs)) {
+      const latestOv = sharedQuestionOverrides.get(q.sharedKey);
+      for (const doc of state.batchDocs) {
+        for (const otherQ of doc.questions || []) {
+          if (otherQ === q || otherQ.sharedKey !== q.sharedKey) continue;
+          if (latestOv) {
+            applyOverrideToQuestion(otherQ, latestOv);
+          } else {
+            otherQ.spanFull = false;
+            otherQ.imageScale = 100;
+            otherQ.imageWidths = {};
+            otherQ.imageOffsets = {};
+            otherQ.spacePx = null;
+          }
+        }
+      }
+    }
+  }
 
   const state = {
     title: '学生错题集（A4 打印版）',
@@ -163,8 +285,9 @@
 
   function makeQuestion(raw) {
     const seq = nextQuestionSeq++;
-    return {
+    const q = {
       id: raw.id || `q-${Date.now()}-${seq}`,
+      sharedKey: String(raw.sharedKey || '').trim(),
       originalIndex: raw.originalIndex ?? seq,
       no: String(raw.no || seq).trim(),
       source: String(raw.source || '').trim(),
@@ -178,11 +301,16 @@
       examPaperW: Number(raw.examPaperW) || 0,
       spanFull: Boolean(raw.spanFull),
       imageScale: Number(raw.imageScale) || 100, // percentage multiplier on top of global imageScale
-      imageWidths: raw.imageWidths && typeof raw.imageWidths === 'object' ? { ...raw.imageWidths } : {},
-      imageOffsets: raw.imageOffsets && typeof raw.imageOffsets === 'object' ? JSON.parse(JSON.stringify(raw.imageOffsets)) : {},
+      imageWidths: raw.imageWidths && typeof raw.imageWidths === 'object' ? clonePlain(raw.imageWidths) : {},
+      imageOffsets: raw.imageOffsets && typeof raw.imageOffsets === 'object' ? clonePlain(raw.imageOffsets) : {},
       spacePx: raw.spacePx === undefined ? null : Number(raw.spacePx), // null = use global default
-      pageBreakBefore: Boolean(raw.pageBreakBefore)
+      pageBreakBefore: Boolean(raw.pageBreakBefore),
+      _contentEdited: Boolean(raw._contentEdited)
     };
+    if (q.sharedKey && sharedQuestionOverrides.has(q.sharedKey)) {
+      applyOverrideToQuestion(q, sharedQuestionOverrides.get(q.sharedKey));
+    }
+    return q;
   }
 
   function loadChenjiModule() {
@@ -696,10 +824,12 @@
         q.imageOffsets = {};
         q.spacePx = null;
         q.pageBreakBefore = false;
+        q._contentEdited = false;
+        recordAndSyncSharedOverride(q);
       }
       syncActiveBatchDoc();
       renderAll();
-      notify('已重置所有单题排版微调', 'info');
+      notify('已重置当前题目排版微调（并同步更新同题记忆）', 'info');
     });
 
     // 点击 A4 预览空白处取消当前选中题目
@@ -1420,6 +1550,7 @@
         const multiExam = bundles.length > 1;
         const cleanStem = sanitizeHtml(pq.stemHtml, bundle.imageMap);
         items.push(makeQuestion({
+          sharedKey: `cj:${bundle.examId}:${pq.questionId || pq.no}`,
           originalIndex: seq++,
           no: multiExam ? `${seq - 1}（原${pq.no}）` : pq.no,
           source: `${bundle.examName} · 得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
@@ -1585,6 +1716,7 @@
           const multiExam = bundles.length > 1;
           const cleanStem = sanitizeHtml(pq.stemHtml, bundle.imageMap);
           items.push(makeQuestion({
+            sharedKey: `cj:${bundle.examId}:${pq.questionId || pq.no}`,
             originalIndex: seq++,
             no: multiExam ? `${seq - 1}（原${pq.no}）` : pq.no,
             source: `${bundle.examName} · 班级得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
@@ -1719,6 +1851,8 @@
         target.answer = answer;
         target.analysisHtml = analysisHtml;
         target.spacePx = spacePx;
+        target._contentEdited = true;
+        recordAndSyncSharedOverride(target);
       }
       notify('题目已更新', 'success');
     } else {
@@ -1982,6 +2116,26 @@
     }
   }
 
+  function resolveManualImageWidth(entry, safeColW) {
+    if (entry === undefined || entry === null) return 0;
+    if (typeof entry === 'number') return entry > 0 ? entry : 0;
+    if (typeof entry === 'object' && Number(entry.w) > 0) {
+      const base = Number(entry.baseColW) || safeColW;
+      return Number(entry.w) * (safeColW / Math.max(1, base));
+    }
+    return 0;
+  }
+
+  function resolveImageOffset(entry, safeColW) {
+    if (!entry || typeof entry !== 'object') return { x: 0, y: 0 };
+    const base = Number(entry.baseColW) || safeColW;
+    const k = safeColW / Math.max(1, base);
+    return {
+      x: Math.round((Number(entry.x) || 0) * k),
+      y: Math.round((Number(entry.y) || 0) * k)
+    };
+  }
+
   function applySmartImageSizing(block, colW, q) {
     const imgs = Array.from(block.querySelectorAll('img'));
     if (!imgs.length) return;
@@ -2022,12 +2176,12 @@
       const nh = dim.h;
       img.dataset.mbSized = '1';
 
-      const off = q.imageOffsets?.[imgIdx];
-      const ox = Math.round(Number(off?.x) || 0);
-      const oy = Math.round(Number(off?.y) || 0);
+      const resolvedOff = resolveImageOffset(q.imageOffsets?.[imgIdx], safeColW);
+      const ox = resolvedOff.x;
+      const oy = resolvedOff.y;
 
-      // 若用户手动拖拽过本题该图宽度，优先使用手动宽度
-      const manualW = q.imageWidths && Number(q.imageWidths[imgIdx]);
+      // 若用户手动拖拽过本题该图宽度，优先使用手动宽度（按栏宽比例自适应）
+      const manualW = resolveManualImageWidth(q.imageWidths?.[imgIdx], safeColW);
       if (Number.isFinite(manualW) && manualW > 0) {
         const clampedW = Math.round(clampNum(manualW, 20, safeColW));
         const renderedH = Math.max(12, Math.round(clampedW * (nh / Math.max(1, nw))));
@@ -2298,9 +2452,9 @@
       img.parentNode.insertBefore(wrap, img);
       wrap.appendChild(img);
 
-      const off = q.imageOffsets?.[imgIdx];
-      const initOx = Math.round(Number(off?.x) || 0);
-      const initOy = Math.round(Number(off?.y) || 0);
+      const initOff = resolveImageOffset(q.imageOffsets?.[imgIdx], safeColW);
+      const initOx = initOff.x;
+      const initOy = initOff.y;
       const renderedH = Number(img.dataset.mbRenderH) || 60;
 
       if (isBlockImg) {
@@ -2320,15 +2474,16 @@
       handle.title = '拖动右下角调整图片大小，双击恢复自动大小';
       wrap.appendChild(handle);
 
-      // 双击图片主体恢复默认位置
+      // 双击图片主体恢复默认位置（并同步到其他同学的同题）
       img.addEventListener('dblclick', e => {
         e.preventDefault();
         e.stopPropagation();
         if (q.imageOffsets && q.imageOffsets[imgIdx]) {
           delete q.imageOffsets[imgIdx];
+          recordAndSyncSharedOverride(q);
           syncActiveBatchDoc();
           renderAll();
-          notify('已恢复该图片默认位置', 'info');
+          notify('已恢复该图片默认位置（已同步同题）', 'info');
         }
       });
 
@@ -2343,9 +2498,9 @@
         const scale = Math.max(0.2, currentPreviewScale || 1);
         const startClientX = e.clientX;
         const startClientY = e.clientY;
-        const curOff = q.imageOffsets?.[imgIdx];
-        const origOx = Math.round(Number(curOff?.x) || 0);
-        const origOy = Math.round(Number(curOff?.y) || 0);
+        const curOff = resolveImageOffset(q.imageOffsets?.[imgIdx], safeColW);
+        const origOx = curOff.x;
+        const origOy = curOff.y;
 
         const imgRect = img.getBoundingClientRect();
         const blockRect = block.getBoundingClientRect();
@@ -2397,7 +2552,8 @@
             return;
           }
           if (!q.imageOffsets || typeof q.imageOffsets !== 'object') q.imageOffsets = {};
-          q.imageOffsets[imgIdx] = { x: latestX, y: latestY };
+          q.imageOffsets[imgIdx] = { x: latestX, y: latestY, baseColW: safeColW };
+          recordAndSyncSharedOverride(q);
           syncActiveBatchDoc();
           scheduleRelayout();
         };
@@ -2412,9 +2568,10 @@
         e.stopPropagation();
         if (q.imageWidths && q.imageWidths[imgIdx] !== undefined) {
           delete q.imageWidths[imgIdx];
+          recordAndSyncSharedOverride(q);
           syncActiveBatchDoc();
           renderAll();
-          notify('已恢复该图片自动大小', 'info');
+          notify('已恢复该图片自动大小（已同步同题）', 'info');
         }
       });
 
@@ -2442,9 +2599,9 @@
           img.style.maxHeight = 'none';
           const newH = Math.round(latestW * aspect);
           img.dataset.mbRenderH = String(newH);
-          const curOff = q.imageOffsets?.[imgIdx];
-          if (curOff && Number(curOff.y)) {
-            applyImageOffsetLayout(wrap, img, imgIdx, Math.round(Number(curOff.x) || 0), Math.round(Number(curOff.y) || 0), newH);
+          const curOff = resolveImageOffset(q.imageOffsets?.[imgIdx], safeColW);
+          if (curOff.y) {
+            applyImageOffsetLayout(wrap, img, imgIdx, curOff.x, curOff.y, newH);
           }
           tip.textContent = `${latestW}px`;
         };
@@ -2457,7 +2614,8 @@
           wrap.classList.remove('is-resizing');
           document.body.classList.remove('mb-is-img-resizing');
           if (!q.imageWidths || typeof q.imageWidths !== 'object') q.imageWidths = {};
-          q.imageWidths[imgIdx] = latestW;
+          q.imageWidths[imgIdx] = { w: latestW, baseColW: safeColW };
+          recordAndSyncSharedOverride(q);
           syncActiveBatchDoc();
           scheduleRelayout();
         };
@@ -2480,16 +2638,21 @@
       [state.questions[idx + 1], state.questions[idx]] = [state.questions[idx], state.questions[idx + 1]];
     } else if (act === 'span') {
       q.spanFull = !q.spanFull;
+      recordAndSyncSharedOverride(q);
     } else if (act === 'img-') {
       q.imageScale = Math.max(30, (q.imageScale || 100) - 15);
+      recordAndSyncSharedOverride(q);
     } else if (act === 'img+') {
       q.imageScale = Math.min(130, (q.imageScale || 100) + 15);
+      recordAndSyncSharedOverride(q);
     } else if (act === 'sp-') {
       const cur = q.spacePx === null ? state.layout.defaultSpacePx : q.spacePx;
       q.spacePx = Math.max(0, cur - 16);
+      recordAndSyncSharedOverride(q);
     } else if (act === 'sp+') {
       const cur = q.spacePx === null ? state.layout.defaultSpacePx : q.spacePx;
       q.spacePx = Math.min(200, cur + 16);
+      recordAndSyncSharedOverride(q);
     } else if (act === 'brk') {
       q.pageBreakBefore = !q.pageBreakBefore;
     } else if (act === 'edit') {
@@ -2816,6 +2979,8 @@
       if (q.spanFull) tags.push('<span class="mb-mini-tag is-accent">通栏</span>');
       if (q.imageScale !== 100) tags.push(`<span class="mb-mini-tag">图${q.imageScale}%</span>`);
       if (q.imageOffsets && Object.keys(q.imageOffsets).length) tags.push('<span class="mb-mini-tag is-accent">已移图</span>');
+      if (q.imageWidths && Object.keys(q.imageWidths).length) tags.push('<span class="mb-mini-tag">已调图宽</span>');
+      if (q.sharedKey && sharedQuestionOverrides.has(q.sharedKey)) tags.push('<span class="mb-mini-tag is-accent" title="其他同学包含此题时自动沿用此排版">同题共享</span>');
       if (q.spacePx !== null) tags.push(`<span class="mb-mini-tag">留白${q.spacePx}px</span>`);
       if (q.pageBreakBefore) tags.push('<span class="mb-mini-tag is-accent">前换页</span>');
       return `
