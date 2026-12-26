@@ -2949,6 +2949,10 @@ button[data-tool-icon]::before {
 .preview-video-stage video { display: block; width: 100%; max-height: 70vh; background: #000; object-fit: contain; }
 .preview-video-status { margin: 8px 12px; color: #fca5a5; font-size: 13px; text-align: center; }
 .cw-upload-divider { margin: 6px 2px 2px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.22); color: #94a3b8; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.02em; }
+#recordInsertImage,
+#recordPageVideosBtn {
+  white-space: nowrap;
+}
 .tool.tool-video-accent { background: #0f766e !important; border-color: rgba(45, 212, 191, 0.45) !important; color: #ffffff !important; font-weight: 700; }
 .record-video-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; vertical-align: middle; background: rgba(45, 212, 191, 0.16); color: #5eead4; }
 .record-video-tag.is-pptx { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
