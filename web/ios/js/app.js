@@ -7227,7 +7227,7 @@ function refreshRecordBar() {
   $('recordWhiteboardButton').textContent = whiteboard ? '返回课件' : '白板';
   $('recordWhiteboardButton').disabled = session.rendering || session.busy;
   $('recordInsertImage').hidden = false;
-  $('recordInsertImage').textContent = session.mode === 'annotate' ? '插入图片/微课' : '插入图片';
+  $('recordInsertImage').textContent = session.mode === 'annotate' ? '插图/微课' : '插入图片';
   $('recordEditImage').hidden = !(board?.images?.length > 0);
   if ($('recordPageVideosBtn')) {
     const pageVids = videosOnCurrentRecordPage();
