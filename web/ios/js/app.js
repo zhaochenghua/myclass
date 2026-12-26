@@ -6518,22 +6518,39 @@ function syncRecordFloatTools() {
   for (const btn of $('recordFloatColors')?.querySelectorAll('button') || []) {
     btn.classList.toggle('is-active', btn.dataset.color === activeColor);
   }
+  const activePenType = (board && PEN_TYPES.includes(board.penType)) ? board.penType : state.penType;
+  for (const btn of $('recordFloatPenTypes')?.querySelectorAll('button') || []) {
+    const active = !board?.eraser && btn.dataset.penType === activePenType;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
   const widthIndex = PEN_WIDTH_LEVELS.indexOf(board?.penWidth ?? state.penWidth);
   for (const btn of $('recordFloatWidths')?.querySelectorAll('button') || []) {
     btn.classList.toggle('is-active', Number(btn.dataset.widthIndex) === widthIndex);
   }
   const hasStrokes = Boolean(board && board.count > 0);
+  const arcMode = board?.arcMode || null;
   for (const btn of panel.querySelectorAll('[data-float-action]')) {
     const action = btn.dataset.floatAction;
     if (action === 'pen') {
-      const active = Boolean(board?.penMode && !board?.eraser);
+      const active = Boolean(board?.penMode && !board?.eraser && !arcMode);
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    } else if (action === 'arc-three') {
+      const active = arcMode === 'three-point';
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    } else if (action === 'arc-center') {
+      const active = arcMode === 'center-radius';
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
     } else if (action === 'eraser') {
       const active = Boolean(board?.eraser);
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
-    } else if (action === 'undo' || action === 'clear') {
+    } else if (action === 'undo') {
+      btn.disabled = !hasStrokes && !board?.arcTool?.inProgress;
+    } else if (action === 'clear') {
       btn.disabled = !hasStrokes;
     } else if (action === 'redo') {
       btn.disabled = !board?.canRedo;
@@ -6543,6 +6560,26 @@ function syncRecordFloatTools() {
 function bindRecordFloatTools() {
   const host = $('recordFloatTools'), ball = $('recordFloatBall'), panel = $('recordFloatPanel');
   if (!host || !ball || !panel) return;
+  const setPanelOpen = open => {
+    panel.hidden = !open;
+    ball.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) syncRecordFloatTools();
+    clampRecordFloatTools();
+  };
+  const penTypes = $('recordFloatPenTypes');
+  if (penTypes) {
+    for (const type of PEN_TYPES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.penType = type;
+      btn.textContent = PEN_TYPE_LABELS[type] || type;
+      btn.title = `笔型：${btn.textContent}`;
+      btn.addEventListener('click', () => {
+        setAnnotationPenType(type);
+      });
+      penTypes.appendChild(btn);
+    }
+  }
   const widths = $('recordFloatWidths');
   if (widths) {
     PEN_WIDTH_LEVELS.forEach((width, index) => {
@@ -6580,10 +6617,17 @@ function bindRecordFloatTools() {
     const board = recordSession.board;
     const action = btn.dataset.floatAction;
     if (action === 'pen') {
+      board?.setArcMode?.(null);
       board?.setPenMode(true);
       board?.setEraser(false);
       markRecordDirty();
       refreshRecordBar();
+    } else if (action === 'arc-three' || action === 'arc-center') {
+      const targetMode = action === 'arc-three' ? 'three-point' : 'center-radius';
+      const next = board?.arcMode === targetMode ? null : targetMode;
+      board?.setArcMode?.(next);
+      refreshRecordBar();
+      if (next) setPanelOpen(false);
     } else if (action === 'eraser') {
       const next = !board?.eraser;
       board?.setPenMode(true);
@@ -6611,12 +6655,6 @@ function bindRecordFloatTools() {
       refreshRecordBar();
     }
   });
-  const setPanelOpen = open => {
-    panel.hidden = !open;
-    ball.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open) syncRecordFloatTools();
-    clampRecordFloatTools();
-  };
   $('recordFloatClose')?.addEventListener('click', () => setPanelOpen(false));
   let drag = null;
   ball.addEventListener('pointerdown', event => {
