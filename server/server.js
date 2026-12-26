@@ -989,6 +989,106 @@ app.put(`${PATH_PREFIX}/api/courseware/:id/images`, requireAuth, async (req, res
   } catch (error) { next(error); }
 });
 
+app.get(`${PATH_PREFIX}/api/courseware/:id/videos`, requireAuth, async (req, res, next) => {
+  try {
+    const item = await findVisibleCourseware(req.user, req.params.id);
+    if (!item) return res.status(404).json({ error: '课件不存在或无权查看' });
+    res.set('Cache-Control', 'no-store');
+    const { videos } = await coursewareStore.embeddedVideos(item);
+    res.json({
+      conversion: item.conversion || null,
+      videos: videos.map(({ file, filePath, ...video }) => video)
+    });
+  } catch (error) { next(error); }
+});
+
+app.post(`${PATH_PREFIX}/api/courseware/:id/videos`, requireAuth, upload.single('file'), async (req, res, next) => {
+  let transcodedPath = '';
+  try {
+    const item = await findVisibleCourseware(req.user, req.params.id);
+    if (!item) return res.status(404).json({ error: '课件不存在或无权编辑' });
+    if (guestAccounts.isTemporaryId(req.user.id) && item.userId !== req.user.id) {
+      return res.status(403).json({ error: '临时账号不能修改公共课件' });
+    }
+    const page = Number(req.body?.page || 1);
+    const requestedTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+
+    // 方式一：直接复用服务器上已有的视频课件（免重复上传）
+    const sourceCoursewareId = typeof req.body?.sourceCoursewareId === 'string' ? req.body.sourceCoursewareId.trim() : '';
+    if (!req.file && sourceCoursewareId) {
+      const sourceItem = await findVisibleCourseware(req.user, sourceCoursewareId);
+      if (!sourceItem || sourceItem.linkUrl) return res.status(404).json({ error: '源视频课件不存在' });
+      const srcPathName = new URL(sourceItem.url, 'http://localhost').pathname;
+      const srcExt = path.extname(srcPathName).toLowerCase();
+      if (!VIDEO_EXTENSIONS.has(srcExt)) return res.status(400).json({ error: '所选课件不是视频文件' });
+      const srcDiskFile = path.join(coursewareRoot, path.basename(srcPathName));
+      const result = await coursewareStore.addInsertedVideo(item, {
+        page,
+        title: requestedTitle || sourceItem.title || sourceItem.fileName || '',
+        filePath: srcDiskFile,
+        fileName: sourceItem.fileName || path.basename(srcPathName)
+      });
+      recordUsage(req.user, 'prepSaves', { uniqueId: `cw:${item.id}` });
+      return res.json({ ok: true, ...result });
+    }
+
+    // 方式二：上传本地视频或本机已录制的微课文件
+    if (!req.file) return res.status(400).json({ error: '请选择要插入的视频或微课文件' });
+    let currentPath = req.file.path;
+    let currentName = await resolveFriendlyUploadFileName(req.file.path, preferredCoursewareName(req.file, req.body));
+    let ext = path.extname(currentName).toLowerCase();
+    if (!VIDEO_EXTENSIONS.has(ext)) {
+      const mime = String(req.file.mimetype || '').toLowerCase();
+      if (mime.startsWith('video/webm')) { ext = '.webm'; currentName = `${currentName}.webm`; }
+      else if (mime.startsWith('video/quicktime')) { ext = '.mov'; currentName = `${currentName}.mov`; }
+      else if (mime.startsWith('video/')) { ext = '.mp4'; currentName = `${currentName}.mp4`; }
+      else return res.status(400).json({ error: '仅支持插入视频文件（MP4、MOV、WebM 等）' });
+    }
+    if (VIDEO_TRANSCODE_ENABLED) {
+      transcodedPath = path.join(tempRoot, `${crypto.randomUUID()}.inserted.mp4`);
+      try {
+        await transcodeVideoToMp4(currentPath, transcodedPath);
+        currentPath = transcodedPath;
+        currentName = `${path.basename(currentName, ext)}.mp4`;
+      } catch (error) {
+        console.warn('插入视频转码失败:', error.message);
+        if (error.code === 'FFMPEG_NOT_FOUND') {
+          throw publicError(503, '服务器未安装视频转码组件（ffmpeg），请联系管理员');
+        }
+        if (error.code === 'FFMPEG_TIMEOUT') {
+          throw publicError(422, '视频转码超时，请缩短或裁剪视频后重试');
+        }
+        throw publicError(422, '视频转码失败，请确认视频没有损坏后重试');
+      }
+    }
+    const result = await coursewareStore.addInsertedVideo(item, {
+      page,
+      title: requestedTitle,
+      filePath: currentPath,
+      fileName: currentName
+    });
+    recordUsage(req.user, 'prepSaves', { uniqueId: `cw:${item.id}` });
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    next(error);
+  } finally {
+    if (req.file?.path) await fs.promises.rm(req.file.path, { force: true }).catch(() => {});
+    if (transcodedPath) await fs.promises.rm(transcodedPath, { force: true }).catch(() => {});
+  }
+});
+
+app.delete(`${PATH_PREFIX}/api/courseware/:id/videos/:videoId`, requireAuth, async (req, res, next) => {
+  try {
+    const item = await findVisibleCourseware(req.user, req.params.id);
+    if (!item) return res.status(404).json({ error: '课件不存在或无权编辑' });
+    if (guestAccounts.isTemporaryId(req.user.id) && item.userId !== req.user.id) {
+      return res.status(403).json({ error: '临时账号不能修改公共课件' });
+    }
+    const result = await coursewareStore.removeInsertedVideo(item, req.params.videoId);
+    res.json({ ok: true, ...result });
+  } catch (error) { next(error); }
+});
+
 app.post(`${PATH_PREFIX}/api/courseware/:id/pages`, requireAuth, async (req, res, next) => {
   try {
     const isAdmin = req.user.role === 'admin';
@@ -1537,10 +1637,10 @@ app.get(`${PATH_PREFIX}/public/courseware/:file.metadata`, async (req, res, next
     if (!item) return res.sendStatus(404);
     res.setHeader('Cache-Control', 'no-cache');
     // PDF page mapping must stay fast even when an old PPTX needs extraction.
-    if (req.query.embedded === '1' && item.originalUrl?.endsWith('.pptx')) {
+    if (req.query.embedded === '1') {
       try {
         const { videos } = await coursewareStore.embeddedVideos(item);
-        res.json({ conversion: item.conversion || null, videos: videos.map(({ file, ...video }) => video) });
+        res.json({ conversion: item.conversion || null, videos: videos.map(({ file, filePath, ...video }) => video) });
       } catch (error) {
         console.warn('Embedded video metadata:', error.message);
         res.json({ conversion: item.conversion || null, videos: [], videoWarning: '内嵌视频提取失败，课件仍可正常翻页' });
@@ -1571,7 +1671,8 @@ app.get(`${PATH_PREFIX}/public/courseware/:file.video/:index`, async (req, res, 
     const video = videos[Number(req.params.index)];
     if (!video || !(await readCoursewareIndex()).some(entry => entry.id === item.id)) return res.sendStatus(404);
     res.set('Access-Control-Allow-Origin', '*');
-    res.sendFile(path.join(directory, video.file), { dotfiles: 'allow', acceptRanges: true });
+    res.set('Cache-Control', 'no-cache');
+    res.sendFile(video.filePath || path.join(directory, video.file), { dotfiles: 'allow', acceptRanges: true });
   } catch (error) { next(error); }
 });
 app.get(`${PATH_PREFIX}/public/courseware/:file.pdf`, async (req, res, next) => {

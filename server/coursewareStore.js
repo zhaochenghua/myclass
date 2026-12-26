@@ -480,6 +480,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
       // Wait for an in-progress lazy extraction before removing the last copy.
       await embeddedJobs.get(item.storageKey || item.id)?.catch(() => {});
       await fs.promises.rm(path.join(root, '.embedded', id), { recursive: true, force: true });
+      await fs.promises.rm(insertedVideosDir(id), { recursive: true, force: true });
       if (!item.linkUrl) {
         for (const ext of EXTENSIONS) await fs.promises.rm(path.join(root, `${id}${ext}`), { force: true });
         if (item.storageKey && !preparations.has(item.storageKey) && !remaining.some(entry => entry.storageKey === item.storageKey)) {
@@ -771,31 +772,188 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
     });
   }
 
-  async function embeddedVideos(item) {
-    if (!item?.originalUrl?.endsWith('.pptx')) return { videos: [] };
-    checkId(item.id);
-    const directory = item.storageKey ? path.join(objectDirectory(item.storageKey), 'embedded') : path.join(root, '.embedded', item.id);
-    const key = item.storageKey || item.id;
-    let task = embeddedJobs.get(key);
-    if (!task) {
-      task = (async () => {
-        try { return JSON.parse(await fs.promises.readFile(path.join(directory, 'videos.json'), 'utf8')); }
-        catch (error) { if (error.code !== 'ENOENT') throw error; }
-        await fs.promises.mkdir(path.dirname(directory), { recursive: true });
-        const staging = await fs.promises.mkdtemp(path.join(path.dirname(directory), '.videos-'));
-        try {
-          const videos = await extractPptxVideos(path.join(root, `${item.id}.pptx`), staging);
-          await fs.promises.rename(staging, directory);
-          return videos;
-        } finally { await fs.promises.rm(staging, { recursive: true, force: true }); }
-      })();
-      embeddedJobs.set(key, task);
+  const INSERTED_VIDEO_EXTS = new Set(['.mp4', '.m4v', '.mov', '.webm', '.wmv', '.avi', '.mpeg', '.mpg', '.3gp']);
+  const insertedVideosDir = id => path.join(root, '.inserted-videos', id);
+  const insertedVideosFile = id => path.join(insertedVideosDir(id), 'videos.json');
+
+  function slideForPage(item, page) {
+    const p = Number(page);
+    if (!Number.isInteger(p) || p < 1) return 1;
+    const statePages = item?.conversion?.statePages;
+    if (Array.isArray(statePages) && statePages.length >= p) {
+      const mapped = Number(statePages[p - 1]);
+      if (Number.isInteger(mapped) && mapped >= 1) return mapped;
     }
+    return p;
+  }
+
+  async function readInsertedVideos(id) {
+    checkId(id);
     try {
-      const videos = await task;
-      return { directory, videos: videos.map((video, index) => ({ ...video, index,
-        url: `${prefix}/public/courseware/${item.id}.video/${index}` })) };
-    } finally { if (embeddedJobs.get(key) === task) embeddedJobs.delete(key); }
+      const raw = JSON.parse(await fs.promises.readFile(insertedVideosFile(id), 'utf8'));
+      const list = Array.isArray(raw?.videos) ? raw.videos : [];
+      return list.filter(v =>
+        v && typeof v === 'object'
+        && typeof v.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(v.id)
+        && typeof v.file === 'string' && /^[a-zA-Z0-9._-]{1,120}$/.test(v.file)
+        && Number.isInteger(Number(v.slide)) && Number(v.slide) >= 1
+      ).map(v => ({
+        id: v.id,
+        slide: Number(v.slide),
+        file: v.file,
+        title: String(v.title || '').trim() || `第 ${Number(v.slide)} 页视频`,
+        size: Number(v.size) || 0,
+        createdAt: v.createdAt || ''
+      }));
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      return [];
+    }
+  }
+
+  async function writeInsertedVideos(id, videos) {
+    const dir = insertedVideosDir(id);
+    const target = insertedVideosFile(id);
+    if (!videos.length) {
+      await fs.promises.rm(dir, { recursive: true, force: true });
+      return;
+    }
+    await fs.promises.mkdir(dir, { recursive: true });
+    const tmp = `${target}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    await fs.promises.writeFile(tmp, JSON.stringify({ version: 1, videos }), { mode: 0o600 });
+    await fs.promises.rename(tmp, target);
+    const keepFiles = new Set(['videos.json', ...videos.map(v => v.file)]);
+    try {
+      for (const name of await fs.promises.readdir(dir)) {
+        if (!keepFiles.has(name)) await fs.promises.rm(path.join(dir, name), { force: true });
+      }
+    } catch { /* ignore */ }
+  }
+
+  async function remapInsertedVideos(id, slideMapper) {
+    const existing = await readInsertedVideos(id);
+    if (!existing.length) return;
+    const kept = [];
+    for (const v of existing) {
+      const nextSlide = slideMapper(Number(v.slide) || 1);
+      if (!Number.isInteger(nextSlide) || nextSlide < 1) continue;
+      kept.push({ ...v, slide: nextSlide });
+    }
+    await writeInsertedVideos(id, kept);
+  }
+
+  async function embeddedVideos(item) {
+    if (!item?.id || item.linkUrl) return { directory: '', videos: [] };
+    checkId(item.id);
+    let pptxDir = '';
+    let pptxEntries = [];
+    if (item.originalUrl?.endsWith('.pptx')) {
+      pptxDir = item.storageKey ? path.join(objectDirectory(item.storageKey), 'embedded') : path.join(root, '.embedded', item.id);
+      const key = item.storageKey || item.id;
+      let task = embeddedJobs.get(key);
+      if (!task) {
+        task = (async () => {
+          try { return JSON.parse(await fs.promises.readFile(path.join(pptxDir, 'videos.json'), 'utf8')); }
+          catch (error) { if (error.code !== 'ENOENT') throw error; }
+          await fs.promises.mkdir(path.dirname(pptxDir), { recursive: true });
+          const staging = await fs.promises.mkdtemp(path.join(path.dirname(pptxDir), '.videos-'));
+          try {
+            const videos = await extractPptxVideos(path.join(root, `${item.id}.pptx`), staging);
+            await fs.promises.rename(staging, pptxDir);
+            return videos;
+          } finally { await fs.promises.rm(staging, { recursive: true, force: true }); }
+        })();
+        embeddedJobs.set(key, task);
+      }
+      try {
+        const extracted = await task;
+        pptxEntries = (Array.isArray(extracted) ? extracted : []).map(video => ({
+          ...video,
+          source: 'pptx',
+          filePath: path.join(pptxDir, video.file)
+        }));
+      } finally { if (embeddedJobs.get(key) === task) embeddedJobs.delete(key); }
+    }
+    const insDir = insertedVideosDir(item.id);
+    const inserted = await readInsertedVideos(item.id);
+    const insertedEntries = inserted.map(video => ({
+      ...video,
+      source: 'inserted',
+      filePath: path.join(insDir, video.file)
+    }));
+    const combined = [...pptxEntries, ...insertedEntries];
+    return {
+      directory: pptxDir || insDir,
+      videos: combined.map((video, index) => ({
+        ...video,
+        index,
+        url: `${prefix}/public/courseware/${item.id}.video/${index}`
+      }))
+    };
+  }
+
+  async function addInsertedVideo(item, { page = 1, title = '', filePath = '', fileName = '' } = {}) {
+    if (!item || item.linkUrl) throw storageError(400, '该课件不支持插入视频');
+    const pathname = new URL(item.url, 'http://localhost').pathname;
+    if (!pathname.toLowerCase().endsWith('.pdf')) throw storageError(400, '仅 PDF 课件支持插入视频，可先点「插入页」升级为 PDF');
+    checkId(item.id);
+    const pageNum = Number(page);
+    if (!Number.isInteger(pageNum) || pageNum < 1 || pageNum > 100000) throw storageError(400, '页码无效');
+    if (!filePath) throw storageError(400, '缺少视频文件');
+    const stat = await fs.promises.stat(filePath).catch(() => null);
+    if (!stat || !stat.isFile() || stat.size <= 0) throw storageError(400, '视频文件无效');
+    if (stat.size > 1024 ** 3) throw storageError(413, '单个视频文件过大');
+    const rawExt = path.extname(String(fileName || filePath || '')).toLowerCase();
+    const ext = INSERTED_VIDEO_EXTS.has(rawExt) ? rawExt : '.mp4';
+    const slide = slideForPage(item, pageNum);
+    const stemTitle = path.basename(String(fileName || ''), path.extname(String(fileName || ''))).trim();
+    const cleanTitle = String(title || stemTitle || `第 ${slide} 页微课`)
+      .replace(/[\r\n]+/g, ' ')
+      .trim()
+      .slice(0, 80) || `第 ${slide} 页微课`;
+
+    const added = await mutate(async () => {
+      const existing = await readInsertedVideos(item.id);
+      if (existing.length >= 100) throw storageError(400, '该课件插入视频数量已达上限');
+      const videoId = `vid_${crypto.randomBytes(6).toString('hex')}`;
+      const destFile = `${videoId}${ext}`;
+      const dir = insertedVideosDir(item.id);
+      await fs.promises.mkdir(dir, { recursive: true });
+      const destPath = path.join(dir, destFile);
+      await fs.promises.copyFile(filePath, destPath);
+      const entry = {
+        id: videoId,
+        slide,
+        file: destFile,
+        title: cleanTitle,
+        size: stat.size,
+        createdAt: new Date().toISOString()
+      };
+      await writeInsertedVideos(item.id, [...existing, entry]);
+      return entry;
+    });
+
+    const { videos } = await embeddedVideos(item);
+    const publicVideos = videos.map(({ file, filePath: _fp, ...rest }) => rest);
+    const publicAdded = publicVideos.find(v => v.id === added.id) || null;
+    return { video: publicAdded, videos: publicVideos };
+  }
+
+  async function removeInsertedVideo(item, videoId) {
+    if (!item?.id || item.linkUrl) throw storageError(400, '该课件不支持视频管理');
+    checkId(item.id);
+    const cleanId = String(videoId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(cleanId)) throw storageError(400, '视频编号无效');
+    const removed = await mutate(async () => {
+      const existing = await readInsertedVideos(item.id);
+      const next = existing.filter(v => v.id !== cleanId);
+      if (next.length === existing.length) throw storageError(404, '未找到该插入视频');
+      await writeInsertedVideos(item.id, next);
+      return true;
+    });
+    const { videos } = await embeddedVideos(item);
+    const publicVideos = videos.map(({ file, filePath: _fp, ...rest }) => rest);
+    return { removed, videos: publicVideos };
   }
 
   // -- 演讲者备注 ---------------------------------------------------------
@@ -1196,6 +1354,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
       await remapCoursewareImages(id, mapper);
 
       let nextConversion = item.conversion;
+      let videoSlideMapper = mapper;
       if (Array.isArray(item.conversion?.statePages) && item.conversion.statePages.length === total) {
         const statePages = item.conversion.statePages.slice();
         if (action === 'insert') {
@@ -1204,16 +1363,19 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
           for (let i = pageNum; i < statePages.length; i += 1) statePages[i] = (Number(statePages[i]) || i + 1) + 1;
           statePages.splice(pageNum, 0, insertedSlide);
           nextConversion = { ...item.conversion, statePages, slideCount: Math.max(...statePages) };
+          videoSlideMapper = (s) => (s > curSlide ? s + 1 : s);
         } else {
           statePages.splice(pageNum - 1, 1);
           const unique = [...new Set(statePages)].sort((a, b) => a - b);
           const renumber = new Map(unique.map((s, idx) => [s, idx + 1]));
           const compacted = statePages.map(s => renumber.get(s) || 1);
           nextConversion = { ...item.conversion, statePages: compacted, slideCount: unique.length };
+          videoSlideMapper = (s) => renumber.get(s) || null;
         }
       } else {
         await remapNoteOverrides(id, mapper);
       }
+      await remapInsertedVideos(id, videoSlideMapper);
 
       const nextInserted = (Array.isArray(item.insertedPages) ? item.insertedPages : [])
         .map((p) => mapper(Number(p)))
@@ -1548,7 +1710,7 @@ function createCoursewareStore({ root, prefix, convertOfficeToPdf, listLimit = 0
 
   return { publish, list, remember, remove, rename, setPinned, readIndex, savePlayback, removeClassPlayback, removeOwner, hasLink, fileNotes,
     saveCoursewareImages, coursewareImageFile, readCoursewareImages, modifyPages, createPdfFromWhiteboard, exportAnnotatedPdf,
-    prepBoard, savePrepBoard, embeddedVideos, notes, saveNote, notesSupported, scanMissingFonts, regenerate };
+    prepBoard, savePrepBoard, embeddedVideos, addInsertedVideo, removeInsertedVideo, notes, saveNote, notesSupported, scanMissingFonts, regenerate };
 }
 
 module.exports = { createCoursewareStore };

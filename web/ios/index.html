@@ -24,7 +24,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261226-cjfix1" />
+    <link rel="stylesheet" href="./style.css?v=20261226-vidins1" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -829,7 +829,7 @@
                 </button>
                 <button class="float-btn" type="button" data-float-action="insert">
                   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5-8 8"/></svg>
-                  <span>插图</span>
+                  <span>插图/微课</span>
                 </button>
                 <button class="float-btn" type="button" data-float-action="reset">
                   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><polyline points="4 4 4 9 9 9"/></svg>
@@ -871,8 +871,9 @@
               <button class="tool" id="recordRedoButton" type="button" disabled>重做</button>
               <button class="tool" id="recordClearButton" data-tool-icon="clear" type="button">清空</button>
               <button class="tool" id="recordWhiteboardButton" type="button" hidden>白板</button>
-              <button class="tool" id="recordInsertImage" type="button" hidden>插入图片</button>
+              <button class="tool" id="recordInsertImage" type="button" hidden>插入图片/微课</button>
               <button class="tool" id="recordEditImage" type="button" hidden>调整图片</button>
+              <button class="tool tool-video-accent" id="recordPageVideosBtn" type="button" hidden>▶ 本页视频</button>
               <button class="tool" id="recordInsertPage" type="button" hidden>插入页</button>
               <button class="tool" id="recordDeletePage" type="button" hidden>删除页</button>
               <button class="tool" id="recordResetBoard" type="button" hidden>回到中心</button>
@@ -891,17 +892,18 @@
           </div>
         </footer>
         <input type="file" id="recordImageInput" accept="image/*" hidden />
+        <input type="file" id="recordVideoInput" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi,.3gp" hidden />
       </section>
     </main>
 
-    <!-- 插入图片方式选择：手机相册裁剪 / 服务器课件局部截取 / 晨计学生答题图 -->
+    <!-- 插入图片 / 微课方式选择 -->
     <div class="classroom-modal" id="recordInsertDialog" hidden>
       <section class="classroom-card cw-upload-card" role="dialog" aria-modal="true" aria-labelledby="recordInsertTitle">
         <header class="user-menu-header">
-          <h2 id="recordInsertTitle">插入图片</h2>
+          <h2 id="recordInsertTitle">插入图片 / 微课</h2>
           <button class="user-menu-close" id="recordInsertClose" type="button" aria-label="关闭">×</button>
         </header>
-        <p class="cw-upload-hint">支持框选裁剪或直接插入课堂典型素材：</p>
+        <p class="cw-upload-hint" id="recordInsertHint">支持插入图片素材，或将本地视频/微课挂载到当前课件页，上课时翻到该页即可直接播放：</p>
         <div class="cw-upload-options">
           <button class="btn menu-tile" id="recordInsertLocal" type="button">
             <span class="menu-tile-icon tone-emerald" aria-hidden="true">
@@ -924,6 +926,49 @@
             <span class="menu-tile-text"><strong>从晨计平台插入</strong><small>选考试、班级和有图主观题，预览并插入学生答题</small></span>
             <span class="menu-tile-arrow" aria-hidden="true">›</span>
           </button>
+          <div class="cw-upload-divider" id="recordInsertVideoDivider">插入视频 / 微课（上课时本页播放）</div>
+          <button class="btn menu-tile" id="recordInsertVideoLocal" type="button">
+            <span class="menu-tile-icon tone-violet" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>
+            </span>
+            <span class="menu-tile-text"><strong>本地视频 / 微课文件</strong><small>上传 MP4、MOV、WebM 等视频到当前课件页，上课时直接播放</small></span>
+            <span class="menu-tile-arrow" aria-hidden="true">›</span>
+          </button>
+          <button class="btn menu-tile" id="recordInsertVideoLibrary" type="button">
+            <span class="menu-tile-icon tone-emerald" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7 20h11a2 2 0 0 0 2-2V8"/><polygon points="8.5 8 13 10 8.5 12 8.5 8" fill="currentColor" stroke="none"/></svg>
+            </span>
+            <span class="menu-tile-text"><strong>已存微课 / 课件视频</strong><small>直接选择本机已录制微课或服务器视频课件挂载到本页</small></span>
+            <span class="menu-tile-arrow" aria-hidden="true">›</span>
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <!-- 从已存微课 / 服务器视频课件中选择并插入到当前页 -->
+    <div class="classroom-modal" id="recordVideoPickerDialog" hidden>
+      <section class="classroom-card" role="dialog" aria-modal="true" aria-labelledby="recordVideoPickerTitle">
+        <header class="user-menu-header">
+          <h2 id="recordVideoPickerTitle">选择微课 / 视频</h2>
+          <button class="user-menu-close" id="recordVideoPickerClose" type="button" aria-label="关闭">×</button>
+        </header>
+        <div class="record-library-list" id="recordVideoPickerList"></div>
+        <video class="record-library-video" id="recordVideoPickerPreview" controls playsinline hidden></video>
+        <p class="footnote" id="recordVideoPickerHint">点击「预览」可先试看，点击「插入本页」即可挂载到当前课件页。</p>
+      </section>
+    </div>
+
+    <!-- 当前页已挂载的视频：支持预览与删除 -->
+    <div class="classroom-modal" id="recordPageVideosDialog" hidden>
+      <section class="classroom-card" role="dialog" aria-modal="true" aria-labelledby="recordPageVideosTitle">
+        <header class="user-menu-header">
+          <h2 id="recordPageVideosTitle">本页视频</h2>
+          <button class="user-menu-close" id="recordPageVideosClose" type="button" aria-label="关闭">×</button>
+        </header>
+        <video class="record-library-video" id="recordPageVideosPlayer" controls playsinline hidden></video>
+        <div class="record-library-list" id="recordPageVideosList"></div>
+        <div class="record-page-videos-foot">
+          <button class="btn btn-primary" id="recordPageVideosAdd" type="button">+ 继续插入视频 / 微课</button>
         </div>
       </section>
     </div>
@@ -1155,7 +1200,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261124-artpen2"></script>
     <script src="../board-sync.js?v=20261224-webview74"></script>
-    <script src="./js/legacy-boot.js?v=20261226-cjfix1" data-app-version="20261226-cjfix1"></script>
+    <script src="./js/legacy-boot.js?v=20261226-vidins1" data-app-version="20261226-vidins1"></script>
   </body>
 </html>
 

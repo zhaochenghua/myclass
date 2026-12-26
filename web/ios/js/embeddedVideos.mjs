@@ -574,7 +574,7 @@ export function createEmbeddedVideos({ container, getContext, send, remote = fal
         const endpoint = new URL(next.url, location.href); endpoint.pathname += '.metadata'; endpoint.searchParams.set('embedded', '1');
         const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 120000);
         let response;
-        try { response = await fetch(endpoint, { signal: controller.signal }); } finally { clearTimeout(timer); }
+        try { response = await fetch(endpoint, { cache: 'no-store', signal: controller.signal }); } finally { clearTimeout(timer); }
         if (!response.ok) {
           if (response.status === 404) { if (epoch !== generation) return; metadata = { videos: [] }; }
           else throw new Error('metadata');

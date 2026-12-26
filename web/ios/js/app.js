@@ -15,7 +15,7 @@ import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './sty
 import { setupGlobalStylusCursor, showPenPosition, setShowPenPosition } from './stylusCursor.mjs?v=20261224-penpos1';
 import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261224-cwdock1';
 let lessonToolbars=[];
-import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261224-embedvid2';
+import { createEmbeddedVideos } from './embeddedVideos.mjs?v=20261226-vidins1';
 let embeddedVideoControls = null;
 import { createPresenter } from './presenter.mjs?v=20261222-prep2';
 let presenterControls = null;
@@ -25,7 +25,7 @@ import { createHomeNavigation } from './homeNav.mjs?v=20261217-home';
 import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewarePages.mjs?v=20261022-reader';
 import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261221-fs1';
 import { buildStoreZipBlob } from './simpleZip.mjs?v=20261223-batchops1';
-import { createDocumentPreview } from './documentPreview.mjs?v=20261225-vidprev1';
+import { createDocumentPreview } from './documentPreview.mjs?v=20261226-vidins1';
 import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261224-fix7';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261224-srvpdf1';
 import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
@@ -5021,6 +5021,8 @@ const recordSession = {
   rotate: new Map(),
   strokes: new Map(),
   pageImages: new Map(),
+  pageVideos: [],
+  videoConversion: null,
   board: null,
   recorder: null,
   compose: null,
@@ -5139,6 +5141,42 @@ function currentAnnotateTarget() {
     return id ? { id, page: 1, draft: null } : null;
   }
   return null;
+}
+
+function recordCurrentSlideNumber() {
+  const s = recordSession;
+  const p = Math.max(1, Number(s.page) || 1);
+  const statePages = s.videoConversion?.statePages || s.mapping?.statePages;
+  if (Array.isArray(statePages) && statePages.length >= p) {
+    const mapped = Number(statePages[p - 1]);
+    if (Number.isInteger(mapped) && mapped >= 1) return mapped;
+  }
+  return p;
+}
+
+function videosOnCurrentRecordPage() {
+  const s = recordSession;
+  if (s.whiteboardActive || !Array.isArray(s.pageVideos) || !s.pageVideos.length) return [];
+  const slide = recordCurrentSlideNumber();
+  return s.pageVideos.filter(v => Number(v?.slide) === slide);
+}
+
+async function fetchCoursewareVideos(itemId) {
+  if (!itemId || !state.apiBase || !state.token) return { conversion: null, videos: [] };
+  try {
+    const res = await fetch(`${state.apiBase}/courseware/${encodeURIComponent(itemId)}/videos`, {
+      headers: { Authorization: `Bearer ${state.token}` },
+      cache: 'no-store'
+    });
+    if (!res.ok) return { conversion: null, videos: [] };
+    const data = await res.json();
+    return {
+      conversion: data?.conversion || null,
+      videos: Array.isArray(data?.videos) ? data.videos : []
+    };
+  } catch {
+    return { conversion: null, videos: [] };
+  }
 }
 
 async function fetchCoursewareAnnotationsMap(itemId) {
@@ -5355,10 +5393,13 @@ async function reloadRecordPdfAfterPageChange(item, targetPage, revision) {
   session.rotate.clear();
   session.strokes.clear();
   session.pageImages.clear();
+  session.pageVideos = [];
+  session.videoConversion = null;
   $('recordTitle').textContent = item.title || item.fileName || '课件';
-  const [doc, savedData] = await Promise.all([
+  const [doc, savedData, videosData] = await Promise.all([
     openPdfDocument(recordPdfUrl(item, revision)),
-    item.id ? fetchCoursewareAnnotationsMap(item.id) : Promise.resolve({ strokes: new Map(), images: new Map() })
+    item.id ? fetchCoursewareAnnotationsMap(item.id) : Promise.resolve({ strokes: new Map(), images: new Map() }),
+    item.id ? fetchCoursewareVideos(item.id) : Promise.resolve({ conversion: null, videos: [] })
   ]);
   if (state.screen !== 'Record') {
     destroyPdfDocument(doc);
@@ -5367,6 +5408,8 @@ async function reloadRecordPdfAfterPageChange(item, targetPage, revision) {
   session.pdf = doc;
   session.pageCount = Math.max(1, doc.numPages || 1);
   session.mapping = await loadPageMapping(item.url, session.pageCount).catch(() => null);
+  session.pageVideos = videosData.videos || [];
+  session.videoConversion = videosData.conversion || null;
   for (const [pg, list] of savedData.strokes) session.strokes.set(pg, list);
   for (const [pg, list] of savedData.images) session.pageImages.set(pg, list);
   const nextPage = clamp(Number(targetPage) || 1, 1, session.pageCount);
@@ -6031,6 +6074,8 @@ async function startMicroLesson(item, { initialPage = 0, loadSavedPrep = false }
   session.rotate.clear();
   session.strokes.clear();
   session.pageImages.clear();
+  session.pageVideos = [];
+  session.videoConversion = null;
   session.busy = false;
   session.savedFile = null;
   session.annotateSessionId = newAnnotateSessionId();
@@ -6127,9 +6172,10 @@ async function startMicroLesson(item, { initialPage = 0, loadSavedPrep = false }
 
   $('recordTitle').textContent = item.title || item.fileName || '课件';
   try {
-    const [doc, savedData] = await Promise.all([
+    const [doc, savedData, videosData] = await Promise.all([
       openPdfDocument(recordPdfUrl(item)),
-      shouldLoadSaved && item.id ? fetchCoursewareAnnotationsMap(item.id) : Promise.resolve({ strokes: new Map(), images: new Map() })
+      shouldLoadSaved && item.id ? fetchCoursewareAnnotationsMap(item.id) : Promise.resolve({ strokes: new Map(), images: new Map() }),
+      isAnnotate && item.id ? fetchCoursewareVideos(item.id) : Promise.resolve({ conversion: null, videos: [] })
     ]);
     if (state.screen !== 'Record' || session.item !== item) {
       destroyPdfDocument(doc);
@@ -6138,6 +6184,8 @@ async function startMicroLesson(item, { initialPage = 0, loadSavedPrep = false }
     session.pdf = doc;
     session.pageCount = Math.max(1, doc.numPages || 1);
     session.mapping = await loadPageMapping(item.url, session.pageCount).catch(() => null);
+    session.pageVideos = videosData.videos || [];
+    session.videoConversion = videosData.conversion || null;
     if (state.screen !== 'Record' || session.item !== item) return;
     if (shouldLoadSaved) {
       for (const [pg, list] of savedData.strokes) session.strokes.set(pg, list);
@@ -7179,7 +7227,15 @@ function refreshRecordBar() {
   $('recordWhiteboardButton').textContent = whiteboard ? '返回课件' : '白板';
   $('recordWhiteboardButton').disabled = session.rendering || session.busy;
   $('recordInsertImage').hidden = false;
+  $('recordInsertImage').textContent = session.mode === 'annotate' ? '插入图片/微课' : '插入图片';
   $('recordEditImage').hidden = !(board?.images?.length > 0);
+  if ($('recordPageVideosBtn')) {
+    const pageVids = videosOnCurrentRecordPage();
+    $('recordPageVideosBtn').hidden = session.mode !== 'annotate' || whiteboard || pageVids.length === 0;
+    if (pageVids.length > 0) {
+      $('recordPageVideosBtn').textContent = pageVids.length > 1 ? `▶ 本页视频(${pageVids.length})` : '▶ 本页视频';
+    }
+  }
   const canInsertPage = session.mode === 'annotate' && !whiteboard && (
     session.kind === 'whiteboard' || session.kind === 'pdf' || session.kind === 'image'
   );
@@ -7580,6 +7636,7 @@ function discardRecord() {
 function hasAnyPrepContent(session) {
   if ((session.board?.count || 0) > 0) return true;
   if (Array.isArray(session.board?.images) && session.board.images.length > 0) return true;
+  if (Array.isArray(session.pageVideos) && session.pageVideos.length > 0) return true;
   for (const [page, list] of session.strokes.entries()) {
     if (page === session.page) continue;
     if (Array.isArray(list) && list.length > 0) return true;
@@ -7645,6 +7702,17 @@ function exitRecord() {
   session.pdf = null;
   session.strokes.clear();
   session.pageImages.clear();
+  session.pageVideos = [];
+  session.videoConversion = null;
+  if ($('recordVideoPickerDialog')) $('recordVideoPickerDialog').hidden = true;
+  if ($('recordPageVideosDialog')) $('recordPageVideosDialog').hidden = true;
+  for (const vidId of ['recordVideoPickerPreview', 'recordPageVideosPlayer']) {
+    const p = $(vidId);
+    if (p) {
+      try { p.pause(); p.removeAttribute('src'); p.load(); } catch {}
+      p.hidden = true;
+    }
+  }
   session.loadedImagePages.clear();
   session.images.clear();
   session.rotate.clear();
@@ -7738,13 +7806,354 @@ function bindRecordTools() {
     else setRecordWhiteboard(true, session.mode === 'record' ? captureRecordPicture() : null);
   });
   const currentImageBoard = () => (session.whiteboardActive ? session.infiniteBoard : session.pageBoard);
+  let videoPickerPreviewUrl = '';
+  function resetVideoPickerPreview() {
+    const player = $('recordVideoPickerPreview');
+    if (player) {
+      try { player.pause(); player.removeAttribute('src'); player.load(); } catch {}
+      player.hidden = true;
+    }
+    if (videoPickerPreviewUrl) {
+      URL.revokeObjectURL(videoPickerPreviewUrl);
+      videoPickerPreviewUrl = '';
+    }
+  }
+  function closeVideoPickerDialog() {
+    if ($('recordVideoPickerDialog')) $('recordVideoPickerDialog').hidden = true;
+    resetVideoPickerPreview();
+  }
+  function closePageVideosDialog() {
+    if ($('recordPageVideosDialog')) $('recordPageVideosDialog').hidden = true;
+    const player = $('recordPageVideosPlayer');
+    if (player) {
+      try { player.pause(); player.removeAttribute('src'); player.load(); } catch {}
+      player.hidden = true;
+    }
+  }
+
+  async function insertVideoIntoCurrentPage({ file = null, sourceCoursewareId = '', title = '' } = {}) {
+    if (session.mode !== 'annotate' || session.whiteboardActive) {
+      toast('请在手写备课的课件页中插入视频或微课', { warn: true });
+      return false;
+    }
+    if (!state.apiBase || !state.token) {
+      toast('登录状态已失效，请重新登录', { warn: true });
+      return false;
+    }
+    if (session.kind === 'image') {
+      toast('单张图片暂不支持挂载视频，请先点「插入页」转为 PDF 课件后再插入微课', { warn: true, duration: 4000 });
+      return false;
+    }
+    const target = currentAnnotateTarget();
+    if (!target) {
+      toast('请先打开一份课件再插入视频或微课', { warn: true });
+      return false;
+    }
+    const pageNum = Math.max(1, Number(target.page || session.page) || 1);
+    session.busy = true;
+    refreshRecordBar();
+    showOverlay(file ? '正在上传并处理视频，请稍候…' : '正在挂载视频到当前页…');
+    try {
+      const realId = await resolveAnnotateItemId(target.id, target.draft, {
+        apiBase: state.apiBase,
+        token: state.token
+      });
+      let res;
+      if (sourceCoursewareId) {
+        res = await fetch(`${state.apiBase}/courseware/${encodeURIComponent(realId)}/videos`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${state.token}`
+          },
+          body: JSON.stringify({
+            sourceCoursewareId,
+            page: pageNum,
+            title: title || ''
+          })
+        });
+      } else if (file) {
+        const form = new FormData();
+        form.append('file', file, file.name || '微课.mp4');
+        form.append('page', String(pageNum));
+        if (title) form.append('title', title);
+        if (file.name) form.append('fileName', file.name);
+        res = await fetch(`${state.apiBase}/courseware/${encodeURIComponent(realId)}/videos`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${state.token}` },
+          body: form
+        });
+      } else {
+        throw new Error('请选择要插入的视频或微课');
+      }
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || `插入视频失败（HTTP ${res.status}）`);
+      session.pageVideos = Array.isArray(data?.videos) ? data.videos : session.pageVideos;
+      setAnnotateSaveStatus('saved', '已自动保存');
+      refreshRecordBar();
+      const addedTitle = data?.video?.title || title || '视频';
+      toast(`已插入「${addedTitle}」到第 ${pageNum} 页，上课时翻到该页即可播放`, { duration: 3600 });
+      return true;
+    } catch (error) {
+      toast(error?.message || '插入视频失败', { warn: true, duration: 4000 });
+      return false;
+    } finally {
+      hideOverlay();
+      session.busy = false;
+      refreshRecordBar();
+    }
+  }
+
+  async function openRecordVideoPicker() {
+    const dialog = $('recordVideoPickerDialog');
+    const listEl = $('recordVideoPickerList');
+    if (!dialog || !listEl) return;
+    resetVideoPickerPreview();
+    listEl.innerHTML = '<p class="list-empty">正在读取已存微课与课件视频…</p>';
+    dialog.hidden = false;
+    try {
+      const [localEntries, serverItems] = await Promise.all([
+        microLessonLibrary.supported() ? microLessonLibrary.list().catch(() => []) : Promise.resolve([]),
+        (async () => {
+          if (state.coursewareClient) {
+            const fetched = await state.coursewareClient.list(classroom.currentClassId()).catch(() => null);
+            if (Array.isArray(fetched) && fetched.length) recordListItems = fetched;
+          }
+          return (recordListItems || []).filter(it => coursewarePreviewKind(it) === 'video' && !it.linkUrl);
+        })()
+      ]);
+      const combined = [
+        ...(localEntries || []).map(entry => ({
+          kind: 'local',
+          title: entry.title || entry.name || '已存微课',
+          meta: `${formatRecordTime(entry.durationMs)} · ${formatBytes(entry.size)}`,
+          badge: '已存微课',
+          entry
+        })),
+        ...(serverItems || []).map(item => ({
+          kind: 'server',
+          title: item.title || item.fileName || '视频课件',
+          meta: item.size ? formatBytes(item.size) : '服务器课件',
+          badge: '课件视频',
+          item
+        }))
+      ];
+      listEl.replaceChildren();
+      if (!combined.length) {
+        listEl.innerHTML = '<p class="list-empty">暂无已存微课或视频课件，可点「本地视频 / 微课文件」直接从相册或文件夹上传。</p>';
+        return;
+      }
+      for (const candidate of combined) {
+        const row = document.createElement('div');
+        row.className = 'record-library-item';
+        const info = document.createElement('div');
+        info.className = 'record-library-main';
+        const strong = document.createElement('strong');
+        strong.textContent = candidate.title;
+        const badge = document.createElement('span');
+        badge.className = 'record-video-tag';
+        badge.textContent = candidate.badge;
+        strong.appendChild(badge);
+        const small = document.createElement('small');
+        small.textContent = candidate.meta;
+        info.append(strong, small);
+
+        const actions = document.createElement('div');
+        actions.className = 'record-library-actions';
+        const previewBtn = document.createElement('button');
+        previewBtn.type = 'button';
+        previewBtn.className = 'pill';
+        previewBtn.textContent = '预览';
+        previewBtn.onclick = () => {
+          const player = $('recordVideoPickerPreview');
+          if (!player) return;
+          resetVideoPickerPreview();
+          if (candidate.kind === 'local' && candidate.entry?.blob) {
+            videoPickerPreviewUrl = URL.createObjectURL(candidate.entry.blob);
+            player.src = videoPickerPreviewUrl;
+          } else if (candidate.kind === 'server' && candidate.item?.url) {
+            player.src = candidate.item.url;
+          }
+          player.hidden = false;
+          player.play().catch(() => {});
+        };
+        const insertBtn = document.createElement('button');
+        insertBtn.type = 'button';
+        insertBtn.className = 'btn btn-primary';
+        insertBtn.textContent = '插入本页';
+        insertBtn.onclick = async () => {
+          closeVideoPickerDialog();
+          if (candidate.kind === 'local') {
+            const rawBlob = candidate.entry?.blob;
+            if (!rawBlob) { toast('该微课文件已失效', { warn: true }); return; }
+            const uploadFile = toShareableRecordFile(rawBlob, candidate.entry.name || candidate.title, rawBlob.type);
+            await insertVideoIntoCurrentPage({ file: uploadFile, title: candidate.title });
+          } else {
+            await insertVideoIntoCurrentPage({
+              sourceCoursewareId: candidate.item.id,
+              title: candidate.title
+            });
+          }
+        };
+        actions.append(previewBtn, insertBtn);
+        row.append(info, actions);
+        listEl.appendChild(row);
+      }
+    } catch (error) {
+      listEl.innerHTML = `<p class="list-empty">${error?.message || '读取视频列表失败'}</p>`;
+    }
+  }
+
+  function renderRecordPageVideosModal() {
+    const dialog = $('recordPageVideosDialog');
+    const listEl = $('recordPageVideosList');
+    const titleEl = $('recordPageVideosTitle');
+    const player = $('recordPageVideosPlayer');
+    if (!dialog || !listEl) return;
+    const list = videosOnCurrentRecordPage();
+    const slideNo = recordCurrentSlideNumber();
+    if (titleEl) titleEl.textContent = `第 ${slideNo} 页视频（${list.length}）`;
+    listEl.replaceChildren();
+    if (!list.length) {
+      if (player) {
+        try { player.pause(); player.removeAttribute('src'); player.load(); } catch {}
+        player.hidden = true;
+      }
+      listEl.innerHTML = '<p class="list-empty">本页暂无视频，可点击下方按钮插入视频或微课。</p>';
+      return;
+    }
+    const playVideoItem = (v) => {
+      if (!player || !v?.url) return;
+      let absUrl = v.url;
+      try { absUrl = new URL(v.url, new URL(session.item?.url || location.href, location.href)).href; } catch {}
+      player.src = absUrl;
+      player.hidden = false;
+      player.play().catch(() => {});
+    };
+    list.forEach((v, idx) => {
+      const row = document.createElement('div');
+      row.className = 'record-library-item';
+      const info = document.createElement('button');
+      info.type = 'button';
+      info.className = 'record-library-main';
+      const strong = document.createElement('strong');
+      strong.textContent = v.title || `第 ${slideNo} 页视频 ${idx + 1}`;
+      const tag = document.createElement('span');
+      tag.className = `record-video-tag${v.source === 'pptx' ? ' is-pptx' : ''}`;
+      tag.textContent = v.source === 'pptx' ? 'PPT原带' : '手动插入';
+      strong.appendChild(tag);
+      const small = document.createElement('small');
+      small.textContent = '点击播放预览 · 上课时翻到本页即可投屏播放';
+      info.append(strong, small);
+      info.onclick = () => playVideoItem(v);
+
+      const actions = document.createElement('div');
+      actions.className = 'record-library-actions';
+      const playBtn = document.createElement('button');
+      playBtn.type = 'button';
+      playBtn.className = 'pill';
+      playBtn.textContent = '播放';
+      playBtn.onclick = () => playVideoItem(v);
+      actions.appendChild(playBtn);
+
+      if (v.source === 'inserted' && v.id && session.item?.id) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'pill pill-danger';
+        delBtn.textContent = '删除';
+        delBtn.onclick = async () => {
+          const confirmed = await showAppDialog({
+            title: '移除本页视频',
+            message: `确定从第 ${slideNo} 页移除「${v.title || '视频'}」？`,
+            confirmText: '移除',
+            danger: true
+          });
+          if (confirmed !== true) return;
+          try {
+            const res = await fetch(`${state.apiBase}/courseware/${encodeURIComponent(session.item.id)}/videos/${encodeURIComponent(v.id)}`, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${state.token}` }
+            });
+            const data = await res.json().catch(() => null);
+            if (!res.ok) throw new Error(data?.error || `移除失败（HTTP ${res.status}）`);
+            session.pageVideos = Array.isArray(data?.videos) ? data.videos : [];
+            refreshRecordBar();
+            renderRecordPageVideosModal();
+            toast('已移除该视频');
+          } catch (error) {
+            toast(error?.message || '移除失败', { warn: true });
+          }
+        };
+        actions.appendChild(delBtn);
+      }
+      row.append(info, actions);
+      listEl.appendChild(row);
+    });
+    if (player && player.hidden && list[0]) {
+      playVideoItem(list[0]);
+    }
+  }
+
   $('recordInsertImage').addEventListener('click', () => {
     if (!currentImageBoard()) return;
+    const isAnnotate = session.mode === 'annotate' && !session.whiteboardActive;
+    if ($('recordInsertTitle')) $('recordInsertTitle').textContent = isAnnotate ? '插入图片 / 微课' : '插入图片';
+    if ($('recordInsertHint')) {
+      $('recordInsertHint').textContent = isAnnotate
+        ? '支持插入图片素材，或将本地视频/微课挂载到当前课件页，上课时翻到该页即可直接播放：'
+        : '支持框选裁剪或直接插入课堂典型素材：';
+    }
+    for (const id of ['recordInsertVideoDivider', 'recordInsertVideoLocal', 'recordInsertVideoLibrary']) {
+      if ($(id)) $(id).hidden = !isAnnotate;
+    }
     $('recordInsertDialog').hidden = false;
   });
   $('recordInsertClose')?.addEventListener('click', () => { $('recordInsertDialog').hidden = true; });
   $('recordInsertDialog')?.addEventListener('click', (event) => {
     if (event.target === $('recordInsertDialog')) $('recordInsertDialog').hidden = true;
+  });
+  $('recordInsertVideoLocal')?.addEventListener('click', () => {
+    $('recordInsertDialog').hidden = true;
+    if (session.kind === 'image') {
+      toast('单张图片暂不支持挂载视频，请先点「插入页」转为 PDF 课件后再插入微课', { warn: true, duration: 4000 });
+      return;
+    }
+    const input = $('recordVideoInput');
+    if (!input) return;
+    input.value = '';
+    input.click();
+  });
+  $('recordInsertVideoLibrary')?.addEventListener('click', () => {
+    $('recordInsertDialog').hidden = true;
+    if (session.kind === 'image') {
+      toast('单张图片暂不支持挂载视频，请先点「插入页」转为 PDF 课件后再插入微课', { warn: true, duration: 4000 });
+      return;
+    }
+    void openRecordVideoPicker();
+  });
+  $('recordVideoInput')?.addEventListener('change', async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    const cleanTitle = String(file.name || '').replace(/\.[^.]+$/, '').trim();
+    await insertVideoIntoCurrentPage({ file, title: cleanTitle });
+  });
+  $('recordVideoPickerClose')?.addEventListener('click', closeVideoPickerDialog);
+  $('recordVideoPickerDialog')?.addEventListener('click', (event) => {
+    if (event.target === $('recordVideoPickerDialog')) closeVideoPickerDialog();
+  });
+  $('recordPageVideosBtn')?.addEventListener('click', () => {
+    if (!$('recordPageVideosDialog')) return;
+    renderRecordPageVideosModal();
+    $('recordPageVideosDialog').hidden = false;
+  });
+  $('recordPageVideosClose')?.addEventListener('click', closePageVideosDialog);
+  $('recordPageVideosDialog')?.addEventListener('click', (event) => {
+    if (event.target === $('recordPageVideosDialog')) closePageVideosDialog();
+  });
+  $('recordPageVideosAdd')?.addEventListener('click', () => {
+    closePageVideosDialog();
+    $('recordInsertImage')?.click();
   });
   $('recordInsertLocal')?.addEventListener('click', () => {
     $('recordInsertDialog').hidden = true;
