@@ -31,9 +31,33 @@ const PEN_WIDTH_LEVELS = [4, 6, 9];
 // 只作用于大屏自己画的笔画（标注与黑板）；手持端 Android / iPhone 网页版
 // 仍按各自档位的全宽落笔，不受影响。
 const VIEWER_PEN_WIDTH_SCALE = 0.5;
-const PEN_WIDTH_ICONS = ['<line x1="6" y1="6" x2="42" y2="6" stroke-width="2"/>',
-  '<line x1="6" y1="6" x2="42" y2="6" stroke-width="4"/>',
-  '<line x1="6" y1="6" x2="42" y2="6" stroke-width="7"/>'];
+const PEN_MODE_META = {
+  solid: {
+    short: '实线',
+    title: '实线',
+    svg: '<line x1="3" y1="6" x2="33" y2="6" stroke-width="3"/>'
+  },
+  calligraphy: {
+    short: '钢笔',
+    title: '艺术钢笔（横细竖粗）',
+    svg: '<path d="M3 8.5 C10 2.5 16 9.5 23 5 S30 3 33 6" stroke-width="3"/>'
+  },
+  dashed: {
+    short: '虚线',
+    title: '虚线',
+    svg: '<line x1="3" y1="6" x2="33" y2="6" stroke-width="3" stroke-dasharray="6 4.5"/>'
+  },
+  dashdot: {
+    short: '点划',
+    title: '点划线',
+    svg: '<line x1="3" y1="6" x2="33" y2="6" stroke-width="3" stroke-dasharray="6 3.5 0.6 3.5"/>'
+  },
+  highlighter: {
+    short: '荧光',
+    title: '荧光笔',
+    svg: '<line x1="4" y1="6" x2="32" y2="6" stroke-width="8" opacity="0.58"/>'
+  }
+};
 // A document reload starts a new visit; a socket reconnect does not.
 let viewerJoinedThisPage = false;
 const state = {
@@ -229,6 +253,7 @@ const elements = {
   annotationMoreColorsButton: document.getElementById('annotationMoreColorsButton'),
   annotationMoreColorsMenu: document.getElementById('annotationMoreColorsMenu'),
   annotationColorsDropdown: document.getElementById('annotationColorsDropdown'),
+  annotationModeButton: document.getElementById('annotationModeButton'),
   annotationModeMenu: document.getElementById('annotationModeMenu'),
   annotationWidthButton: document.getElementById('annotationWidthButton'),
   blackboardWidthButton: document.getElementById('blackboardWidthButton'),
@@ -282,6 +307,7 @@ const elements = {
   blackboardMoreColorsMenu: document.getElementById('blackboardMoreColorsMenu'),
   blackboardColorsContainer: document.getElementById('blackboardColors'),
   blackboardColorsDropdown: document.getElementById('blackboardColorsDropdown'),
+  blackboardModeButton: document.getElementById('blackboardModeButton'),
   blackboardModeMenu: document.getElementById('blackboardModeMenu'),
   blackboardLineToggle: document.getElementById('blackboardLineToggle'),
   // 图片投屏
@@ -718,17 +744,26 @@ async function bootstrap() {
         elements.blackboardModeMenu.classList.add('is-open');
       });
     });
+    elements.blackboardModeButton?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setBlackboardMoreColorsOpen(false);
+      const open = elements.blackboardModeMenu.classList.toggle('is-open');
+      elements.blackboardModeButton.setAttribute('aria-expanded', String(open));
+      if (state.blackboard.tool !== 'pen') setBlackboardTool('pen');
+    });
     elements.blackboardModeMenu.querySelectorAll('.toolbar-dropdown-item').forEach((item) => {
       item.addEventListener('click', (e) => {
         e.stopPropagation();
         setBlackboardMode(item.dataset.mode);
         elements.blackboardModeMenu.classList.remove('is-open');
+        elements.blackboardModeButton?.setAttribute('aria-expanded', 'false');
       });
     });
     document.addEventListener('click', (e) => {
       const dropdown = elements.blackboardColorsDropdown;
       if (dropdown && !dropdown.contains(e.target)) {
         elements.blackboardModeMenu.classList.remove('is-open');
+        elements.blackboardModeButton?.setAttribute('aria-expanded', 'false');
         setBlackboardMoreColorsOpen(false);
       }
     });
@@ -748,16 +783,15 @@ async function bootstrap() {
     updateModeMenuIconColor(elements.annotationModeMenu, state.annotations.currentColor);
     updateModeMenuIconColor(elements.blackboardModeMenu, state.blackboard.currentColor);
     window.addEventListener('resize', resizeBlackboardCanvas);
-    // 黑板板擦光标跟踪（文档级，绕过 canvas 指针捕获）
-    document.addEventListener('pointermove', (event) => {
-      event = TouchCalibration.eventFor(event);
+    // 黑板板擦光标跟踪（文档级，绕过 canvas 指针捕获；同时响应 pointerdown 与 pointermove 以适配触摸屏/触摸板）
+    const trackBlackboardEraserCursor = (rawEvent) => {
+      const event = TouchCalibration.eventFor(rawEvent);
       if (!state.blackboard.active || state.blackboard.tool !== 'eraser') return;
-      elements.blackboardEraserCursor.style.left = event.clientX + 'px';
-      elements.blackboardEraserCursor.style.top = event.clientY + 'px';
-      const size = state.blackboard.eraserWidth;
-      elements.blackboardEraserCursor.style.width = size + 'px';
-      elements.blackboardEraserCursor.style.height = size + 'px';
-    });
+      if (event.pointerType === 'touch' && !event.isPrimary && !state.blackboard.activeStrokes.has(event.pointerId)) return;
+      updateEraserCursorPosition(elements.blackboardEraserCursor, event, state.blackboard.eraserWidth);
+    };
+    document.addEventListener('pointerdown', trackBlackboardEraserCursor);
+    document.addEventListener('pointermove', trackBlackboardEraserCursor);
     if (elements.penToolButton) {
       elements.penToolButton.addEventListener('click', () => setAnnotationTool('pen'));
     }
@@ -765,16 +799,15 @@ async function bootstrap() {
     elements.videoFitButton?.addEventListener('click', () => toggleVideoFitMode());
     elements.resetViewButton?.addEventListener('click', () => resetPresentationView());
     setupEraserSizeMenu(elements.annotationEraserButton, state.annotations, () => setAnnotationTool('eraser'), elements.annotationEraserCursor);
-    // 普通标注板擦光标跟踪（文档级，绕过 canvas 指针捕获）
-    document.addEventListener('pointermove', (event) => {
-      event = TouchCalibration.eventFor(event);
+    // 普通标注板擦光标跟踪（文档级，绕过 canvas 指针捕获；同时响应 pointerdown 与 pointermove 以适配触摸屏/触摸板）
+    const trackAnnotationEraserCursor = (rawEvent) => {
+      const event = TouchCalibration.eventFor(rawEvent);
       if (state.annotations.tool !== 'eraser') return;
-      elements.annotationEraserCursor.style.left = event.clientX + 'px';
-      elements.annotationEraserCursor.style.top = event.clientY + 'px';
-      const size = state.annotations.eraserWidth;
-      elements.annotationEraserCursor.style.width = size + 'px';
-      elements.annotationEraserCursor.style.height = size + 'px';
-    });
+      if (event.pointerType === 'touch' && !event.isPrimary && !state.annotations.activeStrokes.has(event.pointerId)) return;
+      updateEraserCursorPosition(elements.annotationEraserCursor, event, state.annotations.eraserWidth);
+    };
+    document.addEventListener('pointerdown', trackAnnotationEraserCursor);
+    document.addEventListener('pointermove', trackAnnotationEraserCursor);
     elements.undoAnnotationButton.addEventListener('click', undoAnnotationStroke);
     elements.clearAnnotationButton.addEventListener('click', clearAnnotations);
     elements.fullscreenButton.addEventListener('click', toggleFullscreen);
@@ -833,11 +866,19 @@ async function bootstrap() {
         menu.classList.add('is-open');
       });
     });
+    elements.annotationModeButton?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setMoreColorsOpen(false);
+      const open = elements.annotationModeMenu.classList.toggle('is-open');
+      elements.annotationModeButton.setAttribute('aria-expanded', String(open));
+      if (state.annotations.tool !== 'pen') setAnnotationTool('pen');
+    });
     elements.annotationModeMenu.querySelectorAll('.toolbar-dropdown-item').forEach((item) => {
       item.addEventListener('click', (e) => {
         e.stopPropagation();
         setAnnotationMode(item.dataset.mode);
         elements.annotationModeMenu.classList.remove('is-open');
+        elements.annotationModeButton?.setAttribute('aria-expanded', 'false');
       });
     });
     elements.annotationWidthButton?.addEventListener('click', (e) => {
@@ -852,12 +893,14 @@ async function bootstrap() {
       const dropdown = elements.annotationColorsDropdown;
       if (dropdown && !dropdown.contains(e.target)) {
         elements.annotationModeMenu.classList.remove('is-open');
+        elements.annotationModeButton?.setAttribute('aria-expanded', 'false');
         setMoreColorsOpen(false);
       }
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         elements.annotationModeMenu.classList.remove('is-open');
+        elements.annotationModeButton?.setAttribute('aria-expanded', 'false');
         setMoreColorsOpen(false);
       }
     });
@@ -4806,21 +4849,30 @@ function startAnnotationStroke(event) {
   event.preventDefault();
   // 开始画图的瞬间立即收起线型选择下拉，避免遮挡投屏画面
   elements.annotationModeMenu.classList.remove('is-open');
+  elements.annotationModeButton?.setAttribute('aria-expanded', 'false');
   setMoreColorsOpen(false);
   runCatching(() => elements.annotationCanvas.setPointerCapture(event.pointerId));
   const isEraser = state.annotations.tool === 'eraser';
   const isLine = !isEraser && state.annotations.lineMode;
+  if (isEraser) {
+    updateEraserCursorPosition(elements.annotationEraserCursor, event, state.annotations.eraserWidth);
+  }
   // 记下起笔时间，后续每个点带上相对时间戳，供速度笔锋计算线宽
   point.t = 0;
   point.p = pointerPressure(event);
   const page = currentCoursewarePage();
   const penAnchor = pageInkAnchor(page, state.annotations.penWidth);
+  const videoRect = currentVideoContentRect();
+  // 板擦实际擦除边长严格对齐屏幕显示的板擦光标 CSS 尺寸（按当前内容宽度折算到 2000 归一化基准）
+  const eraserStrokeWidth = videoRect && videoRect.width > 0
+    ? clamp((state.annotations.eraserWidth * 2000) / videoRect.width, 1, 8000)
+    : state.annotations.eraserWidth;
   state.annotations.activeStrokes.set(event.pointerId, {
     pointerId: event.pointerId,
     color: isEraser ? '#000' : state.annotations.currentColor,
     // 线宽 = 画笔档位 × 大屏系数 / 本页锚定缩放：同一页粗细一致，放大后落笔更细
     width: isEraser
-      ? state.annotations.eraserWidth
+      ? eraserStrokeWidth
       : Math.max(1, Math.min(200, state.annotations.penWidth * VIEWER_PEN_WIDTH_SCALE / penAnchor)),
     inkZoom: penAnchor,
     isEraser: isEraser,
@@ -4865,6 +4917,9 @@ function continueAnnotationStroke(event) {
   const stroke = state.annotations.activeStrokes.get(event.pointerId);
   if (!stroke) {
     return;
+  }
+  if (stroke.isEraser) {
+    updateEraserCursorPosition(elements.annotationEraserCursor, event, state.annotations.eraserWidth);
   }
   const point = pointerEventToSourcePoint(event);
   if (!point) {
@@ -5362,6 +5417,16 @@ function resetAnnotations() {
   updateAnnotationButtons();
 }
 
+function updateEraserCursorPosition(cursor, event, size) {
+  if (!cursor || !event) return;
+  if (Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+    cursor.style.left = event.clientX + 'px';
+    cursor.style.top = event.clientY + 'px';
+  }
+  cursor.style.width = size + 'px';
+  cursor.style.height = size + 'px';
+}
+
 function updateModeMenuIconColor(menu, color) {
   if (!menu) return;
   menu.querySelectorAll('svg line, svg path').forEach((shape) => {
@@ -5369,13 +5434,28 @@ function updateModeMenuIconColor(menu, color) {
   });
 }
 
+function renderModeIndicatorButton(button, mode, color, active) {
+  if (!button) return;
+  const key = Object.prototype.hasOwnProperty.call(PEN_MODE_META, mode) ? mode : 'solid';
+  const meta = PEN_MODE_META[key];
+  button.dataset.mode = key;
+  button.classList.toggle('is-active', !!active);
+  button.title = `笔刷：${meta.title}（点击切换）`;
+  button.setAttribute('aria-label', `笔刷：${meta.title}`);
+  const svg = button.querySelector('svg');
+  if (svg) {
+    svg.innerHTML = meta.svg;
+    svg.querySelectorAll('line, path').forEach((shape) => shape.setAttribute('stroke', color || '#f4fbff'));
+  }
+  const label = button.querySelector('.pen-mode-label');
+  if (label) label.textContent = meta.short;
+}
+
 function setAnnotationColor(color) {
   if (!color) {
     return;
   }
   state.annotations.currentColor = color;
-  // 切换颜色后回到默认实线：避免把上一次留下的虚线/点划线带进新课
-  state.annotations.mode = 'solid';
   setAnnotationTool('pen');
   updateAnnotationColorButtons();
   updateAnnotationModeButtons();
@@ -5383,17 +5463,25 @@ function setAnnotationColor(color) {
 }
 
 function setAnnotationMode(mode) {
-  state.annotations.mode = mode;
+  state.annotations.mode = Object.prototype.hasOwnProperty.call(PEN_MODE_META, mode) ? mode : 'solid';
+  setAnnotationTool('pen');
   updateAnnotationModeButtons();
 }
 
 function updateAnnotationModeButtons() {
-  if (!elements.annotationModeMenu) return;
-  elements.annotationModeMenu.querySelectorAll('.toolbar-dropdown-item[data-mode]').forEach((button) => {
-    const active = button.dataset.mode === state.annotations.mode;
-    button.classList.toggle('is-active', active);
-    button.setAttribute('aria-pressed', String(active));
-  });
+  if (elements.annotationModeMenu) {
+    elements.annotationModeMenu.querySelectorAll('.toolbar-dropdown-item[data-mode]').forEach((button) => {
+      const active = button.dataset.mode === state.annotations.mode;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+  }
+  renderModeIndicatorButton(
+    elements.annotationModeButton,
+    state.annotations.mode,
+    state.annotations.currentColor,
+    state.annotations.tool === 'pen'
+  );
 }
 
 /** 笔画粗细三档：图标上的三条线按当前档位高亮，不占用文字宽度 */
@@ -5624,6 +5712,7 @@ function updateAnnotationToolButtons() {
   } else {
     updateAnnotationColorButtons();
   }
+  updateAnnotationModeButtons();
   if (!isEraser) {
     elements.annotationEraserCursor.style.display = 'none';
   } else {
@@ -6694,12 +6783,20 @@ function startBlackboardStroke(event) {
 
   const isEraser = state.blackboard.tool === 'eraser';
   const isLine = !isEraser && state.blackboard.lineMode;
+  elements.blackboardModeMenu?.classList.remove('is-open');
+  elements.blackboardModeButton?.setAttribute('aria-expanded', 'false');
+  setBlackboardMoreColorsOpen(false);
+  if (isEraser) {
+    updateEraserCursorPosition(elements.blackboardEraserCursor, event, state.blackboard.eraserWidth);
+  }
   point.t = 0;
   point.p = pointerPressure(event);
+  const boardScale = Math.max(0.05, Number(state.blackboard.scale) || 1);
   state.blackboard.activeStrokes.set(event.pointerId, {
     pointerId: event.pointerId,
     color: isEraser ? blackboardCanvasColor() : state.blackboard.currentColor,
-    width: isEraser ? state.blackboard.eraserWidth
+    // 黑板缩放时将板擦屏幕像素除以当前 scale，确保实际擦除范围与显示的板擦光标严格 1:1 一致
+    width: isEraser ? (state.blackboard.eraserWidth / boardScale)
       : (state.annotations.penWidth + 2) * VIEWER_PEN_WIDTH_SCALE,
     isEraser: isEraser,
     mode: isEraser ? null : state.blackboard.mode,
@@ -6746,6 +6843,9 @@ function continueBlackboardStroke(event) {
   }
   const stroke = state.blackboard.activeStrokes.get(event.pointerId);
   if (!stroke) return;
+  if (stroke.isEraser) {
+    updateEraserCursorPosition(elements.blackboardEraserCursor, event, state.blackboard.eraserWidth);
+  }
   event.preventDefault();
   const point = blackboardPointerToPoint(event);
   if (!point) return;
@@ -6804,6 +6904,9 @@ function finishBlackboardStroke(event) {
 function completeBlackboardStroke(event, releaseCapture = true) {
   const stroke = state.blackboard.activeStrokes.get(event.pointerId);
   if (!stroke) return;
+  if (stroke.isEraser) {
+    updateEraserCursorPosition(elements.blackboardEraserCursor, event, state.blackboard.eraserWidth);
+  }
   event.preventDefault();
   if (stroke.points.length > 0) {
     const pages = state.blackboard.pages;
@@ -7171,6 +7274,7 @@ function setBlackboardTool(tool) {
   } else {
     elements.blackboardColorButtons.forEach((btn) => btn.classList.remove('is-active'));
   }
+  updateBlackboardModeButtons();
 
   if (!isEraser) {
     elements.blackboardEraserCursor.style.display = 'none';
@@ -7315,24 +7419,30 @@ function endBlackboardPinch() {
 }
 
 function setBlackboardMode(mode) {
-  state.blackboard.mode = mode;
+  state.blackboard.mode = Object.prototype.hasOwnProperty.call(PEN_MODE_META, mode) ? mode : 'solid';
+  setBlackboardTool('pen');
   updateBlackboardModeButtons();
 }
 
 function updateBlackboardModeButtons() {
-  if (!elements.blackboardModeMenu) return;
-  elements.blackboardModeMenu.querySelectorAll('.toolbar-dropdown-item[data-mode]').forEach((button) => {
-    const active = button.dataset.mode === state.blackboard.mode;
-    button.classList.toggle('is-active', active);
-    button.setAttribute('aria-pressed', String(active));
-  });
+  if (elements.blackboardModeMenu) {
+    elements.blackboardModeMenu.querySelectorAll('.toolbar-dropdown-item[data-mode]').forEach((button) => {
+      const active = button.dataset.mode === state.blackboard.mode;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+  }
+  renderModeIndicatorButton(
+    elements.blackboardModeButton,
+    state.blackboard.mode,
+    state.blackboard.currentColor,
+    state.blackboard.tool === 'pen'
+  );
 }
 
 function setBlackboardColor(color) {
   if (!color) return;
   state.blackboard.currentColor = color;
-  // 切换颜色后回到默认实线
-  state.blackboard.mode = 'solid';
   // 选颜色自动切回画笔
   setBlackboardTool('pen');
   updateBlackboardColorButtons();

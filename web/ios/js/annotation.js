@@ -140,7 +140,7 @@ function drawFreehandStroke(ctx, stroke, rect, width = stroke.width) {
 /** 在给定矩形内渲染一条归一化坐标笔迹（手写批注画板与课件预览共用同一套渲染口径）。 */
 export function drawAnnotationStroke(ctx, stroke, rect) {
   if (!rect || !stroke?.points?.length) return;
-  const ratio = stroke.isEraser ? 0.02 : (Number(stroke.width) || PEN_WIDTH) / 1500;
+  const ratio = stroke.isEraser ? (Number(stroke.width) || ERASER_WIDTH) / 2000 : (Number(stroke.width) || PEN_WIDTH) / 1500;
   const width = Math.max(0.8, ratio * Math.max(1, rect.width));
   const colorHex = stroke.colorHex || stroke.color || '#D00000';
 

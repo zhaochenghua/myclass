@@ -1,6 +1,6 @@
 import { TeachingBoard } from './teachingBoard.mjs?v=20261224-wacompan2';
 import { layoutPoint } from './orientation.mjs?v=20261221-fs1';
-import { drawInfiniteWhiteboardPattern, getWhiteboardPattern } from './whiteboardPatterns.mjs?v=20261226-wbpat1';
+import { drawInfiniteWhiteboardPattern, getWhiteboardPattern } from './whiteboardPatterns.mjs?v=20261226-wbpat2';
 
 function canvasToDataUrl(source) {
   if (typeof source?.toDataURL === 'function') {
@@ -60,7 +60,9 @@ export class RecordingBoard extends TeachingBoard {
     const pattern = getWhiteboardPattern(patternId);
     this.patternId = pattern.id;
     this.light = !pattern.isDark;
-    this.draw();
+    if (!this.canvas?.hidden && this.canvas?.clientWidth > 0 && this.canvas?.clientHeight > 0) {
+      this.draw();
+    }
   }
   endActiveStroke() { this.finish(); this.pointers.clear(); }
   currentStrokes() { this.finish(); return structuredClone(this.strokes); }
@@ -278,9 +280,10 @@ export class RecordingBoard extends TeachingBoard {
   }
 
   drawBackground(ctx, { r, scale, x, y }) {
+    if (!r || r.width <= 0 || r.height <= 0 || !Number.isFinite(scale) || scale <= 0.01) return;
     drawInfiniteWhiteboardPattern(ctx, this.patternId, {
-      width: r?.width || 1600,
-      height: r?.height || 900,
+      width: r.width,
+      height: r.height,
       scale,
       offsetX: x,
       offsetY: y
