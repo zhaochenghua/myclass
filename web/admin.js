@@ -1044,18 +1044,25 @@ async function batchDeleteCourseware() {
   if (!confirm(`确定批量删除选中的 ${ids.length} 份课件？删除后不能恢复。`)) return;
   batchDeletingCourseware = true;
   syncCoursewareBatchSelection();
+  const batchBtn = $('#batchDeleteCoursewareButton');
   let deleted = 0;
   let lastError = '';
-  for (const id of ids) {
-    try {
-      await apiDelete(`/courseware/${id}`);
-      selectedCoursewareIds.delete(id);
-      deleted += 1;
-    } catch (err) {
-      lastError = err?.message || '删除失败';
+  try {
+    for (let i = 0; i < ids.length; i += 1) {
+      const id = ids[i];
+      if (batchBtn) batchBtn.textContent = `删除中 ${i + 1}/${ids.length}…`;
+      try {
+        await apiDelete(`/courseware/${id}`);
+        selectedCoursewareIds.delete(id);
+        deleted += 1;
+      } catch (err) {
+        lastError = err?.message || '删除失败';
+      }
     }
+  } finally {
+    batchDeletingCourseware = false;
+    syncCoursewareBatchSelection();
   }
-  batchDeletingCourseware = false;
   await loadCourseware();
   const failed = ids.length - deleted;
   if (failed > 0 && deleted > 0) {

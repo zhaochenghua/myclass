@@ -10,7 +10,7 @@ import {
   resolveStylusSlot,
   STYLUS_SHORTCUT_ACTIONS
 } from './stylusShortcuts.mjs?v=20261224-wacompan2';
-import { RecordingBoard } from './recordingBoard.mjs?v=20261226-wbpat2';
+import { RecordingBoard } from './recordingBoard.mjs?v=20261226-arc1';
 import {
   WHITEBOARD_PATTERNS,
   getWhiteboardPattern,
@@ -66,7 +66,7 @@ import { MediaPipeline } from './pipeline.js?v=20261222-neutral1';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261224-fix6';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261226-wbpat2';
+import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261226-arc1';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261221-share1';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument, preferredCoursewareRenderEdge, warmPdfJs } from './pdfview.js?v=20261224-srvpdf1';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261223-thumbann1';
@@ -2554,8 +2554,9 @@ function updatePenTypeButtons(root, board) {
   if (!root) return;
   const activeType = (board && PEN_TYPES.includes(board.penType)) ? board.penType : (PEN_TYPES.includes(state.penType) ? state.penType : 'pen');
   const eraser = board?.eraser === true;
+  const arcActive = Boolean(board?.arcMode);
   root.querySelectorAll('[data-pen-type]').forEach((button) => {
-    const active = !eraser && button.dataset.penType === activeType;
+    const active = !eraser && !arcActive && button.dataset.penType === activeType;
     button.classList.toggle('is-active', active);
     button.setAttribute('aria-pressed', String(active));
   });
@@ -2578,6 +2579,7 @@ function applyPenTypeToBoards() {
     boardSession?.board
   ].filter(Boolean));
   boards.forEach((board) => {
+    board.setArcMode?.(null);
     board.setPenType?.(state.penType);
     board.setEraser?.(false);
     if ('panMode' in board) board.panMode = false;
@@ -2621,6 +2623,11 @@ function syncStylusOnlyUI() {
       ? '已开启：只能用设备识别的手写笔书写，手指负责移动和缩放。'
       : '开启后只能用设备识别的手写笔书写，手指负责移动和缩放。';
   }
+  if (enabled) {
+    if (recordSession.pageBoard && !recordSession.pageBoard.editImages) recordSession.pageBoard.setPenMode(true);
+    if (recordSession.infiniteBoard && !recordSession.infiniteBoard.editImages) recordSession.infiniteBoard.setPenMode(true);
+  }
+  if (recordSession.board) refreshRecordBar();
 }
 
 // 「显示笔位置」开关只控制本设备上的笔尖指示点，只存本机 localStorage，不影响大屏显示和录课
@@ -4408,48 +4415,53 @@ async function batchDeleteSelectedCourseware() {
 
   coursewareListState.batchBusy = true;
   syncCoursewareBatchUi();
+  const deleteBtn = $('cwBatchDelete');
   const deletedIds = new Set();
   const failures = [];
-  for (const id of ids) {
-    if (state.token !== tokenSnapshot) break;
-    try {
-      await state.coursewareClient.remove(id);
-      deletedIds.add(id);
-    } catch (error) {
-      failures.push(error?.message || '删除失败');
-    }
-  }
-  coursewareListState.batchBusy = false;
-  if (deletedIds.size > 0) {
-    coursewareListState.items = coursewareListState.items.filter((it) => !deletedIds.has(it.id));
-    recordListItems = recordListItems.filter((it) => !deletedIds.has(it.id));
-    for (const id of deletedIds) {
-      coursewareListState.selectedIds.delete(id);
-      const mediaIdx = state.media.queue.findIndex((it) => it.id === id);
-      if (mediaIdx >= 0) {
-        if (mediaIdx === state.media.index) {
-          endMediaCastSignals();
-          state.media.index = -1;
-        } else if (state.media.index > mediaIdx) {
-          state.media.index -= 1;
-        }
-        state.media.queue.splice(mediaIdx, 1);
+  try {
+    for (let i = 0; i < ids.length; i += 1) {
+      const id = ids[i];
+      if (state.token !== tokenSnapshot) break;
+      if (deleteBtn) deleteBtn.textContent = `删除中 ${i + 1}/${ids.length}…`;
+      try {
+        await state.coursewareClient.remove(id);
+        deletedIds.add(id);
+      } catch (error) {
+        failures.push(error?.message || '删除失败');
       }
-      if (state.courseware?.id === id) state.courseware = null;
-      if (state.lastCourseware?.id === id) state.lastCourseware = null;
     }
-    syncHomeQuickCards();
+    if (deletedIds.size > 0) {
+      coursewareListState.items = coursewareListState.items.filter((it) => !deletedIds.has(it.id));
+      recordListItems = recordListItems.filter((it) => !deletedIds.has(it.id));
+      for (const id of deletedIds) {
+        coursewareListState.selectedIds.delete(id);
+        const mediaIdx = state.media.queue.findIndex((it) => it.id === id);
+        if (mediaIdx >= 0) {
+          if (mediaIdx === state.media.index) {
+            endMediaCastSignals();
+            state.media.index = -1;
+          } else if (state.media.index > mediaIdx) {
+            state.media.index -= 1;
+          }
+          state.media.queue.splice(mediaIdx, 1);
+        }
+        if (state.courseware?.id === id) state.courseware = null;
+        if (state.lastCourseware?.id === id) state.lastCourseware = null;
+      }
+    }
+    if (!failures.length || coursewareListState.items.length === 0) {
+      coursewareListState.batchMode = false;
+      coursewareListState.selectedIds.clear();
+    }
+  } finally {
+    coursewareListState.batchBusy = false;
+    renderCoursewareList(coursewareListState.items, coursewareListState.forManage, coursewareListState.className);
   }
-  if (!failures.length || coursewareListState.items.length === 0) {
-    coursewareListState.batchMode = false;
-    coursewareListState.selectedIds.clear();
-  }
-  renderCoursewareList(coursewareListState.items, coursewareListState.forManage, coursewareListState.className);
   if (failures.length && deletedIds.size) {
     toast(`已删除 ${deletedIds.size} 份，${failures.length} 份删除失败（${failures[0]}）`, { warn: true });
   } else if (failures.length) {
     toast(`批量删除失败：${failures[0]}`, { warn: true });
-  } else {
+  } else if (deletedIds.size > 0) {
     toast(`已删除 ${deletedIds.size} 份课件`);
   }
 }
@@ -6140,6 +6152,9 @@ async function startMicroLesson(item, { initialPage = 0, loadSavedPrep = false }
   session.infiniteBoard.onChange = () => {
     refreshRecordBar();
   };
+  session.infiniteBoard.onArcStatusChange = () => {
+    syncRecordArcHint();
+  };
   session.infiniteBoard.setPenWidth(state.penWidth);
   session.infiniteBoard.setPenType(state.penType);
   session.infiniteBoard.setColor(session.pageBoard.color);
@@ -6245,6 +6260,7 @@ function ensureRecordBoard() {
     emit: (payload) => queueCoursewareAnnotation(payload),
     onHover: markRecordDirty,
     onChange: () => refreshRecordBar(),
+    onArcStatusChange: () => syncRecordArcHint(),
     onImagesChange: () => { markRecordDirty(); scheduleCoursewareImagesSave(); refreshRecordBar(); }
   });
   board.setPenWidth(state.penWidth);
@@ -7232,6 +7248,64 @@ function formatRecordTime(ms) {
   return `${minutes}:${seconds}`;
 }
 
+function closeRecordPopovers() {
+  const pairs = [
+    [$('recordColorPopover'), $('recordColorButton')],
+    [$('recordArcPopover'), $('recordArcButton')]
+  ];
+  for (const [pop, trigger] of pairs) {
+    if (pop && !pop.hidden) pop.hidden = true;
+    if (trigger) trigger.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function positionRecordPopover(popover, trigger) {
+  if (!popover || !trigger) return;
+  const tr = trigger.getBoundingClientRect();
+  const pr = popover.getBoundingClientRect();
+  const vw = window.innerWidth || document.documentElement.clientWidth || 360;
+  const vh = window.innerHeight || document.documentElement.clientHeight || 640;
+  const pad = 8;
+  const inRightRail = tr.left > vw * 0.62 && vh <= 500 && vw > vh;
+  let left;
+  let top;
+  if (inRightRail) {
+    left = tr.left - pr.width - 8;
+    top = tr.top + (tr.height - pr.height) / 2;
+  } else {
+    left = tr.left + (tr.width - pr.width) / 2;
+    top = tr.top - pr.height - 8;
+    if (top < pad) top = tr.bottom + 8;
+  }
+  left = Math.max(pad, Math.min(vw - pr.width - pad, left));
+  top = Math.max(pad, Math.min(vh - pr.height - pad, top));
+  popover.style.left = `${Math.round(left)}px`;
+  popover.style.top = `${Math.round(top)}px`;
+}
+
+function toggleRecordPopover(popover, trigger) {
+  if (!popover || !trigger) return;
+  const opening = popover.hidden;
+  closeRecordPopovers();
+  if (!opening) return;
+  popover.hidden = false;
+  trigger.setAttribute('aria-expanded', 'true');
+  positionRecordPopover(popover, trigger);
+}
+
+function syncRecordArcHint() {
+  const hint = $('recordArcHint');
+  const textEl = $('recordArcHintText');
+  if (!hint || !textEl) return;
+  const board = recordSession.board;
+  const mode = board?.arcMode;
+  const show = state.screen === 'Record' && Boolean(mode) && Boolean(board?.penMode) && !board?.eraser && !board?.editImages;
+  hint.hidden = !show;
+  if (show) {
+    textEl.textContent = board.arcTool?.getStatusText?.() || (mode === 'center-radius' ? '圆心圆弧：点击圆心' : '三点圆弧：点击起点');
+  }
+}
+
 function refreshRecordBar() {
   scheduleRecordMinimap();
   const session = recordSession;
@@ -7248,16 +7322,30 @@ function refreshRecordBar() {
   $('recordTimer').classList.toggle('is-recording', recording);
   const whiteboard = !!session.whiteboardActive;
   $('recordWhiteboardButton').hidden = session.mode === 'annotate' || !session.item;
-  $('recordWhiteboardButton').textContent = whiteboard ? '返回课件' : '白板';
+  const wbLabel = whiteboard ? '返回课件' : '白板';
+  $('recordWhiteboardButton').title = wbLabel;
+  $('recordWhiteboardButton').setAttribute('aria-label', wbLabel);
+  $('recordWhiteboardButton').classList.toggle('is-active', whiteboard);
   $('recordWhiteboardButton').disabled = session.rendering || session.busy;
   $('recordInsertImage').hidden = false;
-  $('recordInsertImage').textContent = session.mode === 'annotate' ? '插图/微课' : '插入图片';
+  const insertLabel = session.mode === 'annotate' ? '插图/微课' : '插入图片';
+  $('recordInsertImage').title = insertLabel;
+  $('recordInsertImage').setAttribute('aria-label', insertLabel);
   $('recordEditImage').hidden = !(board?.images?.length > 0);
   if ($('recordPageVideosBtn')) {
     const pageVids = videosOnCurrentRecordPage();
     $('recordPageVideosBtn').hidden = session.mode !== 'annotate' || whiteboard || pageVids.length === 0;
+    const badge = $('recordPageVideosBadge');
     if (pageVids.length > 0) {
-      $('recordPageVideosBtn').textContent = pageVids.length > 1 ? `▶ 本页视频(${pageVids.length})` : '▶ 本页视频';
+      const vidLabel = pageVids.length > 1 ? `本页视频 (${pageVids.length})` : '本页视频';
+      $('recordPageVideosBtn').title = vidLabel;
+      $('recordPageVideosBtn').setAttribute('aria-label', vidLabel);
+      if (badge) {
+        badge.textContent = String(pageVids.length);
+        badge.hidden = pageVids.length <= 1;
+      }
+    } else if (badge) {
+      badge.hidden = true;
     }
   }
   const canChangePattern = whiteboard || session.mode === 'annotate';
@@ -7300,17 +7388,54 @@ function refreshRecordBar() {
     $('recordColors')
       .querySelectorAll('.annotation-color')
       .forEach((dot) => dot.classList.toggle('is-active', !board.eraser && dot.dataset.color === board.color));
+    if ($('recordColorSwatch')) {
+      $('recordColorSwatch').style.setProperty('--swatch-color', board.color || '#D00000');
+    }
+    if ($('recordColorButton')) {
+      const activeDot = $('recordColors')?.querySelector(`.annotation-color[data-color="${board.color}"]`);
+      const colorName = activeDot?.getAttribute('aria-label') || '当前颜色';
+      $('recordColorButton').title = `画笔颜色：${colorName}（点击展开选择）`;
+      $('recordColorButton').setAttribute('aria-label', `画笔颜色：${colorName}（点击展开选择）`);
+    }
     $('recordEraserButton').classList.toggle('is-active', board.eraser);
     updatePenTypeButtons($('recordPenBar'), board);
+    const arcMode = board.arcMode || null;
+    if ($('recordArcButton')) {
+      const arcLabel = arcMode === 'three-point'
+        ? '绘制圆弧：三点圆弧（点击切换/退出）'
+        : arcMode === 'center-radius'
+          ? '绘制圆弧：圆心半径（点击切换/退出）'
+          : '绘制圆弧（三点 / 圆心半径）';
+      $('recordArcButton').classList.toggle('is-active', Boolean(arcMode));
+      $('recordArcButton').setAttribute('aria-pressed', String(Boolean(arcMode)));
+      $('recordArcButton').title = arcLabel;
+      $('recordArcButton').setAttribute('aria-label', arcLabel);
+    }
+    $('recordArcPopover')?.querySelectorAll('[data-arc-mode]').forEach((btn) => {
+      const activeMode = btn.dataset.arcMode === arcMode;
+      btn.classList.toggle('is-active', activeMode);
+      btn.setAttribute('aria-pressed', String(activeMode));
+    });
+    if ($('recordArcExitOption')) $('recordArcExitOption').hidden = !arcMode;
     const hasStrokes = board.count > 0;
-    $('recordUndoButton').disabled = !hasStrokes;
+    $('recordUndoButton').disabled = !hasStrokes && !board.arcTool?.inProgress;
     if ($('recordRedoButton')) $('recordRedoButton').disabled = !board.canRedo;
     $('recordClearButton').disabled = !hasStrokes;
+    const isStylusOnly = stylusOnly();
+    if (isStylusOnly && !board.penMode && !board.editImages) {
+      board.setPenMode(true);
+    }
     const penMode = board.penMode;
-    $('recordPenButton').textContent = penMode ? '手势' : '画笔';
-    $('recordPenButton').setAttribute('aria-pressed', String(penMode));
-    $('recordPenButton').classList.toggle('is-active', penMode);
+    const penBtn = $('recordPenButton');
+    penBtn.hidden = isStylusOnly;
+    penBtn.dataset.toolIcon = penMode ? 'hand' : 'pen';
+    const penLabel = penMode ? '切换为手势（当前为书写）' : '切换为画笔（当前为手势）';
+    penBtn.title = penLabel;
+    penBtn.setAttribute('aria-label', penLabel);
+    penBtn.setAttribute('aria-pressed', String(penMode));
+    penBtn.classList.toggle('is-active', penMode);
     syncRecordCanvas();
+    syncRecordArcHint();
   }
   syncRecordFloatTools();
 }
@@ -7764,6 +7889,10 @@ function exitRecord() {
   session.compose = null;
   session.composeCtx = null;
   session.busy = false;
+  closeRecordPopovers();
+  session.pageBoard?.setArcMode?.(null);
+  session.infiniteBoard?.setArcMode?.(null);
+  if ($('recordArcHint')) $('recordArcHint').hidden = true;
   recordQuickPagePicker?.close();
   $('recordPageCanvas').hidden = true;
   $('recordImageCanvas').hidden = true;
@@ -8662,14 +8791,66 @@ function bindRecordTools() {
       stage.addEventListener(type, markRecordDirty, { capture: true, passive: true });
     });
   }
+  $('recordColorButton')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleRecordPopover($('recordColorPopover'), $('recordColorButton'));
+  });
   $('recordColors')
     .querySelectorAll('.annotation-color')
     .forEach((dot) => {
       dot.addEventListener('click', () => {
         session.board?.setColor(dot.dataset.color);
+        closeRecordPopovers();
         refreshRecordBar();
       });
     });
+  $('recordArcButton')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleRecordPopover($('recordArcPopover'), $('recordArcButton'));
+  });
+  $('recordArcPopover')?.addEventListener('click', (event) => {
+    const modeBtn = event.target.closest('[data-arc-mode]');
+    if (modeBtn) {
+      const board = session.board;
+      if (!board) return;
+      const mode = modeBtn.dataset.arcMode;
+      const next = board.arcMode === mode ? null : mode;
+      board.setArcMode?.(next);
+      closeRecordPopovers();
+      refreshRecordBar();
+      return;
+    }
+    if (event.target.closest('#recordArcExitOption')) {
+      session.board?.setArcMode?.(null);
+      closeRecordPopovers();
+      refreshRecordBar();
+    }
+  });
+  $('recordArcCancelBtn')?.addEventListener('click', () => {
+    session.board?.setArcMode?.(null);
+    refreshRecordBar();
+  });
+  document.addEventListener('pointerdown', (event) => {
+    const target = event.target;
+    if (target?.closest?.('#recordColorPopover, #recordColorButton, #recordArcPopover, #recordArcButton')) return;
+    closeRecordPopovers();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || state.screen !== 'Record') return;
+    if (($('recordColorPopover') && !$('recordColorPopover').hidden) || ($('recordArcPopover') && !$('recordArcPopover').hidden)) {
+      closeRecordPopovers();
+      return;
+    }
+    const board = session.board;
+    if (board?.arcTool?.inProgress) {
+      board.cancelArc?.();
+      refreshRecordBar();
+    } else if (board?.arcMode) {
+      board.setArcMode?.(null);
+      refreshRecordBar();
+    }
+  });
+  window.addEventListener('resize', closeRecordPopovers);
   $('recordPenButton').addEventListener('click', () => {
     const board = session.board;
     if (!board) return;

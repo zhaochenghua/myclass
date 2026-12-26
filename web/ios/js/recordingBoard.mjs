@@ -1,6 +1,8 @@
 import { TeachingBoard } from './teachingBoard.mjs?v=20261224-wacompan2';
 import { layoutPoint } from './orientation.mjs?v=20261221-fs1';
 import { drawInfiniteWhiteboardPattern, getWhiteboardPattern } from './whiteboardPatterns.mjs?v=20261226-wbpat2';
+import { ArcToolSession } from './arcTool.mjs?v=20261226-arc1';
+import { canWrite } from './stylusInput.mjs?v=20261118';
 
 function canvasToDataUrl(source) {
   if (typeof source?.toDataURL === 'function') {
@@ -32,16 +34,44 @@ export class RecordingBoard extends TeachingBoard {
     this.emit = () => { this.pendingLocal.clear(); };
     this.onRender = changed;
     this.imageSeq = 0;
+    this.onArcStatusChange = () => {};
+    this.arcTool = new ArcToolSession({
+      onStatusChange: (text, mode, step) => {
+        this.onArcStatusChange(text, mode, step);
+        this.draw();
+      }
+    });
   }
 
   get enabled() { return this.ready; }
   get penMode() { return !this.panMode && !this.editImages; }
   get count() { return this.strokes.length + (this.active ? 1 : 0); }
   get canRedo() { return this.redoStack.length > 0; }
+  get arcMode() { return this.arcTool.mode; }
+
+  setArcMode(mode) {
+    this.finish();
+    this.arcTool.setMode(mode);
+    if (this.arcTool.active) {
+      this.panMode = false;
+      this.eraser = false;
+      this.editImages = false;
+    }
+    this.draw();
+    this.onChange?.();
+  }
+
+  cancelArc() {
+    if (!this.arcTool.cancel()) return false;
+    this.draw();
+    this.onChange?.();
+    return true;
+  }
 
   setEnabled(value) {
     this.ready = value;
     if (!value) {
+      this.arcTool.cancel();
       this.finish();
       this.clearHover();
       this.pointers.clear();
@@ -51,10 +81,10 @@ export class RecordingBoard extends TeachingBoard {
     }
   }
 
-  setPenMode(value) { this.finish(); this.panMode = !value; this.editImages = false; }
+  setPenMode(value) { this.finish(); this.panMode = !value; this.editImages = false; if (!value) this.arcTool.cancel(); }
   setColor(color) { this.finish(); this.color = color; this.eraser = false; this.editImages = false; }
   setPenType(type) { this.finish(); this.penType = ['pen', 'calligraphy', 'highlighter'].includes(type) ? type : 'pen'; this.eraser = false; this.editImages = false; }
-  setEraser(value) { this.finish(); this.eraser = value; this.editImages = false; }
+  setEraser(value) { this.finish(); this.eraser = value; this.editImages = false; if (value) this.arcTool.setMode(null); }
   setPenWidth(width) { this.width = width; }
   setPattern(patternId) {
     const pattern = getWhiteboardPattern(patternId);
@@ -112,6 +142,11 @@ export class RecordingBoard extends TeachingBoard {
   }
 
   undo() {
+    if (this.arcTool.cancel()) {
+      this.draw();
+      this.onChange?.();
+      return true;
+    }
     this.finish();
     if (!this.strokes.length) return false;
     const removed = this.strokes.pop();
@@ -133,6 +168,7 @@ export class RecordingBoard extends TeachingBoard {
   }
 
   clear() {
+    this.arcTool.cancel();
     this.finish();
     const any = !!this.strokes.length;
     this.strokes = [];
@@ -144,6 +180,7 @@ export class RecordingBoard extends TeachingBoard {
   }
 
   reset() {
+    this.arcTool.cancel();
     this.finish();
     this.touchPen = null;
     this.penContact = null;
@@ -312,8 +349,99 @@ export class RecordingBoard extends TeachingBoard {
     }
   }
 
+  draw() {
+    super.draw();
+    if (!this.arcTool?.inProgress) return;
+    const { r, scale, x, y } = this.geometry();
+    if (!r || r.width <= 0 || r.height <= 0) return;
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const ctx = this.canvas.getContext('2d');
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.arcTool.drawOverlay(ctx, {
+      toScreen: (pt) => ({ x: x + pt.x * scale, y: y + pt.y * scale }),
+      color: this.color,
+      lineWidth: Math.max(1, this.width * scale),
+      isHighlighter: this.penType === 'highlighter'
+    });
+    ctx.restore();
+  }
+
+  touchInput(e) {
+    if (this.arcTool?.active && !this.panMode && !this.eraser && !this.editImages) return;
+    super.touchInput(e);
+  }
+
   input(e) {
     if (!this.ready) return;
+    if (!this.editImages && this.arcTool?.active && !this.panMode && !this.eraser) {
+      const p = layoutPoint(e);
+      const { r, scale, x, y } = this.geometry();
+      const iso = { x: (p.x - r.left - x) / scale, y: (p.y - r.top - y) / scale };
+      if (e.type === 'pointerdown') {
+        const isPanButton = (e.pointerType === 'mouse' || e.pointerType === 'pen') &&
+          (e.button === 1 || ((e.buttons || 0) & 68) !== 0);
+        if ((e.pointerType === 'mouse' || e.pointerType === 'pen') && e.button > 0 && !isPanButton) return;
+        if (!canWrite(e)) {
+          super.input(e);
+          return;
+        }
+        if (isPanButton || this.pointers.size > 0) {
+          this.arcTool.cancel();
+          super.input(e);
+          return;
+        }
+        e.preventDefault();
+        try { this.canvas.setPointerCapture(e.pointerId); } catch {}
+        this.pointers.set(e.pointerId, p);
+        this.arcTool.pointerDown(e.pointerId, iso, p);
+        this.draw();
+        return;
+      }
+      if (e.type === 'pointermove') {
+        if (this.navigating) {
+          super.input(e);
+          return;
+        }
+        if (this.arcTool.activePointerId === e.pointerId) {
+          if (e.cancelable) e.preventDefault();
+          this.pointers.set(e.pointerId, p);
+          this.arcTool.pointerMove(e.pointerId, iso, p);
+          this.draw();
+          return;
+        }
+        if (this.arcTool.activePointerId === null && this.arcTool.inProgress && canWrite(e) && this.isOverCanvas(e)) {
+          this.arcTool.pointerMove(e.pointerId, iso, p);
+          this.draw();
+          return;
+        }
+        super.input(e);
+        return;
+      }
+      if (e.type === 'pointerup' || e.type === 'pointercancel') {
+        if (this.arcTool.activePointerId === e.pointerId) {
+          if (e.cancelable) e.preventDefault();
+          this.pointers.delete(e.pointerId);
+          try { if (this.canvas.hasPointerCapture?.(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId); } catch {}
+          const res = this.arcTool.pointerUp(e.pointerId, iso, { cancelled: e.type === 'pointercancel' });
+          if (res.committed && res.points.length >= 2) {
+            this.redoStack = [];
+            this.strokes.push({
+              id: `phone:${Date.now()}-arc`,
+              points: res.points.map((pt) => ({ x: pt.x / 1600, y: pt.y / 900, t: 0, p: 0.5 })),
+              colorHex: this.color,
+              width: this.width,
+              isEraser: false,
+              mode: this.penType === 'highlighter' ? 'highlighter' : 'solid',
+              lineMode: true
+            });
+            this.onChange?.();
+          }
+          this.draw();
+          return;
+        }
+      }
+    }
     if (!this.editImages) {
       if (e.type === 'pointerdown' && !this.panMode && this.redoStack.length) this.redoStack = [];
       super.input(e);
