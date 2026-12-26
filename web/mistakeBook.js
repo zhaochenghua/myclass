@@ -2275,7 +2275,9 @@
         continue;
       }
 
-      const targetW = clampNum(rawTargetW, 18, safeColW);
+      const inInlineAnswer = Boolean(img.closest('.mb-q-answer'));
+      const maxAllowedW = inInlineAnswer ? Math.max(120, safeColW - 16) : safeColW;
+      const targetW = clampNum(rawTargetW, 18, maxAllowedW);
       const renderedH = Math.max(12, Math.round(targetW * (nh / Math.max(1, nw))));
       img.dataset.mbRenderH = String(renderedH);
       img.style.width = `${targetW}px`;
@@ -2286,7 +2288,7 @@
       // 默认左对齐（不强制居中），支持用户自由向右上拖动叠放到第一张图空白处
       const parentBox = img.parentElement;
       const siblingImgs = parentBox ? parentBox.querySelectorAll(':scope > img, :scope > .mb-img-wrap').length : 1;
-      if (siblingImgs >= 2 && targetW <= safeColW * 0.48 && ox === 0 && oy === 0) {
+      if (siblingImgs >= 2 && targetW <= maxAllowedW * 0.48 && ox === 0 && oy === 0) {
         img.style.display = 'inline-block';
         img.style.verticalAlign = 'middle';
         img.style.margin = '2px 6px 2px 0';
@@ -2710,6 +2712,67 @@
   // =========================================================================
   // 精确测量与 A4 自动分页引擎（支持单栏、双栏、通栏跨列、文末答案汇总）
   // =========================================================================
+  function applyAnswerKeyImageSizing(container, colW, q, maxUsableH) {
+    const imgs = Array.from(container.querySelectorAll('img'));
+    if (!imgs.length) return;
+    const safeColW = Math.max(140, colW - 4);
+    const maxImgH = Math.max(140, (maxUsableH || 860) - 42);
+    const scale = clampNum((state.layout.imageScale / 100) * ((q?.imageScale || 100) / 100), 0.25, 1.5);
+    const fontSizePx = 9.5 * (96 / 72);
+
+    const entries = imgs.map(img => {
+      const src = img.getAttribute('src') || '';
+      let dim = getImageDimensions(src);
+      if (!dim && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        dim = { w: img.naturalWidth, h: img.naturalHeight };
+        imageDimCache.set(src, dim);
+      }
+      if (!dim) probeImageSrc(src);
+      const inlineSym = dim ? isTrueInlineSymbol(img, dim.w, dim.h) : false;
+      return { img, dim, inlineSym };
+    });
+
+    let maxW = 0;
+    for (const e of entries) {
+      if (e.dim && !e.inlineSym && e.dim.w > maxW) maxW = e.dim.w;
+    }
+    const paperW = Number(q?.examPaperW) || 0;
+    const refOrigW = paperW > 0
+      ? (maxW >= paperW * 0.7 ? maxW : paperW)
+      : Math.max(maxW, 850);
+    const ratio = (safeColW / Math.max(1, refOrigW)) * scale;
+
+    for (const { img, dim, inlineSym } of entries) {
+      img.style.maxWidth = '100%';
+      if (!dim) {
+        img.style.width = 'auto';
+        img.style.height = 'auto';
+        img.style.maxHeight = `${Math.min(260, maxImgH)}px`;
+        continue;
+      }
+      if (inlineSym) {
+        const targetH = Math.round(clampNum(dim.h * 0.45, fontSizePx * 1.0, fontSizePx * 2.3));
+        img.style.width = 'auto';
+        img.style.height = `${targetH}px`;
+        img.style.maxHeight = `${maxImgH}px`;
+        img.style.display = 'inline-block';
+        img.style.verticalAlign = 'middle';
+        img.style.margin = '0 2px';
+        continue;
+      }
+      let targetW = Math.round(clampNum(dim.w * ratio, 18, safeColW));
+      const targetH = Math.round(targetW * (dim.h / Math.max(1, dim.w)));
+      if (targetH > maxImgH) {
+        targetW = Math.max(18, Math.floor(maxImgH * (dim.w / Math.max(1, dim.h))));
+      }
+      img.style.width = `${Math.min(targetW, safeColW)}px`;
+      img.style.height = 'auto';
+      img.style.maxHeight = `${maxImgH}px`;
+      img.style.display = 'block';
+      img.style.margin = '3px 0';
+    }
+  }
+
   function measureDocItems(doc) {
     const stage = el('mbMeasureStage');
     const padPx = Math.round(state.layout.marginMm * MM_TO_PX);
@@ -2772,15 +2835,18 @@
         stage.appendChild(titleEl);
         answerTitleH = Math.ceil(titleEl.getBoundingClientRect().height) + 6;
 
+        const ansColW = isTwoCol ? colW : contentW;
+        const maxAnsH = Math.max(200, A4_H - padPx * 2 - footerH - 36);
         for (const { q, displayNo } of ansList) {
           const itemEl = document.createElement('div');
           itemEl.className = 'mb-answer-key-item';
-          itemEl.style.width = `${isTwoCol ? colW : contentW}px`;
+          itemEl.style.width = `${ansColW}px`;
           const parts = [];
           if (q.answer) parts.push(`<strong>${displayNo}.</strong> ${q.answer}`);
           else parts.push(`<strong>${displayNo}.</strong>`);
           if (state.layout.showAnalysis && q.analysisHtml) parts.push(`<span style="color:#4b5563">（解析：${q.analysisHtml}）</span>`);
           itemEl.innerHTML = parts.join(' ');
+          applyAnswerKeyImageSizing(itemEl, ansColW, q, maxAnsH);
           stage.appendChild(itemEl);
           answerItems.push({ q, html: itemEl.innerHTML, height: Math.ceil(itemEl.getBoundingClientRect().height) + 4 });
         }
