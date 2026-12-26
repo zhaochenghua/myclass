@@ -325,16 +325,72 @@ h1 {
 }
 
 .download-link {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
   padding: 0.65rem 1.5rem;
   border: 1px solid var(--accent);
   border-radius: 8px;
   color: var(--accent);
   text-decoration: none;
+  transition: background 0.16s ease, opacity 0.16s ease, border-color 0.16s ease;
 }
 
 .download-link:hover {
   background: rgba(101, 240, 200, 0.12);
+}
+
+.download-link.is-downloading,
+.download-legacy-note a.is-downloading {
+  opacity: 0.78;
+  cursor: progress;
+  background: rgba(101, 240, 200, 0.16);
+}
+
+.download-link.is-downloading::before,
+.download-legacy-note a.is-downloading::before {
+  content: "";
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: webSpin 0.75s linear infinite;
+  vertical-align: -0.14em;
+  margin-right: 0.25rem;
+}
+
+@keyframes webSpin {
+  to { transform: rotate(360deg); }
+}
+
+.web-toast {
+  position: fixed;
+  top: max(1.1rem, env(safe-area-inset-top));
+  left: 50%;
+  z-index: 2600;
+  max-width: min(92vw, 34rem);
+  padding: 0.78rem 1.3rem;
+  border-radius: 999px;
+  border: 1px solid rgba(101, 240, 200, 0.48);
+  background: rgba(9, 20, 30, 0.94);
+  color: #ecfdf5;
+  font-size: 0.95rem;
+  font-weight: 650;
+  line-height: 1.4;
+  text-align: center;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -10px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.web-toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
 }
 
 .download-url {
