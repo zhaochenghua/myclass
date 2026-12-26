@@ -38,8 +38,8 @@ const PEN_MODE_META = {
     svg: '<line x1="3" y1="6" x2="33" y2="6" stroke-width="3"/>'
   },
   calligraphy: {
-    short: '钢笔',
-    title: '艺术钢笔（横细竖粗）',
+    short: '艺术笔',
+    title: '艺术笔（横细竖粗）',
     svg: '<path d="M3 8.5 C10 2.5 16 9.5 23 5 S30 3 33 6" stroke-width="3"/>'
   },
   dashed: {
