@@ -339,6 +339,72 @@ let blackboardInkFrame = 0;
 
 bootstrap();
 
+let webToastTimer = 0;
+function showWebToast(message, durationMs = 4200) {
+  if (!message) return;
+  let el = document.getElementById('webToast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'webToast';
+    el.className = 'web-toast';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    document.body.appendChild(el);
+  }
+  el.textContent = message;
+  el.classList.add('is-visible');
+  clearTimeout(webToastTimer);
+  webToastTimer = setTimeout(() => {
+    el.classList.remove('is-visible');
+  }, durationMs);
+}
+
+function resetDownloadLinkFeedback(anchor) {
+  if (!anchor) return;
+  clearTimeout(Number(anchor.dataset.dlTimer1) || 0);
+  clearTimeout(Number(anchor.dataset.dlTimer2) || 0);
+  delete anchor.dataset.dlTimer1;
+  delete anchor.dataset.dlTimer2;
+  delete anchor.dataset.downloading;
+  anchor.classList.remove('is-downloading');
+  anchor.removeAttribute('aria-busy');
+  if (anchor.dataset.dlOrigText) {
+    anchor.textContent = anchor.dataset.dlOrigText;
+    delete anchor.dataset.dlOrigText;
+  }
+}
+
+function bindDownloadLinkFeedback(anchor, { getLabel = null, cooldownMs = 4500 } = {}) {
+  if (!anchor || anchor.dataset.dlBound) return;
+  anchor.dataset.dlBound = '1';
+  anchor.addEventListener('click', (event) => {
+    const href = anchor.getAttribute('href') || '';
+    if (!href || href === '#') return;
+    if (anchor.dataset.downloading === '1') {
+      event.preventDefault();
+      event.stopPropagation();
+      showWebToast('已在下载中，请留意浏览器下载栏，无需重复点击', 3500);
+      return;
+    }
+    const origText = anchor.textContent;
+    const label = (typeof getLabel === 'function' ? getLabel() : '') || origText.trim() || '文件';
+    anchor.dataset.downloading = '1';
+    anchor.dataset.dlOrigText = origText;
+    anchor.classList.add('is-downloading');
+    anchor.setAttribute('aria-busy', 'true');
+    anchor.textContent = '正在启动下载…';
+    showWebToast(`已开始下载「${label}」，请留意浏览器下载提示（无需重复点击）`, cooldownMs);
+    anchor.dataset.dlTimer1 = String(setTimeout(() => {
+      if (anchor.dataset.downloading === '1') {
+        anchor.textContent = '已开始下载（查看浏览器下载栏）';
+      }
+    }, 1100));
+    anchor.dataset.dlTimer2 = String(setTimeout(() => {
+      resetDownloadLinkFeedback(anchor);
+    }, cooldownMs));
+  });
+}
+
 function setupDownloadEntry() {
   const { apkUrl, apkVersion, legacyApkUrl, legacyApkVersion, windowsUrl, windowsVersion, windowsUploadUrl, tvUrl, iosUrl, iosVersion, linuxUrl } = state.config;
   const packages = {
@@ -357,7 +423,12 @@ function setupDownloadEntry() {
   }
   if (elements.uploadPluginUosLink) elements.uploadPluginUosLink.href = linuxUrl;
   if (elements.uploadPluginWinLink) elements.uploadPluginWinLink.href = windowsUploadUrl;
+  bindDownloadLinkFeedback(elements.downloadPackageLink, { getLabel: () => elements.downloadPackageTitle?.textContent || '客户端安装包' });
+  bindDownloadLinkFeedback(elements.downloadLegacyLink, { getLabel: () => '经典旧版 APK' });
+  bindDownloadLinkFeedback(elements.uploadPluginUosLink, { getLabel: () => '统信版课件上传插件' });
+  bindDownloadLinkFeedback(elements.uploadPluginWinLink, { getLabel: () => 'Windows 版课件上传插件' });
   const selectPlatform = (platform) => {
+    resetDownloadLinkFeedback(elements.downloadPackageLink);
     elements.downloadPlatforms.forEach(button => {
       button.setAttribute('aria-pressed', String(button.dataset.downloadPlatform === platform));
     });
@@ -6237,11 +6308,30 @@ function handleCoursewareOriginal(message) {
   }
 }
 
+let downloadOriginalCooldownUntil = 0;
 function downloadOriginalFile() {
   const url = state.courseware?.downloadOriginalUrl || state.downloadOriginalUrl;
   if (!url) {
     return;
   }
+  const now = Date.now();
+  if (now < downloadOriginalCooldownUntil) {
+    showWebToast('课件原文件已在下载中，请留意浏览器下载栏，无需重复点击', 3500);
+    return;
+  }
+  downloadOriginalCooldownUntil = now + 4500;
+  const menuItem = elements.downloadOriginalMenuItem;
+  if (menuItem) {
+    const origText = menuItem.dataset.dlOrigText || menuItem.textContent;
+    menuItem.dataset.dlOrigText = origText;
+    menuItem.disabled = true;
+    menuItem.textContent = '已开始下载…';
+    setTimeout(() => {
+      menuItem.disabled = false;
+      if (menuItem.dataset.dlOrigText) menuItem.textContent = menuItem.dataset.dlOrigText;
+    }, 4500);
+  }
+  showWebToast('已开始下载课件原文件，请留意浏览器下载提示（无需重复点击）', 4500);
   // 将相对路径转为完整 URL 并通过隐藏 a 标签触发下载
   const anchor = document.createElement('a');
   anchor.href = url;

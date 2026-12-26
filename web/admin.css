@@ -1990,6 +1990,28 @@ body.is-col-resizing * {
   color: #fff;
 }
 
+button.is-downloading {
+  opacity: 0.82;
+  cursor: progress !important;
+}
+
+button.is-downloading::before {
+  content: "";
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  margin-right: 0.35rem;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -0.12em;
+  animation: adminSpin 0.75s linear infinite;
+}
+
+@keyframes adminSpin {
+  to { transform: rotate(360deg); }
+}
+
 .table-scroll .data-table.homework-assignment-table { min-width: 0; }
 .table-scroll .data-table.homework-matrix { min-width: 100%; }
 

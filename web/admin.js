@@ -652,8 +652,10 @@ function renderUsageUsers() {
 $('#usageFilters').addEventListener('submit', event => { event.preventDefault(); loadUsage(); });
 $$('[data-usage-days]').forEach(button => button.addEventListener('click', () => { setUsageRange(Number(button.dataset.usageDays)); loadUsage(); }));
 $('#usageSearch').addEventListener('input', renderUsageUsers);
-$('#exportUsageButton').addEventListener('click', () => {
-  if (!usageData || currentUser?.role !== 'admin') return;
+$('#exportUsageButton').addEventListener('click', (event) => {
+  const btn = event.currentTarget;
+  if (!usageData || currentUser?.role !== 'admin' || btn?.disabled) return;
+  lockDownloadButton(btn, { busyText: '导出中…', doneText: '已导出', cooldownMs: 2500 });
   const headers = ['账号', '角色', '活跃天数', '登录', '课堂连接', '投屏打开', '实时投屏协商', '上传', '上传大小', '晨计课件', '错题打印', '备课/白板', '导出', '作业登记', '抽选完成', '期间最后使用'];
   const quote = value => `"${String(value).replace(/^[=+@\-\t\r]/, match => `'${match}`).replaceAll('"', '""')}"`;
   const csv = '\uFEFF' + [headers, ...filteredUsageUsers().map(usageCells)].map(row => row.map(quote).join(',')).join('\r\n');
@@ -661,6 +663,7 @@ $('#exportUsageButton').addEventListener('click', () => {
   const link = document.createElement('a'); link.href = url;
   link.download = `使用统计_${usageData.from}_${usageData.to}.csv`; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('已开始导出使用统计 CSV，请留意浏览器下载栏', 'success');
 });
 
 // --- API ---
@@ -991,7 +994,7 @@ function renderCoursewareRows() {
     btn.addEventListener('click', () => deleteCourseware(btn.dataset.deleteCw, btn));
   });
   tbody.querySelectorAll('[data-download-cw]').forEach((btn) => {
-    btn.addEventListener('click', () => downloadCourseware(btn.dataset.downloadCw));
+    btn.addEventListener('click', () => downloadCourseware(btn.dataset.downloadCw, btn));
   });
   tbody.querySelectorAll('[data-rename-cw]').forEach((btn) => {
     btn.addEventListener('click', () => openRenameModal(btn.dataset.renameCw, btn.dataset.renameTitle));
@@ -1075,20 +1078,25 @@ $('#coursewareSelectAll')?.addEventListener('change', (event) => {
 $('#batchDeleteCoursewareButton')?.addEventListener('click', () => {
   void batchDeleteCourseware();
 });
-$('#batchDownloadCoursewareButton')?.addEventListener('click', async () => {
+$('#batchDownloadCoursewareButton')?.addEventListener('click', async (event) => {
   if (batchDeletingCourseware) return;
+  const batchBtn = event.currentTarget;
   const items = coursewareItems.filter((c) => selectedCoursewareIds.has(c.id) && coursewareDownloadUrl(c));
   if (!items.length) return;
   if (items.length === 1) {
-    downloadCourseware(items[0].id);
+    downloadCourseware(items[0].id, batchBtn);
     return;
   }
   batchDeletingCourseware = true;
   syncCoursewareBatchSelection();
+  if (batchBtn) batchBtn.classList.add('is-downloading');
+  toast(`正在准备打包下载 ${items.length} 份课件，请稍候…`, 'info');
   try {
     const { buildStoreZipBlob } = await import('./ios/js/simpleZip.mjs?v=20261223-batchops1');
     const entries = [];
-    for (const item of items) {
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (batchBtn) batchBtn.textContent = `读取中 ${i + 1}/${items.length}…`;
       const url = coursewareDownloadUrl(item);
       const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) continue;
@@ -1096,6 +1104,7 @@ $('#batchDownloadCoursewareButton')?.addEventListener('click', async () => {
       entries.push({ name: coursewareDownloadName(item, url), blob });
     }
     if (!entries.length) throw new Error('未能读取所选课件文件');
+    if (batchBtn) batchBtn.textContent = '正在压缩打包…';
     const zipBlob = await buildStoreZipBlob(entries);
     const link = document.createElement('a');
     const objectUrl = URL.createObjectURL(zipBlob);
@@ -1105,14 +1114,40 @@ $('#batchDownloadCoursewareButton')?.addEventListener('click', async () => {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
-    toast(`已打包下载 ${entries.length} 份课件`, 'success');
+    toast(`已开始下载压缩包（${entries.length} 份课件），请留意浏览器下载栏`, 'success');
   } catch (err) {
     toast(err?.message || '打包下载失败', 'error');
   } finally {
     batchDeletingCourseware = false;
+    if (batchBtn) batchBtn.classList.remove('is-downloading');
     syncCoursewareBatchSelection();
   }
 });
+
+const activeCoursewareDownloads = new Map();
+function lockDownloadButton(button, { busyText = '下载中…', doneText = '已开始', cooldownMs = 4500 } = {}) {
+  if (!button) return;
+  const origText = button.dataset.dlOrigText || button.textContent;
+  button.dataset.dlOrigText = origText;
+  button.disabled = true;
+  button.classList.add('is-downloading');
+  button.textContent = busyText;
+  clearTimeout(Number(button.dataset.dlTimer1) || 0);
+  clearTimeout(Number(button.dataset.dlTimer2) || 0);
+  button.dataset.dlTimer1 = String(setTimeout(() => {
+    if (button.classList.contains('is-downloading')) {
+      button.textContent = doneText;
+    }
+  }, Math.min(1100, Math.floor(cooldownMs / 2))));
+  button.dataset.dlTimer2 = String(setTimeout(() => {
+    button.classList.remove('is-downloading');
+    button.disabled = false;
+    if (button.dataset.dlOrigText) {
+      button.textContent = button.dataset.dlOrigText;
+      delete button.dataset.dlOrigText;
+    }
+  }, cooldownMs));
+}
 
 // 原文件挂在 /public/courseware 静态目录（与播放同一地址，无需令牌）；
 // 链接课件没有原文件，返回空串以便不渲染下载按钮。
@@ -1130,10 +1165,18 @@ function coursewareDownloadName(item, url) {
 }
 
 // 用 <a download> 直接下载，大文件不必先读进 JS 内存（字体下载走 fetch 是因为需要令牌）。
-function downloadCourseware(id) {
+function downloadCourseware(id, button = null) {
   const item = coursewareItems.find(entry => entry.id === id);
   const url = coursewareDownloadUrl(item);
   if (!url) return;
+  const now = Date.now();
+  if ((activeCoursewareDownloads.get(id) || 0) > now) {
+    toast('该课件已在下载中，请留意浏览器下载栏，无需重复点击', 'info');
+    return;
+  }
+  const cooldownMs = 4500;
+  activeCoursewareDownloads.set(id, now + cooldownMs);
+  lockDownloadButton(button, { busyText: '下载中…', doneText: '已开始', cooldownMs });
   const fileName = coursewareDownloadName(item, url);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -1142,7 +1185,7 @@ function downloadCourseware(id) {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  toast(`开始下载：${fileName}`, 'info');
+  toast(`已开始下载「${fileName}」，请留意浏览器下载提示（无需重复点击）`, 'info');
 }
 
 async function uploadCourseware(file) {
@@ -1422,7 +1465,9 @@ async function downloadFont(item, button) {
   const requestToken = token;
   const previousText = button.textContent;
   button.disabled = true;
+  button.classList.add('is-downloading');
   button.textContent = '准备中…';
+  toast(`正在准备下载字体「${item.family}」，请稍候…`, 'info');
   try {
     const params = new URLSearchParams({ family: item.family, source: item.source });
     const response = await fetch(`${API_BASE}/fonts/download?${params}`, {
@@ -1458,6 +1503,7 @@ async function downloadFont(item, button) {
     if (requestToken === token) toast(error.message, 'error');
   } finally {
     if (requestToken === token) {
+      button.classList.remove('is-downloading');
       button.textContent = previousText;
       button.disabled = false;
     }
@@ -2706,6 +2752,8 @@ function exportHomeworkStatsCsv() {
       studentTotals.unmarked || 0]);
   }
   const csv = `\ufeff${lines.map(row => row.map(csvCell).join(',')).join('\r\n')}`;
+  const exportBtn = $('#exportHomeworkStatsBtn');
+  lockDownloadButton(exportBtn, { busyText: '导出中…', doneText: '已导出', cooldownMs: 2500 });
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -2715,6 +2763,7 @@ function exportHomeworkStatsCsv() {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('已开始导出作业统计 CSV，请留意浏览器下载栏', 'success');
 }
 
 async function createHomework(event) {
