@@ -1035,6 +1035,18 @@ body.mb-is-img-resizing * {
   background: #f8fafc;
   font-size: 0.88em;
   color: #334155;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.mb-q-answer img,
+.mb-q-answer svg {
+  max-width: 100% !important;
+  height: auto;
+  object-fit: contain;
 }
 
 .mb-q-answer strong {
@@ -1152,6 +1164,41 @@ body.mb-is-q-dragging * {
   color: #1f2937;
   padding-bottom: 4px;
   border-bottom: 1px dotted #e5e7eb;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.mb-answer-key-item p {
+  margin: 0 0 2px;
+}
+
+.mb-answer-key-item p:last-child {
+  margin-bottom: 0;
+}
+
+.mb-answer-key-item img,
+.mb-answer-key-item svg {
+  max-width: 100% !important;
+  height: auto;
+  object-fit: contain;
+  vertical-align: middle;
+}
+
+.mb-answer-key-item table {
+  max-width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9em;
+  margin: 3px 0;
+}
+
+.mb-answer-key-item th,
+.mb-answer-key-item td {
+  border: 1px solid #9ca3af;
+  padding: 2px 4px;
 }
 
 .mb-answer-key-item strong {
