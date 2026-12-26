@@ -1,7 +1,7 @@
 import { TeachingBoard } from './teachingBoard.mjs?v=20261224-wacompan2';
 import { layoutPoint } from './orientation.mjs?v=20261221-fs1';
 import { drawInfiniteWhiteboardPattern, getWhiteboardPattern } from './whiteboardPatterns.mjs?v=20261226-wbpat2';
-import { ArcToolSession } from './arcTool.mjs?v=20261226-arc1';
+import { ArcToolSession } from './arcTool.mjs?v=20261226-arc2';
 import { canWrite } from './stylusInput.mjs?v=20261118';
 
 function canvasToDataUrl(source) {
@@ -362,13 +362,23 @@ export class RecordingBoard extends TeachingBoard {
       toScreen: (pt) => ({ x: x + pt.x * scale, y: y + pt.y * scale }),
       color: this.color,
       lineWidth: Math.max(1, this.width * scale),
+      penType: this.penType,
       isHighlighter: this.penType === 'highlighter'
     });
     ctx.restore();
   }
 
   touchInput(e) {
-    if (this.arcTool?.active && !this.panMode && !this.eraser && !this.editImages) return;
+    if (this.arcTool?.active && !this.panMode && !this.eraser && !this.editImages) {
+      // 单指/电容笔在圆弧模式下阻止浏览器默认滚动，避免触发 pointercancel 中断圆弧；
+      // 多指仍交给父类做双指缩放/平移。
+      if ((e.touches?.length || 0) <= 1) {
+        if (e.cancelable) e.preventDefault();
+        return;
+      }
+      this.arcTool.cancel();
+      this.pointers.clear();
+    }
     super.touchInput(e);
   }
 
@@ -386,12 +396,15 @@ export class RecordingBoard extends TeachingBoard {
           super.input(e);
           return;
         }
+        if (this.arcTool.activePointerId !== null && !this.pointers.has(this.arcTool.activePointerId)) {
+          this.arcTool.activePointerId = null;
+        }
         if (isPanButton || this.pointers.size > 0) {
           this.arcTool.cancel();
           super.input(e);
           return;
         }
-        e.preventDefault();
+        if (e.cancelable) e.preventDefault();
         try { this.canvas.setPointerCapture(e.pointerId); } catch {}
         this.pointers.set(e.pointerId, p);
         this.arcTool.pointerDown(e.pointerId, iso, p);
@@ -410,7 +423,7 @@ export class RecordingBoard extends TeachingBoard {
           this.draw();
           return;
         }
-        if (this.arcTool.activePointerId === null && this.arcTool.inProgress && canWrite(e) && this.isOverCanvas(e)) {
+        if (e.pointerType !== 'touch' && this.arcTool.activePointerId === null && this.arcTool.inProgress && canWrite(e) && this.isOverCanvas(e)) {
           this.arcTool.pointerMove(e.pointerId, iso, p);
           this.draw();
           return;
@@ -432,7 +445,7 @@ export class RecordingBoard extends TeachingBoard {
               colorHex: this.color,
               width: this.width,
               isEraser: false,
-              mode: this.penType === 'highlighter' ? 'highlighter' : 'solid',
+              mode: this.penType === 'highlighter' ? 'highlighter' : (this.penType === 'calligraphy' ? 'calligraphy' : 'solid'),
               lineMode: true
             });
             this.onChange?.();
