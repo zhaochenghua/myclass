@@ -14,6 +14,7 @@ import { layoutPoint, layoutRect } from './orientation.mjs?v=20261221-fs1';
 import getStroke from './perfect-freehand.mjs';
 import { canWrite } from './stylusInput.mjs?v=20261118';
 import { bindStrokePointerInput, stylusBusy } from './strokeInput.mjs?v=20261224-wacomkeys3';
+import { ArcToolSession } from './arcTool.mjs?v=20261226-arc1';
 
 export { stylusBusy };
 
@@ -234,6 +235,13 @@ export class AnnotationBoard {
     this.onHover = options.onHover || (() => {});
     this.onChange = options.onChange || (() => {});
     this.onImagesChange = options.onImagesChange || (() => {});
+    this.onArcStatusChange = options.onArcStatusChange || (() => {});
+    this.arcTool = new ArcToolSession({
+      onStatusChange: (text, mode, step) => {
+        this.onArcStatusChange(text, mode, step);
+        this.invalidate();
+      }
+    });
 
     this.penMode = false;
     this.penType = 'pen';
@@ -305,10 +313,36 @@ export class AnnotationBoard {
     return this.redoStack.length > 0;
   }
 
+  get arcMode() {
+    return this.arcTool.mode;
+  }
+
+  setArcMode(mode) {
+    this.endActiveStroke(false);
+    this.arcTool.setMode(mode);
+    if (this.arcTool.active) {
+      this.eraser = false;
+      this.editImages = false;
+      this.penMode = true;
+    }
+    this.requestFullRedraw();
+    this.invalidate();
+    this.onChange();
+  }
+
+  cancelArc() {
+    if (!this.arcTool.cancel()) return false;
+    this.requestFullRedraw();
+    this.invalidate();
+    this.onChange();
+    return true;
+  }
+
   setEnabled(enabled) {
     this.enabled = enabled === true;
     if (!this.enabled) {
       this.penMode = false;
+      this.arcTool.cancel();
       this.#clearHover();
       this.endActiveStroke(false);
     }
@@ -318,6 +352,7 @@ export class AnnotationBoard {
   setPenMode(on) {
     this.penMode = on === true;
     if (this.penMode) this.editImages = false;
+    else this.arcTool.cancel();
     this.hoverBlockPoint = null;
     if (!this.penMode) this.#clearHover();
     if (!this.penMode) this.endActiveStroke(true);
@@ -338,7 +373,10 @@ export class AnnotationBoard {
 
   setEraser(on) {
     this.eraser = on === true;
-    if (this.eraser) this.editImages = false;
+    if (this.eraser) {
+      this.editImages = false;
+      this.arcTool.setMode(null);
+    }
   }
 
   /** 笔画粗细（CSS px）：细 / 中 / 粗三档由调用方决定 */
@@ -350,6 +388,7 @@ export class AnnotationBoard {
   /** 换图 / 翻页 / 换课件：丢弃笔迹且不产生同步副作用 */
   reset() {
     this.#clearHover();
+    this.arcTool.cancel();
     this.endActiveStroke(false);
     this.strokes = [];
     this.redoStack = [];
@@ -368,6 +407,7 @@ export class AnnotationBoard {
 
   replaceStrokes(list) {
     this.#clearHover();
+    this.arcTool.cancel();
     this.endActiveStroke(false);
     this.strokes = Array.isArray(list) ? list.map((stroke) => ({ ...stroke, points: stroke.points.slice() })) : [];
     this.redoStack = [];
@@ -602,6 +642,12 @@ export class AnnotationBoard {
   // ---------------------------------------------------------------- 编辑
 
   undo() {
+    if (this.arcTool.cancel()) {
+      this.requestFullRedraw();
+      this.invalidate();
+      this.onChange();
+      return true;
+    }
     this.endActiveStroke(false);
     this.#flushRemoteStrokes();
     if (this.strokes.length === 0) return false;
@@ -912,6 +958,21 @@ export class AnnotationBoard {
     ctx.drawImage(this.base, 0, 0, rect.width, rect.height);
     for (const stroke of this.remoteStrokes.values()) this.#drawStroke(ctx, stroke, content);
     if (this.activeStroke) this.#drawStroke(ctx, this.activeStroke, content);
+    if (content && this.arcTool.inProgress) {
+      const aspect = content.width / Math.max(1, content.height);
+      const anchor = this.#inkAnchor();
+      const ratio = Math.max(1, Math.min(200, this.penWidth / anchor)) / 1500;
+      const lineWidth = Math.max(0.8, ratio * Math.max(1, content.width));
+      this.arcTool.drawOverlay(ctx, {
+        toScreen: (pt) => ({
+          x: content.left + (pt.x / aspect) * content.width,
+          y: content.top + pt.y * content.height
+        }),
+        color: this.color,
+        lineWidth,
+        isHighlighter: this.penType === 'highlighter'
+      });
+    }
     if (content && this.images.length) {
       ctx.save();
       ctx.globalCompositeOperation = 'destination-over';
@@ -1185,6 +1246,15 @@ export class AnnotationBoard {
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
       this.canvas.addEventListener(type, handleImagePointer, { capture: true, passive: false });
     }
+    this.canvas.addEventListener('pointermove', (event) => {
+      if (!this.enabled || !this.penMode || this.eraser || this.editImages) return;
+      if (!this.arcTool.active || !this.arcTool.inProgress || this.arcTool.activePointerId !== null) return;
+      const iso = this.#toIsoClamped(event.clientX, event.clientY);
+      if (!iso) return;
+      if (this.arcTool.pointerMove(event.pointerId, iso, { x: event.clientX, y: event.clientY })) {
+        this.invalidate();
+      }
+    });
     this.pointerInput = bindStrokePointerInput(this.canvas, {
       onStart: (event, pointerType) => this.#pointerStart(event, pointerType),
       onMove: (event) => this.#pointerMove(event),
@@ -1205,6 +1275,16 @@ export class AnnotationBoard {
     if (!this.penMode || !this.enabled) return false;
     const point = this.#toNormalized(event.clientX, event.clientY);
     if (!point) return false;
+    if (this.arcTool.active && !this.eraser) {
+      const iso = this.#normToIso(point);
+      if (!iso) return false;
+      this.activePointerId = event.pointerId;
+      if (pointerType === 'pen') this.#setHover(event);
+      else this.#clearHover();
+      this.arcTool.pointerDown(event.pointerId, iso, { x: event.clientX, y: event.clientY });
+      this.invalidate();
+      return true;
+    }
     const isPen = pointerType === 'pen';
     this.activePointerId = event.pointerId;
     this.lastPressure = eventPressure(event);
@@ -1230,6 +1310,13 @@ export class AnnotationBoard {
 
   #pointerMove(event) {
     if (event.pointerType === 'pen') this.#setHover(event);
+    if (this.arcTool.active && !this.eraser) {
+      const iso = this.#toIsoClamped(event.clientX, event.clientY);
+      if (iso && this.arcTool.pointerMove(event.pointerId, iso, { x: event.clientX, y: event.clientY })) {
+        this.invalidate();
+      }
+      return;
+    }
     if (this.activeStroke?.straightened) {
       this.lastPressure = eventPressure(event);
       this.#moveStraightTail(event.clientX, event.clientY, event.timeStamp, false);
@@ -1257,6 +1344,17 @@ export class AnnotationBoard {
     // 抬笔即收起位置光点（含大屏同步）；Safari 在抬笔后可能补发同位置的 hover 移动，
     // 先屏蔽原点附近 12px 内的 hover，避免红点立刻重新出现；笔真正移动/悬停后再显示
     if (isPen) this.#hideHoverAfterPen(event);
+    if (this.arcTool.active && !this.eraser) {
+      const iso = this.#toIsoClamped(event.clientX, event.clientY);
+      const res = this.arcTool.pointerUp(event.pointerId, iso, { cancelled });
+      this.activePointerId = null;
+      if (res.committed) {
+        this.#commitArcPoints(res.points);
+      } else {
+        this.invalidate();
+      }
+      return;
+    }
     if (this.hasPendingStart) {
       this.hasPendingStart = false;
       const start = this.pendingStart;
@@ -1356,6 +1454,64 @@ export class AnnotationBoard {
       x: clamp01((point.x - rect.left) / rect.width),
       y: clamp01((point.y - rect.top) / rect.height)
     };
+  }
+
+  #contentAspect() {
+    const content = this.#contentRect();
+    if (!content || content.width <= 0 || content.height <= 0) return 1;
+    return content.width / content.height;
+  }
+
+  #normToIso(point) {
+    if (!point) return null;
+    return { x: point.x * this.#contentAspect(), y: point.y };
+  }
+
+  #toIsoClamped(clientX, clientY) {
+    const pt = this.#toNormalizedClamped(clientX, clientY);
+    return pt ? this.#normToIso(pt) : null;
+  }
+
+  #commitArcPoints(isoPoints) {
+    if (!Array.isArray(isoPoints) || isoPoints.length < 2) return;
+    const aspect = this.#contentAspect();
+    const points = isoPoints.map((pt) => ({
+      x: clamp01(pt.x / aspect),
+      y: clamp01(pt.y),
+      t: 0,
+      p: 0.5
+    }));
+    this.redoStack = [];
+    const id = `i${(this.strokeSeq += 1)}`;
+    const anchor = this.#inkAnchor();
+    const mode = this.penType === 'highlighter' ? 'highlighter' : 'solid';
+    const stroke = {
+      id,
+      colorHex: this.color,
+      width: Math.max(1, Math.min(200, this.penWidth / anchor)),
+      inkZoom: anchor,
+      isEraser: false,
+      mode,
+      lineMode: true,
+      points
+    };
+    this.strokes.push(stroke);
+    this.dirty = true;
+    this.requestFullRedraw();
+    this.invalidate();
+    this.onChange();
+    const serialized = points.map(serializePoint);
+    this.emit({
+      action: 'begin',
+      strokeId: id,
+      colorHex: stroke.colorHex,
+      width: stroke.width,
+      isEraser: false,
+      mode,
+      lineMode: true,
+      points: serialized
+    });
+    this.emit({ action: 'end', strokeId: id });
   }
 
   #moveStraightTail(clientX, clientY, timeStamp, forceEmit = false) {

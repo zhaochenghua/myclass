@@ -7211,3 +7211,253 @@ html.legacy-flex-gap .record-float-widths button .width-dot {
 html.legacy-flex-gap .record-float-grid .float-btn > svg + span {
   margin-top: 3px;
 }
+
+/* =====================================================================
+ * 手写备课 & 录制微课：精简图标工具栏 + 折叠颜色/圆弧弹层 + 圆弧绘制提示
+ * ===================================================================== */
+#viewRecord .record-pen-bar {
+  position: relative;
+}
+
+#viewRecord .record-icon-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.34rem;
+}
+
+#viewRecord .record-icon-actions > .icon-only-tool {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.35rem;
+  width: 2.35rem;
+  height: 2.2rem;
+  min-height: 2.2rem;
+  padding: 0;
+  margin: 0;
+  border-radius: 10px;
+  font-size: 0;
+  line-height: 1;
+}
+
+#viewRecord .record-icon-actions > .icon-only-tool[data-tool-icon]::before {
+  width: 19px;
+  height: 19px;
+  margin-right: 0;
+  vertical-align: 0;
+}
+
+#viewRecord .record-icon-actions > .icon-only-tool svg {
+  display: block;
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+}
+
+#viewRecord .color-trigger-tool .color-swatch-dot {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--swatch-color, #D00000);
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1.5px rgba(15, 23, 42, 0.5);
+  transition: transform 0.12s ease;
+}
+
+#viewRecord .color-trigger-tool[aria-expanded="true"] .color-swatch-dot {
+  transform: scale(1.1);
+}
+
+#viewRecord .icon-only-tool .tool-badge {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #14b8a6;
+  color: #042f2e;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+}
+
+/* 浮动弹层（颜色选择 / 圆弧模式）：fixed 定位并由 JS 贴近触发按钮，避免撑高工具栏或被裁剪 */
+#viewRecord .record-popover {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.48rem 0.62rem;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+#viewRecord .record-color-popover .annotation-colors {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+}
+
+#viewRecord .record-color-popover .annotation-color {
+  width: 1.85rem;
+  height: 1.85rem;
+  min-width: 1.85rem;
+  flex: 0 0 auto;
+}
+
+#viewRecord .record-arc-popover {
+  flex-direction: row;
+  gap: 0.38rem;
+  padding: 0.4rem 0.45rem;
+}
+
+#viewRecord .record-popover-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.15rem;
+  padding: 0.3rem 0.62rem;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(30, 41, 59, 0.85);
+  color: #e2e8f0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#viewRecord .record-popover-item.is-active {
+  border-color: rgba(94, 234, 212, 0.72);
+  background: rgba(20, 184, 166, 0.24);
+  color: #ccfbf1;
+}
+
+#viewRecord .record-popover-item.record-popover-exit {
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #fecaca;
+}
+
+/* 圆弧绘制步骤提示条（悬浮在画板顶部居中，不挡操作） */
+.record-arc-hint {
+  position: absolute;
+  top: 0.55rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: calc(100% - 5.5rem);
+  padding: 0.32rem 0.68rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #e0f2fe;
+  font-size: 0.8rem;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+  pointer-events: auto;
+}
+
+.record-arc-hint > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.record-arc-hint > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.25);
+  color: #f8fafc;
+  font-size: 0.76rem;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* 竖屏手机 / 竖屏平板：精简图标网格（6~8 列），告别拥挤多行文字按钮 */
+@media (orientation: portrait), (max-width: 59.99rem) and (min-height: 501px) {
+  #viewRecord .record-pen-bar .record-icon-actions {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0.32rem;
+    width: 100%;
+  }
+
+  #viewRecord .record-pen-bar .record-icon-actions > .icon-only-tool {
+    width: 100%;
+    min-width: 0;
+    height: 2.2rem;
+    min-height: 2.2rem;
+    padding: 0;
+  }
+
+  #viewRecord .record-pen-bar .record-icon-actions > .icon-only-tool[data-tool-icon]::before {
+    width: 19px;
+    height: 19px;
+    margin-right: 0;
+  }
+}
+
+@media (orientation: portrait) and (min-width: 36rem) {
+  #viewRecord .record-pen-bar .record-icon-actions {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+
+/* 手机横屏窄高视口：右侧栏用 4 列纯图标按钮，大幅节省高度杜绝溢出 */
+@media (orientation: landscape) and (max-height: 30rem),
+       (orientation: landscape) and (max-height: 500px) {
+  #viewRecord .record-pen-bar .record-icon-actions {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3px;
+    width: 100%;
+  }
+
+  #viewRecord .record-pen-bar .record-icon-actions > .icon-only-tool {
+    width: 100%;
+    min-width: 0;
+    height: 26px;
+    min-height: 26px;
+    padding: 0;
+    border-radius: 7px;
+  }
+
+  #viewRecord .record-pen-bar .record-icon-actions > .icon-only-tool[data-tool-icon]::before {
+    width: 15px;
+    height: 15px;
+    margin-right: 0;
+  }
+
+  #viewRecord .record-pen-bar .record-icon-actions > .icon-only-tool svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  #viewRecord .color-trigger-tool .color-swatch-dot {
+    width: 14px;
+    height: 14px;
+  }
+}
