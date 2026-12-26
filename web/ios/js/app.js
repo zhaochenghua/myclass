@@ -1,4 +1,4 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261224-wacompan2';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261226-ink1';
 import {
   bindStylusShortcuts,
   bindStylusShortcutTester,
@@ -10,7 +10,7 @@ import {
   resolveStylusSlot,
   STYLUS_SHORTCUT_ACTIONS
 } from './stylusShortcuts.mjs?v=20261224-wacompan2';
-import { RecordingBoard } from './recordingBoard.mjs?v=20261226-arc2';
+import { RecordingBoard } from './recordingBoard.mjs?v=20261226-ink1';
 import {
   WHITEBOARD_PATTERNS,
   getWhiteboardPattern,
@@ -66,7 +66,7 @@ import { MediaPipeline } from './pipeline.js?v=20261222-neutral1';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261224-fix6';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261226-arc2';
+import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261226-ink1';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261221-share1';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument, preferredCoursewareRenderEdge, warmPdfJs } from './pdfview.js?v=20261224-srvpdf1';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261223-thumbann1';

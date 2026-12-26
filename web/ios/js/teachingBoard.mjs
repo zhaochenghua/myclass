@@ -568,13 +568,21 @@ export class TeachingBoard {
         for(const p of stroke.points){const x=p.x*1600,y=p.y*900;const steps=last?Math.min(10000,Math.max(1,Math.ceil(Math.hypot(x-last.x,y-last.y)/Math.max(1,side*.4)))):1;
           for(let i=1;i<=steps;i++){const sx=last?last.x+(x-last.x)*i/steps:x,sy=last?last.y+(y-last.y)*i/steps:y;ink.fillRect(sx-side/2,sy-side/2,side,side);}last={x,y};}continue;
       }
-      if (!stroke.isEraser && !stroke.lineMode && (!stroke.mode || stroke.mode==='solid') && stroke.points.length > 1 && globalThis.InkRenderer) {
+      const solidInk = !stroke.isEraser && !stroke.lineMode && (!stroke.mode || stroke.mode==='solid');
+      if (solidInk && stroke.points.length > 1 && globalThis.InkRenderer) {
         const prepared = globalThis.InkRenderer.prepare(stroke.points.map(p => ({
           x: p.x * 1600,
           y: p.y * 900,
           p: Number.isFinite(p.p) ? p.p : .5,
           t: Number.isFinite(p.t) ? p.t : 0
         })), stroke.width);
+        if (prepared?.points?.length === 1) {
+          const only = prepared.points[0];
+          ink.beginPath();
+          ink.arc(only.x, only.y, Math.max(prepared.size / 2, 0.8), 0, Math.PI * 2);
+          ink.fill();
+          continue;
+        }
         if (prepared?.points?.length > 1) {
           const outline = getStroke(prepared.points, {
             size: prepared.size,
@@ -597,7 +605,14 @@ export class TeachingBoard {
       }
       ink.beginPath();
       stroke.points.forEach((p,i) => i ? ink.lineTo(p.x*1600,p.y*900) : ink.moveTo(p.x*1600,p.y*900));
-      if (stroke.points.length === 1) { const p = stroke.points[0]; ink.arc(p.x*1600,p.y*900,ink.lineWidth/2,0,Math.PI*2); ink.fill(); } else ink.stroke();
+      if (stroke.points.length === 1) {
+        const p = stroke.points[0];
+        const dotWidth = solidInk && globalThis.InkRenderer?.initialWidth
+          ? globalThis.InkRenderer.initialWidth(p, stroke.width)
+          : ink.lineWidth;
+        ink.arc(p.x*1600,p.y*900,Math.max(dotWidth/2, 0.8),0,Math.PI*2);
+        ink.fill();
+      } else ink.stroke();
     }
     ctx.setTransform(1,0,0,1,0,0); ctx.drawImage(this.ink,0,0);
     const showLocalHover = !document.documentElement.classList.contains('has-global-stylus-cursor')

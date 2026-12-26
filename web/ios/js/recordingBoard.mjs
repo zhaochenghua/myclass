@@ -1,4 +1,4 @@
-import { TeachingBoard } from './teachingBoard.mjs?v=20261224-wacompan2';
+import { TeachingBoard } from './teachingBoard.mjs?v=20261226-ink1';
 import { layoutPoint } from './orientation.mjs?v=20261221-fs1';
 import { drawInfiniteWhiteboardPattern, getWhiteboardPattern } from './whiteboardPatterns.mjs?v=20261226-wbpat2';
 import { ArcToolSession } from './arcTool.mjs?v=20261226-arc2';

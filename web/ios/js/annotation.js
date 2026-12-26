@@ -94,24 +94,27 @@ const FREEHAND_THINNING = 0.6;
 const FREEHAND_SMOOTHING = 0.5;
 const FREEHAND_STREAMLINE = 0.5;
 
-/** 一笔里的压力跨度：>= 0.015 才认为设备给了真实压感，否则交给速度模拟 */
-function strokePressureRange(points) {
+/** 判断整笔是否有真实压感（跨度 >= 0.015 或首点已偏离默认 0.5，避免中途切分支引起起笔闪动） */
+function strokeHasRealPressure(points) {
+  if (globalThis.InkRenderer?.hasRealPressure) return globalThis.InkRenderer.hasRealPressure(points);
   let min = 1;
   let max = 0;
+  let nonDefault = false;
   for (const point of points) {
     const value = Number(point.p);
     if (!Number.isFinite(value)) continue;
     if (value < min) min = value;
     if (value > max) max = value;
+    if (Math.abs(value - 0.5) >= 0.015) nonDefault = true;
   }
-  return points.length ? max - min : 0;
+  return points.length > 0 && (max - min >= 0.015 || nonDefault);
 }
 
 /** 用 perfect-freehand 生成一笔的轮廓并填充（输入先过统一的 InkRenderer 管线） */
 function drawFreehandStroke(ctx, stroke, rect, width = stroke.width) {
   const points = stroke.points;
   if (points.length < 2) return;
-  const hasPressure = strokePressureRange(points) >= 0.015;
+  const hasPressure = strokeHasRealPressure(points);
   const renderer = globalThis.InkRenderer;
   const px = points.map((point) => ({
     x: rect.left + point.x * rect.width,
@@ -123,7 +126,15 @@ function drawFreehandStroke(ctx, stroke, rect, width = stroke.width) {
   const prepared = renderer
     ? renderer.prepare(px, width)
     : { points: px, size: width * 1.25 };
-  if (!prepared || prepared.points.length < 2) return;
+  if (!prepared || prepared.points.length === 0) return;
+  // 高频采样起笔前几个点间距不足 1.2px 时，去重后只剩 1 点：画圆点兜底，避免起笔闪空一帧
+  if (prepared.points.length === 1) {
+    const only = prepared.points[0];
+    ctx.beginPath();
+    ctx.arc(only.x, only.y, Math.max(prepared.size / 2, 0.8), 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
   const outline = getStroke(prepared.points, {
     size: prepared.size,
     thinning: renderer ? renderer.constants.THINNING : FREEHAND_THINNING,
@@ -134,7 +145,13 @@ function drawFreehandStroke(ctx, stroke, rect, width = stroke.width) {
     end: { taper: 0, cap: true },
     last: true
   });
-  if (outline.length < 2) return;
+  if (outline.length < 2) {
+    const only = prepared.points[0];
+    ctx.beginPath();
+    ctx.arc(only.x, only.y, Math.max(prepared.size / 2, 0.8), 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
   ctx.beginPath();
   outline.forEach(([x, y], index) => (index === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
   ctx.closePath();
@@ -189,7 +206,7 @@ export function drawAnnotationStroke(ctx, stroke, rect) {
   }
 
   const solidInk = !stroke.isEraser && (stroke.mode === 'solid' || !stroke.mode) && !stroke.lineMode;
-  if (solidInk && stroke.points.length >= 3) {
+  if (solidInk && stroke.points.length >= 2) {
     drawFreehandStroke(ctx, stroke, rect, width);
     ctx.restore();
     return;
@@ -197,11 +214,14 @@ export function drawAnnotationStroke(ctx, stroke, rect) {
 
   if (stroke.points.length === 1) {
     const only = stroke.points[0];
+    const dotWidth = solidInk && globalThis.InkRenderer?.initialWidth
+      ? globalThis.InkRenderer.initialWidth(only, width)
+      : ctx.lineWidth;
     ctx.beginPath();
     ctx.arc(
       rect.left + only.x * rect.width,
       rect.top + only.y * rect.height,
-      Math.max(ctx.lineWidth / 2, 1),
+      Math.max(dotWidth / 2, 0.8),
       0,
       Math.PI * 2
     );
