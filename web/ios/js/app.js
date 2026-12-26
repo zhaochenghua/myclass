@@ -10,7 +10,7 @@ import {
   resolveStylusSlot,
   STYLUS_SHORTCUT_ACTIONS
 } from './stylusShortcuts.mjs?v=20261224-wacompan2';
-import { RecordingBoard } from './recordingBoard.mjs?v=20261226-wbpat1';
+import { RecordingBoard } from './recordingBoard.mjs?v=20261226-wbpat2';
 import {
   WHITEBOARD_PATTERNS,
   getWhiteboardPattern,
@@ -18,7 +18,7 @@ import {
   saveWhiteboardPattern,
   drawWhiteboardPattern,
   renderWhiteboardPatternDataUrl
-} from './whiteboardPatterns.mjs?v=20261226-wbpat1';
+} from './whiteboardPatterns.mjs?v=20261226-wbpat2';
 import { stylusOnly, setStylusOnly, fingerTouches, warnOnFingerPen } from './stylusInput.mjs?v=20261118';
 import { setupGlobalStylusCursor, showPenPosition, setShowPenPosition } from './stylusCursor.mjs?v=20261224-penpos1';
 import { createNarrowToolbar } from './narrowToolbar.mjs?v=20261224-cwdock1';
@@ -66,7 +66,7 @@ import { MediaPipeline } from './pipeline.js?v=20261222-neutral1';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261224-fix6';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261224-wacomkeys3';
+import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261226-wbpat2';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261221-share1';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument, preferredCoursewareRenderEdge, warmPdfJs } from './pdfview.js?v=20261224-srvpdf1';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261223-thumbann1';

@@ -998,8 +998,40 @@ body.toolbar-chrome-collapsed .video-status:not(.courseware-error) {
   vertical-align: -0.15em;
   margin-right: 0.25em;
 }
-/* 笔画粗细：纯图标按钮，收窄内边距，避免把工具栏挤换行 */
-.pen-width-button { padding: 0 0.4rem; }
+/* 笔画粗细：纯图标按钮，24×24 方形画布拉开三条线间距，一眼可辨当前档位 */
+.pen-width-button {
+  padding: 0 0.45rem;
+}
+.pen-width-button svg {
+  width: 22px;
+  height: 22px;
+}
+/* 笔刷状态指示与快速切换按钮：显示当前选中的笔刷图标与短标签 */
+.pen-mode-button {
+  flex-direction: column;
+  gap: 3px;
+  min-width: 44px;
+  padding: 4px 5px 3px;
+}
+.pen-mode-button svg {
+  width: 28px;
+  height: 11px;
+  filter: drop-shadow(0 0 0.8px rgba(255, 255, 255, 0.72));
+}
+.pen-mode-label {
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0;
+  color: rgba(244, 251, 255, 0.92);
+}
+.pen-mode-button.is-active {
+  border-color: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.22);
+}
+.pen-mode-button.is-active:not([data-mode="solid"]) {
+  border-color: var(--accent);
+  background: rgba(101, 240, 200, 0.18);
+}
 #studentRollToolbarSlot,
 #studentRollBlackboardSlot { min-width: 0; max-width: 100%; }
 
@@ -1016,6 +1048,8 @@ body.toolbar-chrome-collapsed .video-status:not(.courseware-error) {
 .annotation-colors-dropdown {
   position: relative;
   display: flex;
+  align-items: center;
+  gap: 3px;
 }
 
 .annotation-colors {

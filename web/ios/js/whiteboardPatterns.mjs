@@ -366,6 +366,7 @@ export function drawWhiteboardPattern(ctx, patternId, width, height) {
  */
 export function drawInfiniteWhiteboardPattern(ctx, patternId, { width, height, scale, offsetX, offsetY }) {
   const pattern = getWhiteboardPattern(patternId);
+  if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) return;
   ctx.save();
   ctx.fillStyle = pattern.bg;
   ctx.fillRect(0, 0, width, height);
@@ -384,6 +385,12 @@ export function drawInfiniteWhiteboardPattern(ctx, patternId, { width, height, s
     return;
   }
 
+  // 画布隐藏或尚未布局时 scale 可能为 0，必须拦截，避免除零产生 Infinity 导致循环卡死
+  if (!Number.isFinite(scale) || scale <= 0.01 || !Number.isFinite(offsetX) || !Number.isFinite(offsetY)) {
+    ctx.restore();
+    return;
+  }
+
   // 变换到无限世界坐标（与 RecordingBoard 笔迹完全一致的 1600×900 逻辑坐标系）
   ctx.translate(offsetX, offsetY);
   ctx.scale(scale, scale);
@@ -392,10 +399,21 @@ export function drawInfiniteWhiteboardPattern(ctx, patternId, { width, height, s
   const maxX = (width - offsetX) / scale;
   const minY = -offsetY / scale;
   const maxY = (height - offsetY) / scale;
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  if (!Number.isFinite(spanX) || !Number.isFinite(spanY) || spanX <= 0 || spanY <= 0) {
+    ctx.restore();
+    return;
+  }
   const invScale = 1 / Math.max(0.15, scale);
+  const safeStep = (base, span, maxCount = 260) => {
+    let s = base;
+    while (span / s > maxCount) s *= 2;
+    return s;
+  };
 
   if (pattern.id === 'ruled') {
-    const step = 62;
+    const step = safeStep(62, spanY);
     const firstY = Math.floor(minY / step) * step;
     ctx.strokeStyle = '#cbd9ea';
     ctx.lineWidth = Math.max(0.8, 1.3 * invScale);
@@ -409,7 +427,7 @@ export function drawInfiniteWhiteboardPattern(ctx, patternId, { width, height, s
   }
 
   if (pattern.id === 'grid' || pattern.id === 'coord') {
-    const step = 40;
+    const step = safeStep(40, Math.max(spanX, spanY));
     const cx = 800;
     const cy = 450;
     const originX = pattern.id === 'coord' ? cx : 0;
@@ -457,7 +475,7 @@ export function drawInfiniteWhiteboardPattern(ctx, patternId, { width, height, s
   }
 
   if (pattern.id === 'dot') {
-    const step = 44;
+    const step = safeStep(44, Math.max(spanX, spanY), 80);
     const firstX = Math.floor(minX / step) * step;
     const firstY = Math.floor(minY / step) * step;
     const r = Math.max(1.1, 2.1 * Math.min(1.5, invScale));
@@ -475,7 +493,7 @@ export function drawInfiniteWhiteboardPattern(ctx, patternId, { width, height, s
 
   if (pattern.id === 'english') {
     const gap = 28;
-    const rowBlock = gap * 3 + 48;
+    const rowBlock = safeStep(gap * 3 + 48, spanY, 120);
     const firstBase = Math.floor(minY / rowBlock) * rowBlock;
     for (let base = firstBase; base <= maxY + rowBlock; base += rowBlock) {
       ctx.strokeStyle = '#9db4cc';
@@ -505,8 +523,8 @@ export function drawInfiniteWhiteboardPattern(ctx, patternId, { width, height, s
 
   if (pattern.id === 'tianzi') {
     const cell = 112;
-    const stepX = cell + 18;
-    const stepY = cell + 26;
+    const stepX = safeStep(cell + 18, spanX, 40);
+    const stepY = safeStep(cell + 26, spanY, 40);
     const firstX = Math.floor(minX / stepX) * stepX;
     const firstY = Math.floor(minY / stepY) * stepY;
     for (let y = firstY; y <= maxY; y += stepY) {
@@ -529,9 +547,9 @@ export function drawInfiniteWhiteboardPattern(ctx, patternId, { width, height, s
   }
 
   if (pattern.id === 'isometric') {
-    const step = 46;
-    const dx = step * Math.cos(Math.PI / 6);
     const tan30 = Math.tan(Math.PI / 6);
+    const step = safeStep(46, spanY + spanX * tan30, 220);
+    const dx = step * Math.cos(Math.PI / 6);
     ctx.strokeStyle = '#d3e1ef';
     ctx.lineWidth = Math.max(0.7, 1.05 * invScale);
     ctx.beginPath();
@@ -559,7 +577,7 @@ export function drawInfiniteWhiteboardPattern(ctx, patternId, { width, height, s
   if (pattern.id === 'staff') {
     const lineGap = 17;
     const staffH = lineGap * 4;
-    const blockStep = staffH + 86;
+    const blockStep = safeStep(staffH + 86, spanY, 120);
     const firstTop = Math.floor(minY / blockStep) * blockStep;
     ctx.strokeStyle = '#64748b';
     ctx.lineWidth = Math.max(0.85, 1.4 * invScale);
