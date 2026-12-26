@@ -343,6 +343,168 @@
     return payload?.data ?? payload;
   }
 
+  function compactAnswerHtml(html) {
+    let s = String(html || '').trim();
+    if (!s) return '';
+    // 清理晨计富文本中的多余空段落、首尾换行和连续空行，让答案显示更紧凑
+    s = s
+      .replace(/<p[^>]*>\s*(?:&nbsp;|&#160;|\u00a0|<br\s*\/?>)*\s*<\/p>/gi, '')
+      .replace(/(?:<br\s*\/?>\s*){2,}/gi, '<br>')
+      .replace(/^(?:\s*<br\s*\/?>)+/i, '')
+      .replace(/(?:<br\s*\/?>\s*)+$/i, '')
+      .trim();
+    // 单个纯文本 <p>...</p> 拆成行内片段，避免撑高行距
+    const singleP = /^<p[^>]*>([\s\S]*?)<\/p>$/i.exec(s);
+    if (singleP && !/<(?:p|div|table|ul|ol|img|svg)\b/i.test(singleP[1])) {
+      s = singleP[1].trim();
+    }
+    return s;
+  }
+
+  function extractDistributeRightAnswer(distEntry) {
+    const distributes = Array.isArray(distEntry?.distributes) ? distEntry.distributes : [];
+    const labels = [];
+    for (const d of distributes) {
+      if (d?.right_or_full !== true) continue;
+      const name = String(d?.name ?? '').trim();
+      if (!name) continue;
+      if (['满分', '0分', '未作答', '优秀作答', '典型错误'].includes(name)) continue;
+      if (/分$/.test(name) || /^[(\[]\s*\d/.test(name)) continue;
+      if (!labels.includes(name)) labels.push(name);
+    }
+    return labels.join('/');
+  }
+
+  function extractDirectAnswersFromNode(node) {
+    const pq = node?.paper_question || {};
+    const q = pq.question || node?.question || {};
+    const list = [];
+    const pushRaw = raw => {
+      const val = typeof raw === 'string' ? raw : String(raw?.content ?? raw?.answer ?? '');
+      const cleaned = compactAnswerHtml(val);
+      if (cleaned && hasRichOptionHtml(cleaned)) list.push(cleaned);
+    };
+    if (Array.isArray(q.answers)) q.answers.forEach(pushRaw);
+    else if (q.answer) pushRaw(q.answer);
+    if (!list.length && Array.isArray(pq.answers)) pq.answers.forEach(pushRaw);
+    if (!list.length && (pq.answer || pq.right_answer)) pushRaw(pq.answer || pq.right_answer);
+    if (!list.length && (node?.answer || node?.right_answer)) pushRaw(node.answer || node.right_answer);
+    return list;
+  }
+
+  function extractDirectAnalysesFromNode(node) {
+    const pq = node?.paper_question || {};
+    const q = pq.question || node?.question || {};
+    const list = [];
+    const pushRaw = raw => {
+      const val = typeof raw === 'string' ? raw : String(raw?.content ?? raw?.analysis ?? '');
+      const cleaned = compactAnswerHtml(val);
+      if (cleaned && hasRichOptionHtml(cleaned)) list.push(cleaned);
+    };
+    if (Array.isArray(q.analyses)) q.analyses.forEach(pushRaw);
+    else if (q.analysis) pushRaw(q.analysis);
+    if (!list.length && Array.isArray(pq.analyses)) pq.analyses.forEach(pushRaw);
+    return list;
+  }
+
+  function formatSubQuestionLabel(rawTitle, parentTitle, fallbackIdx) {
+    let label = String(rawTitle || '').trim();
+    const parent = String(parentTitle || '').trim();
+    if (parent && label.startsWith(parent) && label.length > parent.length) {
+      label = label.slice(parent.length).replace(/^[\.\-、\s]+/, '').trim();
+    }
+    if (!label) label = `(${fallbackIdx})`;
+    if (/^\d+$/.test(label)) label = `(${label})`;
+    return label;
+  }
+
+  function extractCompositeAnswerAndAnalysis(rootNode, distMap = {}) {
+    const parentTitle = String(rootNode?.question_title || rootNode?.paper_question?.name || '').trim();
+    const rootQid = String(rootNode?.question_id || rootNode?.paper_question?.id || rootNode?.paper_question?.question?.id || '').trim();
+
+    const rootAnswers = extractDirectAnswersFromNode(rootNode);
+    const rootAnalyses = extractDirectAnalysesFromNode(rootNode);
+
+    // 递归提取组合题所有子题（支持 node.children、paper_question.sub_questions、question.sub_questions）
+    const subAnswers = [];
+    const subAnalyses = [];
+    const seenSubKeys = new Set();
+    let subSeq = 0;
+
+    function walkSubs(cur) {
+      const childSources = [
+        ...(Array.isArray(cur?.children) ? cur.children : []),
+        ...(Array.isArray(cur?.paper_question?.sub_questions) ? cur.paper_question.sub_questions : []),
+        ...(Array.isArray(cur?.paper_question?.question?.sub_questions) ? cur.paper_question.question.sub_questions : []),
+        ...(Array.isArray(cur?.question?.sub_questions) ? cur.question.sub_questions : [])
+      ];
+      for (const sub of childSources) {
+        if (!sub || typeof sub !== 'object') continue;
+        const subQid = String(sub.question_id || sub.paper_question?.id || sub.paper_question?.question?.id || sub.id || '').trim();
+        const subRawTitle = String(sub.question_title || sub.paper_question?.name || sub.name || sub.title || '').trim();
+        const dedupKey = subQid || `${subRawTitle}#${subSeq}`;
+        const hasGrandChildren = (Array.isArray(sub.children) && sub.children.length > 0)
+          || (Array.isArray(sub.paper_question?.sub_questions) && sub.paper_question.sub_questions.length > 0)
+          || (Array.isArray(sub.question?.sub_questions) && sub.question.sub_questions.length > 0);
+
+        if (!seenSubKeys.has(dedupKey)) {
+          seenSubKeys.add(dedupKey);
+          subSeq += 1;
+          const label = formatSubQuestionLabel(subRawTitle, parentTitle, subSeq);
+          let ansList = extractDirectAnswersFromNode(sub);
+          if (!ansList.length && subQid && distMap[subQid]) {
+            const distAns = extractDistributeRightAnswer(distMap[subQid]);
+            if (distAns) ansList = [escapeHtml(distAns)];
+          }
+          if (ansList.length) {
+            subAnswers.push({ label, html: ansList.join(' / ') });
+          }
+          const anaList = extractDirectAnalysesFromNode(sub);
+          if (anaList.length) {
+            subAnalyses.push({ label, html: anaList.join('<br>') });
+          }
+        }
+        if (hasGrandChildren) walkSubs(sub);
+      }
+    }
+    walkSubs(rootNode);
+
+    // 汇总答案：优先保留所有可用部分（即使组合题只有部分小题有答案也会展示！）
+    let finalAnswer = '';
+    if (subAnswers.length) {
+      const hasMedia = subAnswers.some(s => /<(?:img|svg|table|br)\b/i.test(s.html));
+      const allShort = !hasMedia && subAnswers.every(s => stripText(s.html).length <= 16);
+      const subCombined = subAnswers
+        .map(s => `${escapeHtml(s.label)} ${s.html}`)
+        .join(allShort ? '；' : '<br>');
+      if (rootAnswers.length) {
+        const rootText = stripText(rootAnswers.join(' '));
+        const subText = stripText(subCombined);
+        finalAnswer = rootText && subText && rootText.includes(subText)
+          ? rootAnswers.join(' / ')
+          : `${rootAnswers.join(' / ')}${allShort && stripText(rootAnswers.join('')).length <= 16 ? '；' : '<br>'}${subCombined}`;
+      } else {
+        finalAnswer = subCombined;
+      }
+    } else if (rootAnswers.length) {
+      finalAnswer = rootAnswers.join(' / ');
+    } else if (rootQid && distMap[rootQid]) {
+      // 兜底：客观选择题若题库未填 answers，从作答分布中读取正确选项
+      const distAns = extractDistributeRightAnswer(distMap[rootQid]);
+      if (distAns) finalAnswer = escapeHtml(distAns);
+    }
+
+    let finalAnalysis = '';
+    if (subAnalyses.length) {
+      const subAnaCombined = subAnalyses.map(s => `${escapeHtml(s.label)} ${s.html}`).join('<br>');
+      finalAnalysis = rootAnalyses.length ? `${rootAnalyses.join('<br>')}<br>${subAnaCombined}` : subAnaCombined;
+    } else if (rootAnalyses.length) {
+      finalAnalysis = rootAnalyses.join('<br>');
+    }
+
+    return { answer: finalAnswer, analysisHtml: finalAnalysis };
+  }
+
   function hasRealQuestionContent(rawStemHtml, rawOptions = []) {
     if (hasRichOptionHtml(rawStemHtml)) return true;
     for (const opt of Array.isArray(rawOptions) ? rawOptions : []) {
@@ -1386,22 +1548,19 @@
           });
         }
       }
-      const answer = (Array.isArray(q.answers) ? q.answers : [])
-        .map(it => String(it?.content ?? '').trim()).filter(Boolean).join(' / ');
-      const analysisHtml = (Array.isArray(q.analyses) ? q.analyses : [])
-        .map(it => String(it?.content ?? '').trim()).filter(Boolean).join('<br>');
       const leafIds = collectLeafQuestionIds(node);
       const primaryId = String(node.question_id || pq.id || q.id || '');
       return {
         idx,
+        node,
         questionId: primaryId,
         leafIds: leafIds.length ? leafIds : (primaryId ? [primaryId] : []),
         no: String(node.question_title || pq.name || idx + 1).trim(),
         section,
         stemHtml: String(q.stem?.content ?? ''),
         options,
-        answer,
-        analysisHtml,
+        answer: '',
+        analysisHtml: '',
         score: String(node.full_score ?? pq.score ?? '').trim(),
         classRate: String(node.class_score_rate ?? '').trim()
       };
@@ -1425,6 +1584,14 @@
         class_ids: [resolved.classInfo.id]
       });
       distMap = distRes?.question_distribute_map || {};
+    }
+
+    // 结合父题、组合题各小题以及客观题分布，提取尽可能完整的参考答案与解析（含部分答案），再统一预取所有答案配图
+    for (const pq of paperQuestions) {
+      const extracted = extractCompositeAnswerAndAnalysis(pq.node, distMap);
+      pq.answer = extracted.answer;
+      pq.analysisHtml = extracted.analysisHtml;
+      delete pq.node;
     }
 
     setChenjiStatus(`${progressPrefix}正在缓存「${exam.name}」试题配图...`);
@@ -2326,9 +2493,11 @@
     let inlineAnsHtml = '';
     if (state.layout.answerMode === 'inline' && (q.answer || (state.layout.showAnalysis && q.analysisHtml))) {
       const parts = [];
-      if (q.answer) parts.push(`<strong>答案：</strong>${q.answer}`);
-      if (state.layout.showAnalysis && q.analysisHtml) parts.push(`<strong>解析：</strong>${q.analysisHtml}`);
-      inlineAnsHtml = `<div class="mb-q-answer">${parts.join('<br>')}</div>`;
+      const cleanAns = compactAnswerHtml(q.answer);
+      const cleanAna = compactAnswerHtml(q.analysisHtml);
+      if (cleanAns) parts.push(`<strong>答案：</strong>${cleanAns}`);
+      if (state.layout.showAnalysis && cleanAna) parts.push(`<strong>解析：</strong>${cleanAna}`);
+      if (parts.length) inlineAnsHtml = `<div class="mb-q-answer">${parts.join('<br>')}</div>`;
     }
 
     const spaceH = q.spacePx === null || q.spacePx === undefined ? state.layout.defaultSpacePx : q.spacePx;
@@ -2837,19 +3006,60 @@
 
         const ansColW = isTwoCol ? colW : contentW;
         const maxAnsH = Math.max(200, A4_H - padPx * 2 - footerH - 36);
+        const isShortCompactAnswer = (q) => {
+          if (state.layout.showAnalysis && q.analysisHtml) return false;
+          const a = compactAnswerHtml(q.answer);
+          if (!a || /<(?:img|svg|table|br|div|p)\b/i.test(a)) return false;
+          return stripText(a).length <= 24;
+        };
+
+        // 将连续的简短答案（如选择题 A/B/C/D 或简短填空/组合题小问）横向拼排为紧凑通栏行，极大节省纸面空间
+        let shortBucket = [];
+        const flushShortBucket = () => {
+          if (!shortBucket.length) return;
+          const rowEl = document.createElement('div');
+          rowEl.className = 'mb-answer-short-row';
+          rowEl.style.width = `${contentW}px`;
+          rowEl.innerHTML = shortBucket.map(({ displayNo, html }) =>
+            `<span class="mb-ans-chip"><strong>${displayNo}.</strong><span>${html}</span></span>`
+          ).join('');
+          stage.appendChild(rowEl);
+          answerItems.push({
+            kind: 'answerShortRow',
+            spanFull: true,
+            html: rowEl.innerHTML,
+            height: Math.ceil(rowEl.getBoundingClientRect().height) + 2
+          });
+          shortBucket = [];
+        };
+
         for (const { q, displayNo } of ansList) {
+          if (isShortCompactAnswer(q)) {
+            shortBucket.push({ displayNo, html: compactAnswerHtml(q.answer) });
+            continue;
+          }
+          flushShortBucket();
           const itemEl = document.createElement('div');
           itemEl.className = 'mb-answer-key-item';
           itemEl.style.width = `${ansColW}px`;
           const parts = [];
-          if (q.answer) parts.push(`<strong>${displayNo}.</strong> ${q.answer}`);
+          const cleanAns = compactAnswerHtml(q.answer);
+          const cleanAna = compactAnswerHtml(q.analysisHtml);
+          if (cleanAns) parts.push(`<strong>${displayNo}.</strong> ${cleanAns}`);
           else parts.push(`<strong>${displayNo}.</strong>`);
-          if (state.layout.showAnalysis && q.analysisHtml) parts.push(`<span style="color:#4b5563">（解析：${q.analysisHtml}）</span>`);
+          if (state.layout.showAnalysis && cleanAna) parts.push(`<span style="color:#4b5563">（解析：${cleanAna}）</span>`);
           itemEl.innerHTML = parts.join(' ');
           applyAnswerKeyImageSizing(itemEl, ansColW, q, maxAnsH);
           stage.appendChild(itemEl);
-          answerItems.push({ q, html: itemEl.innerHTML, height: Math.ceil(itemEl.getBoundingClientRect().height) + 4 });
+          answerItems.push({
+            kind: 'answerItem',
+            spanFull: false,
+            q,
+            html: itemEl.innerHTML,
+            height: Math.ceil(itemEl.getBoundingClientRect().height) + 2
+          });
         }
+        flushShortBucket();
       }
     }
 
@@ -2888,29 +3098,31 @@
       curPage.activeCols = null;
     }
 
-    function ensureCols() {
-      if (!curPage.activeCols) {
-        const seg = { type: 'cols', left: [], right: [], leftH: 0, rightH: 0 };
+    function ensureCols(isCompactAns = false) {
+      if (!curPage.activeCols || curPage.activeCols.isCompactAns !== isCompactAns) {
+        flushCols();
+        const seg = { type: 'cols', isCompactAns, left: [], right: [], leftH: 0, rightH: 0 };
         curPage.segments.push(seg);
         curPage.activeCols = seg;
       }
       return curPage.activeCols;
     }
 
-    function placeFlowItem(item, h, spanFull, forceBreak) {
+    function placeFlowItem(item, h, spanFull, forceBreak, customGap = gap, isCompactAns = false) {
       if (!curPage) startPage(true);
       if (forceBreak && curPage.segments.length > 0) {
         flushCols();
         startPage(false);
       }
 
+      const effGap = customGap;
       if (!isTwoCol || spanFull) {
         flushCols();
-        const needed = (curPage.segments.length > 0 ? gap : 0) + h;
+        const needed = (curPage.segments.length > 0 ? effGap : 0) + h;
         if (curPage.y + needed > curPage.usableH && curPage.segments.length > 0) {
           startPage(false);
         }
-        const addGap = curPage.segments.length > 0 ? gap : 0;
+        const addGap = curPage.segments.length > 0 ? effGap : 0;
         curPage.segments.push({ type: 'full', item });
         curPage.y += addGap + h;
         curPage.usedArea += Math.min(h, curPage.usableH) * m.contentW;
@@ -2918,17 +3130,17 @@
       }
 
       // 双栏流式排版：先填满左栏，再填右栏；都不够则换页
-      let seg = ensureCols();
+      let seg = ensureCols(isCompactAns);
       const segBaseY = curPage.y + (curPage.segments.length > 1 ? gap : 0);
       const availH = curPage.usableH - segBaseY;
-      const leftNeed = seg.left.length ? seg.leftH + gap + h : h;
+      const leftNeed = seg.left.length ? seg.leftH + effGap + h : h;
       if (leftNeed <= availH) {
         seg.left.push(item);
         seg.leftH = leftNeed;
         curPage.usedArea += h * m.colW;
         return;
       }
-      const rightNeed = seg.right.length ? seg.rightH + gap + h : h;
+      const rightNeed = seg.right.length ? seg.rightH + effGap + h : h;
       if (rightNeed <= availH) {
         seg.right.push(item);
         seg.rightH = rightNeed;
@@ -2944,7 +3156,7 @@
       }
       flushCols();
       startPage(false);
-      seg = ensureCols();
+      seg = ensureCols(isCompactAns);
       seg.left.push(item);
       seg.leftH = h;
       curPage.usedArea += Math.min(h, curPage.usableH) * m.colW;
@@ -2955,12 +3167,17 @@
       placeFlowItem({ kind: 'question', q, idx, total: doc.questions.length }, h, q.spanFull, q.pageBreakBefore);
     });
 
-    // 文末参考答案汇总（endPage 模式强制另起一页）
+    // 文末参考答案汇总（高密度紧凑间距，endPage 模式强制另起一页）
     if (m.answerItems.length) {
+      const ansGap = Math.min(4, gap);
       const startNewPageForAnswers = state.layout.answerMode === 'endPage';
-      placeFlowItem({ kind: 'answerTitle', text: m.answerHeadingText }, m.answerTitleH, true, startNewPageForAnswers);
+      placeFlowItem({ kind: 'answerTitle', text: m.answerHeadingText }, m.answerTitleH, true, startNewPageForAnswers, ansGap);
       for (const ans of m.answerItems) {
-        placeFlowItem({ kind: 'answerItem', html: ans.html }, ans.height, false, false);
+        if (ans.kind === 'answerShortRow') {
+          placeFlowItem({ kind: 'answerShortRow', html: ans.html }, ans.height, true, false, ansGap);
+        } else {
+          placeFlowItem({ kind: 'answerItem', html: ans.html }, ans.height, false, false, ansGap, true);
+        }
       }
     }
 
@@ -3236,6 +3453,12 @@
           t.textContent = item.text || '参考答案与解析';
           return t;
         }
+        if (item.kind === 'answerShortRow') {
+          const r = document.createElement('div');
+          r.className = 'mb-answer-short-row';
+          r.innerHTML = item.html;
+          return r;
+        }
         if (item.kind === 'answerItem') {
           const a = document.createElement('div');
           a.className = 'mb-answer-key-item';
@@ -3251,11 +3474,12 @@
         } else {
           const colsEl = document.createElement('div');
           colsEl.className = 'mb-a4-columns';
+          const colClass = `mb-a4-col${seg.isCompactAns ? ' is-compact-ans' : ''}`;
           const leftEl = document.createElement('div');
-          leftEl.className = 'mb-a4-col';
+          leftEl.className = colClass;
           seg.left.forEach(it => leftEl.appendChild(renderItemNode(it, layout.meta.colW)));
           const rightEl = document.createElement('div');
-          rightEl.className = 'mb-a4-col';
+          rightEl.className = colClass;
           seg.right.forEach(it => rightEl.appendChild(renderItemNode(it, layout.meta.colW)));
           colsEl.appendChild(leftEl);
           colsEl.appendChild(rightEl);
