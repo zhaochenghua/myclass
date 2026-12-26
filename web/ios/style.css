@@ -7246,9 +7246,14 @@ html.legacy-flex-gap .record-float-grid .float-btn > svg + span {
 
 #viewRecord .arc-trigger-tool .tool-inline-svg {
   display: block;
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   flex-shrink: 0;
+}
+
+/* 选中具体圆弧模式（三点圆弧 / 圆心圆弧）后隐藏图标，避免四字文案挤出按钮 */
+#viewRecord .arc-trigger-tool.is-active .tool-inline-svg {
+  display: none;
 }
 
 /* 浮动弹层（颜色选择 / 圆弧模式）：fixed 定位并由 JS 贴近触发按钮，避免撑高工具栏或被裁剪 */
