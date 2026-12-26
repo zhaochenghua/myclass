@@ -8,8 +8,8 @@
   const CHENJI_MODULE_URL = './ios/js/chenji.mjs?v=20261223-cjmatrix1';
 
   const DENSITY_PRESETS = {
-    compact: { fontSize: 9.5, lineHeight: 1.32, gapPx: 6, marginMm: 9, imageScale: 70, defaultSpacePx: 0 },
-    standard: { fontSize: 10.5, lineHeight: 1.46, gapPx: 11, marginMm: 12, imageScale: 85, defaultSpacePx: 24 },
+    compact: { fontSize: 9.5, lineHeight: 1.32, gapPx: 6, marginMm: 9, imageScale: 92, defaultSpacePx: 0 },
+    standard: { fontSize: 10.5, lineHeight: 1.46, gapPx: 11, marginMm: 12, imageScale: 100, defaultSpacePx: 24 },
     spacious: { fontSize: 11.5, lineHeight: 1.62, gapPx: 16, marginMm: 15, imageScale: 100, defaultSpacePx: 56 }
   };
 
@@ -49,7 +49,7 @@
       lineHeight: 1.46,
       gapPx: 11,
       marginMm: 12,
-      imageScale: 85,
+      imageScale: 100,
       defaultSpacePx: 24,
       answerMode: 'end', // 'none' | 'inline' | 'end'
       showAnalysis: false,
@@ -175,9 +175,11 @@
       classRate: String(raw.classRate || ''),
       studentResult: String(raw.studentResult || ''), // e.g. '作答: B' or '得分: 2/6'
       isWrong: raw.isWrong !== false,
+      examPaperW: Number(raw.examPaperW) || 0,
       spanFull: Boolean(raw.spanFull),
       imageScale: Number(raw.imageScale) || 100, // percentage multiplier on top of global imageScale
       imageWidths: raw.imageWidths && typeof raw.imageWidths === 'object' ? { ...raw.imageWidths } : {},
+      imageOffsets: raw.imageOffsets && typeof raw.imageOffsets === 'object' ? JSON.parse(JSON.stringify(raw.imageOffsets)) : {},
       spacePx: raw.spacePx === undefined ? null : Number(raw.spacePx), // null = use global default
       pageBreakBefore: Boolean(raw.pageBreakBefore)
     };
@@ -410,8 +412,8 @@
                 <input type="range" id="mbMarginMm" min="7" max="20" step="1" value="12">
               </div>
               <div class="mb-range-row">
-                <div class="mb-range-head"><span>配图全局缩放</span><strong id="mbImageScaleVal">85%</strong></div>
-                <input type="range" id="mbImageScale" min="35" max="100" step="5" value="85">
+                <div class="mb-range-head"><span>配图全局缩放</span><strong id="mbImageScaleVal">100%</strong></div>
+                <input type="range" id="mbImageScale" min="35" max="100" step="5" value="100">
               </div>
 
               <div class="mb-row-2" style="margin-bottom:0.6rem">
@@ -454,7 +456,7 @@
                 <button type="button" class="btn-secondary btn-sm" id="mbRestoreOrderBtn">恢复原题序</button>
                 <button type="button" class="btn-secondary btn-sm" id="mbResetOverridesBtn">重置单题微调</button>
               </div>
-              <p class="class-help" style="margin:0 0 0.65rem;font-size:0.79rem">提示：拖动「⠿」手柄可直接调序（支持触屏与鼠标）；点击 A4 纸上的题目即可展开排版菜单与图片缩放手柄。</p>
+              <p class="class-help" style="margin:0 0 0.65rem;font-size:0.79rem">提示：点击 A4 纸上的题目即可选中——按住图片可自由拖动位置（可向上叠放到前一张图空白处以节省版面），拖右下角绿块可调图片大小，拖「⠿」可调整题序。</p>
               <div class="mb-q-list" id="mbQuestionList"></div>
             </section>
           </aside>
@@ -691,6 +693,7 @@
         q.spanFull = false;
         q.imageScale = 100;
         q.imageWidths = {};
+        q.imageOffsets = {};
         q.spacePx = null;
         q.pageBreakBefore = false;
       }
@@ -1333,6 +1336,12 @@
       return { ...st, studentId: raw.studentId || '', perQ };
     });
 
+    const imageMap = imgRes.images || {};
+    for (const dataUrl of Object.values(imageMap)) {
+      getImageDimensions(dataUrl);
+    }
+    const paperWidthPx = detectExamPaperWidth(paperQuestions, imageMap);
+
     const bundle = {
       examId: String(exam.id),
       examName: exam.name,
@@ -1340,7 +1349,8 @@
       className: resolved.classInfo.name,
       questions: paperQuestions,
       students,
-      imageMap: imgRes.images || {}
+      imageMap,
+      paperWidthPx
     };
     state.chenji.examDataCache.set(cacheKey, bundle);
     renderChenjiExamList();
@@ -1370,6 +1380,30 @@
     ) || null;
   }
 
+  function hasRichOptionHtml(html) {
+    return Boolean(stripText(html)) || /<(?:img|svg|table)\b/i.test(String(html || ''));
+  }
+
+  function filterImportedOptions(rawOptions, sanitizedStemHtml, imageMap) {
+    if (!Array.isArray(rawOptions) || !rawOptions.length) return [];
+    const cleaned = rawOptions.map(o => ({
+      title: String(o?.title ?? '').trim(),
+      html: sanitizeHtml(o?.html || '', imageMap)
+    }));
+    const isPureImageStem = !stripText(sanitizedStemHtml) && /<(?:img|svg)\b/i.test(sanitizedStemHtml);
+    const anyOptionHasMedia = cleaned.some(o => /<(?:img|svg|table)\b/i.test(o.html));
+    // 纯图片题（题干只有裁切图、选项也无独立图片，仅为空或占位字母 A/B/C/D）不显示多余的 ABCD
+    if (isPureImageStem && !anyOptionHasMedia) {
+      const allDummy = cleaned.every(o => {
+        const t = stripText(o.html).replace(/^[\.\、:：\s]+|[\.\、:：\s]+$/g, '');
+        return !t || t.toUpperCase() === o.title.toUpperCase();
+      });
+      if (allDummy) return [];
+    }
+    const valid = cleaned.filter(o => hasRichOptionHtml(o.html));
+    return valid.length ? valid : [];
+  }
+
   function collectStudentMistakesAcrossBundles(rosterStudent, bundles) {
     const items = [];
     let seq = 1;
@@ -1384,17 +1418,19 @@
           || (state.chenji.includeBlank && info.status === 'b');
         if (!pick) return;
         const multiExam = bundles.length > 1;
+        const cleanStem = sanitizeHtml(pq.stemHtml, bundle.imageMap);
         items.push(makeQuestion({
           originalIndex: seq++,
           no: multiExam ? `${seq - 1}（原${pq.no}）` : pq.no,
           source: `${bundle.examName} · 得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
-          stemHtml: sanitizeHtml(pq.stemHtml, bundle.imageMap),
-          options: pq.options.map(o => ({ title: o.title, html: sanitizeHtml(o.html, bundle.imageMap) })),
+          stemHtml: cleanStem,
+          options: filterImportedOptions(pq.options, cleanStem, bundle.imageMap),
           answer: sanitizeHtml(pq.answer, bundle.imageMap),
           analysisHtml: sanitizeHtml(pq.analysisHtml, bundle.imageMap),
           classRate: pq.classRate,
           studentResult: info.text,
-          isWrong: true
+          isWrong: true,
+          examPaperW: bundle.paperWidthPx || 0
         }));
       });
     }
@@ -1547,17 +1583,19 @@
           const rateNum = Number.parseFloat(pq.classRate);
           if (Number.isFinite(rateNum) && rateNum >= threshold && threshold < 100) return;
           const multiExam = bundles.length > 1;
+          const cleanStem = sanitizeHtml(pq.stemHtml, bundle.imageMap);
           items.push(makeQuestion({
             originalIndex: seq++,
             no: multiExam ? `${seq - 1}（原${pq.no}）` : pq.no,
             source: `${bundle.examName} · 班级得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
-            stemHtml: sanitizeHtml(pq.stemHtml, bundle.imageMap),
-            options: pq.options.map(o => ({ title: o.title, html: sanitizeHtml(o.html, bundle.imageMap) })),
+            stemHtml: cleanStem,
+            options: filterImportedOptions(pq.options, cleanStem, bundle.imageMap),
             answer: sanitizeHtml(pq.answer, bundle.imageMap),
             analysisHtml: sanitizeHtml(pq.analysisHtml, bundle.imageMap),
             classRate: pq.classRate,
             studentResult: pq.classRate ? `班级得分率 ${pq.classRate}%` : '',
-            isWrong: Number.isFinite(rateNum) && rateNum < 60
+            isWrong: Number.isFinite(rateNum) && rateNum < 60,
+            examPaperW: bundle.paperWidthPx || 0
           }));
         });
       }
@@ -1791,8 +1829,103 @@
     return Math.max(min, Math.min(max, v));
   }
 
+  function parseDataUrlDimensions(src) {
+    if (typeof src !== 'string' || !src.startsWith('data:image/')) return null;
+    const comma = src.indexOf(',');
+    if (comma === -1 || !src.slice(0, comma).includes(';base64')) return null;
+    try {
+      const b64 = src.slice(comma + 1, comma + 1 + 65536).replace(/\s+/g, '');
+      const bin = atob(b64);
+      const len = bin.length;
+      if (len < 24) return null;
+      const u8 = i => bin.charCodeAt(i) & 0xff;
+      const u16be = i => (u8(i) << 8) | u8(i + 1);
+      const u16le = i => u8(i) | (u8(i + 1) << 8);
+      const u32be = i => ((u8(i) * 0x1000000) + ((u8(i + 1) << 16) | (u8(i + 2) << 8) | u8(i + 3)));
+      const i32le = i => (u8(i) | (u8(i + 1) << 8) | (u8(i + 2) << 16) | (u8(i + 3) << 24));
+
+      if (u8(0) === 0x89 && u8(1) === 0x50 && u8(2) === 0x4E && u8(3) === 0x47) {
+        const w = u32be(16);
+        const h = u32be(20);
+        return w > 0 && h > 0 ? { w, h } : null;
+      }
+      if (u8(0) === 0x47 && u8(1) === 0x49 && u8(2) === 0x46 && u8(3) === 0x38) {
+        const w = u16le(6);
+        const h = u16le(8);
+        return w > 0 && h > 0 ? { w, h } : null;
+      }
+      if (u8(0) === 0x42 && u8(1) === 0x4D && len >= 26) {
+        const w = i32le(18);
+        const h = Math.abs(i32le(22));
+        return w > 0 && h > 0 ? { w, h } : null;
+      }
+      if (u8(0) === 0xFF && u8(1) === 0xD8) {
+        let off = 2;
+        while (off + 9 < len) {
+          if (u8(off) !== 0xFF) { off++; continue; }
+          let marker = u8(off + 1);
+          while (marker === 0xFF && off + 2 < len) {
+            off++;
+            marker = u8(off + 1);
+          }
+          if (marker === 0xD8 || marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
+            off += 2;
+            continue;
+          }
+          if (marker === 0xD9 || marker === 0xDA) break;
+          const segLen = u16be(off + 2);
+          if (segLen < 2) break;
+          if ((marker >= 0xC0 && marker <= 0xC3) || (marker >= 0xC5 && marker <= 0xC7)
+            || (marker >= 0xC9 && marker <= 0xCB) || (marker >= 0xCD && marker <= 0xCF)) {
+            const h = u16be(off + 5);
+            const w = u16be(off + 7);
+            return w > 0 && h > 0 ? { w, h } : null;
+          }
+          off += 2 + segLen;
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  function getImageDimensions(src) {
+    if (!src) return null;
+    const cached = imageDimCache.get(src);
+    if (cached) return cached;
+    const parsed = parseDataUrlDimensions(src);
+    if (parsed) {
+      imageDimCache.set(src, parsed);
+      return parsed;
+    }
+    return null;
+  }
+
+  function detectExamPaperWidth(paperQuestions, imageMap) {
+    const wideWidths = [];
+    const imgTagRe = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))[^>]*>/gi;
+    const scanHtml = html => {
+      let m;
+      imgTagRe.lastIndex = 0;
+      while ((m = imgTagRe.exec(String(html || '')))) {
+        const rawSrc = (m[1] ?? m[2] ?? m[3] ?? '').replace(/&amp;/gi, '&').trim();
+        const finalSrc = (imageMap && imageMap[rawSrc]) || rawSrc;
+        const dim = getImageDimensions(finalSrc);
+        if (dim && dim.w >= 640 && dim.w <= 3200) {
+          wideWidths.push(dim.w);
+        }
+      }
+    };
+    for (const pq of Array.isArray(paperQuestions) ? paperQuestions : []) {
+      scanHtml(pq?.stemHtml);
+    }
+    if (!wideWidths.length) return 0;
+    wideWidths.sort((a, b) => a - b);
+    return wideWidths[Math.min(wideWidths.length - 1, Math.floor((wideWidths.length - 1) * 0.9))];
+  }
+
   function probeImageSrc(src) {
     if (!src || imageDimCache.has(src) || imageProbePending.has(src)) return;
+    if (getImageDimensions(src)) return;
     imageProbePending.add(src);
     const probe = new Image();
     probe.decoding = 'async';
@@ -1809,12 +1942,44 @@
     probe.src = src;
   }
 
-  function isInlineFormulaDim(nw, nh) {
-    const ar = nw / Math.max(1, nh);
-    if (nh <= 56 && nw <= 440) return true;
-    if (nh <= 48 && ar >= 2.2) return true;
-    if (nw <= 52 && nh <= 52) return true;
-    return false;
+  function isTrueInlineSymbol(img, nw, nh) {
+    if (nh > 46 || nw > 220) return false;
+    const container = img.closest('p, div, li, td, th, .mb-q-opt-body, .mb-q-stem');
+    if (!container) return false;
+    return stripText(container).length > 0;
+  }
+
+  function getSoloImageParent(node) {
+    const parent = node.parentElement;
+    if (!parent || parent.classList.contains('mb-q-stem') || parent.classList.contains('mb-q-opt-body') || parent.classList.contains('mb-q-answer')) {
+      return null;
+    }
+    if ((parent.tagName === 'P' || parent.tagName === 'DIV') && !stripText(parent) && parent.querySelectorAll('img').length === 1) {
+      return parent;
+    }
+    return null;
+  }
+
+  function applyImageOffsetLayout(visualNode, imgNode, imgIdx, ox, oy, renderedH) {
+    const soloParent = getSoloImageParent(visualNode);
+    const flowBox = soloParent || visualNode;
+    visualNode.style.position = 'relative';
+    visualNode.style.zIndex = String(1 + imgIdx);
+    visualNode.style.left = ox ? `${ox}px` : '0px';
+    // 向上叠放到前一张图上方时开启纯白底色，可自然遮盖第一张图右下角多余的残缺裁切边角
+    imgNode.style.backgroundColor = oy < 0 ? '#ffffff' : '';
+    const baseM = 2;
+    if (oy !== 0) {
+      flowBox.style.marginTop = `${baseM + oy}px`;
+      flowBox.style.marginBottom = `${oy < 0 ? Math.max(baseM, -oy - renderedH) : baseM}px`;
+      if (flowBox !== visualNode) {
+        visualNode.style.marginTop = '0px';
+        visualNode.style.marginBottom = '0px';
+      }
+    } else {
+      flowBox.style.marginTop = `${baseM}px`;
+      flowBox.style.marginBottom = `${baseM}px`;
+    }
   }
 
   function applySmartImageSizing(block, colW, q) {
@@ -1822,60 +1987,70 @@
     if (!imgs.length) return;
     const scale = clampNum((state.layout.imageScale / 100) * ((q.imageScale || 100) / 100), 0.25, 1.5);
     const fontSizePx = state.layout.fontSize * (96 / 72);
-    const safeColW = Math.max(160, colW - 6);
+    const safeColW = Math.max(160, colW - 4);
 
-    // 统计题干中的常规块级配图数量（用于多图自动并排节省纵向空间）
-    const stemBlockImgs = imgs.filter(img => {
-      if (img.closest('.mb-q-option') || img.closest('.mb-q-answer')) return false;
-      const src = img.getAttribute('src') || '';
-      const dim = imageDimCache.get(src) || (img.naturalWidth > 0 ? { w: img.naturalWidth, h: img.naturalHeight } : null);
-      if (!dim) return false;
-      if (isInlineFormulaDim(dim.w, dim.h)) return false;
-      return (dim.w / Math.max(1, dim.h)) < 2.2;
-    });
-    const canPairStemFigures = stemBlockImgs.length >= 2;
-
-    for (let imgIdx = 0; imgIdx < imgs.length; imgIdx++) {
-      const img = imgs[imgIdx];
+    const entries = imgs.map((img, imgIdx) => {
       img.dataset.mbImgIdx = String(imgIdx);
       const src = img.getAttribute('src') || '';
-      let dim = imageDimCache.get(src);
+      let dim = getImageDimensions(src);
       if (!dim && img.naturalWidth > 0 && img.naturalHeight > 0) {
         dim = { w: img.naturalWidth, h: img.naturalHeight };
         imageDimCache.set(src, dim);
       }
-      if (!dim) {
-        probeImageSrc(src);
-        continue;
-      }
+      if (!dim) probeImageSrc(src);
+      const inlineSym = dim ? isTrueInlineSymbol(img, dim.w, dim.h) : false;
+      return { img, imgIdx, dim, inlineSym };
+    });
 
+    let qMaxW = 0;
+    for (const entry of entries) {
+      if (entry.dim && !entry.inlineSym && entry.dim.w > qMaxW) {
+        qMaxW = entry.dim.w;
+      }
+    }
+
+    // 统一原始尺寸缩放基准：第一张满栏图充分利用 safeColW 后得到比例 r = safeColW / refOrigW，同一题其他图片严格按此比例等比缩放
+    const paperW = Number(q.examPaperW) || 0;
+    const refOrigW = paperW > 0
+      ? (qMaxW >= paperW * 0.7 ? qMaxW : paperW)
+      : Math.max(qMaxW, 850);
+    const unifiedRatio = (safeColW / Math.max(1, refOrigW)) * scale;
+
+    for (const { img, imgIdx, dim, inlineSym } of entries) {
+      if (!dim) continue;
       const nw = dim.w;
       const nh = dim.h;
-      const ar = nw / Math.max(1, nh);
       img.dataset.mbSized = '1';
 
-      // 若用户已手动拖拽指定本题该图宽度，优先使用手动宽度
+      const off = q.imageOffsets?.[imgIdx];
+      const ox = Math.round(Number(off?.x) || 0);
+      const oy = Math.round(Number(off?.y) || 0);
+
+      // 若用户手动拖拽过本题该图宽度，优先使用手动宽度
       const manualW = q.imageWidths && Number(q.imageWidths[imgIdx]);
       if (Number.isFinite(manualW) && manualW > 0) {
-        const clampedW = Math.round(clampNum(manualW, 24, safeColW));
+        const clampedW = Math.round(clampNum(manualW, 20, safeColW));
+        const renderedH = Math.max(12, Math.round(clampedW * (nh / Math.max(1, nw))));
+        img.dataset.mbRenderH = String(renderedH);
         img.style.width = `${clampedW}px`;
         img.style.height = 'auto';
         img.style.maxWidth = '100%';
         img.style.maxHeight = 'none';
-        if (isInlineFormulaDim(nw, nh) || img.closest('.mb-q-option') || (canPairStemFigures && stemBlockImgs.includes(img))) {
+        if (inlineSym || img.closest('.mb-q-option')) {
           img.style.display = 'inline-block';
           img.style.verticalAlign = 'middle';
           img.style.margin = '2px 4px 2px 0';
         } else {
           img.style.display = 'block';
-          img.style.margin = '4px auto';
+          img.style.margin = '2px 0';
+          applyImageOffsetLayout(img, img, imgIdx, ox, oy, renderedH);
         }
         continue;
       }
 
-      // 1) 行内数学公式 / 小符号：按正文字号等比缩放，避免 2x/3x 高清公式图显得过大
-      if (isInlineFormulaDim(nw, nh)) {
-        const targetH = Math.round(clampNum(nh * 0.48, fontSizePx * 1.05, fontSizePx * 2.5));
+      if (inlineSym) {
+        const targetH = Math.round(clampNum(nh * 0.48, fontSizePx * 1.05, fontSizePx * 2.4));
+        img.dataset.mbRenderH = String(targetH);
         img.style.width = 'auto';
         img.style.height = `${targetH}px`;
         img.style.maxWidth = '100%';
@@ -1886,68 +2061,43 @@
         continue;
       }
 
-      // 2) 选项内配图：按选项列宽等比适配
+      const rawTargetW = Math.round(nw * unifiedRatio);
+
       if (img.closest('.mb-q-option')) {
         const optWrap = img.closest('.mb-q-options');
         const cols = optWrap?.classList.contains('cols-4') ? 4 : (optWrap?.classList.contains('cols-2') ? 2 : 1);
-        const optMaxW = Math.max(70, Math.floor((safeColW - (cols - 1) * 10) / cols) - 22);
-        const targetW = Math.round(clampNum(nw * 0.58 * scale, Math.min(optMaxW, 64), optMaxW));
+        const optMaxW = Math.max(48, Math.floor((safeColW - (cols - 1) * 10) / cols) - 20);
+        const targetW = clampNum(rawTargetW, 18, optMaxW);
+        const renderedH = Math.max(12, Math.round(targetW * (nh / Math.max(1, nw))));
+        img.dataset.mbRenderH = String(renderedH);
         img.style.width = `${targetW}px`;
         img.style.height = 'auto';
         img.style.maxWidth = '100%';
-        img.style.maxHeight = `${Math.round(140 * scale)}px`;
+        img.style.maxHeight = 'none';
         img.style.display = 'inline-block';
         img.style.verticalAlign = 'middle';
         continue;
       }
 
-      // 3) 题干 / 解析配图：识别原始宽高与长宽比，充分利用栏宽空间
-      if (canPairStemFigures && stemBlockImgs.includes(img)) {
-        const slotW = Math.floor((safeColW - 10) / 2);
-        const baseW = nw > slotW ? slotW * 0.96 : Math.min(slotW, Math.max(nw * 0.72, slotW * 0.76));
-        const targetW = Math.round(clampNum(baseW * scale, Math.min(slotW, 92), slotW));
-        img.style.width = `${targetW}px`;
-        img.style.height = 'auto';
-        img.style.maxWidth = `${slotW}px`;
-        img.style.maxHeight = `${Math.round(230 * scale)}px`;
+      const targetW = clampNum(rawTargetW, 18, safeColW);
+      const renderedH = Math.max(12, Math.round(targetW * (nh / Math.max(1, nw))));
+      img.dataset.mbRenderH = String(renderedH);
+      img.style.width = `${targetW}px`;
+      img.style.height = 'auto';
+      img.style.maxWidth = '100%';
+      img.style.maxHeight = 'none';
+
+      // 默认左对齐（不强制居中），支持用户自由向右上拖动叠放到第一张图空白处
+      const parentBox = img.parentElement;
+      const siblingImgs = parentBox ? parentBox.querySelectorAll(':scope > img, :scope > .mb-img-wrap').length : 1;
+      if (siblingImgs >= 2 && targetW <= safeColW * 0.48 && ox === 0 && oy === 0) {
         img.style.display = 'inline-block';
         img.style.verticalAlign = 'middle';
-        img.style.margin = '3px 6px 3px 0';
-        continue;
-      }
-
-      if (ar >= 1.75 || nw >= 600) {
-        // 宽幅图 / 扫描题干图：充分铺展至栏宽，防止过小看不清
-        const baseW = Math.max(safeColW * 0.84, Math.min(safeColW, nw * 0.58));
-        const targetW = Math.round(clampNum(baseW * scale, safeColW * 0.48, safeColW));
-        img.style.width = `${targetW}px`;
-        img.style.height = 'auto';
-        img.style.maxWidth = '100%';
-        img.style.maxHeight = `${Math.round(360 * scale)}px`;
-        img.style.display = 'block';
-        img.style.margin = '4px auto';
-      } else if (ar >= 0.65) {
-        // 常规几何图 / 电路图 / 统计图：按原始像素归一化后等比适配栏宽
-        const baseW = nw > safeColW
-          ? safeColW * 0.8
-          : (nw < 160 ? Math.min(safeColW * 0.56, nw * 1.25) : Math.min(safeColW * 0.82, nw * 0.74));
-        const targetW = Math.round(clampNum(baseW * scale, Math.min(safeColW, 108), safeColW));
-        img.style.width = `${targetW}px`;
-        img.style.height = 'auto';
-        img.style.maxWidth = '100%';
-        img.style.maxHeight = `${Math.round(290 * scale)}px`;
-        img.style.display = 'block';
-        img.style.margin = '4px auto';
+        img.style.margin = '2px 6px 2px 0';
       } else {
-        // 竖长图：合理限制高度并保证可读宽度
-        const targetH = Math.min(Math.round(290 * scale), Math.max(150, Math.round(nh * 0.72)));
-        const targetW = Math.round(clampNum(targetH * ar, Math.min(safeColW * 0.36, 110), safeColW * 0.85));
-        img.style.width = `${targetW}px`;
-        img.style.height = 'auto';
-        img.style.maxWidth = '100%';
-        img.style.maxHeight = `${targetH}px`;
         img.style.display = 'block';
-        img.style.margin = '4px auto';
+        img.style.margin = '2px 0';
+        applyImageOffsetLayout(img, img, imgIdx, ox, oy, renderedH);
       }
     }
   }
@@ -1957,7 +2107,7 @@
     block.className = 'mb-q-block';
     block.dataset.qid = q.id;
 
-    const imgMaxH = Math.round(260 * (state.layout.imageScale / 100) * ((q.imageScale || 100) / 100));
+    const imgMaxH = Math.round(320 * (state.layout.imageScale / 100) * ((q.imageScale || 100) / 100));
     block.style.setProperty('--mb-img-max-h', `${imgMaxH}px`);
 
     const metaParts = [];
@@ -1967,9 +2117,10 @@
     }
 
     let optionsHtml = '';
-    if (q.options && q.options.length) {
-      const optCols = decideOptionCols(q.options, isTwoCol && !q.spanFull);
-      optionsHtml = `<div class="mb-q-options cols-${optCols}">` + q.options.map(o =>
+    const validOptions = Array.isArray(q.options) ? q.options.filter(o => hasRichOptionHtml(o?.html)) : [];
+    if (validOptions.length) {
+      const optCols = decideOptionCols(validOptions, isTwoCol && !q.spanFull);
+      optionsHtml = `<div class="mb-q-options cols-${optCols}">` + validOptions.map(o =>
         `<div class="mb-q-option"><span class="mb-q-opt-label">${escapeHtml(o.title)}.</span><div class="mb-q-opt-body">${o.html}</div></div>`
       ).join('') + '</div>';
     }
@@ -2136,7 +2287,7 @@
   }
 
   function attachInteractiveImageResizers(block, colWidth, q) {
-    const safeColW = Math.max(160, colWidth - 6);
+    const safeColW = Math.max(160, colWidth - 4);
     const imgs = Array.from(block.querySelectorAll('img'));
     for (const img of imgs) {
       if (!img.parentNode || img.parentNode.classList?.contains('mb-img-wrap')) continue;
@@ -2146,8 +2297,18 @@
       wrap.className = `mb-img-wrap${isBlockImg ? ' is-block' : ''}`;
       img.parentNode.insertBefore(wrap, img);
       wrap.appendChild(img);
+
+      const off = q.imageOffsets?.[imgIdx];
+      const initOx = Math.round(Number(off?.x) || 0);
+      const initOy = Math.round(Number(off?.y) || 0);
+      const renderedH = Number(img.dataset.mbRenderH) || 60;
+
       if (isBlockImg) {
         img.style.margin = '0';
+        img.style.position = '';
+        img.style.left = '';
+        img.style.zIndex = '';
+        applyImageOffsetLayout(wrap, img, imgIdx, initOx, initOy, renderedH);
       }
 
       const tip = document.createElement('span');
@@ -2158,6 +2319,93 @@
       handle.className = 'mb-img-resizer';
       handle.title = '拖动右下角调整图片大小，双击恢复自动大小';
       wrap.appendChild(handle);
+
+      // 双击图片主体恢复默认位置
+      img.addEventListener('dblclick', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (q.imageOffsets && q.imageOffsets[imgIdx]) {
+          delete q.imageOffsets[imgIdx];
+          syncActiveBatchDoc();
+          renderAll();
+          notify('已恢复该图片默认位置', 'info');
+        }
+      });
+
+      // 按住图片主体自由拖动位置（支持向右移动并向上叠放到第一张图上方空白处）
+      img.addEventListener('pointerdown', e => {
+        if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+        // 仅在题目已选中时拦截触屏滚动进行拖图；未选中时轻点先选中题目
+        if (state.selectedQuestionId !== q.id && e.pointerType !== 'mouse') return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        const scale = Math.max(0.2, currentPreviewScale || 1);
+        const startClientX = e.clientX;
+        const startClientY = e.clientY;
+        const curOff = q.imageOffsets?.[imgIdx];
+        const origOx = Math.round(Number(curOff?.x) || 0);
+        const origOy = Math.round(Number(curOff?.y) || 0);
+
+        const imgRect = img.getBoundingClientRect();
+        const blockRect = block.getBoundingClientRect();
+        const imgW = Math.max(18, imgRect.width / scale);
+        const imgH = Math.max(12, imgRect.height / scale);
+        const naturalTopInBlock = (imgRect.top - blockRect.top) / scale - origOy;
+
+        const minX = -20;
+        const maxX = Math.max(0, Math.round(safeColW - imgW + 12));
+        const minY = -Math.max(0, Math.round(naturalTopInBlock + 6));
+        const maxY = 240;
+
+        let latestX = origOx;
+        let latestY = origOy;
+        let moved = false;
+
+        try { img.setPointerCapture(e.pointerId); } catch {}
+
+        const onMove = ev => {
+          const rawDx = ev.clientX - startClientX;
+          const rawDy = ev.clientY - startClientY;
+          if (!moved && Math.hypot(rawDx, rawDy) < 4) return;
+          if (!moved) {
+            moved = true;
+            if (state.selectedQuestionId !== q.id) selectQuestionOnPage(q.id);
+            if (!isBlockImg) {
+              wrap.classList.add('is-block');
+              img.style.display = 'block';
+              img.style.margin = '0';
+            }
+            wrap.classList.add('is-moving');
+            document.body.classList.add('mb-is-img-moving');
+          }
+          latestX = Math.round(clampNum(origOx + rawDx / scale, minX, maxX));
+          latestY = Math.round(clampNum(origOy + rawDy / scale, minY, maxY));
+          applyImageOffsetLayout(wrap, img, imgIdx, latestX, latestY, Math.round(imgH));
+          tip.textContent = `X:${latestX >= 0 ? '+' : ''}${latestX} Y:${latestY >= 0 ? '+' : ''}${latestY}`;
+        };
+
+        const onUp = ev => {
+          try { img.releasePointerCapture(ev.pointerId); } catch {}
+          img.removeEventListener('pointermove', onMove);
+          img.removeEventListener('pointerup', onUp);
+          img.removeEventListener('pointercancel', onUp);
+          wrap.classList.remove('is-moving');
+          document.body.classList.remove('mb-is-img-moving');
+          if (!moved) {
+            selectQuestionOnPage(q.id);
+            return;
+          }
+          if (!q.imageOffsets || typeof q.imageOffsets !== 'object') q.imageOffsets = {};
+          q.imageOffsets[imgIdx] = { x: latestX, y: latestY };
+          syncActiveBatchDoc();
+          scheduleRelayout();
+        };
+
+        img.addEventListener('pointermove', onMove);
+        img.addEventListener('pointerup', onUp);
+        img.addEventListener('pointercancel', onUp);
+      });
 
       handle.addEventListener('dblclick', e => {
         e.preventDefault();
@@ -2175,7 +2423,9 @@
         e.stopPropagation();
         const scale = Math.max(0.2, currentPreviewScale || 1);
         const rect = img.getBoundingClientRect();
-        const startW = Math.max(24, rect.width / scale);
+        const startW = Math.max(20, rect.width / scale);
+        const startH = Math.max(12, rect.height / scale);
+        const aspect = startH / Math.max(1, startW);
         const startX = e.clientX;
         let latestW = Math.round(startW);
 
@@ -2186,10 +2436,16 @@
 
         const onMove = ev => {
           const dx = (ev.clientX - startX) / scale;
-          latestW = Math.round(clampNum(startW + dx, 24, safeColW));
+          latestW = Math.round(clampNum(startW + dx, 20, safeColW));
           img.style.width = `${latestW}px`;
           img.style.height = 'auto';
           img.style.maxHeight = 'none';
+          const newH = Math.round(latestW * aspect);
+          img.dataset.mbRenderH = String(newH);
+          const curOff = q.imageOffsets?.[imgIdx];
+          if (curOff && Number(curOff.y)) {
+            applyImageOffsetLayout(wrap, img, imgIdx, Math.round(Number(curOff.x) || 0), Math.round(Number(curOff.y) || 0), newH);
+          }
           tip.textContent = `${latestW}px`;
         };
 
@@ -2559,6 +2815,7 @@
       const tags = [];
       if (q.spanFull) tags.push('<span class="mb-mini-tag is-accent">通栏</span>');
       if (q.imageScale !== 100) tags.push(`<span class="mb-mini-tag">图${q.imageScale}%</span>`);
+      if (q.imageOffsets && Object.keys(q.imageOffsets).length) tags.push('<span class="mb-mini-tag is-accent">已移图</span>');
       if (q.spacePx !== null) tags.push(`<span class="mb-mini-tag">留白${q.spacePx}px</span>`);
       if (q.pageBreakBefore) tags.push('<span class="mb-mini-tag is-accent">前换页</span>');
       return `

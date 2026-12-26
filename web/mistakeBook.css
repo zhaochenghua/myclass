@@ -824,7 +824,7 @@
   color: #111827;
   break-inside: avoid;
   page-break-inside: avoid;
-  padding: 3px 4px;
+  padding: 2px 2px;
   border-radius: 4px;
   cursor: pointer;
   transition: background 0.14s, outline-color 0.14s;
@@ -902,7 +902,7 @@
   max-height: var(--mb-img-max-h, 240px);
 }
 
-/* 屏幕态图片鼠标拖拽缩放包装与手柄 */
+/* 屏幕态图片拖拽移动与右下角缩放包装 */
 .mb-img-wrap {
   position: relative;
   display: inline-block;
@@ -912,12 +912,19 @@
 }
 
 .mb-img-wrap.is-block {
-  display: table;
-  margin: 4px auto;
+  display: block;
+  width: fit-content;
+  margin: 2px 0;
+}
+
+.mb-q-block.is-selected .mb-img-wrap {
+  cursor: move;
+  touch-action: none;
 }
 
 .mb-q-block.is-selected .mb-img-wrap,
-.mb-img-wrap.is-resizing {
+.mb-img-wrap.is-resizing,
+.mb-img-wrap.is-moving {
   outline: 1.5px dashed #10b981;
   outline-offset: 2px;
   border-radius: 3px;
@@ -961,8 +968,15 @@
   display: none;
 }
 
-.mb-img-wrap.is-resizing .mb-img-size-tip {
+.mb-img-wrap.is-resizing .mb-img-size-tip,
+.mb-img-wrap.is-moving .mb-img-size-tip {
   display: block;
+}
+
+body.mb-is-img-moving,
+body.mb-is-img-moving * {
+  cursor: move !important;
+  user-select: none !important;
 }
 
 body.mb-is-img-resizing,
