@@ -5943,17 +5943,20 @@ function traceInkOutline(context, pts) {
   context.fill();
 }
 
-/** 一笔里的压力跨度：>= 0.04 才认为设备给了真实压感，否则交给速度模拟 */
+/** 判断整笔是否有真实压感（首点偏离 0.5 或跨度 >= 0.015 即启用，消除起笔中途切分支的闪动） */
 function strokeHasPressure(points) {
+  if (globalThis.InkRenderer?.hasRealPressure) return globalThis.InkRenderer.hasRealPressure(points);
   let min = 1;
   let max = 0;
+  let nonDefault = false;
   for (const point of points) {
     const value = Number(point.p);
     if (!Number.isFinite(value)) continue;
     if (value < min) min = value;
     if (value > max) max = value;
+    if (Math.abs(value - 0.5) >= 0.015) nonDefault = true;
   }
-  return max - min >= 0.04;
+  return points.length > 0 && (max - min >= 0.015 || nonDefault);
 }
 
 /** perfect-freehand 参数：线宽由 InkRenderer 算好后以压力形式传入，这里只负责描边形状 */
@@ -6209,12 +6212,14 @@ function drawAnnotationStroke(context, stroke, canvasRect, videoRect, crop) {
   }
 
   if (visiblePoints === 1) {
-    const onlyPoint = stroke.points
-      .map((point) => sourcePointToCanvasPoint(point, canvasRect, videoRect, crop))
-      .find((point) => point.visible);
+    const onlyRaw = stroke.points.find((point) => sourcePointToCanvasPoint(point, canvasRect, videoRect, crop).visible);
+    const onlyPoint = onlyRaw ? sourcePointToCanvasPoint(onlyRaw, canvasRect, videoRect, crop) : null;
     if (onlyPoint) {
+      const dotWidth = solidInk && globalThis.InkRenderer?.initialWidth
+        ? globalThis.InkRenderer.initialWidth(onlyRaw, width)
+        : (stroke.mode === 'highlighter' ? width * 5 : width);
       context.beginPath();
-      context.arc(onlyPoint.x, onlyPoint.y, (stroke.mode === 'highlighter' ? width * 5 : width) / 2, 0, Math.PI * 2);
+      context.arc(onlyPoint.x, onlyPoint.y, Math.max(dotWidth / 2, 0.8), 0, Math.PI * 2);
       context.fill();
     }
   }
@@ -7094,8 +7099,10 @@ function drawBlackboardStroke(ctx, stroke) {
 
   if (stroke.points.length === 1) {
     ctx.beginPath();
-    const r = (!stroke.isEraser && stroke.mode === 'highlighter') ? stroke.width * 5 : stroke.width;
-    ctx.arc(stroke.points[0].x, stroke.points[0].y, r / 2, 0, Math.PI * 2);
+    const r = solidInk && globalThis.InkRenderer?.initialWidth
+      ? globalThis.InkRenderer.initialWidth(stroke.points[0], stroke.width)
+      : ((!stroke.isEraser && stroke.mode === 'highlighter') ? stroke.width * 5 : stroke.width);
+    ctx.arc(stroke.points[0].x, stroke.points[0].y, Math.max(r / 2, 0.8), 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();

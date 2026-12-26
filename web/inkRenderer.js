@@ -90,17 +90,38 @@
     return out;
   }
 
-  /** 一笔里的压力跨度：>= 0.015 才认为设备真的给了压感 */
-  function pressureRange(points) {
+  /**
+   * 是否存在真实压感：
+   *  - 同一笔压力跨度 >= 0.015；或
+   *  - 存在明显偏离默认 0.5 的真实压力采样（鼠标/手指/无压感屏恒为 0.5，手写笔首点即可识别，
+   *    避免前 2~3 个点走无压感粗分支、随后中途切回有压感细分支造成起笔闪动）。
+   */
+  function hasRealPressure(points) {
+    if (!points || !points.length) return false;
     let min = 1;
     let max = 0;
+    let nonDefault = false;
     for (const point of points) {
       const value = Number(point.p);
       if (!Number.isFinite(value)) continue;
       if (value < min) min = value;
       if (value > max) max = value;
+      if (Math.abs(value - 0.5) >= 0.015) nonDefault = true;
     }
-    return points.length ? max - min : 0;
+    return max - min >= 0.015 || nonDefault;
+  }
+
+  /** 单点或首点落笔的初始线宽（与后续多点轮廓的起笔宽度无缝衔接，避免 1 点→2 点跳变） */
+  function initialWidth(point, width) {
+    const base = Math.max(0.5, Number(width) || 0);
+    const size = base * SIZE_SCALE;
+    const p = Number(point?.p);
+    if (!Number.isFinite(p) || Math.abs(p - 0.5) < 0.015) {
+      return size;
+    }
+    const floorFactor = Math.min(PRESSURE_BASE, TIP_FLOOR_PX / Math.max(0.5, size));
+    const factor = clamp(pressureCurve(p, floorFactor), BODY_MIN, BODY_MAX);
+    return clamp(size * factor, Math.max(0.6, size * MIN_WIDTH_SCALE), size * MAX_WIDTH_SCALE);
   }
 
   /**
@@ -148,7 +169,7 @@
     const size = base * SIZE_SCALE;
     const out = new Float32Array(n);
     if (n === 0) return out;
-    if (n === 1) { out[0] = size; return out; }
+    if (n === 1) { out[0] = initialWidth(points[0], width); return out; }
 
     // 1) 每段速度（px/ms）
     const segments = new Float32Array(n);
@@ -164,17 +185,17 @@
     // 居中窗口让起点直接取附近几段的平均水平。
     const speeds = smoothArray(segments, 2);
 
-    // 2) 累计弧长，用于起笔 / 收笔收尖
+    // 2) 累计弧长，用于起笔 / 收笔收尖（随弧长平滑渐入，避免跨阈值单帧突变）
     const dist = new Float32Array(n);
     for (let i = 1; i < n; i += 1) {
       dist[i] = dist[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
     }
     const total = dist[n - 1] || 0;
     const taper = Math.min(size * TAPER_RATIO, total * 0.25);
-    const tapered = total > taper * 2.2;
+    const taperBlend = smoothstep((total - size * 1.2) / Math.max(1, size * 1.8));
 
     // 3) 体宽因子 = 速度项 × 压力项；压力真实参与线宽，不再被窄限幅截平
-    const usePressure = pressureRange(points) >= 0.015;
+    const usePressure = hasRealPressure(points);
     // 绝对最小线宽封顶：档位越粗，floorFactor 越小，轻压处的相对变化越大
     const floorFactor = Math.min(PRESSURE_BASE, TIP_FLOOR_PX / Math.max(0.5, size));
     const body = new Float32Array(n);
@@ -193,10 +214,11 @@
     // 4) 起收笔收尖（圆头），叠在平滑后的体宽上
     for (let i = 0; i < n; i += 1) {
       let factor = smoothed[i];
-      if (tapered) {
+      if (taperBlend > 0) {
         const head = smoothstep(dist[i] / taper);
         const tail = smoothstep((total - dist[i]) / taper);
-        factor *= TAPER_MIN + (1 - TAPER_MIN) * Math.min(head, tail);
+        const targetTaper = TAPER_MIN + (1 - TAPER_MIN) * Math.min(head, tail);
+        factor *= 1 - taperBlend * (1 - targetTaper);
       }
       out[i] = clamp(size * factor, Math.max(0.6, size * MIN_WIDTH_SCALE), size * MAX_WIDTH_SCALE);
     }
@@ -401,6 +423,8 @@
     resample,
     widths,
     prepare,
+    hasRealPressure,
+    initialWidth,
     pressureCurve,
     calligraphyWidths,
     fillCalligraphy,
