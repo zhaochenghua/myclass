@@ -14,7 +14,10 @@ import { layoutPoint, layoutRect } from './orientation.mjs?v=20261221-fs1';
 import getStroke from './perfect-freehand.mjs';
 import { canWrite } from './stylusInput.mjs?v=20261118';
 import { bindStrokePointerInput, stylusBusy } from './strokeInput.mjs?v=20261224-wacomkeys3';
-import { ArcToolSession } from './arcTool.mjs?v=20261226-arc1';
+import { ArcToolSession } from './arcTool.mjs?v=20261226-arc2';
+
+const ARC_ACTIVE_POINTER = 'arc-active';
+const ARC_HOVER_POINTER = 'arc-hover';
 
 export { stylusBusy };
 
@@ -716,6 +719,7 @@ export class AnnotationBoard {
     // （课件模式下双指缩放/平移后画笔失效就是这么来的）。
     this.pointerInput?.reset();
     this.activePointerId = null;
+    if (this.arcTool.activePointerId !== null) this.arcTool.activePointerId = null;
     this.hasPendingStart = false;
     this.pendingStart = null;
     if (!stroke) {
@@ -970,6 +974,7 @@ export class AnnotationBoard {
         }),
         color: this.color,
         lineWidth,
+        penType: this.penType,
         isHighlighter: this.penType === 'highlighter'
       });
     }
@@ -1247,11 +1252,12 @@ export class AnnotationBoard {
       this.canvas.addEventListener(type, handleImagePointer, { capture: true, passive: false });
     }
     this.canvas.addEventListener('pointermove', (event) => {
+      if (event.pointerType === 'touch') return;
       if (!this.enabled || !this.penMode || this.eraser || this.editImages) return;
       if (!this.arcTool.active || !this.arcTool.inProgress || this.arcTool.activePointerId !== null) return;
       const iso = this.#toIsoClamped(event.clientX, event.clientY);
       if (!iso) return;
-      if (this.arcTool.pointerMove(event.pointerId, iso, { x: event.clientX, y: event.clientY })) {
+      if (this.arcTool.pointerMove(ARC_HOVER_POINTER, iso, { x: event.clientX, y: event.clientY })) {
         this.invalidate();
       }
     });
@@ -1273,7 +1279,9 @@ export class AnnotationBoard {
   #pointerStart(event, pointerType) {
     if (!canWrite(event)) return false;
     if (!this.penMode || !this.enabled) return false;
-    const point = this.#toNormalized(event.clientX, event.clientY);
+    const point = (this.arcTool.active && !this.eraser && this.arcTool.inProgress)
+      ? this.#toNormalizedClamped(event.clientX, event.clientY)
+      : this.#toNormalized(event.clientX, event.clientY);
     if (!point) return false;
     if (this.arcTool.active && !this.eraser) {
       const iso = this.#normToIso(point);
@@ -1281,7 +1289,9 @@ export class AnnotationBoard {
       this.activePointerId = event.pointerId;
       if (pointerType === 'pen') this.#setHover(event);
       else this.#clearHover();
-      this.arcTool.pointerDown(event.pointerId, iso, { x: event.clientX, y: event.clientY });
+      // bindStrokePointerInput 可能在 pointerdown 后交接给 touchmove/touchend（pointerId 会变成 touch.identifier），
+      // 传稳定令牌 ARC_ACTIVE_POINTER，避免无悬停定位笔或触控笔在交接后丢失后续拖动与抬笔。
+      this.arcTool.pointerDown(ARC_ACTIVE_POINTER, iso, { x: event.clientX, y: event.clientY });
       this.invalidate();
       return true;
     }
@@ -1312,7 +1322,7 @@ export class AnnotationBoard {
     if (event.pointerType === 'pen') this.#setHover(event);
     if (this.arcTool.active && !this.eraser) {
       const iso = this.#toIsoClamped(event.clientX, event.clientY);
-      if (iso && this.arcTool.pointerMove(event.pointerId, iso, { x: event.clientX, y: event.clientY })) {
+      if (iso && this.arcTool.pointerMove(ARC_ACTIVE_POINTER, iso, { x: event.clientX, y: event.clientY })) {
         this.invalidate();
       }
       return;
@@ -1346,7 +1356,7 @@ export class AnnotationBoard {
     if (isPen) this.#hideHoverAfterPen(event);
     if (this.arcTool.active && !this.eraser) {
       const iso = this.#toIsoClamped(event.clientX, event.clientY);
-      const res = this.arcTool.pointerUp(event.pointerId, iso, { cancelled });
+      const res = this.arcTool.pointerUp(ARC_ACTIVE_POINTER, iso, { cancelled });
       this.activePointerId = null;
       if (res.committed) {
         this.#commitArcPoints(res.points);
@@ -1484,7 +1494,9 @@ export class AnnotationBoard {
     this.redoStack = [];
     const id = `i${(this.strokeSeq += 1)}`;
     const anchor = this.#inkAnchor();
-    const mode = this.penType === 'highlighter' ? 'highlighter' : 'solid';
+    const mode = this.penType === 'highlighter'
+      ? 'highlighter'
+      : (this.penType === 'calligraphy' ? 'calligraphy' : 'solid');
     const stroke = {
       id,
       colorHex: this.color,

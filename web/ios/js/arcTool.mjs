@@ -2,9 +2,10 @@
 // 几何计算全部在等比例二维坐标系（isotropic units）中进行，避免非 1:1 画布把圆弧拉成椭圆。
 
 const TAU = Math.PI * 2;
-const DRAG_CONFIRM_PX = 14;
+const DRAG_CONFIRM_PX = 22;
 const FULL_CIRCLE_SNAP_RAD = (4 * Math.PI) / 180;
 const FULL_CIRCLE_MIN_RAD = (315 * Math.PI) / 180;
+const MIN_COMMIT_SWEEP_RAD = (1.2 * Math.PI) / 180;
 
 export const ARC_MODES = ['three-point', 'center-radius'];
 
@@ -178,14 +179,14 @@ export class ArcToolSession {
   getStatusText() {
     if (!this.active) return '';
     if (this.mode === 'three-point') {
-      if (this.step === 0) return '三点圆弧：点击起点';
-      if (this.step === 1) return '三点圆弧：点击或拖到终点';
-      return '三点圆弧：拖动或点击确定弧度';
+      if (this.step === 0) return '三点圆弧：点击起点（或按住拖到终点）';
+      if (this.step === 1) return '三点圆弧：点击或按住拖动定终点';
+      return '三点圆弧：按住拖动或点击确定弧度';
     }
-    if (this.step === 0) return '圆心圆弧：点击圆心';
-    if (this.step === 1) return '圆心圆弧：拖动或点击定半径与起点';
+    if (this.step === 0) return '圆心圆弧：点击圆心（或按住拖出半径）';
+    if (this.step === 1) return '圆心圆弧：点击或按住拖动定半径起点';
     const deg = Math.round((Math.abs(this.sweep) * 180) / Math.PI);
-    return deg > 0 ? `圆心圆弧：拖动定终点（${deg}°）` : '圆心圆弧：拖动或点击定终点';
+    return deg > 0 ? `圆心圆弧：按住拖动定终点（${deg}°）` : '圆心圆弧：按住拖动或点击定终点';
   }
 
   #notifyStatus() {
@@ -286,9 +287,20 @@ export class ArcToolSession {
     }
 
     if (this.step === 2) {
+      if (this.mode === 'three-point') {
+        const nearP1 = this.p1 && Math.hypot(this.cursor.x - this.p1.x, this.cursor.y - this.p1.y) < 1e-4;
+        const nearP2 = this.p2 && Math.hypot(this.cursor.x - this.p2.x, this.cursor.y - this.p2.y) < 1e-4;
+        if (nearP1 || nearP2) {
+          // 无定位笔落在端点附近未拖开时保留已定好的两点，方便重新拖动确定弧度
+          return { committed: false, handled: true };
+        }
+      }
       const geom = this.previewGeometry();
       if (!geom) {
-        this.cancel();
+        return { committed: false, handled: true };
+      }
+      if (this.mode === 'center-radius' && geom.kind === 'arc' && Math.abs(geom.sweep) < MIN_COMMIT_SWEEP_RAD) {
+        // 无定位笔点在半径起点准备拖动但尚未扫开角度时，保留圆心与半径，不误清进度
         return { committed: false, handled: true };
       }
       // 圆心半径模式：若扫过接近整圆（>315° 且距离 360° 不足 4°），自动闭合为整圆
@@ -332,8 +344,10 @@ export class ArcToolSession {
    * @param {CanvasRenderingContext2D} ctx
    * @param {{ toScreen: (pt: {x:number,y:number}) => {x:number,y:number}, color: string, lineWidth: number, isHighlighter?: boolean }} opts
    */
-  drawOverlay(ctx, { toScreen, color = '#D00000', lineWidth = 4, isHighlighter = false }) {
+  drawOverlay(ctx, { toScreen, color = '#D00000', lineWidth = 4, penType = 'pen', isHighlighter = false }) {
     if (!this.active || this.step === 0 || !this.p1) return;
+    const highlighter = isHighlighter || penType === 'highlighter';
+    const calligraphy = penType === 'calligraphy';
     const s1 = toScreen(this.p1);
     const s2 = this.p2 ? toScreen(this.p2) : null;
     const sc = this.cursor ? toScreen(this.cursor) : null;
@@ -425,18 +439,24 @@ export class ArcToolSession {
       const pts = sampleArcGeometry(geom);
       if (pts.length >= 2) {
         ctx.save();
-        ctx.strokeStyle = color;
-        ctx.lineWidth = isHighlighter ? lineWidth * 5 : lineWidth;
-        ctx.globalAlpha = isHighlighter ? 0.45 : 0.95;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        pts.forEach((pt, idx) => {
-          const sp = toScreen(pt);
-          if (idx === 0) ctx.moveTo(sp.x, sp.y);
-          else ctx.lineTo(sp.x, sp.y);
-        });
-        ctx.stroke();
+        if (calligraphy && globalThis.InkRenderer?.fillCalligraphy) {
+          ctx.fillStyle = color;
+          ctx.globalAlpha = 0.95;
+          globalThis.InkRenderer.fillCalligraphy(ctx, pts.map((pt) => toScreen(pt)), lineWidth);
+        } else {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = highlighter ? lineWidth * 5 : lineWidth;
+          ctx.globalAlpha = highlighter ? 0.45 : 0.95;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          pts.forEach((pt, idx) => {
+            const sp = toScreen(pt);
+            if (idx === 0) ctx.moveTo(sp.x, sp.y);
+            else ctx.lineTo(sp.x, sp.y);
+          });
+          ctx.stroke();
+        }
         ctx.restore();
       }
     }

@@ -10,7 +10,7 @@ import {
   resolveStylusSlot,
   STYLUS_SHORTCUT_ACTIONS
 } from './stylusShortcuts.mjs?v=20261224-wacompan2';
-import { RecordingBoard } from './recordingBoard.mjs?v=20261226-arc1';
+import { RecordingBoard } from './recordingBoard.mjs?v=20261226-arc2';
 import {
   WHITEBOARD_PATTERNS,
   getWhiteboardPattern,
@@ -66,7 +66,7 @@ import { MediaPipeline } from './pipeline.js?v=20261222-neutral1';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
 import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261224-fix6';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
-import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261226-arc1';
+import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261226-arc2';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261221-share1';
 import { openPdfDocument, renderPdfPage, destroyPdfDocument, preferredCoursewareRenderEdge, warmPdfJs } from './pdfview.js?v=20261224-srvpdf1';
 import { ListPreviews, playbackProgress } from './listPreviews.mjs?v=20261223-thumbann1';
@@ -2549,14 +2549,15 @@ function restoreAnnotationPenWidth() {
 }
 
 const PEN_TYPE_STORAGE_KEY = 'myclass.penType';
+const PEN_TYPE_LABELS = { pen: '钢笔', calligraphy: '艺术笔', highlighter: '荧光笔' };
 
 function updatePenTypeButtons(root, board) {
   if (!root) return;
   const activeType = (board && PEN_TYPES.includes(board.penType)) ? board.penType : (PEN_TYPES.includes(state.penType) ? state.penType : 'pen');
   const eraser = board?.eraser === true;
-  const arcActive = Boolean(board?.arcMode);
   root.querySelectorAll('[data-pen-type]').forEach((button) => {
-    const active = !eraser && !arcActive && button.dataset.penType === activeType;
+    // 开启圆弧工具时同样保留当前笔型高亮，明确显示圆弧所使用的笔型（钢笔/艺术笔/荧光笔）
+    const active = !eraser && button.dataset.penType === activeType;
     button.classList.toggle('is-active', active);
     button.setAttribute('aria-pressed', String(active));
   });
@@ -2569,7 +2570,7 @@ function refreshPenTypeControls() {
   updatePenTypeButtons($('boardSheet')?.querySelector('.board-tools'), boardSession?.board);
 }
 
-function applyPenTypeToBoards() {
+function applyPenTypeToBoards({ keepArcMode = false } = {}) {
   const boards = new Set([
     state.mediaBoard,
     state.cwBoard,
@@ -2579,7 +2580,7 @@ function applyPenTypeToBoards() {
     boardSession?.board
   ].filter(Boolean));
   boards.forEach((board) => {
-    board.setArcMode?.(null);
+    if (!keepArcMode) board.setArcMode?.(null);
     board.setPenType?.(state.penType);
     board.setEraser?.(false);
     if ('panMode' in board) board.panMode = false;
@@ -2588,9 +2589,13 @@ function applyPenTypeToBoards() {
 }
 
 function setAnnotationPenType(type) {
-  state.penType = PEN_TYPES.includes(type) ? type : 'pen';
+  const nextType = PEN_TYPES.includes(type) ? type : 'pen';
+  const inRecordArc = state.screen === 'Record' && Boolean(recordSession.board?.arcMode);
+  // 圆弧模式下点选「不同笔型」保留圆弧并立即切换圆弧笔型；再点「当前笔型」则退出圆弧回到自由书写
+  const keepArcMode = inRecordArc && nextType !== state.penType;
+  state.penType = nextType;
   try { localStorage.setItem(PEN_TYPE_STORAGE_KEY, state.penType); } catch {}
-  applyPenTypeToBoards();
+  applyPenTypeToBoards({ keepArcMode });
   if (recordSession.board?.setPenMode) recordSession.board.setPenMode(true);
   refreshPenTypeControls();
   refreshAnnotationBar(MEDIA_BAR);
@@ -7302,7 +7307,9 @@ function syncRecordArcHint() {
   const show = state.screen === 'Record' && Boolean(mode) && Boolean(board?.penMode) && !board?.eraser && !board?.editImages;
   hint.hidden = !show;
   if (show) {
-    textEl.textContent = board.arcTool?.getStatusText?.() || (mode === 'center-radius' ? '圆心圆弧：点击圆心' : '三点圆弧：点击起点');
+    const penLabel = PEN_TYPE_LABELS[board.penType] || PEN_TYPE_LABELS[state.penType] || '钢笔';
+    const raw = board.arcTool?.getStatusText?.() || (mode === 'center-radius' ? '圆心圆弧：点击圆心' : '三点圆弧：点击起点');
+    textEl.textContent = raw.replace('：', `（${penLabel}）：`);
   }
 }
 
@@ -7323,29 +7330,25 @@ function refreshRecordBar() {
   const whiteboard = !!session.whiteboardActive;
   $('recordWhiteboardButton').hidden = session.mode === 'annotate' || !session.item;
   const wbLabel = whiteboard ? '返回课件' : '白板';
+  $('recordWhiteboardButton').textContent = wbLabel;
   $('recordWhiteboardButton').title = wbLabel;
   $('recordWhiteboardButton').setAttribute('aria-label', wbLabel);
   $('recordWhiteboardButton').classList.toggle('is-active', whiteboard);
   $('recordWhiteboardButton').disabled = session.rendering || session.busy;
   $('recordInsertImage').hidden = false;
   const insertLabel = session.mode === 'annotate' ? '插图/微课' : '插入图片';
+  $('recordInsertImage').textContent = insertLabel;
   $('recordInsertImage').title = insertLabel;
   $('recordInsertImage').setAttribute('aria-label', insertLabel);
   $('recordEditImage').hidden = !(board?.images?.length > 0);
   if ($('recordPageVideosBtn')) {
     const pageVids = videosOnCurrentRecordPage();
     $('recordPageVideosBtn').hidden = session.mode !== 'annotate' || whiteboard || pageVids.length === 0;
-    const badge = $('recordPageVideosBadge');
     if (pageVids.length > 0) {
-      const vidLabel = pageVids.length > 1 ? `本页视频 (${pageVids.length})` : '本页视频';
+      const vidLabel = pageVids.length > 1 ? `▶ 本页视频(${pageVids.length})` : '▶ 本页视频';
+      $('recordPageVideosBtn').textContent = vidLabel;
       $('recordPageVideosBtn').title = vidLabel;
       $('recordPageVideosBtn').setAttribute('aria-label', vidLabel);
-      if (badge) {
-        badge.textContent = String(pageVids.length);
-        badge.hidden = pageVids.length <= 1;
-      }
-    } else if (badge) {
-      badge.hidden = true;
     }
   }
   const canChangePattern = whiteboard || session.mode === 'annotate';
@@ -7401,11 +7404,17 @@ function refreshRecordBar() {
     updatePenTypeButtons($('recordPenBar'), board);
     const arcMode = board.arcMode || null;
     if ($('recordArcButton')) {
+      const arcShort = arcMode === 'three-point'
+        ? '三点圆弧'
+        : arcMode === 'center-radius'
+          ? '圆心圆弧'
+          : '圆弧';
       const arcLabel = arcMode === 'three-point'
         ? '绘制圆弧：三点圆弧（点击切换/退出）'
         : arcMode === 'center-radius'
           ? '绘制圆弧：圆心半径（点击切换/退出）'
           : '绘制圆弧（三点 / 圆心半径）';
+      if ($('recordArcLabel')) $('recordArcLabel').textContent = arcShort;
       $('recordArcButton').classList.toggle('is-active', Boolean(arcMode));
       $('recordArcButton').setAttribute('aria-pressed', String(Boolean(arcMode)));
       $('recordArcButton').title = arcLabel;
@@ -7428,7 +7437,7 @@ function refreshRecordBar() {
     const penMode = board.penMode;
     const penBtn = $('recordPenButton');
     penBtn.hidden = isStylusOnly;
-    penBtn.dataset.toolIcon = penMode ? 'hand' : 'pen';
+    penBtn.textContent = penMode ? '手势' : '画笔';
     const penLabel = penMode ? '切换为手势（当前为书写）' : '切换为画笔（当前为手势）';
     penBtn.title = penLabel;
     penBtn.setAttribute('aria-label', penLabel);

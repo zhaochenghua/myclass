@@ -100,3 +100,29 @@ test('ArcToolSession center-radius supports drag-from-center then sweep past 180
   assert.ok(Math.abs(res.geom.sweep - (3 * Math.PI) / 2) < 1e-5);
   assert.ok(res.points.length >= 60);
 });
+
+test('ArcToolSession non-hover pen preserves anchors on accidental tap near p2 and commits on drag', () => {
+  const session = new ArcToolSession();
+  session.setMode('center-radius');
+  // Tap center, tap radius point (no hover moves at all)
+  session.pointerDown('arc-active', { x: 100, y: 100 }, { x: 100, y: 100 });
+  session.pointerUp('arc-active', { x: 100, y: 100 });
+  assert.equal(session.step, 1);
+
+  session.pointerDown('arc-active', { x: 200, y: 100 }, { x: 200, y: 100 });
+  session.pointerUp('arc-active', { x: 200, y: 100 });
+  assert.equal(session.step, 2);
+
+  // Accidental lift right at p2 (zero sweep) must NOT cancel p1/p2
+  session.pointerDown('arc-active', { x: 200, y: 100 }, { x: 200, y: 100 });
+  let res = session.pointerUp('arc-active', { x: 200, y: 100 });
+  assert.equal(res.committed, false);
+  assert.equal(session.step, 2);
+
+  // Now press and drag 90° -> commits cleanly
+  session.pointerDown('arc-active', { x: 200, y: 100 }, { x: 200, y: 100 });
+  session.pointerMove('arc-active', { x: 100, y: 200 }, { x: 100, y: 200 });
+  res = session.pointerUp('arc-active', { x: 100, y: 200 });
+  assert.equal(res.committed, true);
+  assert.ok(Math.abs(res.geom.sweep - Math.PI / 2) < 1e-5);
+});
