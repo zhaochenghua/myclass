@@ -115,7 +115,30 @@ function normalizePayload(body) {
     const zeroScoreStudents = (Array.isArray(raw.zeroScoreStudents) ? raw.zeroScoreStudents : [])
       .map(name => optionalText(name, `第 ${index + 1} 题0分学生`, 40))
       .filter(Boolean);
-    return { no, section, stemHtml, options, answer, analysisHtml, score, classRate, campusRate, stats, gradeStats, unanswered, zeroScoreStudents };
+    if (Array.isArray(raw.subStats) && raw.subStats.length > 30) throw fail(400, `第 ${index + 1} 题小题统计过多`);
+    const subStats = (Array.isArray(raw.subStats) ? raw.subStats : []).map((sub, subIndex) => {
+      if (!sub || typeof sub !== 'object' || Array.isArray(sub)) {
+        throw fail(400, `第 ${index + 1} 题第 ${subIndex + 1} 小题统计格式无效`);
+      }
+      const subPrefix = `第 ${index + 1} 题第 ${subIndex + 1} 小题`;
+      if (Array.isArray(sub.unanswered) && sub.unanswered.length > 200) throw fail(400, `${subPrefix}未作答名单过长`);
+      if (Array.isArray(sub.zeroScoreStudents) && sub.zeroScoreStudents.length > 50) throw fail(400, `${subPrefix}0分学生名单过长`);
+      return {
+        title: optionalText(sub.title, `${subPrefix}题号`, 40) || `(${subIndex + 1})`,
+        score: sub.score === undefined || sub.score === null ? '' : textField(String(sub.score), `${subPrefix}分值`, 30, { required: false }),
+        classRate: sub.classRate === undefined || sub.classRate === null ? '' : textField(String(sub.classRate), `${subPrefix}班级得分率`, 30, { required: false }),
+        campusRate: sub.campusRate === undefined || sub.campusRate === null ? '' : textField(String(sub.campusRate), `${subPrefix}年级得分率`, 30, { required: false }),
+        stats: normalizeStatList(sub.stats, subPrefix),
+        gradeStats: normalizeStatList(sub.gradeStats, `${subPrefix}年级`),
+        unanswered: (Array.isArray(sub.unanswered) ? sub.unanswered : [])
+          .map(name => optionalText(name, `${subPrefix}未作答学生`, 40))
+          .filter(Boolean),
+        zeroScoreStudents: (Array.isArray(sub.zeroScoreStudents) ? sub.zeroScoreStudents : [])
+          .map(name => optionalText(name, `${subPrefix}0分学生`, 40))
+          .filter(Boolean)
+      };
+    });
+    return { no, section, stemHtml, options, answer, analysisHtml, score, classRate, campusRate, stats, gradeStats, unanswered, zeroScoreStudents, subStats };
   });
   const summaryRaw = body.summary && typeof body.summary === 'object' && !Array.isArray(body.summary) ? body.summary : {};
   const summary = {
@@ -377,6 +400,84 @@ function statsHtml(stats) {
   }).join('')}</div>`;
 }
 
+function subStatCardHtml(sub, { detailed = false } = {}) {
+  const classVal = rateNumber(sub.classRate);
+  const gradeVal = rateNumber(sub.campusRate);
+  const rateTone = classVal !== null && gradeVal !== null && classVal !== gradeVal
+    ? (classVal > gradeVal ? ' is-up' : ' is-down')
+    : '';
+  const scoreBadge = sub.score && Number(sub.score) > 0
+    ? `<span class="sub-score">${escapeHtml(sub.score)}分</span>`
+    : '';
+  const rateParts = [];
+  if (classVal !== null) rateParts.push(`<span class="sub-rate-chip${rateTone}">班 ${escapeHtml(sub.classRate)}%</span>`);
+  if (gradeVal !== null) rateParts.push(`<span class="sub-rate-chip is-grade">年 ${escapeHtml(sub.campusRate)}%</span>`);
+  const gradeByLabel = new Map();
+  for (const g of Array.isArray(sub.gradeStats) ? sub.gradeStats : []) {
+    gradeByLabel.set(g.label, g);
+  }
+  const primaryStats = Array.isArray(sub.stats) && sub.stats.length ? sub.stats : (Array.isArray(sub.gradeStats) ? sub.gradeStats : []);
+  const usingGradeOnly = !(Array.isArray(sub.stats) && sub.stats.length) && primaryStats.length > 0;
+  let rowsHtml = '<p class="sub-empty">暂无作答分布</p>';
+  if (primaryStats.length) {
+    rowsHtml = `<div class="sub-bars">${primaryStats.map(stat => {
+      const rate = rateNumber(stat.rate);
+      const width = rate === null ? 0 : rate;
+      const rateText = stat.rate === '' ? '—' : `${escapeHtml(stat.rate)}%`;
+      const countText = stat.count === null ? '' : `${stat.count}人`;
+      const gradeMatch = usingGradeOnly ? null : gradeByLabel.get(stat.label);
+      const gradeRateText = gradeMatch && gradeMatch.rate !== '' ? `年${escapeHtml(gradeMatch.rate)}%` : '';
+      return `<div class="sub-stat-row${stat.correct ? ' is-correct' : ''}${gradeRateText ? ' has-grade' : ''}">
+        <span class="sub-stat-label">${escapeHtml(stat.label)}</span>
+        <span class="sub-stat-bar"><i style="width:${width}%"></i></span>
+        <span class="sub-stat-rate">${rateText}</span>
+        <span class="sub-stat-count">${escapeHtml(countText)}</span>
+        ${gradeRateText ? `<span class="sub-stat-grade">${gradeRateText}</span>` : ''}
+      </div>`;
+    }).join('')}</div>`;
+  }
+  const alerts = [];
+  if (Array.isArray(sub.unanswered) && sub.unanswered.length) {
+    alerts.push(`<div class="sub-alert is-unanswered"><b>未答</b><span>${sub.unanswered.map(n => escapeHtml(n)).join('、')}</span></div>`);
+  }
+  if (Array.isArray(sub.zeroScoreStudents) && sub.zeroScoreStudents.length) {
+    alerts.push(`<div class="sub-alert is-zero"><b>0分</b><span>${sub.zeroScoreStudents.map(n => escapeHtml(n)).join('、')}</span></div>`);
+  }
+  return `<div class="sub-stat-card${detailed ? ' is-detailed' : ''}">
+    <div class="sub-card-head">
+      <div class="sub-card-title"><b>${escapeHtml(sub.title)}</b>${scoreBadge}</div>
+      <div class="sub-card-rates">${rateParts.join('')}</div>
+    </div>
+    ${rowsHtml}
+    ${alerts.join('')}
+  </div>`;
+}
+
+function subStatsSummaryHtml(subStats) {
+  const rows = subStats.map(sub => {
+    const classVal = rateNumber(sub.classRate);
+    const gradeVal = rateNumber(sub.campusRate);
+    const width = classVal !== null ? classVal : 0;
+    const tone = classVal !== null && gradeVal !== null && classVal !== gradeVal
+      ? (classVal > gradeVal ? ' is-up' : ' is-down')
+      : '';
+    const classText = classVal !== null ? `${escapeHtml(sub.classRate)}%` : '—';
+    const gradeText = gradeVal !== null ? `年 ${escapeHtml(sub.campusRate)}%` : '';
+    const scoreText = sub.score && Number(sub.score) > 0 ? `${escapeHtml(sub.score)}分` : '';
+    return `<div class="sub-sum-row${tone}">
+      <span class="sub-sum-title"><b>${escapeHtml(sub.title)}</b>${scoreText ? `<small>${scoreText}</small>` : ''}</span>
+      <span class="sub-sum-bar"><i style="width:${width}%"></i></span>
+      <span class="sub-sum-rate">${classText}</span>
+      <span class="sub-sum-grade">${gradeText}</span>
+    </div>`;
+  }).join('');
+  return `<div class="stats-box sub-stats-box sub-summary-box">
+    <div class="panel-title">分小题得分概览</div>
+    <div class="sub-sum-list">${rows}</div>
+    <div class="sub-sum-hint">各小题详细分布见后页</div>
+  </div>`;
+}
+
 function displayMetric(value, suffix = '') {
   const text = String(value ?? '').trim();
   if (!text || text === '-') return '—';
@@ -465,6 +566,15 @@ function buildCoursewareHtml(data, imageMap) {
     const analysis = hasAnalysis
       ? `<div class="source-label">解析</div><div class="source-rich" data-kind="analysis"><div class="rich">${analysisHtml}</div></div>`
       : '';
+    const hasSubStats = Array.isArray(question.subStats) && question.subStats.length > 0;
+    const sideStatsHtml = hasSubStats
+      ? `<div class="source-block" data-block-class="stats-block sub-stats-block"><div class="stats-box sub-stats-box"><div class="panel-title">分小题得分情况</div><div class="sub-stats-list">${question.subStats.map(sub => subStatCardHtml(sub)).join('')}</div></div></div>
+      <div class="source-sub-summary" hidden>${subStatsSummaryHtml(question.subStats)}</div>
+      ${question.subStats.map(sub => `<div class="source-sub-card" hidden>${subStatCardHtml(sub, { detailed: true })}</div>`).join('')}`
+      : `<div class="source-block" data-block-class="stats-block"><div class="stats-box"><div class="panel-title">班级作答统计</div>${statsHtml(question.stats)}</div></div>
+      ${Array.isArray(question.gradeStats) && question.gradeStats.length ? `<div class="source-block" data-block-class="stats-block grade-stats-block"><div class="stats-box grade-stats-box"><div class="panel-title">年级作答统计</div>${statsHtml(question.gradeStats)}</div></div>` : ''}
+      ${Array.isArray(question.unanswered) && question.unanswered.length ? `<div class="source-block" data-block-class="unanswered-block"><div class="unanswered-box"><span class="unanswered-title">未作答学生</span><span class="unanswered-names">${question.unanswered.map(name => escapeHtml(name)).join('、')}</span></div></div>` : ''}
+      ${Array.isArray(question.zeroScoreStudents) && question.zeroScoreStudents.length ? `<div class="source-block" data-block-class="unanswered-block zero-score-block"><div class="unanswered-box zero-score-box"><span class="unanswered-title">0分学生</span><span class="unanswered-names">${question.zeroScoreStudents.map(name => escapeHtml(name)).join('、')}</span></div></div>` : ''}`;
     return `<template class="question-template">
       <header class="q-head source-head">
         <div class="q-title"><span class="q-badge">第 ${escapeHtml(question.no)} 题</span>${question.section ? `<span class="q-section">${escapeHtml(question.section)}</span>` : ''}</div>
@@ -474,10 +584,7 @@ function buildCoursewareHtml(data, imageMap) {
       <div class="source-rich" data-kind="stem"><div class="rich">${stem || '<p class="empty">（题干为空）</p>'}</div></div>
       ${optionBlocks}
       <div class="source-block" data-block-class="answer-block"><div class="answer-box"><div class="label">参考答案</div><div class="answer">${answerHtml}</div></div></div>
-      <div class="source-block" data-block-class="stats-block"><div class="stats-box"><div class="panel-title">班级作答统计</div>${statsHtml(question.stats)}</div></div>
-      ${Array.isArray(question.gradeStats) && question.gradeStats.length ? `<div class="source-block" data-block-class="stats-block grade-stats-block"><div class="stats-box grade-stats-box"><div class="panel-title">年级作答统计</div>${statsHtml(question.gradeStats)}</div></div>` : ''}
-      ${Array.isArray(question.unanswered) && question.unanswered.length ? `<div class="source-block" data-block-class="unanswered-block"><div class="unanswered-box"><span class="unanswered-title">未作答学生</span><span class="unanswered-names">${question.unanswered.map(name => escapeHtml(name)).join('、')}</span></div></div>` : ''}
-      ${Array.isArray(question.zeroScoreStudents) && question.zeroScoreStudents.length ? `<div class="source-block" data-block-class="unanswered-block zero-score-block"><div class="unanswered-box zero-score-box"><span class="unanswered-title">0分学生</span><span class="unanswered-names">${question.zeroScoreStudents.map(name => escapeHtml(name)).join('、')}</span></div></div>` : ''}
+      ${sideStatsHtml}
       ${analysis}
     </template>`;
   }).join('\n');
@@ -771,6 +878,78 @@ function buildCoursewareHtml(data, imageMap) {
   .right-side .zero-score-box { border-color: #f2d49b; background: #fffbeb; color: #8a5a0a; }
   .right-side .zero-score-box .unanswered-title { color: #b45309; }
   .right-side .zero-score-box .unanswered-names { color: #7c5211; }
+
+  .sub-stats-box .panel-title::before { background: #10b981; }
+  .sub-stats-list { display: flex; flex-direction: column; gap: 6px; }
+  .sub-stat-card { padding: 7px 9px; border-radius: 10px; border: 1px solid #e1ebf6; background: #f8fbff; }
+  .sub-card-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px; }
+  .sub-card-title { min-width: 0; display: flex; align-items: center; gap: 5px; font-size: 15px; color: #122d52; }
+  .sub-card-title b { font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub-score { flex: 0 0 auto; padding: 1px 6px; border-radius: 999px; background: #e8f1fd; color: #27518c; font-size: 12px; font-weight: 800; }
+  .sub-card-rates { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
+  .sub-rate-chip { padding: 1px 7px; border-radius: 999px; border: 1px solid #d7e5f6; background: #eef5ff; color: #224770; font-size: 12px; font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .sub-rate-chip.is-up { border-color: #9fe0bd; background: #e8fbf1; color: #0e7a48; }
+  .sub-rate-chip.is-down { border-color: #f3b2ab; background: #fff0ee; color: #b42318; }
+  .sub-rate-chip.is-grade { border-color: #cde7f9; background: #f0f9ff; color: #0369a1; }
+  .sub-bars { display: flex; flex-direction: column; gap: 3px; }
+  .sub-stat-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) 48px 34px; align-items: center; gap: 4px; font-size: 13px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .sub-stat-row.has-grade { grid-template-columns: 48px minmax(0, 1fr) 44px 32px 46px; }
+  .sub-stat-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #243a58; font-weight: 800; }
+  .sub-stat-bar { height: 10px; border-radius: 6px; overflow: hidden; background: #e3ebf5; }
+  .sub-stat-bar i { display: block; height: 100%; border-radius: 6px; background: linear-gradient(90deg, #7b92b2, #5a7498); }
+  .sub-stat-row.is-correct .sub-stat-label { color: #137a45; }
+  .sub-stat-row.is-correct .sub-stat-bar i { background: linear-gradient(90deg, #1fa963, #35d488); }
+  .sub-stat-rate { text-align: right; color: #1f3654; font-weight: 800; white-space: nowrap; }
+  .sub-stat-count { text-align: right; color: #667b94; font-size: 12px; white-space: nowrap; }
+  .sub-stat-grade { text-align: right; color: #0284c7; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+  .sub-empty { margin: 0; color: #7a8da4; font-size: 13px; }
+  .sub-alert { margin-top: 4px; padding: 2px 6px; border-radius: 6px; font-size: 12px; line-height: 1.35; display: flex; gap: 5px; }
+  .sub-alert b { flex: 0 0 auto; font-weight: 900; }
+  .sub-alert span { min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
+  .sub-alert.is-unanswered { background: #fff2f0; color: #9f2d24; }
+  .sub-alert.is-zero { background: #fffbeb; color: #9a5b0c; }
+
+  .sub-stats-box.is-compact { padding: 7px 9px; }
+  .sub-stats-box.is-compact .panel-title { margin-bottom: 4px; font-size: 15px; }
+  .sub-stats-box.is-compact .sub-stats-list { gap: 4px; }
+  .sub-stats-box.is-compact .sub-stat-card { padding: 4px 7px; border-radius: 8px; }
+  .sub-stats-box.is-compact .sub-card-head { margin-bottom: 3px; }
+  .sub-stats-box.is-compact .sub-card-title { font-size: 13.5px; }
+  .sub-stats-box.is-compact .sub-rate-chip { font-size: 11px; padding: 0 5px; }
+  .sub-stats-box.is-compact .sub-stat-row { font-size: 11.5px; gap: 3px; }
+  .sub-stats-box.is-compact .sub-stat-bar { height: 8px; }
+  .sub-stats-box.is-compact .sub-stat-count { font-size: 11px; }
+  .sub-stats-box.is-compact .sub-stat-grade { font-size: 10.5px; }
+  .sub-stats-box.is-compact .sub-alert { margin-top: 2px; font-size: 11px; padding: 1px 5px; }
+
+  .sub-sum-list { display: flex; flex-direction: column; gap: 5px; }
+  .sub-sum-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 52px 58px; align-items: center; gap: 6px; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .sub-sum-title { display: flex; align-items: baseline; gap: 4px; overflow: hidden; white-space: nowrap; color: #163254; }
+  .sub-sum-title b { font-weight: 900; overflow: hidden; text-overflow: ellipsis; }
+  .sub-sum-title small { color: #647b96; font-size: 11.5px; font-weight: 700; }
+  .sub-sum-bar { height: 11px; border-radius: 6px; overflow: hidden; background: #e3ebf5; }
+  .sub-sum-bar i { display: block; height: 100%; border-radius: 6px; background: linear-gradient(90deg, #3b82f6, #60a5fa); }
+  .sub-sum-row.is-up .sub-sum-bar i { background: linear-gradient(90deg, #1fa963, #35d488); }
+  .sub-sum-row.is-down .sub-sum-bar i { background: linear-gradient(90deg, #ef4444, #f87171); }
+  .sub-sum-rate { text-align: right; font-weight: 900; color: #163254; }
+  .sub-sum-row.is-up .sub-sum-rate { color: #0e7a48; }
+  .sub-sum-row.is-down .sub-sum-rate { color: #b42318; }
+  .sub-sum-grade { text-align: right; font-size: 12px; font-weight: 700; color: #0284c7; white-space: nowrap; }
+  .sub-sum-hint { margin-top: 6px; text-align: right; font-size: 12.5px; font-weight: 700; color: #4a6b90; }
+
+  .page-body.sub-detail-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 12px; padding-top: 12px; }
+  .sub-stat-card.is-detailed { padding: 11px 14px; border-radius: 13px; border: 1.5px solid #dce8f6; background: #fff; }
+  .sub-stat-card.is-detailed .sub-card-head { margin-bottom: 8px; }
+  .sub-stat-card.is-detailed .sub-card-title { font-size: 19px; }
+  .sub-stat-card.is-detailed .sub-score { font-size: 14px; padding: 2px 9px; }
+  .sub-stat-card.is-detailed .sub-rate-chip { font-size: 14.5px; padding: 2px 9px; }
+  .sub-stat-card.is-detailed .sub-bars { gap: 5px; }
+  .sub-stat-card.is-detailed .sub-stat-row { grid-template-columns: 68px minmax(0, 1fr) 64px 48px; gap: 7px; font-size: 16px; }
+  .sub-stat-card.is-detailed .sub-stat-row.has-grade { grid-template-columns: 64px minmax(0, 1fr) 60px 46px 64px; }
+  .sub-stat-card.is-detailed .sub-stat-bar { height: 14px; }
+  .sub-stat-card.is-detailed .sub-stat-count { font-size: 14.5px; }
+  .sub-stat-card.is-detailed .sub-stat-grade { font-size: 14px; }
+  .sub-stat-card.is-detailed .sub-alert { margin-top: 6px; padding: 4px 8px; font-size: 14px; }
   .block { flex: 0 0 auto; min-width: 0; }
   .rich-block { font-size: 26px; line-height: 1.55; color: #12243d; }
   .rich-block p { margin: 0 0 10px; }
@@ -1087,6 +1266,7 @@ ${scoreTemplate}
     if (badge) {
       var base = badge.textContent.replace(/（续）$/g, '');
       if (mode === 'analysis' && !/解析$/.test(base)) base += ' 解析';
+      if (mode === 'substats' && !/小题得分$/.test(base)) base += ' 小题得分';
       if (continued) base += '（续）';
       badge.textContent = base;
     }
@@ -1127,6 +1307,18 @@ ${scoreTemplate}
     return { page: page, left: left, right: right };
   }
 
+  function createSubStatsPage(meta, continued) {
+    var page = document.createElement('section');
+    page.className = 'page question sub-detail-page';
+    var body = document.createElement('div');
+    body.className = 'page-body sub-detail-body';
+    page.appendChild(cloneQuestionHead(meta, continued, 'substats'));
+    page.appendChild(body);
+    page.appendChild(createFoot(meta.footText));
+    output.appendChild(page);
+    return { page: page, body: body };
+  }
+
   function createAnalysisPage(meta, continued) {
     var page = document.createElement('section');
     page.className = 'page question analysis-page';
@@ -1137,6 +1329,108 @@ ${scoreTemplate}
     page.appendChild(createFoot(meta.footText));
     output.appendChild(page);
     return { page: page, body: body };
+  }
+
+  var imageDimensions = {};
+  var paperRefWidth = 0;
+
+  function getImageDim(img) {
+    var src = img.getAttribute('src') || '';
+    var dim = imageDimensions[src];
+    if (dim && dim.w > 0 && dim.h > 0) return dim;
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      return { w: img.naturalWidth, h: img.naturalHeight };
+    }
+    return null;
+  }
+
+  function isInlineSymbolImg(img, dim) {
+    if (!dim || dim.h > 48 || dim.w > 240) return false;
+    if (img.closest && img.closest('.img-block')) return false;
+    var host = img.closest ? img.closest('.rich-block, .option') : null;
+    if (!host) return false;
+    var text = String(host.textContent || '').replace(/[\s\u3000]+/g, '');
+    return text.length > 1;
+  }
+
+  function computePaperRefWidth() {
+    var widths = [];
+    templates.forEach(function (tpl) {
+      var stemNodes = tpl.content.querySelectorAll('.source-rich[data-kind="stem"] img');
+      Array.prototype.forEach.call(stemNodes, function (img) {
+        var dim = getImageDim(img);
+        if (!dim || dim.w < 640) return;
+        if (dim.h <= 48 && dim.w <= 240) return;
+        widths.push(dim.w);
+      });
+    });
+    if (!widths.length) return 0;
+    widths.sort(function (a, b) { return a - b; });
+    return widths[Math.min(widths.length - 1, Math.floor(widths.length * 0.9))];
+  }
+
+  function applyProportionalImageSizing(blocks, colW) {
+    if (!blocks || !blocks.length || !colW || colW <= 0) return;
+    var safeColW = Math.max(160, Math.floor(colW - 2));
+    var entries = [];
+    blocks.forEach(function (block) {
+      var imgs = block.querySelectorAll('img');
+      Array.prototype.forEach.call(imgs, function (img) {
+        var dim = getImageDim(img);
+        if (!dim) return;
+        var inlineSym = isInlineSymbolImg(img, dim);
+        entries.push({ img: img, dim: dim, inlineSym: inlineSym });
+      });
+    });
+    if (!entries.length) return;
+    var qMaxW = 0;
+    entries.forEach(function (entry) {
+      if (!entry.inlineSym && entry.dim.w > qMaxW) qMaxW = entry.dim.w;
+    });
+    // 统一原始尺寸缩放基准：第一张满栏宽图充分利用可用宽度得到比值 r = safeColW / refOrigW，同一题其他图片严格按同一比值等比缩放。
+    var refOrigW = paperRefWidth > 0
+      ? (qMaxW >= paperRefWidth * 0.7 ? qMaxW : paperRefWidth)
+      : Math.max(qMaxW, 850);
+    var ratio = safeColW / Math.max(1, refOrigW);
+    entries.forEach(function (entry) {
+      var img = entry.img;
+      var dim = entry.dim;
+      img.style.aspectRatio = '';
+      if (entry.inlineSym) {
+        var targetH = Math.round(Math.max(24, Math.min(48, dim.h * 0.52)));
+        var inlineW = Math.max(12, Math.round(targetH * (dim.w / Math.max(1, dim.h))));
+        img.style.width = inlineW + 'px';
+        img.style.height = 'auto';
+        img.style.maxWidth = '100%';
+        return;
+      }
+      var inOption = Boolean(img.closest && img.closest('.option'));
+      var maxAllowedW = inOption ? Math.max(48, safeColW - 60) : safeColW;
+      var targetW = Math.round(Math.max(24, Math.min(maxAllowedW, dim.w * ratio)));
+      img.style.width = targetW + 'px';
+      img.style.height = 'auto';
+      img.style.maxWidth = '100%';
+    });
+  }
+
+  function flowSubStatCards(cards, meta) {
+    if (!cards || !cards.length) return;
+    var started = false;
+    var body = null;
+    function fresh() {
+      body = createSubStatsPage(meta, started).body;
+      started = true;
+      return body;
+    }
+    fresh();
+    cards.forEach(function (card) {
+      body.appendChild(card);
+      if (body.scrollHeight > body.clientHeight + 1 && body.children.length > 1) {
+        body.removeChild(card);
+        fresh();
+        body.appendChild(card);
+      }
+    });
   }
 
   function scaleImageBlock(img, imageRect, maxHeight) {
@@ -1215,8 +1509,19 @@ ${scoreTemplate}
     var analysisBlocks = [];
     var analysisLabel = null;
     var sideBlocks = [];
+    var subSummarySource = null;
+    var subDetailCards = [];
     Array.prototype.forEach.call(content.children, function (node) {
       if (node.classList.contains('source-head') || node.classList.contains('source-foot')) return;
+      if (node.classList.contains('source-sub-summary')) {
+        subSummarySource = node;
+        return;
+      }
+      if (node.classList.contains('source-sub-card')) {
+        var card = node.firstElementChild ? node.firstElementChild.cloneNode(true) : null;
+        if (card) subDetailCards.push(card);
+        return;
+      }
       if (node.classList.contains('source-rich')) {
         var kind = node.dataset.kind || 'stem';
         var blocks = flattenRich(node, kind);
@@ -1254,27 +1559,71 @@ ${scoreTemplate}
       sideBlocks: sideBlocks
     };
     var questionPageStarted = false;
+    var needSubDetailPages = false;
     var left = null;
+    var firstRight = null;
     function freshQuestion() {
-      left = createQuestionPage(meta, questionPageStarted).left;
+      var created = createQuestionPage(meta, questionPageStarted);
+      if (!questionPageStarted) firstRight = created.right;
+      left = created.left;
       questionPageStarted = true;
       return left;
     }
     freshQuestion();
-    if (stemBlocks.length) left = flowBlocks(stemBlocks, left, freshQuestion);
+
+    // 若综合题分小题过多导致右侧栏溢出，先尝试紧凑模式，仍溢出则切换概览并自动在后页展开分小题详情页。
+    if (firstRight && firstRight.scrollHeight > firstRight.clientHeight + 1) {
+      var rightSubBox = firstRight.querySelector('.sub-stats-box');
+      if (rightSubBox) {
+        rightSubBox.classList.add('is-compact');
+        meta.sideBlocks.forEach(function (sb) {
+          var box = sb.querySelector('.sub-stats-box');
+          if (box) box.classList.add('is-compact');
+        });
+        if (firstRight.scrollHeight > firstRight.clientHeight + 1 && subSummarySource && subDetailCards.length) {
+          needSubDetailPages = true;
+          var summaryEl = subSummarySource.firstElementChild ? subSummarySource.firstElementChild.cloneNode(true) : null;
+          if (summaryEl) {
+            var oldBlock = firstRight.querySelector('.sub-stats-block');
+            if (oldBlock) {
+              oldBlock.innerHTML = '';
+              oldBlock.appendChild(summaryEl.cloneNode(true));
+            }
+            meta.sideBlocks.forEach(function (sb) {
+              if (sb.classList.contains('sub-stats-block')) {
+                sb.innerHTML = '';
+                sb.appendChild(summaryEl.cloneNode(true));
+              }
+            });
+          }
+        }
+      }
+    }
+
+    if (stemBlocks.length) {
+      applyProportionalImageSizing(stemBlocks, left.clientWidth);
+      left = flowBlocks(stemBlocks, left, freshQuestion);
+    }
+
+    if (needSubDetailPages && subDetailCards.length) {
+      flowSubStatCards(subDetailCards, meta);
+    }
 
     if (analysisBlocks.length || analysisLabel) {
-      var group = [];
-      if (analysisLabel) group.push(analysisLabel);
-      group = group.concat(analysisBlocks);
-      var added = [];
-      if (!left) left = freshQuestion();
-      group.forEach(function (block) {
-        left.appendChild(block);
-        added.push(block);
-      });
-      if (left.scrollHeight <= left.clientHeight + 1) return;
-      added.forEach(function (block) { left.removeChild(block); });
+      if (analysisBlocks.length) applyProportionalImageSizing(analysisBlocks, left ? left.clientWidth : 780);
+      if (!needSubDetailPages) {
+        var group = [];
+        if (analysisLabel) group.push(analysisLabel);
+        group = group.concat(analysisBlocks);
+        var added = [];
+        if (!left) left = freshQuestion();
+        group.forEach(function (block) {
+          left.appendChild(block);
+          added.push(block);
+        });
+        if (left.scrollHeight <= left.clientHeight + 1) return;
+        added.forEach(function (block) { left.removeChild(block); });
+      }
 
       var analysisStarted = false;
       var analysisBody = null;
@@ -1284,6 +1633,7 @@ ${scoreTemplate}
         return analysisBody;
       }
       freshAnalysis();
+      if (analysisBlocks.length) applyProportionalImageSizing(analysisBlocks, analysisBody.clientWidth);
       flowBlocks(analysisBlocks, analysisBody, freshAnalysis);
     }
   }
@@ -1338,7 +1688,12 @@ ${scoreTemplate}
     return Promise.all(sources.map(function (src) {
       return new Promise(function (resolve) {
         var image = new Image();
-        image.onload = function () { resolve(); };
+        image.onload = function () {
+          if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+            imageDimensions[src] = { w: image.naturalWidth, h: image.naturalHeight };
+          }
+          resolve();
+        };
         image.onerror = function () { resolve(); };
         image.src = src;
       });
@@ -1346,6 +1701,7 @@ ${scoreTemplate}
   }
 
   function startLayout() {
+    paperRefWidth = computePaperRefWidth();
     renderScorePages();
     templates.forEach(renderQuestion);
     var allPages = Array.prototype.slice.call(document.querySelectorAll('.page'));

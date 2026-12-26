@@ -648,3 +648,82 @@ test('score matrix renders choice options with right/wrong colors and subjective
   assert.match(html, /<td class="m-absent-span" colspan="2">缺考<\/td>/);
   assert.match(html, /错题 \/ 失分人数/);
 });
+
+test('composite questions collect sub-marking-points and render per-sub-question score stats', async () => {
+  const { collectSubMarkingPoints } = await import(pathToFileURL(path.join(__dirname, '..', 'web', 'ios', 'js', 'chenji.mjs')).href);
+  const compositeNode = {
+    question_id: 'q28',
+    question_title: '28',
+    paper_question: { id: 'q28', name: '28', score: 10 },
+    children: [
+      { question_id: 'q28_1', question_title: '(1)', is_mark_point: true, full_score: 4, class_score_rate: '82.5', campus_score_rate: '75.0' },
+      { question_id: 'q28_2', question_title: '(2)', is_mark_point: true, full_score: 6, class_score_rate: '45.0', campus_score_rate: '60.0' }
+    ]
+  };
+  const subs = collectSubMarkingPoints(compositeNode, '28');
+  assert.equal(subs.length, 2);
+  assert.equal(subs[0].title, '28(1)');
+  assert.equal(subs[0].fullScore, '4');
+  assert.equal(subs[1].title, '28(2)');
+  assert.equal(subs[1].classRate, '45.0');
+
+  const payload = normalizePayload({
+    examName: '综合题小题统计测试',
+    subjectName: '通用技术',
+    className: '高三通选1',
+    questions: [{
+      no: '28',
+      section: '二、非选择题',
+      stemHtml: '<p>综合题题干</p>',
+      answer: '(1) 答案一；(2) 答案二',
+      score: '10',
+      classRate: '60',
+      campusRate: '66',
+      stats: [],
+      subStats: [
+        {
+          title: '28(1)',
+          score: '4',
+          classRate: '82.5',
+          campusRate: '75.0',
+          stats: [
+            { label: '0分', rate: '10', count: 2, correct: false },
+            { label: '满分', rate: '90', count: 18, correct: true }
+          ],
+          gradeStats: [
+            { label: '0分', rate: '20', count: 40, correct: false },
+            { label: '满分', rate: '80', count: 160, correct: true }
+          ],
+          unanswered: ['张三'],
+          zeroScoreStudents: ['李四']
+        },
+        {
+          title: '28(2)',
+          score: '6',
+          classRate: '45.0',
+          campusRate: '60.0',
+          stats: [
+            { label: '0分', rate: '30', count: 6, correct: false },
+            { label: '3分', rate: '40', count: 8, correct: false },
+            { label: '满分', rate: '30', count: 6, correct: true }
+          ],
+          gradeStats: []
+        }
+      ]
+    }]
+  });
+  assert.equal(payload.questions[0].subStats.length, 2);
+  const html = buildCoursewareHtml(payload, new Map());
+  assert.match(html, /分小题得分情况/);
+  assert.match(html, /28\(1\)/);
+  assert.match(html, /28\(2\)/);
+  assert.match(html, /class="sub-rate-chip is-up">班 82\.5%/);
+  assert.match(html, /class="sub-rate-chip is-down">班 45\.0%/);
+  assert.match(html, /年80%/);
+  assert.match(html, /张三/);
+  assert.match(html, /李四/);
+  assert.match(html, /source-sub-summary/);
+  assert.match(html, /source-sub-card/);
+  assert.match(html, /applyProportionalImageSizing/);
+  assert.match(html, /computePaperRefWidth/);
+});

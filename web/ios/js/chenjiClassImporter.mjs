@@ -2,7 +2,7 @@ import {
   loadChenjiRosterClasses,
   loadChenjiClassStudents,
   saveImportedClassToMyClass
-} from './chenji.mjs?v=20261223-cjmatrix1';
+} from './chenji.mjs?v=20261226-cjfix1';
 
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const importerCache = {

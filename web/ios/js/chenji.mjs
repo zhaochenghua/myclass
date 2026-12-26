@@ -698,6 +698,101 @@ export async function prefetchChenjiImages(questions, { signal, onProgress } = {
   return { images, total: urls.length, downloaded, failed };
 }
 
+export function collectSubMarkingPoints(parentNode, parentTitle = '') {
+  const children = Array.isArray(parentNode?.children) ? parentNode.children : [];
+  if (!children.length) return [];
+  const parentQid = String(parentNode?.question_id || parentNode?.paper_question?.id || '').trim();
+  const nodes = [];
+  const seen = new Set();
+  function formatTitle(rawTitle, pTitle) {
+    const title = String(rawTitle || '').trim();
+    const parent = String(pTitle || '').trim();
+    if (!title) return parent;
+    if (parent && /^[（(]/.test(title)) return `${parent}${title}`;
+    return title;
+  }
+  function pushNode(child, pTitle) {
+    const qid = String(child.question_id || child.paper_question?.id || '').trim();
+    if (!qid || qid === parentQid || seen.has(qid)) return;
+    seen.add(qid);
+    const displayTitle = formatTitle(child.question_title || child.paper_question?.name || '', pTitle);
+    nodes.push({
+      questionId: qid,
+      title: displayTitle || `小题 ${nodes.length + 1}`,
+      fullScore: String(child.full_score ?? child.paper_question?.score ?? '').trim(),
+      classRate: String(child.class_score_rate ?? '').trim(),
+      campusRate: String(child.campus_score_rate ?? '').trim()
+    });
+  }
+  function walk(items, pTitle) {
+    for (const child of Array.isArray(items) ? items : []) {
+      if (!child || typeof child !== 'object') continue;
+      const subChildren = Array.isArray(child.children) ? child.children : [];
+      if (child.is_mark_point) pushNode(child, pTitle);
+      if (subChildren.length) {
+        const nextParent = String(child.question_title || '').trim() || pTitle;
+        walk(subChildren, nextParent);
+      }
+    }
+  }
+  walk(children, parentTitle);
+  if (nodes.length) return nodes;
+  function walkLeaves(items, pTitle) {
+    for (const child of Array.isArray(items) ? items : []) {
+      if (!child || typeof child !== 'object') continue;
+      const subChildren = Array.isArray(child.children) ? child.children : [];
+      if (subChildren.length) {
+        const nextParent = String(child.question_title || '').trim() || pTitle;
+        walkLeaves(subChildren, nextParent);
+        continue;
+      }
+      pushNode(child, pTitle);
+    }
+  }
+  walkLeaves(children, parentTitle);
+  return nodes;
+}
+
+function extractNodeAnswerHtml(rootNode) {
+  const direct = (node) => {
+    const pq = node?.paper_question || {};
+    const q = pq.question || node?.question || {};
+    const rawList = Array.isArray(q.answers) && q.answers.length
+      ? q.answers
+      : (Array.isArray(pq.answers) ? pq.answers : []);
+    return rawList
+      .map(item => String(item?.content ?? (typeof item === 'string' ? item : '')).trim())
+      .filter(Boolean);
+  };
+  const rootAnswers = direct(rootNode);
+  if (rootAnswers.length) return rootAnswers.join(' / ');
+  const subParts = [];
+  const seen = new Set();
+  const walkSubs = (cur, depth = 0) => {
+    if (!cur || typeof cur !== 'object' || depth > 4) return;
+    const candidates = [
+      ...(Array.isArray(cur.children) ? cur.children : []),
+      ...(Array.isArray(cur.paper_question?.sub_questions) ? cur.paper_question.sub_questions : []),
+      ...(Array.isArray(cur.paper_question?.question?.sub_questions) ? cur.paper_question.question.sub_questions : []),
+      ...(Array.isArray(cur.question?.sub_questions) ? cur.question.sub_questions : [])
+    ];
+    for (const sub of candidates) {
+      if (!sub || typeof sub !== 'object' || seen.has(sub)) continue;
+      seen.add(sub);
+      const ans = direct(sub);
+      if (ans.length) {
+        const label = String(sub.question_title || sub.paper_question?.name || sub.title || `(${subParts.length + 1})`).trim();
+        subParts.push(label ? `${label} ${ans.join(' / ')}` : ans.join(' / '));
+      }
+      walkSubs(sub, depth + 1);
+    }
+  };
+  walkSubs(rootNode, 0);
+  if (!subParts.length) return '';
+  const hasMedia = subParts.some(part => /<(?:img|svg|table|br)\b/i.test(part));
+  return subParts.join(hasMedia ? '<br>' : '；');
+}
+
 export async function buildChenjiCourseware({ apiBase, token, session, exam, examInfo, subject, classInfo, signal, onProgress }) {
   onProgress?.({ stage: 'questions' });
   const reportBody = {
@@ -737,18 +832,18 @@ export async function buildChenjiCourseware({ apiBase, token, session, exam, exa
         });
       }
     }
-    const answer = (Array.isArray(question.answers) ? question.answers : [])
-      .map(item => String(item?.content ?? '').trim())
-      .filter(Boolean)
-      .join(' / ');
+    const no = String(node.question_title || paperQuestion.name || index + 1).trim();
+    const answer = extractNodeAnswerHtml(node);
     const analysisHtml = (Array.isArray(question.analyses) ? question.analyses : [])
       .map(item => String(item?.content ?? '').trim())
       .filter(Boolean)
       .join('<br>');
+    const subMarkingPoints = collectSubMarkingPoints(node, no);
     return {
       questionId: String(node.question_id || paperQuestion.id || question.id || ''),
+      subMarkingPoints,
       payload: {
-        no: String(node.question_title || paperQuestion.name || index + 1).trim(),
+        no,
         section,
         stemHtml: String(question.stem?.content ?? ''),
         options,
@@ -757,11 +852,19 @@ export async function buildChenjiCourseware({ apiBase, token, session, exam, exa
         score: String(node.full_score ?? paperQuestion.score ?? '').trim(),
         classRate: String(node.class_score_rate ?? '').trim(),
         campusRate: String(node.campus_score_rate ?? '').trim(),
-        stats: []
+        stats: [],
+        subStats: []
       }
     };
   });
-  const questionIds = questions.map(item => item.questionId).filter(Boolean);
+  const distributeIdSet = new Set();
+  for (const item of questions) {
+    if (item.questionId) distributeIdSet.add(item.questionId);
+    for (const sub of item.subMarkingPoints) {
+      if (sub.questionId) distributeIdSet.add(sub.questionId);
+    }
+  }
+  const questionIds = [...distributeIdSet];
   const distributeBase = {
     question_ids: questionIds,
     report_id: exam.id,
@@ -793,6 +896,30 @@ export async function buildChenjiCourseware({ apiBase, token, session, exam, exa
     );
     item.payload.unanswered = unansweredStudentNames(map[item.questionId]?.distributes);
     item.payload.zeroScoreStudents = zeroScoreStudentNames(map[item.questionId]?.distributes);
+    if (item.subMarkingPoints.length >= 2) {
+      item.payload.subStats = item.subMarkingPoints.map(sub => ({
+        title: sub.title,
+        score: sub.fullScore,
+        classRate: sub.classRate,
+        campusRate: sub.campusRate,
+        stats: normalizeDistributes(map[sub.questionId]?.distributes),
+        gradeStats: aggregateGradeDistributes(
+          gradeMaps.map(classMap => classMap?.[sub.questionId])
+        ),
+        unanswered: unansweredStudentNames(map[sub.questionId]?.distributes),
+        zeroScoreStudents: zeroScoreStudentNames(map[sub.questionId]?.distributes)
+      }));
+    } else if (item.subMarkingPoints.length === 1 && !item.payload.stats.length) {
+      const only = item.subMarkingPoints[0];
+      item.payload.stats = normalizeDistributes(map[only.questionId]?.distributes);
+      item.payload.gradeStats = aggregateGradeDistributes(
+        gradeMaps.map(classMap => classMap?.[only.questionId])
+      );
+      item.payload.unanswered = unansweredStudentNames(map[only.questionId]?.distributes);
+      item.payload.zeroScoreStudents = zeroScoreStudentNames(map[only.questionId]?.distributes);
+      if (!item.payload.classRate && only.classRate) item.payload.classRate = only.classRate;
+      if (!item.payload.campusRate && only.campusRate) item.payload.campusRate = only.campusRate;
+    }
   }
   const clean = value => value === undefined || value === null ? '' : String(value).trim();
   const pickRow = (report, subjectId) => {

@@ -3,10 +3,64 @@ import {
   loadChenjiClasses,
   loadChenjiSubjectiveAnswers,
   fetchChenjiAnswerImageCanvas
-} from './chenji.mjs?v=20261223-cjmatrix1';
+} from './chenji.mjs?v=20261226-cjfix1';
 import { openImageCropper } from './imageCropper.mjs?v=20261222-prep3';
 
 const CACHE_TTL_MS = 15 * 60 * 1000;
+const INCLUDE_NAME_PREF_KEY = 'myclass.chenji.answerIncludeName';
+
+function loadIncludeNamePref() {
+  try {
+    return window.localStorage?.getItem(INCLUDE_NAME_PREF_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveIncludeNamePref(enabled) {
+  try {
+    window.localStorage?.setItem(INCLUDE_NAME_PREF_KEY, enabled ? '1' : '0');
+  } catch { /* ignore private mode */ }
+}
+
+function stampStudentNameOnCanvas(sourceCanvas, studentName) {
+  const label = String(studentName || '').trim();
+  if (!sourceCanvas || !label) return sourceCanvas;
+  const srcW = Math.max(1, sourceCanvas.width || sourceCanvas.naturalWidth || 1);
+  const srcH = Math.max(1, sourceCanvas.height || sourceCanvas.naturalHeight || 1);
+  let fontSize = Math.round(Math.max(18, Math.min(64, srcW * 0.032)));
+  const padX = Math.round(Math.max(14, fontSize * 0.65));
+  const dotR = Math.max(4, Math.round(fontSize * 0.16));
+  const dotGap = Math.round(fontSize * 0.42);
+  const out = document.createElement('canvas');
+  const ctx = out.getContext('2d');
+  if (!ctx) return sourceCanvas;
+  const fontFamily = '"PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif';
+  ctx.font = `700 ${fontSize}px ${fontFamily}`;
+  const maxTextW = Math.max(60, srcW - padX * 2 - dotR * 2 - dotGap);
+  const measured = ctx.measureText(label).width;
+  if (measured > maxTextW) {
+    fontSize = Math.max(13, Math.floor(fontSize * (maxTextW / measured)));
+  }
+  const headerH = Math.round(fontSize * 1.72);
+  const dividerH = Math.max(1, Math.round(headerH * 0.03));
+  out.width = srcW;
+  out.height = srcH + headerH;
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fillRect(0, 0, srcW, headerH);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillRect(0, headerH - dividerH, srcW, dividerH);
+  ctx.fillStyle = '#2563eb';
+  ctx.beginPath();
+  ctx.arc(padX + dotR, headerH / 2, dotR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `700 ${fontSize}px ${fontFamily}`;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, padX + dotR * 2 + dotGap, headerH / 2 + Math.max(0.5, fontSize * 0.03), maxTextW);
+  ctx.drawImage(sourceCanvas, 0, headerH, srcW, srcH);
+  return out;
+}
 const pickerMemory = {
   ownerKey: '',
   session: null,
@@ -157,6 +211,10 @@ export function openChenjiAnswerPicker({
           <div class="chenji-ans-foot-info">
             <span class="chenji-ans-sel-count">点击图片放大预览，勾选可批量插入</span>
             <button type="button" class="chenji-change-link chenji-ans-clear-sel" hidden>清空已选</button>
+            <label class="chenji-ans-name-toggle" title="在插入的答题图顶部标注学生姓名">
+              <input type="checkbox" class="chenji-ans-include-name" />
+              <span>携带学生姓名</span>
+            </label>
           </div>
           <div class="chenji-ans-foot-actions">
             <button type="button" class="btn btn-ghost chenji-ans-crop-btn" hidden disabled>裁剪插入</button>
@@ -172,6 +230,12 @@ export function openChenjiAnswerPicker({
           </header>
           <div class="chenji-ans-lb-stage">
             <img class="chenji-ans-lb-img" alt="学生答题预览" referrerpolicy="no-referrer" />
+          </div>
+          <div class="chenji-ans-lb-opts">
+            <label class="chenji-ans-name-toggle" title="在插入的答题图顶部标注学生姓名">
+              <input type="checkbox" class="chenji-ans-lb-include-name" />
+              <span>插图携带学生姓名</span>
+            </label>
           </div>
           <footer class="chenji-ans-lb-foot">
             <button type="button" class="btn btn-nav chenji-ans-lb-prev">上一位</button>
@@ -208,6 +272,7 @@ export function openChenjiAnswerPicker({
     const gridEl = overlay.querySelector('.chenji-ans-grid');
     const selCountEl = overlay.querySelector('.chenji-ans-sel-count');
     const clearSelBtn = overlay.querySelector('.chenji-ans-clear-sel');
+    const includeNameInput = overlay.querySelector('.chenji-ans-include-name');
     const cropBtn = overlay.querySelector('.chenji-ans-crop-btn');
     const insertBtn = overlay.querySelector('.chenji-ans-insert-btn');
 
@@ -216,10 +281,20 @@ export function openChenjiAnswerPicker({
     const lbTitleEl = overlay.querySelector('.chenji-ans-lb-title');
     const lbCheckBtn = overlay.querySelector('.chenji-ans-lb-check');
     const lbImgEl = overlay.querySelector('.chenji-ans-lb-img');
+    const lbIncludeNameInput = overlay.querySelector('.chenji-ans-lb-include-name');
     const lbPrevBtn = overlay.querySelector('.chenji-ans-lb-prev');
     const lbNextBtn = overlay.querySelector('.chenji-ans-lb-next');
     const lbCropBtn = overlay.querySelector('.chenji-ans-lb-crop');
     const lbInsertBtn = overlay.querySelector('.chenji-ans-lb-insert');
+
+    let includeStudentName = loadIncludeNamePref();
+    function syncIncludeName(next) {
+      includeStudentName = Boolean(next);
+      includeNameInput.checked = includeStudentName;
+      lbIncludeNameInput.checked = includeStudentName;
+      saveIncludeNamePref(includeStudentName);
+    }
+    syncIncludeName(includeStudentName);
 
     let closed = false;
     let busy = false;
@@ -512,8 +587,9 @@ export function openChenjiAnswerPicker({
             setStatus(`已取消裁剪，可继续挑选学生答题`);
             return;
           }
+          const finalCanvas = includeStudentName ? stampStudentNameOnCanvas(cropped, item.studentName) : cropped;
           cleanup({
-            canvases: [cropped],
+            canvases: [finalCanvas],
             session,
             count: 1,
             questionTitle: question?.title || ''
@@ -529,7 +605,7 @@ export function openChenjiAnswerPicker({
             : `正在读取 ${item.studentName} 的答题图…`);
           const canvas = await fetchChenjiAnswerImageCanvas(item.imageUrl, { signal });
           if (closed) return;
-          canvases.push(canvas);
+          canvases.push(includeStudentName ? stampStudentNameOnCanvas(canvas, item.studentName) : canvas);
         }
         cleanup({
           canvases,
@@ -926,6 +1002,8 @@ export function openChenjiAnswerPicker({
       selectedKeys.clear();
       renderGrid();
     });
+    includeNameInput.addEventListener('change', () => syncIncludeName(includeNameInput.checked));
+    lbIncludeNameInput.addEventListener('change', () => syncIncludeName(lbIncludeNameInput.checked));
     cropBtn.addEventListener('click', () => {
       const picked = getSelectedAnswers();
       if (picked.length === 1) void insertAnswers(picked, { cropSingle: true });
