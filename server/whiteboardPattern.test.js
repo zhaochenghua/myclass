@@ -28,14 +28,21 @@ test('whiteboard PDF creation, patterned page insert, and replace-bg preserve an
     method: 'POST',
     headers,
     body: JSON.stringify({
-      actions: [{
-        action: 'end',
-        strokeId: 's1',
-        page: 1,
-        color: '#D00000',
-        width: 4,
-        points: [{ x: 0.1, y: 0.1 }, { x: 0.4, y: 0.4 }]
-      }]
+      actions: [
+        {
+          action: 'begin',
+          strokeId: 's1',
+          page: 1,
+          color: '#D00000',
+          width: 4,
+          points: [{ x: 0.1, y: 0.1 }, { x: 0.4, y: 0.4 }]
+        },
+        {
+          action: 'end',
+          strokeId: 's1',
+          page: 1
+        }
+      ]
     })
   });
   assert.equal(annRes.status, 200);
