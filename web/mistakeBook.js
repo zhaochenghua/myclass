@@ -3059,11 +3059,9 @@
       }
     }
 
-    // 统一原始尺寸缩放基准：第一张满栏图充分利用 safeColW 后得到比例 r = safeColW / refOrigW，同一题其他图片严格按此比例等比缩放
-    const paperW = Number(q.examPaperW) || 0;
-    const refOrigW = paperW > 0
-      ? (qMaxW >= paperW * 0.7 ? qMaxW : paperW)
-      : Math.max(qMaxW, 850);
+    // 每道题独立以本题内最宽的非行内图作为缩放基准（不跨题共享，避免某一道偏宽题把整份错题集的图都缩得过小）；
+    // 同时用 Math.max(qMaxW, safeColW) 防止像素本就小于栏宽的小图被强行放大失真
+    const refOrigW = Math.max(qMaxW, safeColW);
     const unifiedRatio = (safeColW / Math.max(1, refOrigW)) * scale;
 
     for (const { img, imgIdx, deleted, dim, inlineSym } of entries) {
@@ -3638,10 +3636,8 @@
     for (const e of entries) {
       if (e.dim && !e.inlineSym && e.dim.w > maxW) maxW = e.dim.w;
     }
-    const paperW = Number(q?.examPaperW) || 0;
-    const refOrigW = paperW > 0
-      ? (maxW >= paperW * 0.7 ? maxW : paperW)
-      : Math.max(maxW, 850);
+    // 每题答案独立以本题答案内最宽图为准等比缩放（不跨题受其他偏宽题影响，也不放大超小原图）
+    const refOrigW = Math.max(maxW, safeColW);
     const ratio = (safeColW / Math.max(1, refOrigW)) * scale;
 
     for (const { img, dim, inlineSym } of entries) {
