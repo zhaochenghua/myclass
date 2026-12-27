@@ -267,6 +267,21 @@
     return (div.textContent || '').replace(/\s+/g, ' ').trim();
   }
 
+  function parseCssLenToPx(rawVal, refFontPx = 14) {
+    if (rawVal === null || rawVal === undefined) return 0;
+    const m = /^\s*([\d.]+)\s*(px|pt|em|rem|mm|cm)?\s*$/i.exec(String(rawVal));
+    if (!m) return 0;
+    const num = Number(m[1]);
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    const unit = (m[2] || 'px').toLowerCase();
+    let px = num;
+    if (unit === 'pt') px = num * (96 / 72);
+    else if (unit === 'em' || unit === 'rem') px = num * refFontPx;
+    else if (unit === 'mm') px = num * MM_TO_PX;
+    else if (unit === 'cm') px = num * MM_TO_PX * 10;
+    return px > 0 && px < 4000 ? Math.round(px * 10) / 10 : 0;
+  }
+
   function sanitizeHtml(rawHtml, imageMap = {}) {
     if (!rawHtml) return '';
     const parser = new DOMParser();
@@ -291,10 +306,37 @@
       const out = isSvg
         ? document.createElementNS('http://www.w3.org/2000/svg', tag)
         : document.createElement(tag);
+
+      if (tag === 'img') {
+        const rawStyle = node.getAttribute('style') || '';
+        const rawClass = `${node.getAttribute('class') || ''} ${node.parentElement?.getAttribute?.('class') || ''}`;
+        const rawSrc = (node.getAttribute('src') || '').trim();
+        const wStyle = /(?:^|;)\s*width\s*:\s*([^;]+)/i.exec(rawStyle);
+        const hStyle = /(?:^|;)\s*height\s*:\s*([^;]+)/i.exec(rawStyle);
+        const vaStyle = /(?:^|;)\s*vertical-align\s*:\s*([^;]+)/i.exec(rawStyle);
+        const origW = parseCssLenToPx(wStyle ? wStyle[1] : node.getAttribute('width'));
+        const origH = parseCssLenToPx(hStyle ? hStyle[1] : node.getAttribute('height'));
+        const origVa = vaStyle ? vaStyle[1].trim() : '';
+        const hasFormulaMarker = node.hasAttribute('tex')
+          || node.hasAttribute('latex')
+          || node.hasAttribute('data-latex')
+          || node.hasAttribute('data-math')
+          || node.hasAttribute('data-formula')
+          || /\b(?:formula|math|latex|tex|equation|katex|wiris|mathtype|mathml|jyeoo-math)\b/i.test(rawClass)
+          || /(?:formula|latex|mathtype|wiris|tex2img|mathimg|equation|\.(?:wmf|emf))/i.test(rawSrc)
+          || /^-[\d.]+\s*(?:px|pt|em|ex)$/i.test(origVa);
+        if (origW > 0) out.setAttribute('data-mb-orig-w', String(origW));
+        if (origH > 0) out.setAttribute('data-mb-orig-h', String(origH));
+        if (origVa && /^(?:middle|sub|super|baseline|text-bottom|text-top|-?[\d.]+(?:px|pt|em|ex|%))$/i.test(origVa)) {
+          out.setAttribute('data-mb-orig-va', origVa);
+        }
+        if (hasFormulaMarker) out.setAttribute('data-mb-is-formula', '1');
+      }
+
       for (const attr of Array.from(node.attributes)) {
         const name = attr.name.toLowerCase();
         if (!SAFE_ATTRS.has(name)) continue;
-        // 剥离原始 <img> 的 width/height 属性，交由自然分辨率智能排版引擎按栏宽等比缩放
+        // 剥离原始 <img> 的 width/height 属性（已提取到 data-mb-orig-w/h 供公式与智能排版引擎使用）
         if (tag === 'img' && (name === 'width' || name === 'height')) continue;
         let val = attr.value.trim();
         if (name === 'src') {
@@ -2944,11 +2986,162 @@
     probe.src = src;
   }
 
+  function hasDirectInlineTextNeighbor(img) {
+    const blockParent = img.closest('p, div, li, td, th, .mb-q-opt-body, .mb-q-stem, .mb-answer-key-item');
+    if (!blockParent) return false;
+    // 若 img 自身就是某 <p>/<div> 的唯一子节点且该容器无其他文字，说明是独立配图而非行内公式
+    if (!stripText(blockParent)) return false;
+    // 若 img 被包裹在行内元素（如 <span>）内，向同级检查前后是否存在可见文字节点或行内文字标签
+    let cur = img;
+    while (cur && cur.parentElement && cur.parentElement !== blockParent
+      && /^(?:span|strong|b|em|i|u|sub|sup)$/i.test(cur.parentElement.tagName)) {
+      cur = cur.parentElement;
+    }
+    if (!cur || !cur.parentElement) return false;
+    const siblings = Array.from(cur.parentElement.childNodes);
+    let hasBefore = false;
+    let hasAfter = false;
+    let seenSelf = false;
+    for (const node of siblings) {
+      if (node === cur) { seenSelf = true; continue; }
+      const txt = node.nodeType === Node.TEXT_NODE
+        ? (node.textContent || '').replace(/[\s\u00a0]+/g, '')
+        : (node.nodeType === Node.ELEMENT_NODE && /^(?:span|strong|b|em|i|u|sub|sup)$/i.test(node.tagName)
+          ? (node.textContent || '').replace(/[\s\u00a0]+/g, '')
+          : '');
+      if (txt.length > 0) {
+        if (!seenSelf) hasBefore = true;
+        else hasAfter = true;
+      }
+    }
+    return hasBefore || hasAfter;
+  }
+
+  function isSandwichedBetweenText(img) {
+    const parent = img.parentElement;
+    if (!parent) return false;
+    let hasBefore = false;
+    let hasAfter = false;
+    let seenSelf = false;
+    for (const node of Array.from(parent.childNodes)) {
+      if (node === img) { seenSelf = true; continue; }
+      const txt = (node.textContent || '').replace(/[\s\u00a0]+/g, '');
+      if (txt.length > 0) {
+        if (!seenSelf) hasBefore = true;
+        else hasAfter = true;
+      }
+    }
+    return hasBefore && hasAfter;
+  }
+
+  function readAuthoredImgMeta(img, nw, nh) {
+    let origW = parseFloat(img.dataset.mbOrigW) || 0;
+    let origH = parseFloat(img.dataset.mbOrigH) || 0;
+    if (origW > 0 && origH === 0 && nw > 0 && nh > 0) origH = origW * (nh / nw);
+    else if (origH > 0 && origW === 0 && nw > 0 && nh > 0) origW = origH * (nw / nh);
+    const origVa = img.dataset.mbOrigVa || '';
+    const markedFormula = img.dataset.mbIsFormula === '1';
+    return { origW, origH, origVa, markedFormula };
+  }
+
   function isTrueInlineSymbol(img, nw, nh) {
-    if (nh > 46 || nw > 220) return false;
-    const container = img.closest('p, div, li, td, th, .mb-q-opt-body, .mb-q-stem');
-    if (!container) return false;
-    return stripText(container).length > 0;
+    const { origW, origH, markedFormula } = readAuthoredImgMeta(img, nw, nh);
+    if (markedFormula && !(origH > 120)) return true;
+    const container = img.closest('p, div, li, td, th, .mb-q-opt-body, .mb-q-stem, .mb-answer-key-item');
+    const inOption = Boolean(img.closest('.mb-q-option'));
+    const hasInlineText = Boolean(container && stripText(container).length > 0);
+    if (origH > 0 && origH <= 62 && (origW === 0 || origW <= 360) && (hasInlineText || inOption || origH <= 46)) {
+      return true;
+    }
+    if (origH === 0 && nh <= 52 && nw <= 260 && (hasInlineText || inOption)) {
+      return true;
+    }
+    // 无 CSS 宽高属性的高清（2x~4x）行内数学公式图：与正文文字同行相邻且高度较矮
+    if (origH === 0 && nh <= 135 && nw <= 720 && (hasDirectInlineTextNeighbor(img) || inOption)) {
+      return true;
+    }
+    return false;
+  }
+
+  function classifyBlockInlineFormulas(entries) {
+    // 第一轮：显式 tex/公式标记、小 authored height、常规/高清单行行内公式
+    const noOrigHeights = [];
+    for (const entry of entries) {
+      if (entry.deleted || !entry.dim || entry.hasSlice) {
+        entry.inlineSym = false;
+        continue;
+      }
+      entry.meta = readAuthoredImgMeta(entry.img, entry.dim.w, entry.dim.h);
+      entry.inlineSym = isTrueInlineSymbol(entry.img, entry.dim.w, entry.dim.h);
+      if (entry.inlineSym && entry.meta.origH === 0 && entry.dim.h <= 135) {
+        noOrigHeights.push(entry.dim.h);
+      }
+    }
+
+    // 计算无 authored height 高清公式题的基准单行高度，用于识别同题内的分式/根式/方程组等偏高公式
+    noOrigHeights.sort((a, b) => a - b);
+    const baseSingleLineNatH = noOrigHeights.length
+      ? noOrigHeights[Math.floor(noOrigHeights.length * 0.35)]
+      : 0;
+
+    // 第二轮：若同题已检测到无 origH 的高清公式（或图片夹在同行正文中间），将分式等 ~2~3 倍行高公式也纳入行内公式
+    for (const entry of entries) {
+      if (entry.deleted || !entry.dim || entry.hasSlice || entry.inlineSym) continue;
+      if (entry.meta.origH > 0) continue; // 有显式大 authored height（如 162x164 几何图、1134x1030 扫描图）的一律按配图处理
+      const nw = entry.dim.w;
+      const nh = entry.dim.h;
+      const inOption = Boolean(entry.img.closest('.mb-q-option'));
+      const adjacent = hasDirectInlineTextNeighbor(entry.img) || inOption;
+      if (!adjacent) continue;
+      if (baseSingleLineNatH > 0 && nh <= Math.max(220, baseSingleLineNatH * 3.0) && nw <= Math.max(460, baseSingleLineNatH * 6.5)) {
+        entry.inlineSym = true;
+      } else if (isSandwichedBetweenText(entry.img) && nh <= 220 && nw <= 460) {
+        entry.inlineSym = true;
+      }
+    }
+    return { baseSingleLineNatH };
+  }
+
+  function computeInlineFormulaBox(entry, fontSizePx, scale, safeColW, baseSingleLineNatH) {
+    const nw = entry.dim.w;
+    const nh = entry.dim.h;
+    const meta = entry.meta || readAuthoredImgMeta(entry.img, nw, nh);
+    const fontScale = fontSizePx / 14; // 晨计 Word/公式原始基准字号为 14px
+    let targetW;
+    let targetH;
+
+    if (meta.origH > 0) {
+      targetH = meta.origH * fontScale * scale;
+      targetW = meta.origW > 0 ? (meta.origW * fontScale * scale) : (targetH * (nw / Math.max(1, nh)));
+      targetH = clampNum(targetH, fontSizePx * 0.8, fontSizePx * 5.2);
+      targetW = targetH * (nw / Math.max(1, nh));
+    } else {
+      const dpiScale = baseSingleLineNatH > 0
+        ? clampNum((fontSizePx * 1.38) / baseSingleLineNatH, 0.14, 1.0)
+        : (nh > 110 ? (fontSizePx * 2.5) / nh : 0.48);
+      targetH = clampNum(nh * dpiScale * scale, fontSizePx * 0.95, fontSizePx * 4.4);
+      targetW = targetH * (nw / Math.max(1, nh));
+    }
+
+    if (targetW > safeColW) {
+      targetW = safeColW;
+      targetH = targetW * (nh / Math.max(1, nw));
+    }
+
+    let verticalAlign = 'middle';
+    const vaNumMatch = /^(-?[\d.]+)\s*(px|pt)?$/i.exec(meta.origVa || '');
+    if (vaNumMatch && meta.origH > 0) {
+      let vaPx = Number(vaNumMatch[1]);
+      if ((vaNumMatch[2] || 'px').toLowerCase() === 'pt') vaPx *= (96 / 72);
+      const scaledVa = clampNum(vaPx * (targetH / meta.origH), -targetH * 0.5, targetH * 0.5);
+      verticalAlign = `${Math.round(scaledVa * 10) / 10}px`;
+    }
+
+    return {
+      targetW: Math.max(8, Math.round(targetW)),
+      targetH: Math.max(10, Math.round(targetH)),
+      verticalAlign
+    };
   }
 
   function getSoloImageParent(node) {
@@ -3819,7 +4012,6 @@
       let totalImgsRenderH = 0;
       for (let imgIdx = 0; imgIdx < imgs.length; imgIdx++) {
         if (q.deletedImages?.[imgIdx]) continue;
-        visibleImgCount++;
         const origSrc = imgs[imgIdx].getAttribute('src') || '';
         if (!origSrc) continue;
 
@@ -3836,6 +4028,9 @@
           } catch { continue; }
         }
         if (!dim) continue;
+        // 跳过行内数学/化学公式图（不应计入多图拆列或超长图切分）
+        if (isTrueInlineSymbol(imgs[imgIdx], dim.w, dim.h)) continue;
+        visibleImgCount++;
         const effW = baseCrop ? Math.max(1, Math.round(dim.w * baseCrop.w)) : dim.w;
         const effH = baseCrop ? Math.max(1, Math.round(dim.h * baseCrop.h)) : dim.h;
         const manualW = resolveManualImageWidth(q.imageWidths?.[imgIdx], safeColW);
@@ -3937,7 +4132,7 @@
       const crop = normalizeCropRect(q.imageCrops?.[imgIdx]);
       const effW = crop ? Math.max(1, Math.round(dim.w * crop.w)) : dim.w;
       const effH = crop ? Math.max(1, Math.round(dim.h * crop.h)) : dim.h;
-      if (effH <= 46 && effW <= 220 && stripText(q.stemHtml).length > 0) return;
+      if (isTrueInlineSymbol(img, effW, effH)) return;
       if (effW > maxW) maxW = effW;
     });
     return maxW;
@@ -4002,19 +4197,32 @@
               curHasVisible = true;
             }
           } else {
-            if (splitCols && curHasVisible) pushSegmentBreak();
-            segments[segments.length - 1].push(`<div class="mb-split-img-slot">${node.outerHTML}</div>`);
-            curHasVisible = true;
+            const dim = getImageDimensions(src);
+            const isInlineFormula = node.dataset.mbIsFormula === '1'
+              || (dim ? isTrueInlineSymbol(node, dim.w, dim.h) : false);
+            if (isInlineFormula) {
+              segments[segments.length - 1].push(node.outerHTML);
+              curHasVisible = true;
+            } else {
+              if (splitCols && curHasVisible) pushSegmentBreak();
+              segments[segments.length - 1].push(`<div class="mb-split-img-slot">${node.outerHTML}</div>`);
+              curHasVisible = true;
+            }
           }
           continue;
         }
 
-        // 若该容器内部包含需要拆分的图片，则递归展开；否则原样保留整个节点
+        // 若该容器内部包含需要拆分的非公式图片，则递归展开；否则原样保留整个节点（保证行内公式句子绝不被截断）
         const innerImgs = Array.from(node.querySelectorAll('img'));
         const containsSplitTarget = innerImgs.some(im => {
           const idx = Number(im.dataset.mbImgIdx ?? 0);
           if (q.deletedImages?.[idx]) return false;
-          return normalizeSplitPoints(q.imageSplits?.[idx]).length > 0 || splitCols;
+          if (normalizeSplitPoints(q.imageSplits?.[idx]).length > 0) return true;
+          if (!splitCols) return false;
+          const dim = getImageDimensions(im.getAttribute('src') || '');
+          const isInlineFormula = im.dataset.mbIsFormula === '1'
+            || (dim ? isTrueInlineSymbol(im, dim.w, dim.h) : false);
+          return !isInlineFormula;
         });
 
         if (containsSplitTarget) {
@@ -4113,8 +4321,7 @@
         }
       }
 
-      const inlineSym = !hasSlice && effDim ? isTrueInlineSymbol(img, effDim.w, effDim.h) : false;
-      return { img, imgIdx, deleted: false, dim: effDim, inlineSym };
+      return { img, imgIdx, deleted: false, dim: effDim, hasSlice, inlineSym: false, meta: null };
     });
 
     // 若某段落仅包含已删除的图片且无文字，将其整段折叠隐藏避免留下空白占位
@@ -4132,6 +4339,10 @@
       }
     }
 
+    const { baseSingleLineNatH } = classifyBlockInlineFormulas(entries);
+    const stemEl = block.querySelector('.mb-q-stem');
+    const stemHasProseText = Boolean(stemEl && stripText(stemEl).length >= 8);
+
     let qMaxW = Number(forcedMaxW) || 0;
     for (const entry of entries) {
       if (!entry.deleted && entry.dim && !entry.inlineSym && entry.dim.w > qMaxW) {
@@ -4144,7 +4355,8 @@
     const refOrigW = Math.max(qMaxW, Math.round(safeColW * 0.45));
     const unifiedRatio = (safeColW / Math.max(1, refOrigW)) * scale;
 
-    for (const { img, imgIdx, deleted, dim, inlineSym } of entries) {
+    for (const entry of entries) {
+      const { img, imgIdx, deleted, dim, inlineSym } = entry;
       if (deleted || !dim) continue;
       const nw = dim.w;
       const nh = dim.h;
@@ -4181,15 +4393,16 @@
       }
 
       if (inlineSym) {
-        const targetH = Math.round(clampNum(nh * 0.48, fontSizePx * 1.05, fontSizePx * 2.4));
-        img.dataset.mbRenderH = String(targetH);
-        img.style.width = 'auto';
-        img.style.height = `${targetH}px`;
+        const box = computeInlineFormulaBox(entry, fontSizePx, scale, safeColW, baseSingleLineNatH);
+        img.dataset.mbInlineFormula = '1';
+        img.dataset.mbRenderH = String(box.targetH);
+        img.style.width = `${box.targetW}px`;
+        img.style.height = `${box.targetH}px`;
         img.style.maxWidth = '100%';
         img.style.maxHeight = 'none';
         img.style.display = 'inline-block';
-        img.style.verticalAlign = 'middle';
-        img.style.margin = '0 2px';
+        img.style.verticalAlign = box.verticalAlign;
+        img.style.margin = '0 1px';
         continue;
       }
 
@@ -4212,7 +4425,14 @@
       }
 
       const inInlineAnswer = Boolean(img.closest('.mb-q-answer'));
-      const maxAllowedW = inInlineAnswer ? Math.max(120, safeColW - 16) : safeColW;
+      let maxAllowedW = inInlineAnswer ? Math.max(120, safeColW - 16) : safeColW;
+      // 含正文文字的 Word 解析题里，若小插图（如 130x101 几何示意图）带有明确的较小原设计宽，则保留适度放大上限避免小插图撑满整栏失真；
+      // 纯图片扫描题（无 origW 或 origW 较大）依然按最宽图拉满栏宽
+      const authoredW = entry.meta?.origW || 0;
+      if (!inInlineAnswer && stemHasProseText && authoredW > 0 && authoredW < safeColW * 0.82) {
+        const authoredCap = Math.round(authoredW * (fontSizePx / 14) * scale * 1.15);
+        maxAllowedW = Math.min(maxAllowedW, Math.max(80, authoredCap));
+      }
       let targetW = clampNum(rawTargetW, 18, maxAllowedW);
       let renderedH = Math.max(12, Math.round(targetW * (nh / Math.max(1, nw))));
       // 若用户手动选择「合图」禁止拆分，兜底按单页最大高度等比缩放，避免图片冲出 A4 页脚覆盖下一页
@@ -4299,7 +4519,7 @@
         ? Object.values(q.deletedImages).filter(Boolean).length
         : 0;
       const hasAnySplit = hasActiveImageSplits(q) || Boolean(q.splitAcrossCols);
-      const stemImgMatches = (String(q.stemHtml || '').match(/<img\b/gi) || []).length;
+      const stemImgMatches = (String(q.stemHtml || '').match(/<img\b(?![^>]*\bdata-mb-is-formula="1")/gi) || []).length;
       if (isContPart) {
         toolsHtml = `
           <div class="mb-q-tools" data-qid="${escapeHtml(q.id)}">
@@ -4503,6 +4723,7 @@
     const imgs = Array.from(block.querySelectorAll('img'));
     for (const img of imgs) {
       if (img.dataset.mbDeleted === '1') continue;
+      if (img.dataset.mbInlineFormula === '1') continue;
       if (!img.parentNode || img.parentNode.classList?.contains('mb-img-wrap')) continue;
       const imgIdx = Number(img.dataset.mbImgIdx ?? 0);
       const origSrc = img.dataset.mbOrigSrc || img.getAttribute('src') || '';
@@ -4794,19 +5015,21 @@
         imageDimCache.set(src, dim);
       }
       if (!dim) probeImageSrc(src);
-      const inlineSym = dim ? isTrueInlineSymbol(img, dim.w, dim.h) : false;
-      return { img, dim, inlineSym };
+      return { img, dim, deleted: false, hasSlice: false, inlineSym: false, meta: null };
     });
+
+    const { baseSingleLineNatH } = classifyBlockInlineFormulas(entries);
 
     let maxW = 0;
     for (const e of entries) {
       if (e.dim && !e.inlineSym && e.dim.w > maxW) maxW = e.dim.w;
     }
-    // 每题答案独立以本题答案内最宽图为准拉满栏宽并让其他图等比缩放
+    // 每题答案独立以本题答案内最宽非公式图为准拉满栏宽并让其他图等比缩放
     const refOrigW = Math.max(maxW, Math.round(safeColW * 0.45));
     const ratio = (safeColW / Math.max(1, refOrigW)) * scale;
 
-    for (const { img, dim, inlineSym } of entries) {
+    for (const entry of entries) {
+      const { img, dim, inlineSym } = entry;
       img.style.maxWidth = '100%';
       if (!dim) {
         img.style.width = 'auto';
@@ -4819,13 +5042,14 @@
       img.setAttribute('height', String(dim.h));
       img.style.aspectRatio = `${dim.w} / ${dim.h}`;
       if (inlineSym) {
-        const targetH = Math.round(clampNum(dim.h * 0.45, fontSizePx * 1.0, fontSizePx * 2.3));
-        img.style.width = 'auto';
-        img.style.height = `${targetH}px`;
+        const box = computeInlineFormulaBox(entry, fontSizePx, scale, safeColW, baseSingleLineNatH);
+        img.dataset.mbInlineFormula = '1';
+        img.style.width = `${box.targetW}px`;
+        img.style.height = `${box.targetH}px`;
         img.style.maxHeight = `${maxImgH}px`;
         img.style.display = 'inline-block';
-        img.style.verticalAlign = 'middle';
-        img.style.margin = '0 2px';
+        img.style.verticalAlign = box.verticalAlign;
+        img.style.margin = '0 1px';
         continue;
       }
       let targetW = Math.round(clampNum(dim.w * ratio, 18, safeColW));
@@ -6157,6 +6381,11 @@
           }
           // 清理仅用于前端交互编辑的属性，防止原图 base64 残留在导出的 HTML 中
           img.removeAttribute('data-mb-orig-src');
+          img.removeAttribute('data-mb-orig-w');
+          img.removeAttribute('data-mb-orig-h');
+          img.removeAttribute('data-mb-orig-va');
+          img.removeAttribute('data-mb-is-formula');
+          img.removeAttribute('data-mb-inline-formula');
           img.removeAttribute('data-mb-sized');
           img.removeAttribute('data-mb-img-idx');
           img.removeAttribute('data-mb-render-h');
