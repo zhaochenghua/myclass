@@ -3718,11 +3718,12 @@
       qHeights.set(q.id, h);
     });
 
-    // 测量文末参考答案项（支持文末紧接汇总与文末另起一页汇总，题号严格按重排后的 1, 2, 3... 对应）
+    // 测量文末参考答案项（双栏模式下答案区也全程分栏排版，避免半页空白；题号严格按重排后的 1, 2, 3... 对应）
     const answerItems = [];
     let answerTitleH = 0;
     const isEndAnswer = state.layout.answerMode === 'end' || state.layout.answerMode === 'endPage';
-    const answerHeadingText = state.layout.answerMode === 'endPage' && doc.title
+    const isEndPageMode = state.layout.answerMode === 'endPage';
+    const answerHeadingText = isEndPageMode && doc.title
       ? `参考答案与解析 · ${doc.title}`
       : '参考答案与解析';
     if (isEndAnswer) {
@@ -3730,14 +3731,15 @@
         .map((q, idx) => ({ q, displayNo: idx + 1 }))
         .filter(({ q }) => q.answer || (state.layout.showAnalysis && q.analysisHtml));
       if (ansList.length) {
+        const ansColW = isTwoCol ? colW : contentW;
+        const titleW = (isTwoCol && !isEndPageMode) ? ansColW : contentW;
         const titleEl = document.createElement('div');
         titleEl.className = 'mb-answer-key-title';
-        titleEl.style.width = `${contentW}px`;
+        titleEl.style.width = `${titleW}px`;
         titleEl.textContent = answerHeadingText;
         stage.appendChild(titleEl);
         answerTitleH = Math.ceil(titleEl.getBoundingClientRect().height) + 6;
 
-        const ansColW = isTwoCol ? colW : contentW;
         const maxAnsH = Math.max(200, A4_H - padPx * 2 - footerH - 36);
         const isShortCompactAnswer = (q) => {
           if (state.layout.showAnalysis && q.analysisHtml) return false;
@@ -3746,29 +3748,39 @@
           return stripText(a).length <= 24;
         };
 
-        // 将连续的简短答案（如选择题 A/B/C/D 或简短填空/组合题小问）横向拼排为紧凑通栏行，极大节省纸面空间
+        // 将连续的简短答案横向拼排在当前栏宽内（双栏下按分栏宽度折行并自动切块，既紧凑又不打断双栏流）
         let shortBucket = [];
+        let shortBucketChars = 0;
+        const maxBucketChars = isTwoCol ? 44 : 96;
+        const maxBucketItems = isTwoCol ? 6 : 12;
         const flushShortBucket = () => {
           if (!shortBucket.length) return;
           const rowEl = document.createElement('div');
           rowEl.className = 'mb-answer-short-row';
-          rowEl.style.width = `${contentW}px`;
+          rowEl.style.width = `${ansColW}px`;
           rowEl.innerHTML = shortBucket.map(({ displayNo, html }) =>
             `<span class="mb-ans-chip"><strong>${displayNo}.</strong><span>${html}</span></span>`
           ).join('');
           stage.appendChild(rowEl);
           answerItems.push({
             kind: 'answerShortRow',
-            spanFull: true,
+            spanFull: false,
             html: rowEl.innerHTML,
             height: Math.ceil(rowEl.getBoundingClientRect().height) + 2
           });
           shortBucket = [];
+          shortBucketChars = 0;
         };
 
         for (const { q, displayNo } of ansList) {
           if (isShortCompactAnswer(q)) {
-            shortBucket.push({ displayNo, html: compactAnswerHtml(q.answer) });
+            const cleanShort = compactAnswerHtml(q.answer);
+            const itemChars = String(displayNo).length + 2 + stripText(cleanShort).length;
+            if (shortBucket.length >= maxBucketItems || (shortBucket.length > 0 && shortBucketChars + itemChars > maxBucketChars)) {
+              flushShortBucket();
+            }
+            shortBucket.push({ displayNo, html: cleanShort });
+            shortBucketChars += itemChars;
             continue;
           }
           flushShortBucket();
@@ -3843,7 +3855,7 @@
       return curPage.activeCols;
     }
 
-    function placeFlowItem(item, h, spanFull, forceBreak, customGap = gap, isCompactAns = false) {
+    function placeFlowItem(item, h, spanFull, forceBreak, customGap = gap, isCompactAns = false, minFollowH = 0) {
       if (!curPage) startPage(true);
       if (forceBreak && curPage.segments.length > 0) {
         flushCols();
@@ -3853,7 +3865,7 @@
       const effGap = customGap;
       if (!isTwoCol || spanFull) {
         flushCols();
-        const needed = (curPage.segments.length > 0 ? effGap : 0) + h;
+        const needed = (curPage.segments.length > 0 ? effGap : 0) + h + (minFollowH > 0 ? minFollowH : 0);
         if (curPage.y + needed > curPage.usableH && curPage.segments.length > 0) {
           startPage(false);
         }
@@ -3864,19 +3876,30 @@
         return;
       }
 
-      // 双栏流式排版：先填满左栏，再填右栏；都不够则换页
-      let seg = ensureCols(isCompactAns);
+      // 双栏流式排版：若已有活动双栏段则直接续排（让文末答案紧接填满右半页空白，不再另起通栏段浪费半页）
+      let seg = curPage.activeCols || ensureCols(isCompactAns);
       const segBaseY = curPage.y + (curPage.segments.length > 1 ? gap : 0);
       const availH = curPage.usableH - segBaseY;
-      const leftNeed = seg.left.length ? seg.leftH + effGap + h : h;
-      if (leftNeed <= availH) {
-        seg.left.push(item);
-        seg.leftH = leftNeed;
-        curPage.usedArea += h * m.colW;
-        return;
+      const isAnsItem = item.kind === 'answerTitle' || item.kind === 'answerShortRow' || item.kind === 'answerItem';
+      const colGapFor = colItems => {
+        if (!colItems.length) return 0;
+        const prev = colItems[colItems.length - 1];
+        const prevIsAns = prev.kind === 'answerTitle' || prev.kind === 'answerShortRow' || prev.kind === 'answerItem';
+        return (isAnsItem && prevIsAns) ? effGap : gap;
+      };
+
+      // 先填左栏，一旦右栏已开始排布则顺延右栏，严格保证从左栏到右栏的阅读顺序
+      if (!seg.right.length) {
+        const leftNeed = seg.leftH + colGapFor(seg.left) + h;
+        if (leftNeed + minFollowH <= availH) {
+          seg.left.push(item);
+          seg.leftH = leftNeed;
+          curPage.usedArea += h * m.colW;
+          return;
+        }
       }
-      const rightNeed = seg.right.length ? seg.rightH + effGap + h : h;
-      if (rightNeed <= availH) {
+      const rightNeed = seg.rightH + colGapFor(seg.right) + h;
+      if (rightNeed + minFollowH <= availH) {
         seg.right.push(item);
         seg.rightH = rightNeed;
         curPage.usedArea += h * m.colW;
@@ -3902,14 +3925,24 @@
       placeFlowItem({ kind: 'question', q, idx, total: doc.questions.length }, h, q.spanFull, q.pageBreakBefore);
     });
 
-    // 文末参考答案汇总（高密度紧凑间距，endPage 模式强制另起一页）
+    // 文末参考答案汇总：双栏模式下全程分栏（end 模式紧接题末续排填满右栏空白；endPage 模式另起一页后双栏排布）
     if (m.answerItems.length) {
       const ansGap = Math.min(4, gap);
       const startNewPageForAnswers = state.layout.answerMode === 'endPage';
-      placeFlowItem({ kind: 'answerTitle', text: m.answerHeadingText }, m.answerTitleH, true, startNewPageForAnswers, ansGap);
+      const firstAnsH = Math.min(m.answerItems[0]?.height || 0, 140);
+      const titleMinFollow = firstAnsH > 0 ? ansGap + firstAnsH : 0;
+      placeFlowItem(
+        { kind: 'answerTitle', text: m.answerHeadingText },
+        m.answerTitleH,
+        startNewPageForAnswers,
+        startNewPageForAnswers,
+        ansGap,
+        true,
+        titleMinFollow
+      );
       for (const ans of m.answerItems) {
         if (ans.kind === 'answerShortRow') {
-          placeFlowItem({ kind: 'answerShortRow', html: ans.html }, ans.height, true, false, ansGap);
+          placeFlowItem({ kind: 'answerShortRow', html: ans.html }, ans.height, false, false, ansGap, true);
         } else {
           placeFlowItem({ kind: 'answerItem', html: ans.html }, ans.height, false, false, ansGap, true);
         }

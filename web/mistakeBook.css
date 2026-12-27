@@ -1245,27 +1245,41 @@ body.mb-is-q-dragging * {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 14px;
+  gap: 2px 12px;
   padding: 2px 0 4px;
   border-bottom: 1px dotted #d1d5db;
   font-size: 9pt;
   line-height: 1.38;
   color: #1f2937;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .mb-ans-chip {
   display: inline-flex;
   align-items: baseline;
   gap: 2px;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .mb-ans-chip strong {
   color: #0f172a;
+  flex-shrink: 0;
 }
 
 .mb-a4-col.is-compact-ans {
   gap: 4px;
+}
+
+/* 当答案紧接题目续排在同一双栏段内时，相邻答案项自动收缩为 4px 紧凑间距 */
+.mb-a4-col:not(.is-compact-ans) > .mb-answer-key-title + .mb-answer-short-row,
+.mb-a4-col:not(.is-compact-ans) > .mb-answer-key-title + .mb-answer-key-item,
+.mb-a4-col:not(.is-compact-ans) > .mb-answer-short-row + .mb-answer-short-row,
+.mb-a4-col:not(.is-compact-ans) > .mb-answer-short-row + .mb-answer-key-item,
+.mb-a4-col:not(.is-compact-ans) > .mb-answer-key-item + .mb-answer-short-row,
+.mb-a4-col:not(.is-compact-ans) > .mb-answer-key-item + .mb-answer-key-item {
+  margin-top: calc(min(4px, var(--mb-gap, 10px)) - var(--mb-gap, 10px));
 }
 
 .mb-answer-key-item {
