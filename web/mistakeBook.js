@@ -1059,7 +1059,10 @@
             <section class="mb-card">
               <div class="mb-card-header">
                 <h3>3. 智能排版与题序调整</h3>
-                <span class="mb-badge" id="mbQuestionCountBadge">0 题</span>
+                <div style="display:flex;align-items:center;gap:0.4rem">
+                  <button type="button" class="btn-secondary btn-sm" id="mbToggleQListExpandBtn" title="展开全部题目或恢复滚动高度">展开全部</button>
+                  <span class="mb-badge" id="mbQuestionCountBadge">0 题</span>
+                </div>
               </div>
               <div class="mb-opt-actions" style="margin-bottom:0.75rem">
                 <button type="button" class="btn-primary" id="mbSmartPackBtn">智能紧凑重排（提高页面利用率）</button>
@@ -1324,6 +1327,14 @@
 
     // 智能优化与重置
     el('mbSmartPackBtn').addEventListener('click', optimizePacking);
+    el('mbToggleQListExpandBtn').addEventListener('click', () => {
+      const listEl = el('mbQuestionList');
+      const btn = el('mbToggleQListExpandBtn');
+      if (!listEl || !btn) return;
+      const expanded = listEl.classList.toggle('is-expanded');
+      if (expanded) listEl.style.height = '';
+      btn.textContent = expanded ? '收起高度' : '展开全部';
+    });
     el('mbRestoreOrderBtn').addEventListener('click', () => {
       if (!state.questions.length) return;
       state.questions.sort((a, b) => a.originalIndex - b.originalIndex);
@@ -3284,6 +3295,8 @@
     let dropTargetIdx = -1;
     let dropAfter = false;
     let lastTargetEl = null;
+    let lastClientY = e.clientY;
+    let autoScrollRaf = 0;
 
     const clearHighlight = () => {
       if (lastTargetEl) {
@@ -3292,9 +3305,39 @@
       }
     };
 
+    const runAutoScroll = () => {
+      autoScrollRaf = 0;
+      const listEl = mode === 'list' ? el('mbQuestionList') : null;
+      const edge = 48;
+      let scrolled = false;
+      if (listEl && !listEl.classList.contains('is-expanded') && listEl.scrollHeight > listEl.clientHeight) {
+        const lr = listEl.getBoundingClientRect();
+        if (lastClientY < lr.top + edge) {
+          listEl.scrollTop -= Math.max(4, Math.round(((lr.top + edge) - lastClientY) * 0.35));
+          scrolled = true;
+        } else if (lastClientY > lr.bottom - edge) {
+          listEl.scrollTop += Math.max(4, Math.round((lastClientY - (lr.bottom - edge)) * 0.35));
+          scrolled = true;
+        }
+      } else {
+        if (lastClientY < edge) {
+          window.scrollBy(0, -Math.max(6, Math.round((edge - lastClientY) * 0.4)));
+          scrolled = true;
+        } else if (lastClientY > window.innerHeight - edge) {
+          window.scrollBy(0, Math.max(6, Math.round((lastClientY - (window.innerHeight - edge)) * 0.4)));
+          scrolled = true;
+        }
+      }
+      if (scrolled) {
+        autoScrollRaf = requestAnimationFrame(runAutoScroll);
+      }
+    };
+
     const onMove = ev => {
+      lastClientY = ev.clientY;
       ghost.style.left = `${ev.clientX}px`;
       ghost.style.top = `${ev.clientY}px`;
+      if (!autoScrollRaf) autoScrollRaf = requestAnimationFrame(runAutoScroll);
       const hitList = document.elementsFromPoint(ev.clientX, ev.clientY);
       const targetEl = hitList.find(elNode => elNode.matches?.(selector));
       clearHighlight();
@@ -3316,6 +3359,10 @@
     };
 
     const cleanup = () => {
+      if (autoScrollRaf) {
+        cancelAnimationFrame(autoScrollRaf);
+        autoScrollRaf = 0;
+      }
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
@@ -4160,7 +4207,7 @@
     });
 
     listEl.innerHTML = state.questions.map((q, idx) => {
-      const snippet = stripText(q.stemHtml) || '（图片题）';
+      const snippet = stripText(q.stemHtml) || q.source || '（图片题）';
       const tags = [];
       const gInfo = resolvedInfos[idx];
       const gMeta = gInfo.key ? groupCountMap.get(gInfo.key) : null;
@@ -4193,7 +4240,7 @@
             <button type="button" data-act="img+">图+</button>
             <button type="button" data-act="sp+">留白+</button>
             <button type="button" data-act="brk" class="${q.pageBreakBefore ? 'is-on' : ''}">换页</button>
-            <button type="button" data-act="edit">编辑</button>
+            <button type="button" data-act="edit">编</button>
             <button type="button" data-act="del" class="is-del">删</button>
           </div>
         </div>
@@ -4206,6 +4253,8 @@
       item.addEventListener('click', e => {
         if (e.target.closest('button[data-act]') || e.target.closest('.mb-q-list-drag')) return;
         selectQuestionOnPage(qid);
+        const pageBlock = document.querySelector(`#mbCanvasStage .mb-q-block[data-qid="${CSS.escape(qid)}"]`);
+        pageBlock?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       });
       item.querySelector('.mb-q-list-drag')?.addEventListener('pointerdown', e => {
         startQuestionPointerDrag(e, idx, 'list', item);
