@@ -15,6 +15,7 @@ const { createCoursewareStore } = require('./coursewareStore');
 const { createChenjiSession } = require('./chenjiSession');
 const { createChenjiCredentialStore } = require('./chenjiCredentials');
 const { createChenjiCoursewareGenerator } = require('./chenjiCourseware');
+const { createMistakeBookPdfZipExporter } = require('./mistakeBookPdfZip');
 const { decodeCoursewareFileName, resolveFriendlyUploadFileName } = require('./coursewareFilename');
 const { extractCoursewareZip } = require('./coursewareZip');
 const { createPdfPageRenderer, isServerPdfRenderAvailable } = require('./pdfPageRenderer');
@@ -293,6 +294,10 @@ const chenjiCourseware = createChenjiCoursewareGenerator({
   publishCourseware,
   tempRoot: path.join(tempRoot, 'chenji')
 });
+const mistakeBookPdfZip = createMistakeBookPdfZipExporter({
+  webRoot,
+  tempRoot: path.join(tempRoot, 'mistake-book-zip')
+});
 
 // The admin font page shows which fonts courseware still lacks and re-converts
 // affected Office files once an installed font can be applied.
@@ -310,6 +315,7 @@ server.headersTimeout = Math.min(120000, COURSEWARE_REQUEST_TIMEOUT_MS);
 app.disable('x-powered-by');
 app.use(`${PATH_PREFIX}/api/courseware/:id/adjustments`, requireAuth, express.json({ limit: '16mb' }));
 app.use(`${PATH_PREFIX}/api/chenji/courseware`, express.json({ limit: '80mb' }));
+app.use(`${PATH_PREFIX}/api/mistake-book/export-zip`, express.json({ limit: '120mb' }));
 app.use(`${PATH_PREFIX}/api/courseware/:id/annotations`, express.json({ limit: '4mb' }));
 app.use(`${PATH_PREFIX}/api/courseware/:id/images`, express.json({ limit: '16mb' }));
 app.use(`${PATH_PREFIX}/api/courseware/:id/pages`, express.json({ limit: '16mb' }));
@@ -690,6 +696,39 @@ app.post(`${PATH_PREFIX}/api/usage/event`, requireAuth, async (req, res) => {
   const count = Number(req.body?.count);
   recordUsage(req.user, metric, { count: Number.isFinite(count) ? count : 1 });
   res.json({ ok: true });
+});
+
+// 批量导出所有学生独立错题集 PDF 并打包为 ZIP（离线服务器通过本地 Chromium 渲染，不发起外网请求）
+app.post(`${PATH_PREFIX}/api/mistake-book/export-zip`, requireAuth, async (req, res, next) => {
+  let result = null;
+  let cleaned = false;
+  const cleanupOnce = () => {
+    if (cleaned || !result) return;
+    cleaned = true;
+    result.cleanup();
+  };
+  try {
+    result = await mistakeBookPdfZip.buildZip(req.body);
+    recordUsage(req.user, 'mistakePrints', { count: result.docCount });
+    recordUsage(req.user, 'exports', { count: 1 });
+    res.set({
+      'Content-Type': 'application/zip',
+      'Content-Disposition': result.contentDisposition,
+      'Content-Length': String(result.size),
+      'Cache-Control': 'no-store'
+    });
+    res.on('finish', cleanupOnce);
+    res.on('close', cleanupOnce);
+    result.stream.on('error', err => {
+      cleanupOnce();
+      if (!res.headersSent) next(err);
+      else res.destroy(err);
+    });
+    result.stream.pipe(res);
+  } catch (error) {
+    cleanupOnce();
+    next(error);
+  }
 });
 
 app.get(`${PATH_PREFIX}/api/admin/users`, requireAuth, requireAdmin, async (req, res, next) => {

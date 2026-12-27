@@ -10,9 +10,16 @@
   const MAX_STORED_OVERRIDES = 800;
 
   const DENSITY_PRESETS = {
+    ultra: { fontSize: 9, lineHeight: 1.24, gapPx: 4, marginMm: 7, imageScale: 84, defaultSpacePx: 0 },
     compact: { fontSize: 9.5, lineHeight: 1.32, gapPx: 6, marginMm: 9, imageScale: 92, defaultSpacePx: 0 },
     standard: { fontSize: 10.5, lineHeight: 1.46, gapPx: 11, marginMm: 12, imageScale: 100, defaultSpacePx: 24 },
     spacious: { fontSize: 11.5, lineHeight: 1.62, gapPx: 16, marginMm: 15, imageScale: 100, defaultSpacePx: 56 }
+  };
+  const DENSITY_LABELS = {
+    ultra: '超紧',
+    compact: '紧凑',
+    standard: '标准',
+    spacious: '宽松'
   };
 
   const ALLOWED_TAGS = new Set([
@@ -196,6 +203,8 @@
     selectedQuestionId: null,
     batchDocs: null, // [{ studentName, studentCode, title, subtitle, questions }]
     batchIndex: 0,
+    batchZipExporting: false,
+    batchSummaryText: '',
     chenji: {
       connected: false,
       loading: false,
@@ -997,6 +1006,7 @@
                 <div class="mb-field" style="margin:0">
                   <span>密度预设</span>
                   <div class="mb-seg" id="mbDensitySeg">
+                    <button type="button" data-density="ultra">超紧</button>
                     <button type="button" data-density="compact">紧凑</button>
                     <button type="button" class="is-active" data-density="standard">标准</button>
                     <button type="button" data-density="spacious">宽松</button>
@@ -1077,13 +1087,29 @@
           <!-- 右侧 A4 实时预览区 -->
           <section class="mb-preview-col">
             <div class="mb-batch-bar" id="mbBatchBar" hidden>
-              <span class="mb-batch-label" id="mbBatchLabel">批量学生 (0/0)</span>
-              <div class="mb-batch-nav">
-                <button type="button" class="btn-secondary btn-sm" id="mbBatchPrevBtn">上一位</button>
-                <button type="button" class="btn-secondary btn-sm" id="mbBatchNextBtn">下一位</button>
+              <div class="mb-batch-row">
+                <span class="mb-batch-label" id="mbBatchLabel">批量学生 (0/0)</span>
+                <div class="mb-batch-nav">
+                  <button type="button" class="btn-secondary btn-sm" id="mbBatchPrevBtn">上一位</button>
+                  <button type="button" class="btn-secondary btn-sm" id="mbBatchNextBtn">下一位</button>
+                </div>
+                <select class="mb-batch-select" id="mbBatchStudentSelect" aria-label="切换查看编辑的学生"></select>
+                <div class="mb-batch-export-actions">
+                  <button type="button" class="btn-primary btn-sm" id="mbBatchZipBtn" style="width:auto">一键下载全部 PDF (ZIP)</button>
+                  <button type="button" class="btn-secondary btn-sm" id="mbBatchPrintAllBtn" style="width:auto">合并打印全部</button>
+                </div>
               </div>
-              <select class="mb-batch-select" id="mbBatchStudentSelect" aria-label="切换查看编辑的学生"></select>
-              <button type="button" class="btn-primary btn-sm" id="mbBatchPrintAllBtn" style="width:auto">批量打印/导出全部</button>
+              <div class="mb-batch-row mb-batch-density-row">
+                <span class="mb-batch-sublabel">全员紧凑度</span>
+                <div class="mb-seg mb-batch-density-seg" id="mbBatchDensitySeg">
+                  <button type="button" data-density="ultra" title="9pt / 7mm页边距 / 0留白，极致省纸">超紧</button>
+                  <button type="button" data-density="compact" title="9.5pt / 9mm页边距 / 0留白">紧凑</button>
+                  <button type="button" class="is-active" data-density="standard" title="10.5pt / 12mm页边距 / 小留白">标准</button>
+                  <button type="button" data-density="spacious" title="11.5pt / 15mm页边距 / 大留白">宽松</button>
+                </div>
+                <button type="button" class="btn-secondary btn-sm" id="mbBatchPackAllBtn" title="按当前排版参数为全部学生智能紧凑重排（保持同大题不打乱）">全员智能重排</button>
+                <span class="mb-badge" id="mbBatchSummaryBadge" hidden></span>
+              </div>
             </div>
 
             <div class="mb-preview-toolbar">
@@ -1242,10 +1268,17 @@
     });
     el('mbPrintTopBtn').addEventListener('click', () => triggerPrint(false));
     el('mbPrintBtn').addEventListener('click', () => triggerPrint(false));
+    el('mbBatchZipBtn').addEventListener('click', downloadBatchPdfZip);
     el('mbBatchPrintAllBtn').addEventListener('click', () => triggerPrint(true));
     el('mbBatchPrevBtn').addEventListener('click', () => selectBatchStudent(state.batchIndex - 1));
     el('mbBatchNextBtn').addEventListener('click', () => selectBatchStudent(state.batchIndex + 1));
     el('mbBatchStudentSelect').addEventListener('change', e => selectBatchStudent(Number(e.target.value)));
+    el('mbBatchDensitySeg').addEventListener('click', e => {
+      const btn = e.target.closest('button[data-density]');
+      if (!btn) return;
+      applyDensityToAllStudents(btn.dataset.density);
+    });
+    el('mbBatchPackAllBtn').addEventListener('click', () => repackAllBatchDocs('当前排版参数'));
 
     // 移动端切换
     el('mbMobileSwitch').addEventListener('click', e => {
@@ -1278,16 +1311,11 @@
       scheduleRelayout();
     });
 
-    // 密度预设
+    // 密度预设（批量模式下同时为所有学生应用并重排）
     el('mbDensitySeg').addEventListener('click', e => {
       const btn = e.target.closest('button[data-density]');
       if (!btn) return;
-      const preset = DENSITY_PRESETS[btn.dataset.density];
-      if (!preset) return;
-      state.layout.density = btn.dataset.density;
-      Object.assign(state.layout, preset);
-      syncLayoutControls();
-      scheduleRelayout();
+      applyDensityToAllStudents(btn.dataset.density);
     });
 
     // 精细滑块
@@ -1502,6 +1530,9 @@
       b.classList.toggle('is-active', Number(b.dataset.cols) === state.layout.columns);
     });
     el('mbDensitySeg').querySelectorAll('button').forEach(b => {
+      b.classList.toggle('is-active', b.dataset.density === state.layout.density);
+    });
+    el('mbBatchDensitySeg')?.querySelectorAll('button').forEach(b => {
       b.classList.toggle('is-active', b.dataset.density === state.layout.density);
     });
     el('mbFontSize').value = state.layout.fontSize;
@@ -2258,9 +2289,10 @@
       state.batchDocs = docs;
       state.batchIndex = 0;
       loadActiveBatchDocIntoEditor();
+      updateBatchSummaryStats();
       renderAll();
-      setChenjiStatus(`已批量生成 ${docs.length} 名学生 × ${bundles.length} 场考试！当前展示第 1 位，可在上方切换学生逐一微调，或一键批量导出全部。`);
-      notify(`已生成 ${docs.length} 名学生错题集，可切换查看编辑并单独或批量导出！`, 'success');
+      setChenjiStatus(`已批量生成 ${docs.length} 名学生 × ${bundles.length} 场考试！可在上方一键调整全员页面紧凑度，或一键下载全部学生独立 PDF 压缩包。`);
+      notify(`已生成 ${docs.length} 名学生错题集，可一键调全员紧凑度或打包下载全部 PDF！`, 'success');
     } catch (err) {
       setChenjiStatus(err?.message || '批量生成失败', true);
       notify(err?.message || '批量生成失败', 'error');
@@ -4155,6 +4187,82 @@
     }
   }
 
+  function updateBatchSummaryStats() {
+    if (!Array.isArray(state.batchDocs) || state.batchDocs.length <= 1) {
+      state.batchSummaryText = '';
+      return { totalPages: 0, avgUtil: 0, studentCount: 0 };
+    }
+    let totalPages = 0;
+    let totalUtil = 0;
+    let activeStudents = 0;
+    for (const doc of state.batchDocs) {
+      if (!doc.questions?.length) continue;
+      activeStudents++;
+      const res = paginateDocument(doc);
+      totalPages += res.pages.length;
+      for (const p of res.pages) totalUtil += p.utilization;
+    }
+    const avgUtil = totalPages > 0 ? Math.round(totalUtil / totalPages) : 0;
+    state.batchSummaryText = activeStudents > 0
+      ? `全员 ${activeStudents} 人共 ${totalPages} 页 · 均利用率 ${avgUtil}%`
+      : '';
+    return { totalPages, avgUtil, studentCount: activeStudents };
+  }
+
+  function repackAllBatchDocs(reasonLabel = '') {
+    if (!Array.isArray(state.batchDocs) || state.batchDocs.length <= 1) {
+      optimizePacking();
+      return;
+    }
+    syncActiveBatchDoc();
+
+    let beforePages = 0;
+    let afterPages = 0;
+    let afterUtilSum = 0;
+    let studentCount = 0;
+
+    for (const doc of state.batchDocs) {
+      if (!doc.questions?.length) continue;
+      studentCount++;
+      const before = paginateDocument(doc);
+      beforePages += before.pages.length;
+      if (doc.questions.length >= 2) {
+        doc.questions = computeCompactPackedOrder(doc, before);
+      }
+      const after = paginateDocument(doc);
+      afterPages += after.pages.length;
+      for (const p of after.pages) afterUtilSum += p.utilization;
+    }
+
+    const avgUtil = afterPages > 0 ? Math.round(afterUtilSum / afterPages) : 0;
+    state.batchSummaryText = `全员 ${studentCount} 人共 ${afterPages} 页 · 均利用率 ${avgUtil}%`;
+    loadActiveBatchDocIntoEditor();
+    renderAll();
+
+    const prefix = reasonLabel ? `已为全部 ${studentCount} 名学生应用「${reasonLabel}」并智能重排` : `全员 ${studentCount} 名学生智能重排完成`;
+    if (afterPages < beforePages) {
+      notify(`${prefix}：总页数 ${beforePages} → ${afterPages} 页，平均利用率 ${avgUtil}%！`, 'success');
+    } else {
+      notify(`${prefix}：共 ${afterPages} 页，平均利用率 ${avgUtil}%`, 'success');
+    }
+  }
+
+  function applyDensityToAllStudents(densityKey) {
+    const preset = DENSITY_PRESETS[densityKey];
+    if (!preset) return;
+    state.layout.density = densityKey;
+    Object.assign(state.layout, preset);
+    syncLayoutControls();
+
+    const label = DENSITY_LABELS[densityKey] || densityKey;
+    if (Array.isArray(state.batchDocs) && state.batchDocs.length > 1) {
+      repackAllBatchDocs(label);
+    } else {
+      scheduleRelayout();
+      notify(`已切换为「${label}」排版模式`, 'info');
+    }
+  }
+
   // =========================================================================
   // 渲染：左侧题单 + 右侧真实 A4 纸张
   // =========================================================================
@@ -4303,7 +4411,20 @@
     el('mbBatchLabel').textContent = `批量学生 (${state.batchIndex + 1}/${total})`;
     el('mbBatchPrevBtn').disabled = state.batchIndex <= 0;
     el('mbBatchNextBtn').disabled = state.batchIndex >= total - 1;
-    el('mbBatchPrintAllBtn').textContent = `批量打印/导出全部 (${total}人)`;
+    const zipBtn = el('mbBatchZipBtn');
+    if (zipBtn && !state.batchZipExporting) {
+      zipBtn.disabled = false;
+      zipBtn.textContent = `一键下载全部 PDF (${total}人 ZIP)`;
+    }
+    el('mbBatchPrintAllBtn').textContent = `合并打印全部 (${total}人)`;
+    el('mbBatchDensitySeg')?.querySelectorAll('button').forEach(b => {
+      b.classList.toggle('is-active', b.dataset.density === state.layout.density);
+    });
+    const summaryBadge = el('mbBatchSummaryBadge');
+    if (summaryBadge) {
+      summaryBadge.hidden = !state.batchSummaryText;
+      summaryBadge.textContent = state.batchSummaryText || '';
+    }
     const sel = el('mbBatchStudentSelect');
     sel.innerHTML = state.batchDocs.map((d, i) => {
       const label = `${i + 1}. ${d.studentName || d.title}${d.studentCode ? ` (${d.studentCode})` : ''} · ${d.questions.length}题`;
@@ -4595,6 +4716,170 @@
     if (examTag && !baseTitle.includes(examTag)) parts.push(examTag);
     if (!baseTitle.includes(dateTag)) parts.push(dateTag);
     return sanitizePrintFileName(parts.join('_')) || `学生错题集_${dateTag}`;
+  }
+
+  function buildStudentPdfFileName(doc, idx) {
+    const dateTag = todayStr();
+    const cls = String(state.chenji?.selectedClassName || '').trim();
+    const subj = String(state.chenji?.selectedSubjectName || '').trim();
+    const examTag = compactExamTag();
+    const parts = [
+      cls,
+      doc.studentName || `学生${idx + 1}`,
+      doc.studentCode || '',
+      `${subj}错题集`,
+      examTag,
+      dateTag
+    ].filter(Boolean);
+    const base = sanitizePrintFileName(parts.join('_')) || `学生错题集_${idx + 1}_${dateTag}`;
+    return `${base}.pdf`;
+  }
+
+  async function prewarmCroppedImagesForDocs(docs) {
+    const tasks = [];
+    const queued = new Set();
+    for (const doc of docs) {
+      for (const q of doc.questions || []) {
+        if (!q.imageCrops || !Object.keys(q.imageCrops).length) continue;
+        const holder = document.createElement('div');
+        holder.innerHTML = `${q.stemHtml || ''}`;
+        const imgs = Array.from(holder.querySelectorAll('img'));
+        imgs.forEach((img, imgIdx) => {
+          if (q.deletedImages?.[imgIdx]) return;
+          const crop = normalizeCropRect(q.imageCrops?.[imgIdx]);
+          if (!crop) return;
+          const origSrc = img.getAttribute('src') || '';
+          if (!origSrc) return;
+          const key = getCropCacheKey(origSrc, crop);
+          if (croppedImageCache.has(key) || queued.has(key)) return;
+          queued.add(key);
+          tasks.push(new Promise(resolve => {
+            const loader = new Image();
+            if (/^https?:\/\//i.test(origSrc)) loader.crossOrigin = 'anonymous';
+            loader.onload = () => {
+              const out = renderCroppedDataUrlFromImage(loader, crop);
+              if (out) croppedImageCache.set(key, out);
+              resolve();
+            };
+            loader.onerror = () => resolve();
+            loader.src = origSrc;
+          }));
+        });
+      }
+    }
+    if (tasks.length) await Promise.all(tasks);
+  }
+
+  async function downloadBatchPdfZip() {
+    if (state.batchZipExporting) return;
+    syncActiveBatchDoc();
+    const activeDocs = Array.isArray(state.batchDocs) && state.batchDocs.length
+      ? state.batchDocs.filter(d => d.questions?.length)
+      : (state.questions.length ? [{ title: state.title, subtitle: state.subtitle, studentName: '', studentCode: '', questions: state.questions }] : []);
+    if (!activeDocs.length) {
+      notify('没有可导出的学生错题集', 'error');
+      return;
+    }
+    const token = hostCtx?.getToken?.();
+    const apiBase = hostCtx?.apiBase || './api';
+    if (!token) {
+      notify('请先登录教师账号后再打包下载 PDF', 'error');
+      return;
+    }
+
+    const zipBtn = el('mbBatchZipBtn');
+    const prevBtnText = zipBtn ? zipBtn.textContent : '';
+    state.batchZipExporting = true;
+    if (zipBtn) {
+      zipBtn.disabled = true;
+      zipBtn.textContent = `正在整理 ${activeDocs.length} 份排版...`;
+    }
+
+    try {
+      notify(`正在为 ${activeDocs.length} 名学生分别生成独立 A4 PDF 并打包 ZIP，请稍候…`, 'info');
+      await prewarmCroppedImagesForDocs(activeDocs);
+
+      // 跨学生去重共享图片，大幅压缩上传体积并加速服务器本地 Chromium 渲染
+      const assets = {};
+      const assetIdByUrl = new Map();
+      let assetSeq = 0;
+
+      const docsPayload = [];
+      for (let i = 0; i < activeDocs.length; i++) {
+        const doc = activeDocs[i];
+        const built = buildDocPagesFragment(doc, { interactive: false });
+        const container = document.createElement('div');
+        container.appendChild(built.frag);
+
+        container.querySelectorAll('img').forEach(img => {
+          if (img.dataset.mbDeleted === '1') {
+            img.remove();
+            return;
+          }
+          const src = img.getAttribute('src') || '';
+          if (src.startsWith('data:image/')) {
+            let id = assetIdByUrl.get(src);
+            if (!id) {
+              id = `a${assetSeq++}`;
+              assetIdByUrl.set(src, id);
+              assets[id] = src;
+            }
+            img.setAttribute('src', `__MB_ASSET_${id}__`);
+          }
+        });
+
+        docsPayload.push({
+          filename: buildStudentPdfFileName(doc, i),
+          bodyHtml: container.innerHTML
+        });
+      }
+
+      const zipBaseName = buildMistakePrintTitle({ printAllBatch: true, activeDocs });
+      if (zipBtn) zipBtn.textContent = `服务器正在生成 ${activeDocs.length} 份 PDF...`;
+
+      const res = await fetch(`${apiBase}/mistake-book/export-zip`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          zipName: `${zipBaseName}.zip`,
+          assets,
+          docs: docsPayload
+        })
+      });
+
+      if (!res.ok) {
+        let msg = `打包下载失败（HTTP ${res.status}）`;
+        try {
+          const errJson = await res.json();
+          if (errJson?.error) msg = errJson.error;
+        } catch {}
+        throw new Error(msg);
+      }
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${zipBaseName}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 15000);
+
+      notify(`已下载 ${activeDocs.length} 名学生独立 PDF 压缩包（${zipBaseName}.zip）！`, 'success');
+    } catch (err) {
+      notify(err?.message || '批量导出 PDF 压缩包失败', 'error');
+    } finally {
+      state.batchZipExporting = false;
+      if (zipBtn) {
+        zipBtn.disabled = false;
+        zipBtn.textContent = prevBtnText || `一键下载全部 PDF (${activeDocs.length}人 ZIP)`;
+      }
+      renderBatchBar();
+    }
   }
 
   function triggerPrint(printAllBatch = false) {
