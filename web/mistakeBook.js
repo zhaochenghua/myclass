@@ -3951,7 +3951,7 @@
     }));
   }
 
-  function applySmartImageSizing(block, colW, q, forcedMaxW = 0) {
+  function applySmartImageSizing(block, colW, q, forcedMaxW = 0, interactive = false) {
     const imgs = Array.from(block.querySelectorAll('img'));
     if (!imgs.length) return;
     const scale = clampNum((state.layout.imageScale / 100) * ((q.imageScale || 100) / 100), 0.25, 1.5);
@@ -3964,7 +3964,12 @@
         : domIdx;
       img.dataset.mbImgIdx = String(imgIdx);
       const origSrc = img.dataset.mbOrigSrc || img.getAttribute('src') || '';
-      img.dataset.mbOrigSrc = origSrc;
+      // 仅交互预览模式保留原图地址供裁剪/拆分弹窗使用，非交互测量与批量导出禁止在 DOM 属性中重复存储大体积 base64
+      if (interactive) {
+        img.dataset.mbOrigSrc = origSrc;
+      } else if (img.hasAttribute('data-mb-orig-src')) {
+        img.removeAttribute('data-mb-orig-src');
+      }
 
       if (q.deletedImages?.[imgIdx]) {
         img.dataset.mbDeleted = '1';
@@ -4224,7 +4229,7 @@
       ${spaceHtml}
     `;
 
-    applySmartImageSizing(block, colWidth, q, forcedMaxW);
+    applySmartImageSizing(block, colWidth, q, forcedMaxW, interactive);
 
     if (interactive) {
       if (state.selectedQuestionId === q.id) {
@@ -5913,6 +5918,41 @@
     if (tasks.length) await Promise.all(tasks);
   }
 
+  function dataUrlToImageBlob(dataUrl) {
+    if (typeof dataUrl !== 'string') return null;
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx === -1) return null;
+    const header = dataUrl.slice(0, commaIdx).trim();
+    const payload = dataUrl.slice(commaIdx + 1);
+    const mimeMatch = /^data:(image\/(?:png|jpeg|jpg|gif|webp|bmp|svg\+xml))(;base64)?$/i.exec(header);
+    if (!mimeMatch) return null;
+    const rawMime = mimeMatch[1].toLowerCase();
+    const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+    const extMap = {
+      'image/png': 'png',
+      'image/jpeg': 'jpg',
+      'image/gif': 'gif',
+      'image/webp': 'webp',
+      'image/bmp': 'bmp',
+      'image/svg+xml': 'svg'
+    };
+    const ext = extMap[mime] || 'png';
+    try {
+      if (mimeMatch[2]) {
+        const binStr = atob(payload.replace(/\s+/g, ''));
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+        return { blob: new Blob([bytes], { type: mime }), ext };
+      }
+      if (mime === 'image/svg+xml') {
+        return { blob: new Blob([decodeURIComponent(payload)], { type: mime }), ext };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
   async function downloadBatchPdfZip() {
     if (state.batchZipExporting) return;
     syncActiveBatchDoc();
@@ -5943,8 +5983,8 @@
       await yieldFrame();
       await prewarmCroppedImagesForDocs(activeDocs);
 
-      // 跨学生去重共享图片，大幅压缩上传体积并加速服务器本地 Chromium 渲染
-      const assets = {};
+      // 跨学生去重共享图片并以二进制 Blob 分片上传（彻底避免大字符串 JSON.stringify 触发 Invalid string length）
+      const assetUploads = [];
       const assetIdByUrl = new Map();
       let assetSeq = 0;
       const measureCache = createBatchMeasureCache();
@@ -5962,15 +6002,29 @@
             img.remove();
             return;
           }
+          // 清理仅用于前端交互编辑的属性，防止原图 base64 残留在导出的 HTML 中
+          img.removeAttribute('data-mb-orig-src');
+          img.removeAttribute('data-mb-sized');
+          img.removeAttribute('data-mb-img-idx');
+          img.removeAttribute('data-mb-render-h');
+          img.removeAttribute('data-mb-slice-start');
+          img.removeAttribute('data-mb-slice-end');
+          img.removeAttribute('srcset');
+
           const src = img.getAttribute('src') || '';
           if (src.startsWith('data:image/')) {
             let id = assetIdByUrl.get(src);
             if (!id) {
-              id = `a${assetSeq++}`;
-              assetIdByUrl.set(src, id);
-              assets[id] = src;
+              const converted = dataUrlToImageBlob(src);
+              if (converted) {
+                id = `a${assetSeq++}`;
+                assetIdByUrl.set(src, id);
+                assetUploads.push({ id, blob: converted.blob, ext: converted.ext });
+              }
             }
-            img.setAttribute('src', `__MB_ASSET_${id}__`);
+            if (id) {
+              img.setAttribute('src', `__MB_ASSET_${id}__`);
+            }
           }
         });
 
@@ -5991,17 +6045,26 @@
       if (zipBtn) zipBtn.textContent = `服务器正在生成 ${activeDocs.length} 份 PDF...`;
       showBusyOverlay(`服务器正在生成 ${activeDocs.length} 份独立 PDF 并打包 ZIP…`, '请稍候，完成后将自动开始下载', 'indeterminate');
 
+      // 分片组装 manifest Blob，避免在人数极多时拼接单个超大字符串
+      const manifestParts = [`{"zipName":${JSON.stringify(`${zipBaseName}.zip`)},"docs":[`];
+      for (let i = 0; i < docsPayload.length; i++) {
+        if (i > 0) manifestParts.push(',');
+        manifestParts.push(JSON.stringify(docsPayload[i]));
+      }
+      manifestParts.push(']}');
+
+      const formData = new FormData();
+      formData.append('manifest', new Blob(manifestParts, { type: 'application/json' }), 'manifest.json');
+      for (const item of assetUploads) {
+        formData.append('asset', item.blob, `${item.id}.${item.ext}`);
+      }
+
       const res = await fetch(`${apiBase}/mistake-book/export-zip`, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json'
+          Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({
-          zipName: `${zipBaseName}.zip`,
-          assets,
-          docs: docsPayload
-        })
+        body: formData
       });
 
       if (!res.ok) {
