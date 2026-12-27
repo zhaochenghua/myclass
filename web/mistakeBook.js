@@ -204,6 +204,7 @@
     batchDocs: null, // [{ studentName, studentCode, title, subtitle, questions }]
     batchIndex: 0,
     batchZipExporting: false,
+    batchBusy: false,
     batchSummaryText: '',
     chenji: {
       connected: false,
@@ -874,6 +875,61 @@
     if (hostCtx?.toast) hostCtx.toast(msg, type);
   }
 
+  function showBusyOverlay(title, sub = '', progress = null) {
+    const ov = el('mbBusyOverlay');
+    if (!ov) return;
+    const tEl = el('mbBusyTitle');
+    const sEl = el('mbBusySub');
+    const barWrap = el('mbBusyBarWrap');
+    const barFill = el('mbBusyBarFill');
+    if (tEl) tEl.textContent = title || '正在处理中…';
+    if (sEl) sEl.textContent = sub || '';
+    if (barWrap && barFill) {
+      if (progress === 'indeterminate') {
+        barWrap.hidden = false;
+        barWrap.classList.add('is-indeterminate');
+        barFill.style.width = '38%';
+      } else if (typeof progress === 'number' && Number.isFinite(progress)) {
+        barWrap.hidden = false;
+        barWrap.classList.remove('is-indeterminate');
+        barFill.style.width = `${Math.max(0, Math.min(100, Math.round(progress)))}%`;
+      } else {
+        barWrap.hidden = true;
+        barWrap.classList.remove('is-indeterminate');
+      }
+    }
+    ov.hidden = false;
+  }
+
+  function hideBusyOverlay() {
+    const ov = el('mbBusyOverlay');
+    if (ov) ov.hidden = true;
+  }
+
+  function yieldFrame() {
+    return new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  }
+
+  function createBatchMeasureCache() {
+    return {
+      qHeightByKey: new Map(),
+      headerH: null,
+      footerH: null,
+      answerTitleH: null
+    };
+  }
+
+  function getQuestionMeasureCacheKey(q) {
+    if (!q) return '';
+    if (q.sharedKey && !q._contentEdited) {
+      const srTag = state.layout.showMeta
+        ? (q.studentResult && q.studentResult.length > 10 ? q.studentResult.length : (q.studentResult ? 's' : '0'))
+        : '0';
+      return `sk:${q.sharedKey}|sf:${q.spanFull ? 1 : 0}|sp:${q.spacePx ?? 'd'}|is:${q.imageScale}|sr:${srTag}`;
+    }
+    return `id:${q.id}|sf:${q.spanFull ? 1 : 0}|sp:${q.spacePx ?? 'd'}|is:${q.imageScale}`;
+  }
+
   // =========================================================================
   // UI 挂载与骨架渲染
   // =========================================================================
@@ -1135,6 +1191,18 @@
 
         <!-- 离屏 A4 高度测量舞台 -->
         <div class="mb-measure-stage" id="mbMeasureStage" aria-hidden="true"></div>
+
+        <!-- 全员排版 / 批量导出加载动画遮罩 -->
+        <div class="mb-busy-overlay" id="mbBusyOverlay" hidden role="status" aria-live="polite">
+          <div class="mb-busy-card">
+            <div class="mb-busy-spinner" aria-hidden="true"></div>
+            <div class="mb-busy-title" id="mbBusyTitle">正在处理中…</div>
+            <div class="mb-busy-sub" id="mbBusySub"></div>
+            <div class="mb-busy-bar" id="mbBusyBarWrap" hidden>
+              <div class="mb-busy-bar-fill" id="mbBusyBarFill"></div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- 晨计账号登录弹窗 -->
@@ -2267,7 +2335,12 @@
         ? bundles[0].examName
         : `${bundles.length} 场考试汇总`;
       const docs = [];
-      for (const rosterStudent of selectedStudents) {
+      const measureCache = createBatchMeasureCache();
+      showBusyOverlay(`正在为 ${selectedStudents.length} 名学生生成错题集…`, '准备数据中…', 0);
+      await yieldFrame();
+      let lastYieldAt = performance.now();
+      for (let i = 0; i < selectedStudents.length; i++) {
+        const rosterStudent = selectedStudents[i];
         let items = collectStudentMistakesAcrossBundles(rosterStudent, bundles);
         if (!items.length) continue;
         const doc = {
@@ -2278,9 +2351,16 @@
           questions: items
         };
         if (state.chenji.batchAutoPack && items.length >= 2) {
-          doc.questions = computeCompactPackedOrder(doc);
+          const pre = paginateDocument(doc, measureCache);
+          doc.questions = computeCompactPackedOrder(doc, pre);
         }
         docs.push(doc);
+        if (performance.now() - lastYieldAt >= 28 || i === selectedStudents.length - 1) {
+          const pct = Math.round(((i + 1) / selectedStudents.length) * 100);
+          showBusyOverlay(`正在为 ${selectedStudents.length} 名学生排版…`, `${i + 1} / ${selectedStudents.length} · ${rosterStudent.name}`, pct);
+          await yieldFrame();
+          lastYieldAt = performance.now();
+        }
       }
       if (!docs.length) {
         notify('所选学生在所选考试中均无符合条件的错题', 'info');
@@ -2289,7 +2369,7 @@
       state.batchDocs = docs;
       state.batchIndex = 0;
       loadActiveBatchDocIntoEditor();
-      updateBatchSummaryStats();
+      updateBatchSummaryStats(measureCache);
       renderAll();
       setChenjiStatus(`已批量生成 ${docs.length} 名学生 × ${bundles.length} 场考试！可在上方一键调整全员页面紧凑度，或一键下载全部学生独立 PDF 压缩包。`);
       notify(`已生成 ${docs.length} 名学生错题集，可一键调全员紧凑度或打包下载全部 PDF！`, 'success');
@@ -2297,6 +2377,7 @@
       setChenjiStatus(err?.message || '批量生成失败', true);
       notify(err?.message || '批量生成失败', 'error');
     } finally {
+      hideBusyOverlay();
       state.chenji.loading = false;
       if (btn) btn.disabled = false;
     }
@@ -3750,7 +3831,7 @@
     }
   }
 
-  function measureDocItems(doc) {
+  function measureDocItems(doc, measureCache = null) {
     const stage = el('mbMeasureStage');
     const padPx = Math.round(state.layout.marginMm * MM_TO_PX);
     const contentW = A4_W - padPx * 2;
@@ -3762,40 +3843,53 @@
     stage.style.setProperty('--mb-gap', `${state.layout.gapPx}px`);
     stage.innerHTML = '';
 
-    // 测量页眉
+    // 批量构建需要测量的离屏 DOM，再一次性读取 getBoundingClientRect()，避免反复强制回流卡顿
+    let headerNode = null;
     let headerH = 0;
     if (state.layout.showHeader) {
-      const hdr = buildHeaderEl(doc);
-      hdr.style.width = `${contentW}px`;
-      stage.appendChild(hdr);
-      headerH = Math.ceil(hdr.getBoundingClientRect().height) + 10;
+      if (measureCache && measureCache.headerH !== null) {
+        headerH = measureCache.headerH;
+      } else {
+        headerNode = buildHeaderEl(doc);
+        headerNode.style.width = `${contentW}px`;
+        stage.appendChild(headerNode);
+      }
     }
 
-    // 测量页脚
+    let footerNode = null;
     let footerH = 0;
     if (state.layout.showFooter) {
-      const ftr = buildFooterEl(1, 1);
-      ftr.style.width = `${contentW}px`;
-      stage.appendChild(ftr);
-      footerH = Math.ceil(ftr.getBoundingClientRect().height) + 6;
+      if (measureCache && measureCache.footerH !== null) {
+        footerH = measureCache.footerH;
+      } else {
+        footerNode = buildFooterEl(1, 1);
+        footerNode.style.width = `${contentW}px`;
+        stage.appendChild(footerNode);
+      }
     }
 
-    // 测量每道题高度
     const qHeights = new Map();
+    const pendingQBoxes = [];
     doc.questions.forEach((q, idx) => {
+      const cKey = measureCache ? getQuestionMeasureCacheKey(q) : '';
+      if (measureCache && cKey && measureCache.qHeightByKey.has(cKey)) {
+        qHeights.set(q.id, measureCache.qHeightByKey.get(cKey));
+        return;
+      }
       const itemW = (isTwoCol && !q.spanFull) ? colW : contentW;
       const box = document.createElement('div');
       box.style.width = `${itemW}px`;
       const qEl = buildQuestionElement(q, idx, doc.questions.length, { interactive: false, isTwoCol, colWidth: itemW });
       box.appendChild(qEl);
       stage.appendChild(box);
-      const h = Math.ceil(box.getBoundingClientRect().height) + 2;
-      qHeights.set(q.id, h);
+      pendingQBoxes.push({ q, cKey, box });
     });
 
     // 测量文末参考答案项（双栏模式下答案区也全程分栏排版，避免半页空白；题号严格按重排后的 1, 2, 3... 对应）
     const answerItems = [];
+    let answerTitleNode = null;
     let answerTitleH = 0;
+    const pendingAnsNodes = [];
     const isEndAnswer = state.layout.answerMode === 'end' || state.layout.answerMode === 'endPage';
     const isEndPageMode = state.layout.answerMode === 'endPage';
     const answerHeadingText = isEndPageMode && doc.title
@@ -3808,14 +3902,18 @@
       if (ansList.length) {
         const ansColW = isTwoCol ? colW : contentW;
         const titleW = (isTwoCol && !isEndPageMode) ? ansColW : contentW;
-        const titleEl = document.createElement('div');
-        titleEl.className = 'mb-answer-key-title';
-        titleEl.style.width = `${titleW}px`;
-        titleEl.textContent = answerHeadingText;
-        stage.appendChild(titleEl);
-        answerTitleH = Math.ceil(titleEl.getBoundingClientRect().height) + 6;
+        if (measureCache && measureCache.answerTitleH !== null && !isEndPageMode) {
+          answerTitleH = measureCache.answerTitleH;
+        } else {
+          answerTitleNode = document.createElement('div');
+          answerTitleNode.className = 'mb-answer-key-title';
+          answerTitleNode.style.width = `${titleW}px`;
+          answerTitleNode.textContent = answerHeadingText;
+          stage.appendChild(answerTitleNode);
+        }
 
-        const maxAnsH = Math.max(200, A4_H - padPx * 2 - footerH - 36);
+        const estFooterH = footerH || (state.layout.showFooter ? 28 : 0);
+        const maxAnsH = Math.max(200, A4_H - padPx * 2 - estFooterH - 36);
         const isShortCompactAnswer = (q) => {
           if (state.layout.showAnalysis && q.analysisHtml) return false;
           const a = compactAnswerHtml(q.answer);
@@ -3837,12 +3935,7 @@
             `<span class="mb-ans-chip"><strong>${displayNo}.</strong><span>${html}</span></span>`
           ).join('');
           stage.appendChild(rowEl);
-          answerItems.push({
-            kind: 'answerShortRow',
-            spanFull: false,
-            html: rowEl.innerHTML,
-            height: Math.ceil(rowEl.getBoundingClientRect().height) + 2
-          });
+          pendingAnsNodes.push({ kind: 'answerShortRow', spanFull: false, node: rowEl });
           shortBucket = [];
           shortBucketChars = 0;
         };
@@ -3873,24 +3966,48 @@
           itemEl.innerHTML = parts.join(' ');
           applyAnswerKeyImageSizing(itemEl, ansColW, q, maxAnsH);
           stage.appendChild(itemEl);
-          answerItems.push({
-            kind: 'answerItem',
-            spanFull: false,
-            q,
-            html: itemEl.innerHTML,
-            height: Math.ceil(itemEl.getBoundingClientRect().height) + 2
-          });
+          pendingAnsNodes.push({ kind: 'answerItem', spanFull: false, q, node: itemEl });
         }
         flushShortBucket();
       }
+    }
+
+    // 统一单次 layout 读取全部高度，避免循环中多次同步回流
+    if (headerNode) {
+      headerH = Math.ceil(headerNode.getBoundingClientRect().height) + 10;
+      if (measureCache && measureCache.headerH === null) measureCache.headerH = headerH;
+    }
+    if (footerNode) {
+      footerH = Math.ceil(footerNode.getBoundingClientRect().height) + 6;
+      if (measureCache && measureCache.footerH === null) measureCache.footerH = footerH;
+    }
+    for (const { q, cKey, box } of pendingQBoxes) {
+      const h = Math.ceil(box.getBoundingClientRect().height) + 2;
+      qHeights.set(q.id, h);
+      if (measureCache && cKey) measureCache.qHeightByKey.set(cKey, h);
+    }
+    if (answerTitleNode) {
+      answerTitleH = Math.ceil(answerTitleNode.getBoundingClientRect().height) + 6;
+      if (measureCache && !isEndPageMode && measureCache.answerTitleH === null) {
+        measureCache.answerTitleH = answerTitleH;
+      }
+    }
+    for (const entry of pendingAnsNodes) {
+      answerItems.push({
+        kind: entry.kind,
+        spanFull: entry.spanFull,
+        q: entry.q,
+        html: entry.node.innerHTML,
+        height: Math.ceil(entry.node.getBoundingClientRect().height) + 2
+      });
     }
 
     stage.innerHTML = '';
     return { padPx, contentW, colW, headerH, footerH, qHeights, answerTitleH, answerHeadingText, answerItems };
   }
 
-  function paginateDocument(doc) {
-    const m = measureDocItems(doc);
+  function paginateDocument(doc, measureCache = null) {
+    const m = measureDocItems(doc, measureCache);
     const isTwoCol = state.layout.columns === 2;
     const gap = state.layout.gapPx;
     const baseUsableH = A4_H - m.padPx * 2 - m.footerH;
@@ -4187,18 +4304,19 @@
     }
   }
 
-  function updateBatchSummaryStats() {
+  function updateBatchSummaryStats(measureCache = null) {
     if (!Array.isArray(state.batchDocs) || state.batchDocs.length <= 1) {
       state.batchSummaryText = '';
       return { totalPages: 0, avgUtil: 0, studentCount: 0 };
     }
+    const cache = measureCache || createBatchMeasureCache();
     let totalPages = 0;
     let totalUtil = 0;
     let activeStudents = 0;
     for (const doc of state.batchDocs) {
       if (!doc.questions?.length) continue;
       activeStudents++;
-      const res = paginateDocument(doc);
+      const res = paginateDocument(doc, cache);
       totalPages += res.pages.length;
       for (const p of res.pages) totalUtil += p.utilization;
     }
@@ -4209,45 +4327,72 @@
     return { totalPages, avgUtil, studentCount: activeStudents };
   }
 
-  function repackAllBatchDocs(reasonLabel = '') {
+  async function repackAllBatchDocs(reasonLabel = '') {
+    if (state.batchBusy) return;
     if (!Array.isArray(state.batchDocs) || state.batchDocs.length <= 1) {
       optimizePacking();
       return;
     }
     syncActiveBatchDoc();
 
-    let beforePages = 0;
-    let afterPages = 0;
-    let afterUtilSum = 0;
-    let studentCount = 0;
+    const activeDocs = state.batchDocs.filter(d => d.questions?.length);
+    if (!activeDocs.length) return;
 
-    for (const doc of state.batchDocs) {
-      if (!doc.questions?.length) continue;
-      studentCount++;
-      const before = paginateDocument(doc);
-      beforePages += before.pages.length;
-      if (doc.questions.length >= 2) {
-        doc.questions = computeCompactPackedOrder(doc, before);
+    state.batchBusy = true;
+    const totalStudents = activeDocs.length;
+    const busyTitle = reasonLabel
+      ? `正在为全部 ${totalStudents} 名学生应用「${reasonLabel}」并智能重排…`
+      : `正在为全部 ${totalStudents} 名学生智能重排…`;
+
+    showBusyOverlay(busyTitle, `0 / ${totalStudents} · 正在计算排版…`, 2);
+    await yieldFrame();
+
+    try {
+      const measureCache = createBatchMeasureCache();
+      let beforePages = 0;
+      let afterPages = 0;
+      let afterUtilSum = 0;
+      let lastYieldAt = performance.now();
+
+      for (let i = 0; i < totalStudents; i++) {
+        const doc = activeDocs[i];
+        const before = paginateDocument(doc, measureCache);
+        beforePages += before.pages.length;
+        if (doc.questions.length >= 2) {
+          doc.questions = computeCompactPackedOrder(doc, before);
+        }
+        // 复用同一次 measureCache，避免重复测量每道题高度
+        const after = paginateDocument(doc, measureCache);
+        afterPages += after.pages.length;
+        for (const p of after.pages) afterUtilSum += p.utilization;
+
+        if (performance.now() - lastYieldAt >= 28 || i === totalStudents - 1) {
+          const pct = Math.round(((i + 1) / totalStudents) * 100);
+          showBusyOverlay(busyTitle, `${i + 1} / ${totalStudents} · ${doc.studentName || ''}`, pct);
+          await yieldFrame();
+          lastYieldAt = performance.now();
+        }
       }
-      const after = paginateDocument(doc);
-      afterPages += after.pages.length;
-      for (const p of after.pages) afterUtilSum += p.utilization;
-    }
 
-    const avgUtil = afterPages > 0 ? Math.round(afterUtilSum / afterPages) : 0;
-    state.batchSummaryText = `全员 ${studentCount} 人共 ${afterPages} 页 · 均利用率 ${avgUtil}%`;
-    loadActiveBatchDocIntoEditor();
-    renderAll();
+      const avgUtil = afterPages > 0 ? Math.round(afterUtilSum / afterPages) : 0;
+      state.batchSummaryText = `全员 ${totalStudents} 人共 ${afterPages} 页 · 均利用率 ${avgUtil}%`;
+      loadActiveBatchDocIntoEditor();
+      renderAll();
 
-    const prefix = reasonLabel ? `已为全部 ${studentCount} 名学生应用「${reasonLabel}」并智能重排` : `全员 ${studentCount} 名学生智能重排完成`;
-    if (afterPages < beforePages) {
-      notify(`${prefix}：总页数 ${beforePages} → ${afterPages} 页，平均利用率 ${avgUtil}%！`, 'success');
-    } else {
-      notify(`${prefix}：共 ${afterPages} 页，平均利用率 ${avgUtil}%`, 'success');
+      const prefix = reasonLabel ? `已为全部 ${totalStudents} 名学生应用「${reasonLabel}」并智能重排` : `全员 ${totalStudents} 名学生智能重排完成`;
+      if (afterPages < beforePages) {
+        notify(`${prefix}：总页数 ${beforePages} → ${afterPages} 页，平均利用率 ${avgUtil}%！`, 'success');
+      } else {
+        notify(`${prefix}：共 ${afterPages} 页，平均利用率 ${avgUtil}%`, 'success');
+      }
+    } finally {
+      hideBusyOverlay();
+      state.batchBusy = false;
     }
   }
 
-  function applyDensityToAllStudents(densityKey) {
+  async function applyDensityToAllStudents(densityKey) {
+    if (state.batchBusy) return;
     const preset = DENSITY_PRESETS[densityKey];
     if (!preset) return;
     state.layout.density = densityKey;
@@ -4256,7 +4401,7 @@
 
     const label = DENSITY_LABELS[densityKey] || densityKey;
     if (Array.isArray(state.batchDocs) && state.batchDocs.length > 1) {
-      repackAllBatchDocs(label);
+      await repackAllBatchDocs(label);
     } else {
       scheduleRelayout();
       notify(`已切换为「${label}」排版模式`, 'info');
@@ -4432,9 +4577,9 @@
     }).join('');
   }
 
-  function buildDocPagesFragment(doc, { interactive = true, docPrefix = '' } = {}) {
+  function buildDocPagesFragment(doc, { interactive = true, docPrefix = '', measureCache = null } = {}) {
     const isTwoCol = state.layout.columns === 2;
-    const layout = paginateDocument(doc);
+    const layout = paginateDocument(doc, measureCache);
     const padMm = state.layout.marginMm;
     const frag = document.createDocumentFragment();
 
@@ -4796,18 +4941,21 @@
     }
 
     try {
-      notify(`正在为 ${activeDocs.length} 名学生分别生成独立 A4 PDF 并打包 ZIP，请稍候…`, 'info');
+      showBusyOverlay(`正在整理 ${activeDocs.length} 名学生的排版数据…`, '准备配图与裁剪缓存…', 4);
+      await yieldFrame();
       await prewarmCroppedImagesForDocs(activeDocs);
 
       // 跨学生去重共享图片，大幅压缩上传体积并加速服务器本地 Chromium 渲染
       const assets = {};
       const assetIdByUrl = new Map();
       let assetSeq = 0;
+      const measureCache = createBatchMeasureCache();
+      let lastYieldAt = performance.now();
 
       const docsPayload = [];
       for (let i = 0; i < activeDocs.length; i++) {
         const doc = activeDocs[i];
-        const built = buildDocPagesFragment(doc, { interactive: false });
+        const built = buildDocPagesFragment(doc, { interactive: false, measureCache });
         const container = document.createElement('div');
         container.appendChild(built.frag);
 
@@ -4832,10 +4980,18 @@
           filename: buildStudentPdfFileName(doc, i),
           bodyHtml: container.innerHTML
         });
+
+        if (performance.now() - lastYieldAt >= 28 || i === activeDocs.length - 1) {
+          const pct = Math.round(((i + 1) / activeDocs.length) * 45);
+          showBusyOverlay(`正在整理 ${activeDocs.length} 名学生的排版数据…`, `${i + 1} / ${activeDocs.length} · ${doc.studentName || ''}`, pct);
+          await yieldFrame();
+          lastYieldAt = performance.now();
+        }
       }
 
       const zipBaseName = buildMistakePrintTitle({ printAllBatch: true, activeDocs });
       if (zipBtn) zipBtn.textContent = `服务器正在生成 ${activeDocs.length} 份 PDF...`;
+      showBusyOverlay(`服务器正在生成 ${activeDocs.length} 份独立 PDF 并打包 ZIP…`, '请稍候，完成后将自动开始下载', 'indeterminate');
 
       const res = await fetch(`${apiBase}/mistake-book/export-zip`, {
         method: 'POST',
@@ -4873,6 +5029,7 @@
     } catch (err) {
       notify(err?.message || '批量导出 PDF 压缩包失败', 'error');
     } finally {
+      hideBusyOverlay();
       state.batchZipExporting = false;
       if (zipBtn) {
         zipBtn.disabled = false;
@@ -4909,8 +5066,9 @@
       reportMistakePrintUsage(activeDocs.length);
       document.title = buildMistakePrintTitle({ printAllBatch: true, activeDocs });
       const frag = document.createDocumentFragment();
+      const measureCache = createBatchMeasureCache();
       for (const doc of activeDocs) {
-        const built = buildDocPagesFragment(doc, { interactive: false });
+        const built = buildDocPagesFragment(doc, { interactive: false, measureCache });
         frag.appendChild(built.frag);
       }
       printStage.innerHTML = '';

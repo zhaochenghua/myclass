@@ -1397,6 +1397,92 @@ body.mb-is-q-dragging * {
   z-index: -1;
 }
 
+/* 全员批量排版 / 打包导出时的动态加载提示遮罩 */
+.mb-busy-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(5, 12, 18, 0.62);
+  backdrop-filter: blur(4px);
+}
+
+.mb-busy-overlay[hidden] {
+  display: none;
+}
+
+.mb-busy-card {
+  width: min(360px, calc(100vw - 2rem));
+  padding: 1.25rem 1.4rem;
+  border-radius: 14px;
+  background: rgba(13, 27, 36, 0.96);
+  border: 1px solid rgba(101, 240, 200, 0.38);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.55rem;
+}
+
+.mb-busy-spinner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid rgba(101, 240, 200, 0.22);
+  border-top-color: #65f0c8;
+  animation: mbSpin 0.8s linear infinite;
+}
+
+@keyframes mbSpin {
+  to { transform: rotate(360deg); }
+}
+
+.mb-busy-title {
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: #edf9fc;
+  line-height: 1.4;
+}
+
+.mb-busy-sub {
+  font-size: 0.82rem;
+  color: #9ec0cc;
+  min-height: 1.2em;
+}
+
+.mb-busy-bar {
+  position: relative;
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  margin-top: 0.15rem;
+}
+
+.mb-busy-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981, #65f0c8);
+  transition: width 0.14s ease-out;
+}
+
+.mb-busy-bar.is-indeterminate .mb-busy-bar-fill {
+  width: 38% !important;
+  transition: none;
+  animation: mbIndeterminate 1.25s ease-in-out infinite;
+}
+
+@keyframes mbIndeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(300%); }
+}
+
 /* 手动添加 / 编辑题目弹窗与晨计登录弹窗 */
 .mb-modal-wide {
   width: min(560px, calc(100vw - 2rem));
@@ -1703,7 +1789,8 @@ body.mb-is-q-dragging * {
   .mb-img-size-tip,
   .mb-img-actions,
   .mb-drag-ghost,
-  #mbCropModal {
+  #mbCropModal,
+  #mbBusyOverlay {
     display: none !important;
   }
 }
