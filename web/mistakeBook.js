@@ -3107,19 +3107,39 @@
     const nh = entry.dim.h;
     const meta = entry.meta || readAuthoredImgMeta(entry.img, nw, nh);
     const fontScale = fontSizePx / 14; // 晨计 Word/公式原始基准字号为 14px
+    const maxH = fontSizePx * 5.2;
     let targetW;
     let targetH;
 
-    if (meta.origH > 0) {
-      targetH = meta.origH * fontScale * scale;
-      targetW = meta.origW > 0 ? (meta.origW * fontScale * scale) : (targetH * (nw / Math.max(1, nh)));
-      targetH = clampNum(targetH, fontSizePx * 0.8, fontSizePx * 5.2);
-      targetW = targetH * (nw / Math.max(1, nh));
+    if (meta.origH > 0 || meta.origW > 0) {
+      // 按原始设计宽高随当前字号等比缩放，严禁把省略号（如 11x1px）、负号、小字母强行拉高到整行字高
+      if (meta.origW > 0 && meta.origH > 0) {
+        // 原始极矮符号（如 height:1px 的省略号）优先以较精确的 origW + 自然宽高比还原，避免取整失真
+        if (meta.origH <= 6 && nw > 0 && nh > 0) {
+          targetW = meta.origW * fontScale * scale;
+          targetH = targetW * (nh / nw);
+        } else {
+          targetH = Math.min(meta.origH * fontScale * scale, maxH);
+          targetW = targetH * (nw / Math.max(1, nh));
+        }
+      } else if (meta.origH > 0) {
+        targetH = Math.min(meta.origH * fontScale * scale, maxH);
+        targetW = targetH * (nw / Math.max(1, nh));
+      } else {
+        targetW = meta.origW * fontScale * scale;
+        targetH = targetW * (nh / Math.max(1, nw));
+      }
+      if (targetH > maxH) {
+        targetH = maxH;
+        targetW = targetH * (nw / Math.max(1, nh));
+      }
     } else {
       const dpiScale = baseSingleLineNatH > 0
         ? clampNum((fontSizePx * 1.38) / baseSingleLineNatH, 0.14, 1.0)
         : (nh > 110 ? (fontSizePx * 2.5) / nh : 0.48);
-      targetH = clampNum(nh * dpiScale * scale, fontSizePx * 0.95, fontSizePx * 4.4);
+      const isFlatSymbol = baseSingleLineNatH > 0 && nh < baseSingleLineNatH * 0.45;
+      const minH = isFlatSymbol ? 1.5 : fontSizePx * 0.55;
+      targetH = clampNum(nh * dpiScale * scale, minH, fontSizePx * 4.4);
       targetW = targetH * (nw / Math.max(1, nh));
     }
 
@@ -3138,8 +3158,8 @@
     }
 
     return {
-      targetW: Math.max(8, Math.round(targetW)),
-      targetH: Math.max(10, Math.round(targetH)),
+      targetW: Math.max(2, Math.round(targetW * 10) / 10),
+      targetH: Math.max(1.5, Math.round(targetH * 10) / 10),
       verticalAlign
     };
   }
