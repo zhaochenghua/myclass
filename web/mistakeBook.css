@@ -619,13 +619,12 @@
   font-size: 0.87rem;
 }
 
-/* 批量模式：单学生切换条 */
+/* 批量模式：单学生切换条 + 全员紧凑度一键调节与批量打包下载 */
 .mb-batch-bar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
   gap: 0.5rem;
-  padding: 0.6rem 0.85rem;
+  padding: 0.65rem 0.85rem;
   border: 1px solid rgba(101, 240, 200, 0.28);
   border-radius: 11px;
   background: rgba(101, 240, 200, 0.08);
@@ -635,11 +634,47 @@
   display: none;
 }
 
+.mb-batch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.mb-batch-density-row {
+  padding-top: 0.45rem;
+  border-top: 1px solid rgba(101, 240, 200, 0.16);
+}
+
 .mb-batch-label {
   font-size: 0.82rem;
   font-weight: 600;
   color: var(--accent);
   white-space: nowrap;
+}
+
+.mb-batch-sublabel {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #cfe0e6;
+  white-space: nowrap;
+}
+
+.mb-batch-density-seg {
+  flex: 0 1 auto;
+}
+
+.mb-batch-density-seg button {
+  padding: 0.3rem 0.65rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.mb-batch-export-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .mb-batch-select {
