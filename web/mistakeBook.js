@@ -47,6 +47,7 @@
   const imageProbePending = new Set();
   const croppedImageCache = new Map(); // `${srcKey}::${cropKey}` -> dataUrl
   const croppedImagePending = new Set();
+  const autoSplitAttempted = new Set();
   const sharedQuestionOverrides = loadSharedOverridesFromStorage();
 
   function loadSharedOverridesFromStorage() {
@@ -3547,6 +3548,7 @@
       }
 
       q.imageSplits[imgIdx] = normalized;
+      q._noAutoSplit = false;
       // 拆分后清除旧的垂直偏移，避免各切片出现异常重叠
       if (q.imageOffsets && q.imageOffsets[imgIdx]) delete q.imageOffsets[imgIdx];
       recordAndSyncSharedOverride(q);
@@ -3627,6 +3629,57 @@
     });
   }
 
+  function scheduleAutoSplitSingleTallImage(q, imgIdx, origSrc, usableH, itemW) {
+    if (!q || !origSrc || q._noAutoSplit) return;
+    if (normalizeSplitPoints(q.imageSplits?.[imgIdx]).length > 0) return;
+    const attemptKey = `${q.sharedKey || q.id}::${imgIdx}::${state.layout.columns}::${q.spanFull ? 1 : 0}::${state.layout.marginMm}`;
+    if (autoSplitAttempted.has(attemptKey)) return;
+    autoSplitAttempted.add(attemptKey);
+
+    (async () => {
+      try {
+        const baseCrop = normalizeCropRect(q.imageCrops?.[imgIdx]);
+        const imgEl = await loadImageElementAsync(origSrc);
+        if (!imgEl.naturalWidth || !imgEl.naturalHeight) return;
+        imageDimCache.set(origSrc, { w: imgEl.naturalWidth, h: imgEl.naturalHeight });
+
+        const safeColW = Math.max(160, itemW - 4);
+        const scale = clampNum((state.layout.imageScale / 100) * ((q.imageScale || 100) / 100), 0.25, 1.5);
+        const effW = baseCrop ? Math.max(1, Math.round(imgEl.naturalWidth * baseCrop.w)) : imgEl.naturalWidth;
+        const effH = baseCrop ? Math.max(1, Math.round(imgEl.naturalHeight * baseCrop.h)) : imgEl.naturalHeight;
+        const qMaxW = Math.max(getQuestionMaxImageWidth(q), effW);
+        const refOrigW = Math.max(qMaxW, safeColW);
+        const unifiedRatio = (safeColW / Math.max(1, refOrigW)) * scale;
+        const manualW = resolveManualImageWidth(q.imageWidths?.[imgIdx], safeColW);
+        const renderW = Number.isFinite(manualW) && manualW > 0
+          ? clampNum(manualW, 20, safeColW)
+          : clampNum(Math.round(effW * unifiedRatio), 18, safeColW);
+        const renderH = renderW * (effH / Math.max(1, effW));
+        if (renderH <= usableH * 0.92) return;
+
+        const analysis = detectWhitespaceBandsFromImage(imgEl, baseCrop);
+        const numParts = Math.max(2, Math.min(5, Math.ceil(renderH / (usableH * 0.80))));
+        const cuts = suggestSplitPointsForAnalysis(analysis, numParts);
+        if (!cuts.length) return;
+
+        const bounds = [0, ...cuts, 1];
+        for (let s = 0; s < bounds.length - 1; s++) {
+          const sliceRect = computeSliceRect(baseCrop, bounds[s], bounds[s + 1]);
+          if (sliceRect) {
+            const url = renderCroppedDataUrlFromImage(imgEl, sliceRect);
+            if (url) croppedImageCache.set(getCropCacheKey(origSrc, sliceRect), url);
+          }
+        }
+        if (!q.imageSplits || typeof q.imageSplits !== 'object') q.imageSplits = {};
+        q.imageSplits[imgIdx] = cuts;
+        if (q.imageOffsets && q.imageOffsets[imgIdx]) delete q.imageOffsets[imgIdx];
+        recordAndSyncSharedOverride(q);
+        syncActiveBatchDoc();
+        scheduleRelayout();
+      } catch { /* ignore */ }
+    })();
+  }
+
   async function autoSplitOverflowingImages() {
     if (state.batchBusy) return;
     syncActiveBatchDoc();
@@ -3659,13 +3712,14 @@
     }
 
     state.batchBusy = true;
-    showBusyOverlay('正在检测并沿空白处拆分超长图片…', `0 / ${uniqueQs.length} 题`, 0);
+    showBusyOverlay('正在检测并沿空白处拆分超长题目与图片…', `0 / ${uniqueQs.length} 题`, 0);
     await yieldFrame();
 
     let splitCount = 0;
     try {
       for (let qi = 0; qi < uniqueQs.length; qi++) {
         const q = uniqueQs[qi];
+        q._noAutoSplit = false;
         const holder = document.createElement('div');
         holder.innerHTML = q.stemHtml || '';
         const imgs = Array.from(holder.querySelectorAll('img'));
@@ -3679,9 +3733,11 @@
         const unifiedRatio = (safeColW / Math.max(1, refOrigW)) * scale;
 
         let modified = false;
+        let visibleImgCount = 0;
+        let totalImgsRenderH = 0;
         for (let imgIdx = 0; imgIdx < imgs.length; imgIdx++) {
           if (q.deletedImages?.[imgIdx]) continue;
-          if (normalizeSplitPoints(q.imageSplits?.[imgIdx]).length > 0) continue;
+          visibleImgCount++;
           const origSrc = imgs[imgIdx].getAttribute('src') || '';
           if (!origSrc) continue;
 
@@ -3705,6 +3761,9 @@
             ? clampNum(manualW, 20, safeColW)
             : clampNum(Math.round(effW * unifiedRatio), 18, safeColW);
           const renderH = renderW * (effH / Math.max(1, effW));
+          totalImgsRenderH += renderH;
+
+          if (normalizeSplitPoints(q.imageSplits?.[imgIdx]).length > 0) continue;
           if (renderH <= maxSingleImgH) continue;
 
           if (!imgEl) {
@@ -3729,11 +3788,17 @@
           modified = true;
           splitCount++;
         }
+        // 多图题目合起来超出单页高度时，自动开启多图跨列/跨页拆分
+        if (visibleImgCount >= 2 && totalImgsRenderH > usableH * 0.90 && !q.splitAcrossCols) {
+          q.splitAcrossCols = true;
+          modified = true;
+          splitCount++;
+        }
         if (modified) {
           recordAndSyncSharedOverride(q);
         }
         if (qi % 4 === 0 || qi === uniqueQs.length - 1) {
-          showBusyOverlay('正在检测并沿空白处拆分超长图片…', `${qi + 1} / ${uniqueQs.length} 题（已拆分 ${splitCount} 张）`, Math.round(((qi + 1) / uniqueQs.length) * 100));
+          showBusyOverlay('正在检测并沿空白处拆分超长题目与图片…', `${qi + 1} / ${uniqueQs.length} 题（已拆分 ${splitCount} 处）`, Math.round(((qi + 1) / uniqueQs.length) * 100));
           await yieldFrame();
         }
       }
@@ -3741,9 +3806,9 @@
         loadActiveBatchDocIntoEditor();
         if (Array.isArray(state.batchDocs) && state.batchDocs.length > 1) updateBatchSummaryStats();
         renderAll();
-        notify(`已自动沿空白处拆分 ${splitCount} 张超长图片，跨栏/跨页排布已生效（并同步全班同题）！`, 'success');
+        notify(`已自动拆分 ${splitCount} 处超长题目/图片，跨栏/跨页排布已生效（并同步全班同题）！`, 'success');
       } else {
-        notify('当前没有超出单页高度的超长图片；若需手工拆分，请点击题目中图片右上角的「拆分」按钮。', 'info');
+        notify('当前没有超出单页高度的超长题目或图片；若需手工拆分，请点击图片右上角的「拆分」按钮。', 'info');
       }
     } finally {
       hideBusyOverlay();
@@ -3771,9 +3836,9 @@
     return maxW;
   }
 
-  function expandQuestionIntoRenderParts(q) {
+  function expandQuestionIntoRenderParts(q, { forceSplitBetweenImages = false } = {}) {
     const hasImgSplit = hasActiveImageSplits(q);
-    const splitCols = Boolean(q.splitAcrossCols);
+    const splitCols = Boolean(q.splitAcrossCols || forceSplitBetweenImages);
     if (!hasImgSplit && !splitCols) {
       return [{
         partIdx: 0,
@@ -4032,8 +4097,17 @@
 
       const inInlineAnswer = Boolean(img.closest('.mb-q-answer'));
       const maxAllowedW = inInlineAnswer ? Math.max(120, safeColW - 16) : safeColW;
-      const targetW = clampNum(rawTargetW, 18, maxAllowedW);
-      const renderedH = Math.max(12, Math.round(targetW * (nh / Math.max(1, nw))));
+      let targetW = clampNum(rawTargetW, 18, maxAllowedW);
+      let renderedH = Math.max(12, Math.round(targetW * (nh / Math.max(1, nw))));
+      // 若用户手动选择「合图」禁止拆分，兜底按单页最大高度等比缩放，避免图片冲出 A4 页脚覆盖下一页
+      if (q._noAutoSplit) {
+        const padPx = Math.round(state.layout.marginMm * MM_TO_PX);
+        const maxPageImgH = Math.max(220, A4_H - padPx * 2 - (state.layout.showFooter ? 34 : 0) - 56);
+        if (renderedH > maxPageImgH) {
+          targetW = Math.max(18, Math.floor(maxPageImgH * (nw / Math.max(1, nh))));
+          renderedH = Math.max(12, Math.round(targetW * (nh / Math.max(1, nw))));
+        }
+      }
       img.dataset.mbRenderH = String(renderedH);
       img.style.width = `${targetW}px`;
       img.style.height = 'auto';
@@ -4560,11 +4634,13 @@
       recordAndSyncSharedOverride(q);
     } else if (act === 'toggle-col-split') {
       q.splitAcrossCols = !q.splitAcrossCols;
+      q._noAutoSplit = !q.splitAcrossCols;
       recordAndSyncSharedOverride(q);
       notify(q.splitAcrossCols ? '已允许本题多图跨列 / 跨页排布（已同步同题）' : '已关闭本题多图跨列拆分（已同步同题）', 'info');
     } else if (act === 'clear-splits') {
       q.imageSplits = {};
       q.splitAcrossCols = false;
+      q._noAutoSplit = true;
       recordAndSyncSharedOverride(q);
       notify('已取消本题跨栏 / 跨页拆分，还原整图（已同步同题）', 'info');
     } else if (act === 'restore-imgs') {
@@ -4822,8 +4898,64 @@
       qPartHeights.set(`${q.id}::p${part.partIdx}`, h);
       if (measureCache && cKey) measureCache.qHeightByKey.set(cKey, h);
     }
+
+    // 溢出自动防护：若某道多图题（或图+文题）整体超过单页可用高度，立即同步按图间边界拆分为多段跨页/跨列排布，避免冲出页面底部；
+    // 若单张图片自身仍超过单页可用高度，则自动在后台沿空白带切分并刷新排版
+    const maxSinglePageUsableH = Math.max(200, A4_H - padPx * 2 - footerH - 6);
+    const overflowBoxesToRemeasure = [];
+    doc.questions.forEach((q, idx) => {
+      if (q._noAutoSplit) return;
+      const curParts = qPartsMap.get(q.id) || [];
+      if (curParts.length === 1) {
+        const singleH = qPartHeights.get(`${q.id}::p0`) || 0;
+        if (singleH > maxSinglePageUsableH) {
+          const autoParts = expandQuestionIntoRenderParts(q, { forceSplitBetweenImages: true });
+          if (autoParts.length > 1) {
+            qPartsMap.set(q.id, autoParts);
+            const itemW = (isTwoCol && !q.spanFull) ? colW : contentW;
+            for (const ap of autoParts) {
+              const box = document.createElement('div');
+              box.style.width = `${itemW}px`;
+              const qEl = buildQuestionElement(q, idx, doc.questions.length, { interactive: false, isTwoCol, colWidth: itemW, part: ap });
+              box.appendChild(qEl);
+              stage.appendChild(box);
+              overflowBoxesToRemeasure.push({ q, part: ap, itemW, box });
+            }
+          }
+        }
+      }
+    });
+    for (const { q, part, box } of overflowBoxesToRemeasure) {
+      const h = Math.ceil(box.getBoundingClientRect().height) + 2;
+      qPartHeights.set(`${q.id}::p${part.partIdx}`, h);
+    }
+
+    // 对拆分图间后仍超出单页高度的单张超长图，自动触发空白带切分
     for (const q of doc.questions) {
-      if (qHeights.has(q.id)) continue;
+      if (q._noAutoSplit) continue;
+      const parts = qPartsMap.get(q.id) || [];
+      const itemW = (isTwoCol && !q.spanFull) ? colW : contentW;
+      for (const p of parts) {
+        const ph = qPartHeights.get(`${q.id}::p${p.partIdx}`) || 0;
+        if (ph <= maxSinglePageUsableH) continue;
+        const holder = document.createElement('div');
+        holder.innerHTML = p.stemHtml || '';
+        const imgs = Array.from(holder.querySelectorAll('img'));
+        for (let i = 0; i < imgs.length; i++) {
+          const im = imgs[i];
+          const imgIdx = im.dataset.mbImgIdx !== undefined && im.dataset.mbImgIdx !== '' ? Number(im.dataset.mbImgIdx) : i;
+          if (q.deletedImages?.[imgIdx]) continue;
+          if (normalizeSplitPoints(q.imageSplits?.[imgIdx]).length > 0) continue;
+          const origSrc = im.getAttribute('src') || '';
+          if (origSrc) {
+            scheduleAutoSplitSingleTallImage(q, imgIdx, origSrc, maxSinglePageUsableH, itemW);
+          }
+        }
+      }
+    }
+
+    for (const q of doc.questions) {
+      if (qHeights.has(q.id) && !overflowBoxesToRemeasure.some(o => o.q === q)) continue;
       const parts = qPartsMap.get(q.id) || [];
       let sum = 0;
       for (const p of parts) sum += (qPartHeights.get(`${q.id}::p${p.partIdx}`) || 60);
