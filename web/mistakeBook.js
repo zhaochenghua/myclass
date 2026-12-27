@@ -2944,17 +2944,52 @@
     return null;
   }
 
+  function computeRobustPaperWidth(widths) {
+    const valid = widths.filter(w => Number.isFinite(w) && w >= 320).sort((a, b) => a - b);
+    const n = valid.length;
+    if (!n) return 0;
+    if (n <= 3) return valid[n - 1];
+    // 以 85% 分位（且至少排除最极端 1 张图）作为主流满栏宽度锚点，剔除超过锚点 1.25 倍的个别超宽离群图：
+    // 正常满宽题铺满栏宽、短题保持与正常题一致的字体比例、个别超宽离群图仅自身缩回栏宽而不连累其他题
+    const anchorIdx = Math.min(n - 2, Math.floor(n * 0.85));
+    const anchor = valid[anchorIdx];
+    const normal = valid.filter(w => w <= anchor * 1.25);
+    const pool = normal.length ? normal : valid;
+    return pool[Math.min(pool.length - 1, Math.floor((pool.length - 1) * 0.9))];
+  }
+
+  function computeDocFallbackPaperWidth(doc) {
+    const widths = [];
+    for (const q of doc?.questions || []) {
+      if (Number(q?.examPaperW) > 0) continue;
+      const w = getQuestionMaxImageWidth(q);
+      if (w >= 320) widths.push(w);
+    }
+    return computeRobustPaperWidth(widths);
+  }
+
+  function resolveUnifiedRefOrigWidth(qMaxW, safeColW, q, docPaperW = 0) {
+    const paperW = Number(q?.examPaperW) || Number(docPaperW) || 0;
+    if (paperW > 0) return Math.max(qMaxW, paperW);
+    return Math.max(qMaxW, Math.round(safeColW * 0.45));
+  }
+
   function detectExamPaperWidth(paperQuestions, imageMap) {
     const wideWidths = [];
-    const imgTagRe = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))[^>]*>/gi;
+    const imgTagRe = /<img\b[^>]*>/gi;
+    const srcAttrRe = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
     const scanHtml = html => {
       let m;
       imgTagRe.lastIndex = 0;
       while ((m = imgTagRe.exec(String(html || '')))) {
-        const rawSrc = (m[1] ?? m[2] ?? m[3] ?? '').replace(/&amp;/gi, '&').trim();
+        const tag = m[0];
+        if (/\btex\s*=/i.test(tag) || /\bdata-mb-is-formula\s*=\s*["']?1/i.test(tag)) continue;
+        const sm = srcAttrRe.exec(tag);
+        if (!sm) continue;
+        const rawSrc = (sm[1] ?? sm[2] ?? sm[3] ?? '').replace(/&amp;/gi, '&').trim();
         const finalSrc = (imageMap && imageMap[rawSrc]) || rawSrc;
         const dim = getImageDimensions(finalSrc);
-        if (dim && dim.w >= 640 && dim.w <= 3200) {
+        if (dim && dim.w >= 320 && dim.h >= 60) {
           wideWidths.push(dim.w);
         }
       }
@@ -2962,9 +2997,7 @@
     for (const pq of Array.isArray(paperQuestions) ? paperQuestions : []) {
       scanHtml(pq?.stemHtml);
     }
-    if (!wideWidths.length) return 0;
-    wideWidths.sort((a, b) => a - b);
-    return wideWidths[Math.min(wideWidths.length - 1, Math.floor((wideWidths.length - 1) * 0.9))];
+    return computeRobustPaperWidth(wideWidths);
   }
 
   function probeImageSrc(src) {
@@ -3955,7 +3988,7 @@
         const effW = baseCrop ? Math.max(1, Math.round(imgEl.naturalWidth * baseCrop.w)) : imgEl.naturalWidth;
         const effH = baseCrop ? Math.max(1, Math.round(imgEl.naturalHeight * baseCrop.h)) : imgEl.naturalHeight;
         const qMaxW = Math.max(getQuestionMaxImageWidth(q), effW);
-        const refOrigW = Math.max(qMaxW, Math.round(safeColW * 0.45));
+        const refOrigW = resolveUnifiedRefOrigWidth(qMaxW, safeColW, q, 0);
         const unifiedRatio = (safeColW / Math.max(1, refOrigW)) * scale;
         const manualW = resolveManualImageWidth(q.imageWidths?.[imgIdx], safeColW);
         const renderW = Number.isFinite(manualW) && manualW > 0
@@ -4024,7 +4057,7 @@
       const safeColW = Math.max(160, itemW - 4);
       const scale = clampNum((state.layout.imageScale / 100) * ((q.imageScale || 100) / 100), 0.25, 1.5);
       const qMaxW = getQuestionMaxImageWidth(q);
-      const refOrigW = Math.max(qMaxW, Math.round(safeColW * 0.45));
+      const refOrigW = resolveUnifiedRefOrigWidth(qMaxW, safeColW, q, 0);
       const unifiedRatio = (safeColW / Math.max(1, refOrigW)) * scale;
 
       let modified = false;
@@ -4286,7 +4319,7 @@
     }));
   }
 
-  function applySmartImageSizing(block, colW, q, forcedMaxW = 0, interactive = false) {
+  function applySmartImageSizing(block, colW, q, forcedMaxW = 0, interactive = false, docPaperW = 0) {
     const imgs = Array.from(block.querySelectorAll('img'));
     if (!imgs.length) return;
     const scale = clampNum((state.layout.imageScale / 100) * ((q.imageScale || 100) / 100), 0.25, 1.5);
@@ -4370,9 +4403,9 @@
       }
     }
 
-    // 每道题独立以本题内最宽的非行内图作为缩放基准并将该最宽图宽度拉满当前栏宽（safeColW），
-    // 本题内其他图严格按原始尺寸等比缩放；仅对极小图标（< 栏宽 45%）限制最大放大倍率避免严重失真
-    const refOrigW = Math.max(qMaxW, Math.round(safeColW * 0.45));
+    // 整套错题（按同卷主流页宽，已剔除极端超宽离群图）保持统一缩放比例，短题不会因拉满栏宽而字变大；
+    // 个别超宽离群图则通过 Math.max(qMaxW, paperW) 仅自身等比压回栏宽，不连累其他题变小
+    const refOrigW = resolveUnifiedRefOrigWidth(qMaxW, safeColW, q, docPaperW);
     const unifiedRatio = (safeColW / Math.max(1, refOrigW)) * scale;
 
     for (const entry of entries) {
@@ -4485,7 +4518,7 @@
     }
   }
 
-  function buildQuestionElement(q, idx, total, { interactive = false, isTwoCol = false, colWidth = 340, part = null } = {}) {
+  function buildQuestionElement(q, idx, total, { interactive = false, isTwoCol = false, colWidth = 340, part = null, docPaperW = 0 } = {}) {
     const isContPart = Boolean(part && part.partIdx > 0);
     const stemHtml = part ? part.stemHtml : q.stemHtml;
     const includeOptions = part ? part.includeOptions : true;
@@ -4580,7 +4613,7 @@
       ${spaceHtml}
     `;
 
-    applySmartImageSizing(block, colWidth, q, forcedMaxW, interactive);
+    applySmartImageSizing(block, colWidth, q, forcedMaxW, interactive, docPaperW);
 
     if (interactive) {
       if (state.selectedQuestionId === q.id) {
@@ -5019,7 +5052,7 @@
   // =========================================================================
   // 精确测量与 A4 自动分页引擎（支持单栏、双栏、通栏跨列、文末答案汇总）
   // =========================================================================
-  function applyAnswerKeyImageSizing(container, colW, q, maxUsableH) {
+  function applyAnswerKeyImageSizing(container, colW, q, maxUsableH, docPaperW = 0) {
     const imgs = Array.from(container.querySelectorAll('img'));
     if (!imgs.length) return;
     const safeColW = Math.max(140, colW - 4);
@@ -5044,8 +5077,8 @@
     for (const e of entries) {
       if (e.dim && !e.inlineSym && e.dim.w > maxW) maxW = e.dim.w;
     }
-    // 每题答案独立以本题答案内最宽非公式图为准拉满栏宽并让其他图等比缩放
-    const refOrigW = Math.max(maxW, Math.round(safeColW * 0.45));
+    // 与题干保持同套主流页宽比例（已剔除超宽离群图），保证答案配图字号统一
+    const refOrigW = resolveUnifiedRefOrigWidth(maxW, safeColW, q, docPaperW);
     const ratio = (safeColW / Math.max(1, refOrigW)) * scale;
 
     for (const entry of entries) {
@@ -5124,8 +5157,9 @@
     const qPartsMap = new Map();
     const qPartHeights = new Map();
     const pendingQBoxes = [];
+    const docPaperW = computeDocFallbackPaperWidth(doc);
     doc.questions.forEach((q, idx) => {
-      const baseKey = measureCache ? getQuestionMeasureCacheKey(q) : '';
+      const baseKey = measureCache ? `${getQuestionMeasureCacheKey(q)}|pw:${Number(q.examPaperW) || docPaperW}` : '';
       const cachedAuto = measureCache && baseKey ? measureCache.autoPartsByKey.get(baseKey) : null;
       if (cachedAuto) {
         qPartsMap.set(q.id, cachedAuto.parts);
@@ -5165,7 +5199,7 @@
       for (const p of parts) {
         const box = document.createElement('div');
         box.style.width = `${itemW}px`;
-        const qEl = buildQuestionElement(q, idx, doc.questions.length, { interactive: false, isTwoCol, colWidth: itemW, part: p });
+        const qEl = buildQuestionElement(q, idx, doc.questions.length, { interactive: false, isTwoCol, colWidth: itemW, part: p, docPaperW });
         box.appendChild(qEl);
         stage.appendChild(box);
         pendingQBoxes.push({ q, part: p, cKey: baseKey ? `${baseKey}#p${p.partIdx}` : '', box });
@@ -5251,7 +5285,7 @@
             parts.push(`<span style="color:#4b5563">（解析：${cleanAna}）</span>`);
           }
           itemEl.innerHTML = parts.join(' ');
-          applyAnswerKeyImageSizing(itemEl, ansColW, q, maxAnsH);
+          applyAnswerKeyImageSizing(itemEl, ansColW, q, maxAnsH, docPaperW);
           stage.appendChild(itemEl);
           pendingAnsNodes.push({ kind: 'answerItem', spanFull: false, q, node: itemEl });
         }
@@ -5293,7 +5327,7 @@
             for (const ap of autoParts) {
               const box = document.createElement('div');
               box.style.width = `${itemW}px`;
-              const qEl = buildQuestionElement(q, idx, doc.questions.length, { interactive: false, isTwoCol, colWidth: itemW, part: ap });
+              const qEl = buildQuestionElement(q, idx, doc.questions.length, { interactive: false, isTwoCol, colWidth: itemW, part: ap, docPaperW });
               box.appendChild(qEl);
               stage.appendChild(box);
               overflowBoxesToRemeasure.push({ q, part: ap, itemW, box });
@@ -5308,7 +5342,7 @@
     }
     if (measureCache && autoSplitQs.length) {
       for (const { q, parts } of autoSplitQs) {
-        const bk = getQuestionMeasureCacheKey(q);
+        const bk = `${getQuestionMeasureCacheKey(q)}|pw:${Number(q.examPaperW) || docPaperW}`;
         if (bk) {
           measureCache.autoPartsByKey.set(bk, {
             parts,
@@ -5366,7 +5400,7 @@
     }
 
     stage.innerHTML = '';
-    return { padPx, contentW, colW, headerH, footerH, baseUsableH, qHeights, qPartsMap, qPartHeights, answerTitleH, answerHeadingText, answerItems };
+    return { padPx, contentW, colW, headerH, footerH, baseUsableH, docPaperW, qHeights, qPartsMap, qPartHeights, answerTitleH, answerHeadingText, answerItems };
   }
 
   function paginateDocument(doc, measureCache = null) {
@@ -6007,7 +6041,7 @@
 
       const renderItemNode = (item, itemColW) => {
         if (item.kind === 'question') {
-          return buildQuestionElement(item.q, item.idx, item.total, { interactive, isTwoCol, colWidth: itemColW, part: item.part || null });
+          return buildQuestionElement(item.q, item.idx, item.total, { interactive, isTwoCol, colWidth: itemColW, part: item.part || null, docPaperW: layout.meta.docPaperW || 0 });
         }
         if (item.kind === 'answerTitle') {
           const t = document.createElement('h2');
