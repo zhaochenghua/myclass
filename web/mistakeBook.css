@@ -712,6 +712,12 @@
 .mb-page-wrap {
   position: relative;
   flex-shrink: 0;
+  z-index: 1;
+}
+
+.mb-page-wrap.has-selected-q,
+.mb-page-wrap:has(.mb-q-block.is-selected) {
+  z-index: 25;
 }
 
 .mb-page-badge {
@@ -738,7 +744,7 @@
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.52);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: visible;
   position: relative;
   font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
   user-select: text;
@@ -750,7 +756,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: visible;
 }
 
 /* A4 页眉 */
@@ -973,6 +979,65 @@
   display: block;
 }
 
+/* 单图悬浮操作条（裁剪 / 删图，仅在选中题目时出现，兼容触控） */
+.mb-img-actions {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 8;
+  display: none;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 3px;
+  border-radius: 6px;
+  background: rgba(15, 31, 39, 0.92);
+  border: 1px solid rgba(101, 240, 200, 0.55);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.36);
+  line-height: 1;
+}
+
+.mb-img-wrap.is-compact-img .mb-img-actions {
+  top: -26px;
+  right: 0;
+}
+
+.mb-q-block.is-selected .mb-img-actions {
+  display: inline-flex;
+}
+
+.mb-img-wrap.is-resizing .mb-img-actions,
+.mb-img-wrap.is-moving .mb-img-actions {
+  display: none !important;
+}
+
+.mb-img-act-btn {
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #e2f1f5;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.25;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.mb-img-act-btn:hover {
+  background: rgba(101, 240, 200, 0.22);
+  color: #65f0c8;
+}
+
+.mb-img-act-btn.is-del {
+  color: #fca5a5;
+}
+
+.mb-img-act-btn.is-del:hover {
+  background: rgba(255, 107, 107, 0.28);
+  color: #ffd0d0;
+}
+
 body.mb-is-img-moving,
 body.mb-is-img-moving * {
   cursor: move !important;
@@ -1073,18 +1138,27 @@ body.mb-is-img-resizing * {
 /* 屏幕态点击选中后的快捷排版条（不依赖鼠标悬停，兼容平板触控；打印时自动隐藏） */
 .mb-q-tools {
   position: absolute;
-  top: -32px;
+  bottom: calc(100% + 4px);
+  top: auto;
   right: 0;
-  z-index: 12;
+  z-index: 16;
   display: none;
   align-items: center;
   flex-wrap: wrap;
   gap: 2px;
+  width: max-content;
+  max-width: 700px;
   padding: 3px 5px;
   border-radius: 7px;
   background: #0f1f27;
   border: 1px solid rgba(101, 240, 200, 0.5);
   box-shadow: 0 5px 16px rgba(0, 0, 0, 0.42);
+}
+
+/* 双栏左栏向左对齐，避免工具栏超出 A4 纸左侧边缘 */
+.mb-a4-columns > .mb-a4-col:first-child .mb-q-tools {
+  left: 0;
+  right: auto;
 }
 
 .mb-q-block.is-selected .mb-q-tools {
@@ -1319,6 +1393,132 @@ body.mb-is-q-dragging * {
   cursor: pointer;
 }
 
+/* 图片裁剪弹窗 */
+.mb-crop-modal-card {
+  width: min(760px, calc(100vw - 1.5rem));
+  max-height: calc(100vh - 1.5rem);
+  display: flex;
+  flex-direction: column;
+}
+
+.mb-crop-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.45rem;
+}
+
+.mb-crop-header h3 {
+  margin: 0;
+}
+
+.mb-crop-stage {
+  position: relative;
+  flex: 1;
+  min-height: 220px;
+  max-height: min(62vh, 520px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  border-radius: 10px;
+  background:
+    repeating-conic-gradient(rgba(255, 255, 255, 0.06) 0% 25%, rgba(255, 255, 255, 0.02) 0% 50%)
+    50% / 16px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mb-crop-canvas-wrap {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+  overflow: hidden;
+  border-radius: 3px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.48);
+  touch-action: none;
+}
+
+.mb-crop-canvas-wrap img {
+  display: block;
+  max-width: min(680px, calc(100vw - 4.5rem));
+  max-height: min(56vh, 480px);
+  width: auto;
+  height: auto;
+  background: #ffffff;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mb-crop-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #65f0c8;
+  box-shadow: 0 0 0 9999px rgba(7, 14, 20, 0.62);
+  cursor: move;
+  touch-action: none;
+}
+
+.mb-crop-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(101, 240, 200, 0.32) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(101, 240, 200, 0.32) 1px, transparent 1px);
+  background-size: 33.333% 33.333%;
+  background-position: -1px -1px;
+}
+
+.mb-crop-handle {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  z-index: 3;
+  touch-action: none;
+}
+
+.mb-crop-handle::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  transform: translate(-50%, -50%);
+  border-radius: 3px;
+  background: #65f0c8;
+  border: 2px solid #0b1b22;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.mb-crop-handle.is-nw { top: -11px; left: -11px; cursor: nwse-resize; }
+.mb-crop-handle.is-ne { top: -11px; right: -11px; cursor: nesw-resize; }
+.mb-crop-handle.is-sw { bottom: -11px; left: -11px; cursor: nesw-resize; }
+.mb-crop-handle.is-se { bottom: -11px; right: -11px; cursor: nwse-resize; }
+.mb-crop-handle.is-n  { top: -11px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+.mb-crop-handle.is-s  { bottom: -11px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+.mb-crop-handle.is-w  { left: -11px; top: 50%; transform: translateY(-50%); cursor: ew-resize; }
+.mb-crop-handle.is-e  { right: -11px; top: 50%; transform: translateY(-50%); cursor: ew-resize; }
+
+.mb-crop-actions {
+  margin-top: 0.9rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.mb-crop-actions .btn-primary,
+.mb-crop-actions .btn-secondary {
+  width: auto;
+}
+
 /* ---- 移动端适配 ---- */
 @media (max-width: 960px) {
   .mb-mobile-switch {
@@ -1417,10 +1617,15 @@ body.mb-is-q-dragging * {
   .mb-a4-page {
     width: 210mm !important;
     height: 297mm !important;
+    overflow: hidden !important;
     box-shadow: none !important;
     border-radius: 0 !important;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
+  }
+
+  .mb-a4-inner {
+    overflow: hidden !important;
   }
 
   .mb-q-block.is-selected,
@@ -1438,7 +1643,9 @@ body.mb-is-q-dragging * {
 
   .mb-img-resizer,
   .mb-img-size-tip,
-  .mb-drag-ghost {
+  .mb-img-actions,
+  .mb-drag-ghost,
+  #mbCropModal {
     display: none !important;
   }
 }
