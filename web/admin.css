@@ -1974,23 +1974,6 @@ body.is-col-resizing * {
   border: 1px solid rgba(101, 240, 200, 0.35);
 }
 
-.account-pw-row {
-  display: flex;
-  align-items: stretch;
-  gap: 0.45rem;
-}
-
-.account-pw-row input {
-  flex: 1;
-  min-width: 0;
-}
-
-.account-pw-row .btn-secondary {
-  flex-shrink: 0;
-  padding: 0 0.75rem;
-  white-space: nowrap;
-}
-
 .account-chenji-actions {
   display: flex;
   flex-direction: column;
