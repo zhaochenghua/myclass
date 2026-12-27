@@ -1396,12 +1396,15 @@ body.mb-is-q-dragging * {
   color: #6b7280;
 }
 
-/* 隐藏测量容器 */
+/* 隐藏测量容器（字体与盒模型必须与 .mb-a4-page 完全一致，避免测量与实际渲染高度偏差） */
 .mb-measure-stage {
   position: fixed;
   left: -99999px;
   top: 0;
   width: 794px;
+  box-sizing: border-box;
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  color: #111827;
   visibility: hidden;
   pointer-events: none;
   z-index: -1;
