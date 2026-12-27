@@ -4,6 +4,9 @@
   const A4_W = 794;
   const A4_H = 1123;
   const MM_TO_PX = 96 / 25.4;
+  const A4_PRINT_W = Math.floor(210 * MM_TO_PX);
+  const A4_PRINT_H = Math.floor(297 * MM_TO_PX);
+  const PAGE_BOTTOM_SAFE_PX = 10;
   const CHENJI_APP_ID = '5';
   const CHENJI_MODULE_URL = './ios/js/chenji.mjs?v=20261226-cjfix1';
   const SHARED_OVERRIDES_KEY = 'myclass.mistakeBook.qOverrides.v1';
@@ -926,7 +929,7 @@
   function createBatchMeasureCache() {
     return {
       qHeightByKey: new Map(),
-      headerH: null,
+      autoPartsByKey: new Map(),
       footerH: null,
       answerTitleH: null
     };
@@ -934,14 +937,22 @@
 
   function getQuestionMeasureCacheKey(q) {
     if (!q) return '';
-    const splitSig = `${q.splitAcrossCols ? 1 : 0}:${JSON.stringify(q.imageSplits || {})}`;
+    const modSig = [
+      q.splitAcrossCols ? 1 : 0,
+      q._noAutoSplit ? 1 : 0,
+      JSON.stringify(q.imageSplits || {}),
+      JSON.stringify(q.imageCrops || {}),
+      JSON.stringify(q.deletedImages || {}),
+      JSON.stringify(q.imageWidths || {}),
+      JSON.stringify(q.imageOffsets || {})
+    ].join(':');
     if (q.sharedKey && !q._contentEdited) {
       const srTag = state.layout.showMeta
         ? (q.studentResult && q.studentResult.length > 10 ? q.studentResult.length : (q.studentResult ? 's' : '0'))
         : '0';
-      return `sk:${q.sharedKey}|sf:${q.spanFull ? 1 : 0}|sp:${q.spacePx ?? 'd'}|is:${q.imageScale}|sr:${srTag}|spg:${splitSig}`;
+      return `sk:${q.sharedKey}|sf:${q.spanFull ? 1 : 0}|sp:${q.spacePx ?? 'd'}|is:${q.imageScale}|sr:${srTag}|m:${modSig}`;
     }
-    return `id:${q.id}|sf:${q.spanFull ? 1 : 0}|sp:${q.spacePx ?? 'd'}|is:${q.imageScale}|spg:${splitSig}`;
+    return `id:${q.id}|sf:${q.spanFull ? 1 : 0}|sp:${q.spacePx ?? 'd'}|is:${q.imageScale}|m:${modSig}`;
   }
 
   // =========================================================================
@@ -2384,36 +2395,43 @@
         ? bundles[0].examName
         : `${bundles.length} 场考试汇总`;
       const docs = [];
-      const measureCache = createBatchMeasureCache();
-      showBusyOverlay(`正在为 ${selectedStudents.length} 名学生生成错题集…`, '准备数据中…', 0);
+      showBusyOverlay(`正在为 ${selectedStudents.length} 名学生生成错题集…`, '收集错题与读取图片尺寸…', 2);
       await yieldFrame();
-      let lastYieldAt = performance.now();
       for (let i = 0; i < selectedStudents.length; i++) {
         const rosterStudent = selectedStudents[i];
-        let items = collectStudentMistakesAcrossBundles(rosterStudent, bundles);
+        const items = collectStudentMistakesAcrossBundles(rosterStudent, bundles);
         if (!items.length) continue;
-        const doc = {
+        docs.push({
           studentName: rosterStudent.name,
           studentCode: rosterStudent.code || '',
           title: `${state.chenji.selectedClassName} · ${rosterStudent.name} ${state.chenji.selectedSubjectName}错题集`,
           subtitle: `范围：${examSummary}  |  学号：${rosterStudent.code || '-'}  |  错题：${items.length} 道  |  日期：${todayStr()}`,
           questions: items
-        };
-        if (state.chenji.batchAutoPack && items.length >= 2) {
-          const pre = paginateDocument(doc, measureCache);
-          doc.questions = computeCompactPackedOrder(doc, pre);
-        }
-        docs.push(doc);
-        if (performance.now() - lastYieldAt >= 28 || i === selectedStudents.length - 1) {
-          const pct = Math.round(((i + 1) / selectedStudents.length) * 100);
-          showBusyOverlay(`正在为 ${selectedStudents.length} 名学生排版…`, `${i + 1} / ${selectedStudents.length} · ${rosterStudent.name}`, pct);
-          await yieldFrame();
-          lastYieldAt = performance.now();
-        }
+        });
       }
       if (!docs.length) {
         notify('所选学生在所选考试中均无符合条件的错题', 'info');
         return;
+      }
+      await ensureAllImageDimensionsLoaded(docs);
+      await prewarmCroppedImagesForDocs(docs);
+      if (state.chenji.batchAutoPack) {
+        await ensureOverflowingTallImagesSplit(docs);
+      }
+      const measureCache = createBatchMeasureCache();
+      let lastYieldAt = performance.now();
+      for (let i = 0; i < docs.length; i++) {
+        const doc = docs[i];
+        if (state.chenji.batchAutoPack && doc.questions.length >= 2) {
+          const pre = paginateDocument(doc, measureCache);
+          doc.questions = computeCompactPackedOrder(doc, pre);
+        }
+        if (performance.now() - lastYieldAt >= 28 || i === docs.length - 1) {
+          const pct = Math.round(((i + 1) / docs.length) * 100);
+          showBusyOverlay(`正在为 ${docs.length} 名学生排版…`, `${i + 1} / ${docs.length} · ${doc.studentName}`, pct);
+          await yieldFrame();
+          lastYieldAt = performance.now();
+        }
       }
       state.batchDocs = docs;
       state.batchIndex = 0;
@@ -2741,32 +2759,63 @@
       return null;
     }
     if (!header.includes(';base64')) return null;
-    try {
-      const b64 = src.slice(comma + 1, comma + 1 + 65536).replace(/\s+/g, '');
-      const bin = atob(b64);
+    const decodeSlice = maxB64Chars => {
+      const raw = maxB64Chars > 0 ? src.slice(comma + 1, comma + 1 + maxB64Chars) : src.slice(comma + 1);
+      const clean = raw.replace(/\s+/g, '');
+      const usableLen = clean.length - (clean.length % 4);
+      if (usableLen < 16) return '';
+      return atob(clean.slice(0, usableLen));
+    };
+    const parseBinaryDim = bin => {
       const len = bin.length;
       if (len < 24) return null;
       const u8 = i => bin.charCodeAt(i) & 0xff;
       const u16be = i => (u8(i) << 8) | u8(i + 1);
       const u16le = i => u8(i) | (u8(i + 1) << 8);
       const u32be = i => ((u8(i) * 0x1000000) + ((u8(i + 1) << 16) | (u8(i + 2) << 8) | u8(i + 3)));
+      const u32le = i => (u8(i) | (u8(i + 1) << 8) | (u8(i + 2) << 16) | (u8(i + 3) * 0x1000000));
       const i32le = i => (u8(i) | (u8(i + 1) << 8) | (u8(i + 2) << 16) | (u8(i + 3) << 24));
 
+      // PNG
       if (u8(0) === 0x89 && u8(1) === 0x50 && u8(2) === 0x4E && u8(3) === 0x47) {
         const w = u32be(16);
         const h = u32be(20);
         return w > 0 && h > 0 ? { w, h } : null;
       }
+      // GIF
       if (u8(0) === 0x47 && u8(1) === 0x49 && u8(2) === 0x46 && u8(3) === 0x38) {
         const w = u16le(6);
         const h = u16le(8);
         return w > 0 && h > 0 ? { w, h } : null;
       }
+      // BMP
       if (u8(0) === 0x42 && u8(1) === 0x4D && len >= 26) {
         const w = i32le(18);
         const h = Math.abs(i32le(22));
         return w > 0 && h > 0 ? { w, h } : null;
       }
+      // WebP (RIFF....WEBP: VP8X / VP8L / VP8 )
+      if (u8(0) === 0x52 && u8(1) === 0x49 && u8(2) === 0x46 && u8(3) === 0x46
+        && u8(8) === 0x57 && u8(9) === 0x45 && u8(10) === 0x42 && u8(11) === 0x50 && len >= 30) {
+        const chunk = bin.slice(12, 16);
+        if (chunk === 'VP8X') {
+          const w = 1 + (u8(24) | (u8(25) << 8) | (u8(26) << 16));
+          const h = 1 + (u8(27) | (u8(28) << 8) | (u8(29) << 16));
+          return w > 0 && h > 0 ? { w, h } : null;
+        }
+        if (chunk === 'VP8L' && u8(20) === 0x2F) {
+          const bits = u32le(21);
+          const w = 1 + (bits & 0x3FFF);
+          const h = 1 + ((bits >>> 14) & 0x3FFF);
+          return w > 0 && h > 0 ? { w, h } : null;
+        }
+        if (chunk === 'VP8 ' && u8(23) === 0x9D && u8(24) === 0x01 && u8(25) === 0x2A) {
+          const w = u16le(26) & 0x3FFF;
+          const h = u16le(28) & 0x3FFF;
+          return w > 0 && h > 0 ? { w, h } : null;
+        }
+      }
+      // JPEG
       if (u8(0) === 0xFF && u8(1) === 0xD8) {
         let off = 2;
         while (off + 9 < len) {
@@ -2792,8 +2841,53 @@
           off += 2 + segLen;
         }
       }
+      return null;
+    };
+    try {
+      const fastBin = decodeSlice(65536);
+      const dim = parseBinaryDim(fastBin);
+      if (dim) return dim;
+      // 含超大 EXIF/ICC 元数据的 JPEG 可能需要读取更靠后的 SOF 帧头
+      if (fastBin.length >= 2 && (fastBin.charCodeAt(0) & 0xff) === 0xFF && (fastBin.charCodeAt(1) & 0xff) === 0xD8
+        && src.length - comma > 65536) {
+        const widerBin = decodeSlice(393216);
+        return parseBinaryDim(widerBin);
+      }
     } catch {}
     return null;
+  }
+
+  async function ensureAllImageDimensionsLoaded(docs) {
+    const unknownSrcs = new Set();
+    const imgTagRe = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))[^>]*>/gi;
+    const scanHtml = html => {
+      if (!html || !html.includes('<img')) return;
+      imgTagRe.lastIndex = 0;
+      let m;
+      while ((m = imgTagRe.exec(html))) {
+        const raw = (m[1] ?? m[2] ?? m[3] ?? '').replace(/&amp;/gi, '&').trim();
+        if (!raw || unknownSrcs.has(raw)) continue;
+        if (!getImageDimensions(raw)) unknownSrcs.add(raw);
+      }
+    };
+    for (const doc of Array.isArray(docs) ? docs : []) {
+      for (const q of doc?.questions || []) {
+        scanHtml(q.stemHtml);
+        if (Array.isArray(q.options)) {
+          for (const opt of q.options) scanHtml(opt?.html);
+        }
+        scanHtml(q.answer);
+        scanHtml(q.analysisHtml);
+      }
+    }
+    if (!unknownSrcs.size) return;
+    await Promise.all(Array.from(unknownSrcs).map(src =>
+      loadImageElementAsync(src).then(imgEl => {
+        if (imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+          imageDimCache.set(src, { w: imgEl.naturalWidth, h: imgEl.naturalHeight });
+        }
+      }).catch(() => {})
+    ));
   }
 
   function getImageDimensions(src) {
@@ -3629,7 +3723,7 @@
     });
   }
 
-  function scheduleAutoSplitSingleTallImage(q, imgIdx, origSrc, usableH, itemW) {
+  function scheduleAutoSplitSingleTallImage(q, imgIdx, origSrc, usableH, itemW, blockH = 0) {
     if (!q || !origSrc || q._noAutoSplit) return;
     if (normalizeSplitPoints(q.imageSplits?.[imgIdx]).length > 0) return;
     const attemptKey = `${q.sharedKey || q.id}::${imgIdx}::${state.layout.columns}::${q.spanFull ? 1 : 0}::${state.layout.marginMm}`;
@@ -3648,17 +3742,20 @@
         const effW = baseCrop ? Math.max(1, Math.round(imgEl.naturalWidth * baseCrop.w)) : imgEl.naturalWidth;
         const effH = baseCrop ? Math.max(1, Math.round(imgEl.naturalHeight * baseCrop.h)) : imgEl.naturalHeight;
         const qMaxW = Math.max(getQuestionMaxImageWidth(q), effW);
-        const refOrigW = Math.max(qMaxW, safeColW);
+        const refOrigW = Math.max(qMaxW, Math.round(safeColW * 0.45));
         const unifiedRatio = (safeColW / Math.max(1, refOrigW)) * scale;
         const manualW = resolveManualImageWidth(q.imageWidths?.[imgIdx], safeColW);
         const renderW = Number.isFinite(manualW) && manualW > 0
           ? clampNum(manualW, 20, safeColW)
           : clampNum(Math.round(effW * unifiedRatio), 18, safeColW);
         const renderH = renderW * (effH / Math.max(1, effW));
-        if (renderH <= usableH * 0.92) return;
+        const nonImgH = blockH > renderH ? (blockH - renderH) : 0;
+        const needSplit = renderH > usableH * 0.88 || (blockH > usableH && renderH > usableH * 0.42);
+        if (!needSplit) return;
 
         const analysis = detectWhitespaceBandsFromImage(imgEl, baseCrop);
-        const numParts = Math.max(2, Math.min(5, Math.ceil(renderH / (usableH * 0.80))));
+        const targetPartH = Math.max(220, Math.min(usableH * 0.78, usableH - nonImgH - 20));
+        const numParts = Math.max(2, Math.min(5, Math.ceil(renderH / targetPartH)));
         const cuts = suggestSplitPointsForAnalysis(analysis, numParts);
         if (!cuts.length) return;
 
@@ -3680,6 +3777,114 @@
     })();
   }
 
+  async function ensureOverflowingTallImagesSplit(docs, { resetNoAutoSplit = false, onProgress = null } = {}) {
+    const padPx = Math.ceil(state.layout.marginMm * MM_TO_PX);
+    const contentW = A4_PRINT_W - padPx * 2;
+    const isTwoCol = state.layout.columns === 2;
+    const colW = isTwoCol ? Math.floor((contentW - 18) / 2) : contentW;
+    const footerH = state.layout.showFooter ? 28 : 0;
+    const usableH = Math.max(360, A4_PRINT_H - padPx * 2 - footerH - PAGE_BOTTOM_SAFE_PX - 26);
+    const maxSingleImgH = Math.round(usableH * 0.86);
+
+    const uniqueQs = [];
+    const seenKeys = new Set();
+    for (const d of Array.isArray(docs) ? docs : []) {
+      for (const q of d?.questions || []) {
+        if (!resetNoAutoSplit && q._noAutoSplit) continue;
+        const k = q.sharedKey || q.id;
+        if (seenKeys.has(k)) continue;
+        seenKeys.add(k);
+        uniqueQs.push(q);
+      }
+    }
+
+    let splitCount = 0;
+    for (let qi = 0; qi < uniqueQs.length; qi++) {
+      const q = uniqueQs[qi];
+      if (resetNoAutoSplit) q._noAutoSplit = false;
+      const holder = document.createElement('div');
+      holder.innerHTML = q.stemHtml || '';
+      const imgs = Array.from(holder.querySelectorAll('img'));
+      if (!imgs.length) continue;
+
+      const itemW = (isTwoCol && !q.spanFull) ? colW : contentW;
+      const safeColW = Math.max(160, itemW - 4);
+      const scale = clampNum((state.layout.imageScale / 100) * ((q.imageScale || 100) / 100), 0.25, 1.5);
+      const qMaxW = getQuestionMaxImageWidth(q);
+      const refOrigW = Math.max(qMaxW, Math.round(safeColW * 0.45));
+      const unifiedRatio = (safeColW / Math.max(1, refOrigW)) * scale;
+
+      let modified = false;
+      let visibleImgCount = 0;
+      let totalImgsRenderH = 0;
+      for (let imgIdx = 0; imgIdx < imgs.length; imgIdx++) {
+        if (q.deletedImages?.[imgIdx]) continue;
+        visibleImgCount++;
+        const origSrc = imgs[imgIdx].getAttribute('src') || '';
+        if (!origSrc) continue;
+
+        const baseCrop = normalizeCropRect(q.imageCrops?.[imgIdx]);
+        let dim = getImageDimensions(origSrc);
+        let imgEl = null;
+        if (!dim) {
+          try {
+            imgEl = await loadImageElementAsync(origSrc);
+            if (imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+              dim = { w: imgEl.naturalWidth, h: imgEl.naturalHeight };
+              imageDimCache.set(origSrc, dim);
+            }
+          } catch { continue; }
+        }
+        if (!dim) continue;
+        const effW = baseCrop ? Math.max(1, Math.round(dim.w * baseCrop.w)) : dim.w;
+        const effH = baseCrop ? Math.max(1, Math.round(dim.h * baseCrop.h)) : dim.h;
+        const manualW = resolveManualImageWidth(q.imageWidths?.[imgIdx], safeColW);
+        const renderW = Number.isFinite(manualW) && manualW > 0
+          ? clampNum(manualW, 20, safeColW)
+          : clampNum(Math.round(effW * unifiedRatio), 18, safeColW);
+        const renderH = renderW * (effH / Math.max(1, effW));
+        totalImgsRenderH += renderH;
+
+        if (normalizeSplitPoints(q.imageSplits?.[imgIdx]).length > 0) continue;
+        if (renderH <= maxSingleImgH) continue;
+
+        if (!imgEl) {
+          try { imgEl = await loadImageElementAsync(origSrc); } catch { continue; }
+        }
+        const analysis = detectWhitespaceBandsFromImage(imgEl, baseCrop);
+        const numParts = Math.max(2, Math.min(5, Math.ceil(renderH / (usableH * 0.78))));
+        const cuts = suggestSplitPointsForAnalysis(analysis, numParts);
+        if (!cuts.length) continue;
+
+        const bounds = [0, ...cuts, 1];
+        for (let s = 0; s < bounds.length - 1; s++) {
+          const sliceRect = computeSliceRect(baseCrop, bounds[s], bounds[s + 1]);
+          if (sliceRect) {
+            const url = renderCroppedDataUrlFromImage(imgEl, sliceRect);
+            if (url) croppedImageCache.set(getCropCacheKey(origSrc, sliceRect), url);
+          }
+        }
+        if (!q.imageSplits || typeof q.imageSplits !== 'object') q.imageSplits = {};
+        q.imageSplits[imgIdx] = cuts;
+        if (q.imageOffsets && q.imageOffsets[imgIdx]) delete q.imageOffsets[imgIdx];
+        modified = true;
+        splitCount++;
+      }
+      if (visibleImgCount >= 2 && totalImgsRenderH > usableH * 0.88 && !q.splitAcrossCols) {
+        q.splitAcrossCols = true;
+        modified = true;
+        splitCount++;
+      }
+      if (modified) {
+        recordAndSyncSharedOverride(q);
+      }
+      if (onProgress && (qi % 4 === 0 || qi === uniqueQs.length - 1)) {
+        await onProgress(qi + 1, uniqueQs.length, splitCount);
+      }
+    }
+    return splitCount;
+  }
+
   async function autoSplitOverflowingImages() {
     if (state.batchBusy) return;
     syncActiveBatchDoc();
@@ -3691,117 +3896,19 @@
       return;
     }
 
-    const padPx = Math.round(state.layout.marginMm * MM_TO_PX);
-    const contentW = A4_W - padPx * 2;
-    const isTwoCol = state.layout.columns === 2;
-    const colW = isTwoCol ? Math.floor((contentW - 18) / 2) : contentW;
-    const footerH = state.layout.showFooter ? 28 : 0;
-    const usableH = Math.max(360, A4_H - padPx * 2 - footerH - 36);
-    const maxSingleImgH = Math.round(usableH * 0.88);
-
-    // 收集全部需要检测的唯一题目（按 sharedKey 或 id 去重）
-    const uniqueQs = [];
-    const seenKeys = new Set();
-    for (const d of docs) {
-      for (const q of d.questions || []) {
-        const k = q.sharedKey || q.id;
-        if (seenKeys.has(k)) continue;
-        seenKeys.add(k);
-        uniqueQs.push(q);
-      }
-    }
-
     state.batchBusy = true;
-    showBusyOverlay('正在检测并沿空白处拆分超长题目与图片…', `0 / ${uniqueQs.length} 题`, 0);
+    showBusyOverlay('正在检测并沿空白处拆分超长题目与图片…', '正在准备图片尺寸…', 0);
     await yieldFrame();
 
-    let splitCount = 0;
     try {
-      for (let qi = 0; qi < uniqueQs.length; qi++) {
-        const q = uniqueQs[qi];
-        q._noAutoSplit = false;
-        const holder = document.createElement('div');
-        holder.innerHTML = q.stemHtml || '';
-        const imgs = Array.from(holder.querySelectorAll('img'));
-        if (!imgs.length) continue;
-
-        const itemW = (isTwoCol && !q.spanFull) ? colW : contentW;
-        const safeColW = Math.max(160, itemW - 4);
-        const scale = clampNum((state.layout.imageScale / 100) * ((q.imageScale || 100) / 100), 0.25, 1.5);
-        const qMaxW = getQuestionMaxImageWidth(q);
-        const refOrigW = Math.max(qMaxW, safeColW);
-        const unifiedRatio = (safeColW / Math.max(1, refOrigW)) * scale;
-
-        let modified = false;
-        let visibleImgCount = 0;
-        let totalImgsRenderH = 0;
-        for (let imgIdx = 0; imgIdx < imgs.length; imgIdx++) {
-          if (q.deletedImages?.[imgIdx]) continue;
-          visibleImgCount++;
-          const origSrc = imgs[imgIdx].getAttribute('src') || '';
-          if (!origSrc) continue;
-
-          const baseCrop = normalizeCropRect(q.imageCrops?.[imgIdx]);
-          let dim = getImageDimensions(origSrc);
-          let imgEl = null;
-          if (!dim) {
-            try {
-              imgEl = await loadImageElementAsync(origSrc);
-              if (imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
-                dim = { w: imgEl.naturalWidth, h: imgEl.naturalHeight };
-                imageDimCache.set(origSrc, dim);
-              }
-            } catch { continue; }
-          }
-          if (!dim) continue;
-          const effW = baseCrop ? Math.max(1, Math.round(dim.w * baseCrop.w)) : dim.w;
-          const effH = baseCrop ? Math.max(1, Math.round(dim.h * baseCrop.h)) : dim.h;
-          const manualW = resolveManualImageWidth(q.imageWidths?.[imgIdx], safeColW);
-          const renderW = Number.isFinite(manualW) && manualW > 0
-            ? clampNum(manualW, 20, safeColW)
-            : clampNum(Math.round(effW * unifiedRatio), 18, safeColW);
-          const renderH = renderW * (effH / Math.max(1, effW));
-          totalImgsRenderH += renderH;
-
-          if (normalizeSplitPoints(q.imageSplits?.[imgIdx]).length > 0) continue;
-          if (renderH <= maxSingleImgH) continue;
-
-          if (!imgEl) {
-            try { imgEl = await loadImageElementAsync(origSrc); } catch { continue; }
-          }
-          const analysis = detectWhitespaceBandsFromImage(imgEl, baseCrop);
-          const numParts = Math.max(2, Math.min(5, Math.ceil(renderH / (usableH * 0.80))));
-          const cuts = suggestSplitPointsForAnalysis(analysis, numParts);
-          if (!cuts.length) continue;
-
-          const bounds = [0, ...cuts, 1];
-          for (let s = 0; s < bounds.length - 1; s++) {
-            const sliceRect = computeSliceRect(baseCrop, bounds[s], bounds[s + 1]);
-            if (sliceRect) {
-              const url = renderCroppedDataUrlFromImage(imgEl, sliceRect);
-              if (url) croppedImageCache.set(getCropCacheKey(origSrc, sliceRect), url);
-            }
-          }
-          if (!q.imageSplits || typeof q.imageSplits !== 'object') q.imageSplits = {};
-          q.imageSplits[imgIdx] = cuts;
-          if (q.imageOffsets && q.imageOffsets[imgIdx]) delete q.imageOffsets[imgIdx];
-          modified = true;
-          splitCount++;
-        }
-        // 多图题目合起来超出单页高度时，自动开启多图跨列/跨页拆分
-        if (visibleImgCount >= 2 && totalImgsRenderH > usableH * 0.90 && !q.splitAcrossCols) {
-          q.splitAcrossCols = true;
-          modified = true;
-          splitCount++;
-        }
-        if (modified) {
-          recordAndSyncSharedOverride(q);
-        }
-        if (qi % 4 === 0 || qi === uniqueQs.length - 1) {
-          showBusyOverlay('正在检测并沿空白处拆分超长题目与图片…', `${qi + 1} / ${uniqueQs.length} 题（已拆分 ${splitCount} 处）`, Math.round(((qi + 1) / uniqueQs.length) * 100));
+      await ensureAllImageDimensionsLoaded(docs);
+      const splitCount = await ensureOverflowingTallImagesSplit(docs, {
+        resetNoAutoSplit: true,
+        onProgress: async (done, total, splits) => {
+          showBusyOverlay('正在检测并沿空白处拆分超长题目与图片…', `${done} / ${total} 题（已拆分 ${splits} 处）`, Math.round((done / Math.max(1, total)) * 100));
           await yieldFrame();
         }
-      }
+      });
       if (splitCount > 0) {
         loadActiveBatchDocIntoEditor();
         if (Array.isArray(state.batchDocs) && state.batchDocs.length > 1) updateBatchSummaryStats();
@@ -4042,6 +4149,10 @@
       const nw = dim.w;
       const nh = dim.h;
       img.dataset.mbSized = '1';
+      // 显式写入宽高属性与 aspect-ratio，确保图片在尚未完成异步解码时也能在离屏测量阶段同步返回精确高度（绝不测出 0px）
+      img.setAttribute('width', String(nw));
+      img.setAttribute('height', String(nh));
+      img.style.aspectRatio = `${nw} / ${nh}`;
 
       const resolvedOff = resolveImageOffset(q.imageOffsets?.[imgIdx], safeColW);
       const ox = resolvedOff.x;
@@ -4106,8 +4217,8 @@
       let renderedH = Math.max(12, Math.round(targetW * (nh / Math.max(1, nw))));
       // 若用户手动选择「合图」禁止拆分，兜底按单页最大高度等比缩放，避免图片冲出 A4 页脚覆盖下一页
       if (q._noAutoSplit) {
-        const padPx = Math.round(state.layout.marginMm * MM_TO_PX);
-        const maxPageImgH = Math.max(220, A4_H - padPx * 2 - (state.layout.showFooter ? 34 : 0) - 56);
+        const padPx = Math.ceil(state.layout.marginMm * MM_TO_PX);
+        const maxPageImgH = Math.max(220, A4_PRINT_H - padPx * 2 - (state.layout.showFooter ? 34 : 0) - PAGE_BOTTOM_SAFE_PX - 56);
         if (renderedH > maxPageImgH) {
           targetW = Math.max(18, Math.floor(maxPageImgH * (nw / Math.max(1, nh))));
           renderedH = Math.max(12, Math.round(targetW * (nh / Math.max(1, nw))));
@@ -4703,6 +4814,10 @@
         img.style.maxHeight = `${Math.min(260, maxImgH)}px`;
         continue;
       }
+      img.dataset.mbSized = '1';
+      img.setAttribute('width', String(dim.w));
+      img.setAttribute('height', String(dim.h));
+      img.style.aspectRatio = `${dim.w} / ${dim.h}`;
       if (inlineSym) {
         const targetH = Math.round(clampNum(dim.h * 0.45, fontSizePx * 1.0, fontSizePx * 2.3));
         img.style.width = 'auto';
@@ -4728,8 +4843,9 @@
 
   function measureDocItems(doc, measureCache = null) {
     const stage = el('mbMeasureStage');
-    const padPx = Math.round(state.layout.marginMm * MM_TO_PX);
-    const contentW = A4_W - padPx * 2;
+    // 使用打印态 210x297mm 向下取整尺寸与向上取整边距，保证测量宽度/高度绝不乐观于真实渲染与 PDF 裁切边界
+    const padPx = Math.ceil(state.layout.marginMm * MM_TO_PX);
+    const contentW = A4_PRINT_W - padPx * 2;
     const isTwoCol = state.layout.columns === 2;
     const colW = isTwoCol ? Math.floor((contentW - 18) / 2) : contentW;
 
@@ -4739,16 +4855,13 @@
     stage.innerHTML = '';
 
     // 批量构建需要测量的离屏 DOM，再一次性读取 getBoundingClientRect()，避免反复强制回流卡顿
+    // 每位学生的标题/副标题长度可能不同（折行高度可能变化），页眉单独测量以确保第 1 页绝不溢出
     let headerNode = null;
     let headerH = 0;
     if (state.layout.showHeader) {
-      if (measureCache && measureCache.headerH !== null) {
-        headerH = measureCache.headerH;
-      } else {
-        headerNode = buildHeaderEl(doc);
-        headerNode.style.width = `${contentW}px`;
-        stage.appendChild(headerNode);
-      }
+      headerNode = buildHeaderEl(doc);
+      headerNode.style.width = `${contentW}px`;
+      stage.appendChild(headerNode);
     }
 
     let footerNode = null;
@@ -4768,11 +4881,24 @@
     const qPartHeights = new Map();
     const pendingQBoxes = [];
     doc.questions.forEach((q, idx) => {
+      const baseKey = measureCache ? getQuestionMeasureCacheKey(q) : '';
+      const cachedAuto = measureCache && baseKey ? measureCache.autoPartsByKey.get(baseKey) : null;
+      if (cachedAuto) {
+        qPartsMap.set(q.id, cachedAuto.parts);
+        let sum = 0;
+        cachedAuto.parts.forEach((p, pi) => {
+          const h = cachedAuto.heights[pi];
+          qPartHeights.set(`${q.id}::p${p.partIdx}`, h);
+          sum += h;
+        });
+        qHeights.set(q.id, sum + state.layout.gapPx * Math.max(0, cachedAuto.parts.length - 1));
+        return;
+      }
+
       const parts = expandQuestionIntoRenderParts(q);
       qPartsMap.set(q.id, parts);
       const itemW = (isTwoCol && !q.spanFull) ? colW : contentW;
 
-      const baseKey = measureCache ? getQuestionMeasureCacheKey(q) : '';
       let allCached = Boolean(measureCache && baseKey);
       let cachedTotal = 0;
       if (allCached) {
@@ -4892,7 +5018,6 @@
     // 统一单次 layout 读取全部高度，避免循环中多次同步回流
     if (headerNode) {
       headerH = Math.ceil(headerNode.getBoundingClientRect().height) + 10;
-      if (measureCache && measureCache.headerH === null) measureCache.headerH = headerH;
     }
     if (footerNode) {
       footerH = Math.ceil(footerNode.getBoundingClientRect().height) + 6;
@@ -4906,8 +5031,10 @@
 
     // 溢出自动防护：若某道多图题（或图+文题）整体超过单页可用高度，立即同步按图间边界拆分为多段跨页/跨列排布，避免冲出页面底部；
     // 若单张图片自身仍超过单页可用高度，则自动在后台沿空白带切分并刷新排版
-    const maxSinglePageUsableH = Math.max(200, A4_H - padPx * 2 - footerH - 6);
+    const baseUsableH = Math.max(200, A4_PRINT_H - padPx * 2 - footerH - PAGE_BOTTOM_SAFE_PX);
+    const maxSinglePageUsableH = baseUsableH;
     const overflowBoxesToRemeasure = [];
+    const autoSplitQs = [];
     doc.questions.forEach((q, idx) => {
       if (q._noAutoSplit) return;
       const curParts = qPartsMap.get(q.id) || [];
@@ -4917,6 +5044,7 @@
           const autoParts = expandQuestionIntoRenderParts(q, { forceSplitBetweenImages: true });
           if (autoParts.length > 1) {
             qPartsMap.set(q.id, autoParts);
+            autoSplitQs.push({ q, parts: autoParts });
             const itemW = (isTwoCol && !q.spanFull) ? colW : contentW;
             for (const ap of autoParts) {
               const box = document.createElement('div');
@@ -4933,6 +5061,17 @@
     for (const { q, part, box } of overflowBoxesToRemeasure) {
       const h = Math.ceil(box.getBoundingClientRect().height) + 2;
       qPartHeights.set(`${q.id}::p${part.partIdx}`, h);
+    }
+    if (measureCache && autoSplitQs.length) {
+      for (const { q, parts } of autoSplitQs) {
+        const bk = getQuestionMeasureCacheKey(q);
+        if (bk) {
+          measureCache.autoPartsByKey.set(bk, {
+            parts,
+            heights: parts.map(p => qPartHeights.get(`${q.id}::p${p.partIdx}`) || 60)
+          });
+        }
+      }
     }
 
     // 对拆分图间后仍超出单页高度的单张超长图，自动触发空白带切分
@@ -4953,7 +5092,7 @@
           if (normalizeSplitPoints(q.imageSplits?.[imgIdx]).length > 0) continue;
           const origSrc = im.getAttribute('src') || '';
           if (origSrc) {
-            scheduleAutoSplitSingleTallImage(q, imgIdx, origSrc, maxSinglePageUsableH, itemW);
+            scheduleAutoSplitSingleTallImage(q, imgIdx, origSrc, maxSinglePageUsableH, itemW, ph);
           }
         }
       }
@@ -4983,14 +5122,14 @@
     }
 
     stage.innerHTML = '';
-    return { padPx, contentW, colW, headerH, footerH, qHeights, qPartsMap, qPartHeights, answerTitleH, answerHeadingText, answerItems };
+    return { padPx, contentW, colW, headerH, footerH, baseUsableH, qHeights, qPartsMap, qPartHeights, answerTitleH, answerHeadingText, answerItems };
   }
 
   function paginateDocument(doc, measureCache = null) {
     const m = measureDocItems(doc, measureCache);
     const isTwoCol = state.layout.columns === 2;
     const gap = state.layout.gapPx;
-    const baseUsableH = A4_H - m.padPx * 2 - m.footerH;
+    const baseUsableH = m.baseUsableH;
 
     const pages = [];
     let curPage = null;
@@ -5198,9 +5337,8 @@
     const heights = info.meta.qHeights;
     const isTwoCol = state.layout.columns === 2;
     const gap = state.layout.gapPx;
-    const padPx = info.meta.padPx;
-    const usableFirst = Math.max(200, A4_H - padPx * 2 - info.meta.footerH - info.meta.headerH);
-    const usableNext = Math.max(200, A4_H - padPx * 2 - info.meta.footerH);
+    const usableNext = Math.max(200, info.meta.baseUsableH);
+    const usableFirst = Math.max(200, usableNext - info.meta.headerH);
 
     // 将属于同一大题的多个小题合并为不可拆分的原子单元，确保重排后始终相邻且保持小题原序
     const units = buildPackingUnits(doc.questions, heights, gap);
@@ -5249,8 +5387,14 @@
             remH -= (picked.h + extra);
             placedInCol++;
           } else if (placedInCol === 0) {
-            // 当前栏为空却没有任何单元可完全放入：优先放最短的单元（或整组大题连续跨栏/跨页，绝不拆散小题）
-            const fallbackIdx = remaining.length - 1;
+            // 当前栏为空却没有任何单元可完全放入：优先选非通栏的最短单元，避免打断双栏结构
+            let fallbackIdx = -1;
+            if (isTwoCol) {
+              for (let k = remaining.length - 1; k >= 0; k--) {
+                if (!remaining[k].spanFull) { fallbackIdx = k; break; }
+              }
+            }
+            if (fallbackIdx === -1) fallbackIdx = remaining.length - 1;
             const [picked] = remaining.splice(fallbackIdx, 1);
             ordered.push(...picked.items);
             break;
@@ -5265,12 +5409,16 @@
     return ordered;
   }
 
-  function optimizePacking() {
+  async function optimizePacking() {
     if (state.questions.length < 2) {
       notify('至少需要 2 道题才能进行智能紧凑重排', 'info');
       return;
     }
     const doc = { title: state.title, subtitle: state.subtitle, questions: state.questions };
+    await ensureAllImageDimensionsLoaded([doc]);
+    await prewarmCroppedImagesForDocs([doc]);
+    await ensureOverflowingTallImagesSplit([doc]);
+
     const before = paginateDocument(doc);
     const beforePages = before.pages.length;
     const beforeAvg = Math.round(before.pages.reduce((s, p) => s + p.utilization, 0) / Math.max(1, beforePages));
@@ -5332,10 +5480,14 @@
       ? `正在为全部 ${totalStudents} 名学生应用「${reasonLabel}」并智能重排…`
       : `正在为全部 ${totalStudents} 名学生智能重排…`;
 
-    showBusyOverlay(busyTitle, `0 / ${totalStudents} · 正在计算排版…`, 2);
+    showBusyOverlay(busyTitle, `0 / ${totalStudents} · 正在读取全班图片尺寸与裁剪缓存…`, 2);
     await yieldFrame();
 
     try {
+      await ensureAllImageDimensionsLoaded(activeDocs);
+      await prewarmCroppedImagesForDocs(activeDocs);
+      await ensureOverflowingTallImagesSplit(activeDocs);
+
       const measureCache = createBatchMeasureCache();
       let beforePages = 0;
       let afterPages = 0;
@@ -5979,8 +6131,9 @@
     }
 
     try {
-      showBusyOverlay(`正在整理 ${activeDocs.length} 名学生的排版数据…`, '准备配图与裁剪缓存…', 4);
+      showBusyOverlay(`正在整理 ${activeDocs.length} 名学生的排版数据…`, '读取图片尺寸与准备裁剪缓存…', 4);
       await yieldFrame();
+      await ensureAllImageDimensionsLoaded(activeDocs);
       await prewarmCroppedImagesForDocs(activeDocs);
 
       // 跨学生去重共享图片并以二进制 Blob 分片上传（彻底避免大字符串 JSON.stringify 触发 Invalid string length）
