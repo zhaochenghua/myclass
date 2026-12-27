@@ -912,6 +912,16 @@
   color: #0f172a;
 }
 
+.mb-q-no.is-cont {
+  font-weight: 600;
+  font-size: 0.86em;
+  color: #475569;
+}
+
+.mb-split-img-slot {
+  margin: 2px 0;
+}
+
 .mb-q-meta {
   font-size: 0.8em;
   color: #4b5563;
@@ -1663,6 +1673,150 @@ body.mb-is-q-dragging * {
   width: auto;
 }
 
+/* 长图跨页/跨栏拆分弹窗 */
+.mb-split-modal-card {
+  width: min(760px, calc(100vw - 1.5rem));
+  max-height: calc(100vh - 1.5rem);
+  display: flex;
+  flex-direction: column;
+}
+
+.mb-split-stage {
+  position: relative;
+  flex: 1;
+  min-height: 240px;
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 14px 12px;
+  border-radius: 10px;
+  background:
+    repeating-conic-gradient(rgba(255, 255, 255, 0.06) 0% 25%, rgba(255, 255, 255, 0.02) 0% 50%)
+    50% / 16px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mb-split-canvas-wrap {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+  border-radius: 3px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.48);
+  touch-action: none;
+}
+
+.mb-split-canvas-wrap img {
+  display: block;
+  max-width: min(640px, calc(100vw - 5rem));
+  width: auto;
+  height: auto;
+  background: #ffffff;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mb-split-bands-layer,
+.mb-split-lines-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mb-split-lines-layer {
+  pointer-events: auto;
+}
+
+.mb-split-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: rgba(16, 185, 129, 0.16);
+  border-top: 1px dotted rgba(16, 185, 129, 0.45);
+  border-bottom: 1px dotted rgba(16, 185, 129, 0.45);
+  pointer-events: none;
+}
+
+.mb-split-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 24px;
+  transform: translateY(-50%);
+  cursor: ns-resize;
+  touch-action: none;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+}
+
+.mb-split-line::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 0;
+  border-top: 2px dashed #10b981;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
+}
+
+.mb-split-line.is-dragging::before {
+  border-top-color: #f59e0b;
+}
+
+.mb-split-pill {
+  position: relative;
+  margin-left: auto;
+  margin-right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #0f1f27;
+  border: 1px solid #65f0c8;
+  color: #e6fff8;
+  font-size: 11px;
+  line-height: 1.3;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+}
+
+.mb-split-pill button {
+  padding: 0 3px;
+  border: 0;
+  border-radius: 3px;
+  background: rgba(255, 107, 107, 0.24);
+  color: #ffb3b3;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.1;
+  cursor: pointer;
+}
+
+.mb-split-pill button:hover {
+  background: rgba(255, 107, 107, 0.48);
+  color: #fff;
+}
+
+.mb-split-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: 0.55rem;
+}
+
+.mb-split-toolbar .btn-secondary {
+  width: auto;
+}
+
 /* ---- 移动端适配 ---- */
 @media (max-width: 960px) {
   .mb-mobile-switch {
@@ -1790,6 +1944,7 @@ body.mb-is-q-dragging * {
   .mb-img-actions,
   .mb-drag-ghost,
   #mbCropModal,
+  #mbSplitModal,
   #mbBusyOverlay {
     display: none !important;
   }
