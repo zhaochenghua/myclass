@@ -392,6 +392,78 @@
     return labels.join('/');
   }
 
+  function normalizeRichFingerprint(html) {
+    const raw = String(html || '').trim();
+    if (!raw) return '';
+    const imgSrcs = [];
+    const imgRe = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+    let m;
+    while ((m = imgRe.exec(raw))) {
+      const src = (m[1] ?? m[2] ?? m[3] ?? '').replace(/&amp;/gi, '&').trim();
+      if (src) imgSrcs.push(src);
+    }
+    const text = stripText(raw)
+      .replace(/[\s\u00a0]+/g, '')
+      .replace(/[；;，,。\.、：:（）()\[\]【】]/g, '')
+      .toLowerCase();
+    return `${text}|imgs:${imgSrcs.join(',')}`;
+  }
+
+  function extractRichMeta(html) {
+    const raw = String(html || '').trim();
+    const imgSrcs = [];
+    const imgRe = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+    let m;
+    while ((m = imgRe.exec(raw))) {
+      const src = (m[1] ?? m[2] ?? m[3] ?? '').replace(/&amp;/gi, '&').trim();
+      if (src) imgSrcs.push(src);
+    }
+    const text = stripText(raw)
+      .replace(/[\s\u00a0]+/g, '')
+      .replace(/[；;，,。\.、：:]/g, '')
+      .toLowerCase();
+    return { text, imgSrcs, fp: normalizeRichFingerprint(raw) };
+  }
+
+  function richContains(outerHtml, innerHtml) {
+    const outer = extractRichMeta(outerHtml);
+    const inner = extractRichMeta(innerHtml);
+    if (!inner.text && !inner.imgSrcs.length) return true;
+    if (!outer.text && !outer.imgSrcs.length) return false;
+    if (outer.fp && outer.fp === inner.fp) return true;
+    const textOk = !inner.text || (Boolean(outer.text) && outer.text.includes(inner.text));
+    const imgsOk = inner.imgSrcs.every(src => outer.imgSrcs.includes(src));
+    return textOk && imgsOk;
+  }
+
+  function dedupRichList(list) {
+    const out = [];
+    const seen = new Set();
+    for (const item of Array.isArray(list) ? list : []) {
+      const cleaned = compactAnswerHtml(item);
+      if (!cleaned || !hasRichOptionHtml(cleaned)) continue;
+      const fp = normalizeRichFingerprint(cleaned);
+      if (fp && seen.has(fp)) continue;
+      if (fp) seen.add(fp);
+      out.push(cleaned);
+    }
+    return out;
+  }
+
+  function collectNodeAliases(node) {
+    const ids = [];
+    const push = v => {
+      const s = String(v ?? '').trim();
+      if (s && s !== '0' && !ids.includes(s)) ids.push(s);
+    };
+    push(node?.question_id);
+    push(node?.id);
+    push(node?.paper_question?.id);
+    push(node?.paper_question?.question?.id);
+    push(node?.question?.id);
+    return ids;
+  }
+
   function extractDirectAnswersFromNode(node) {
     const pq = node?.paper_question || {};
     const q = pq.question || node?.question || {};
@@ -405,8 +477,9 @@
     else if (q.answer) pushRaw(q.answer);
     if (!list.length && Array.isArray(pq.answers)) pq.answers.forEach(pushRaw);
     if (!list.length && (pq.answer || pq.right_answer)) pushRaw(pq.answer || pq.right_answer);
+    if (!list.length && Array.isArray(node?.answers)) node.answers.forEach(pushRaw);
     if (!list.length && (node?.answer || node?.right_answer)) pushRaw(node.answer || node.right_answer);
-    return list;
+    return dedupRichList(list);
   }
 
   function extractDirectAnalysesFromNode(node) {
@@ -421,7 +494,9 @@
     if (Array.isArray(q.analyses)) q.analyses.forEach(pushRaw);
     else if (q.analysis) pushRaw(q.analysis);
     if (!list.length && Array.isArray(pq.analyses)) pq.analyses.forEach(pushRaw);
-    return list;
+    if (!list.length && Array.isArray(node?.analyses)) node.analyses.forEach(pushRaw);
+    if (!list.length && node?.analysis) pushRaw(node.analysis);
+    return dedupRichList(list);
   }
 
   function formatSubQuestionLabel(rawTitle, parentTitle, fallbackIdx) {
@@ -435,6 +510,18 @@
     return label;
   }
 
+  function getChildSourceGroups(cur) {
+    const groups = [];
+    const pushArr = arr => {
+      if (Array.isArray(arr) && arr.length > 0 && !groups.includes(arr)) groups.push(arr);
+    };
+    pushArr(cur?.children);
+    pushArr(cur?.paper_question?.sub_questions);
+    pushArr(cur?.paper_question?.question?.sub_questions);
+    pushArr(cur?.question?.sub_questions);
+    return groups;
+  }
+
   function extractCompositeAnswerAndAnalysis(rootNode, distMap = {}) {
     const parentTitle = String(rootNode?.question_title || rootNode?.paper_question?.name || '').trim();
     const rootQid = String(rootNode?.question_id || rootNode?.paper_question?.id || rootNode?.paper_question?.question?.id || '').trim();
@@ -442,66 +529,174 @@
     const rootAnswers = extractDirectAnswersFromNode(rootNode);
     const rootAnalyses = extractDirectAnalysesFromNode(rootNode);
 
-    // 递归提取组合题所有子题（支持 node.children、paper_question.sub_questions、question.sub_questions）
-    const subAnswers = [];
-    const subAnalyses = [];
-    const seenSubKeys = new Set();
-    let subSeq = 0;
+    const rootAliases = new Set(collectNodeAliases(rootNode));
 
-    function walkSubs(cur) {
-      const childSources = [
-        ...(Array.isArray(cur?.children) ? cur.children : []),
-        ...(Array.isArray(cur?.paper_question?.sub_questions) ? cur.paper_question.sub_questions : []),
-        ...(Array.isArray(cur?.paper_question?.question?.sub_questions) ? cur.paper_question.question.sub_questions : []),
-        ...(Array.isArray(cur?.question?.sub_questions) ? cur.question.sub_questions : [])
-      ];
-      for (const sub of childSources) {
-        if (!sub || typeof sub !== 'object') continue;
-        const subQid = String(sub.question_id || sub.paper_question?.id || sub.paper_question?.question?.id || sub.id || '').trim();
-        const subRawTitle = String(sub.question_title || sub.paper_question?.name || sub.name || sub.title || '').trim();
-        const dedupKey = subQid || `${subRawTitle}#${subSeq}`;
-        const hasGrandChildren = (Array.isArray(sub.children) && sub.children.length > 0)
-          || (Array.isArray(sub.paper_question?.sub_questions) && sub.paper_question.sub_questions.length > 0)
-          || (Array.isArray(sub.question?.sub_questions) && sub.question.sub_questions.length > 0);
+    function extractSubSlotsFromNode(sub, curParentTitle, seq, visitedIds) {
+      const aliases = collectNodeAliases(sub);
+      if (aliases.length && aliases.some(id => visitedIds.has(id))) {
+        return { answers: [], analyses: [] };
+      }
+      aliases.forEach(id => visitedIds.add(id));
 
-        if (!seenSubKeys.has(dedupKey)) {
-          seenSubKeys.add(dedupKey);
-          subSeq += 1;
-          const label = formatSubQuestionLabel(subRawTitle, parentTitle, subSeq);
-          let ansList = extractDirectAnswersFromNode(sub);
-          if (!ansList.length && subQid && distMap[subQid]) {
-            const distAns = extractDistributeRightAnswer(distMap[subQid]);
-            if (distAns) ansList = [escapeHtml(distAns)];
-          }
-          if (ansList.length) {
-            subAnswers.push({ label, html: ansList.join(' / ') });
-          }
-          const anaList = extractDirectAnalysesFromNode(sub);
-          if (anaList.length) {
-            subAnalyses.push({ label, html: anaList.join('<br>') });
+      const subQid = String(sub.question_id || sub.paper_question?.id || sub.paper_question?.question?.id || sub.id || '').trim();
+      const subRawTitle = String(sub.question_title || sub.paper_question?.name || sub.name || sub.title || '').trim();
+      const label = formatSubQuestionLabel(subRawTitle, curParentTitle, seq);
+
+      let directAnsList = extractDirectAnswersFromNode(sub);
+      const directAnaList = extractDirectAnalysesFromNode(sub);
+      const childGroups = getChildSourceGroups(sub);
+
+      if (!directAnsList.length && subQid && distMap[subQid]) {
+        const distAns = extractDistributeRightAnswer(distMap[subQid]);
+        if (distAns) directAnsList = [escapeHtml(distAns)];
+      }
+
+      const nested = childGroups.length
+        ? extractFromGroups(childGroups, subRawTitle || curParentTitle, new Set(visitedIds))
+        : { answers: [], analyses: [] };
+
+      let answers = [];
+      if (directAnsList.length) {
+        const directHtml = directAnsList.join(' / ');
+        const extraNested = nested.answers.filter(item => !richContains(directHtml, item.html));
+        if (!extraNested.length) {
+          answers = [{ label, html: directHtml }];
+        } else if (nested.answers.length && richContains(nested.answers.map(x => x.html).join(' '), directHtml)) {
+          answers = nested.answers;
+        } else {
+          answers = [{ label, html: directHtml }, ...extraNested];
+        }
+      } else if (nested.answers.length) {
+        answers = nested.answers;
+      }
+
+      let analyses = [];
+      if (directAnaList.length) {
+        const directHtml = directAnaList.join('<br>');
+        const extraNested = nested.analyses.filter(item => !richContains(directHtml, item.html));
+        if (!extraNested.length) {
+          analyses = [{ label, html: directHtml }];
+        } else if (nested.analyses.length && richContains(nested.analyses.map(x => x.html).join(' '), directHtml)) {
+          analyses = nested.analyses;
+        } else {
+          analyses = [{ label, html: directHtml }, ...extraNested];
+        }
+      } else if (nested.analyses.length) {
+        analyses = nested.analyses;
+      }
+
+      return { answers, analyses };
+    }
+
+    // 按优先级遍历子题来源（children -> paper_question.sub_questions -> question.sub_questions），
+    // 避免同一小题在 children 与 sub_questions 中因 ID 不同被重复提取两遍；仅在前一来源缺失时用后续来源补齐空缺槽位
+    function extractFromGroups(groups, curParentTitle, baseVisitedIds) {
+      let bestSlots = null;
+      for (const group of groups) {
+        const visited = new Set(baseVisitedIds);
+        const slots = [];
+        let seq = 0;
+        for (const sub of group) {
+          if (!sub || typeof sub !== 'object') continue;
+          seq += 1;
+          slots.push(extractSubSlotsFromNode(sub, curParentTitle, seq, visited));
+        }
+        const hasAnyAns = slots.some(s => s.answers.length > 0);
+        const hasAnyAna = slots.some(s => s.analyses.length > 0);
+        if (!bestSlots) {
+          if (hasAnyAns || hasAnyAna) bestSlots = slots;
+          continue;
+        }
+        // 仅在同题数且存在未提取到答案/解析的空槽位时按位补全
+        if (slots.length === bestSlots.length) {
+          for (let i = 0; i < bestSlots.length; i++) {
+            if (!bestSlots[i].answers.length && slots[i].answers.length) {
+              bestSlots[i].answers = slots[i].answers;
+            }
+            if (!bestSlots[i].analyses.length && slots[i].analyses.length) {
+              bestSlots[i].analyses = slots[i].analyses;
+            }
           }
         }
-        if (hasGrandChildren) walkSubs(sub);
+        if (bestSlots.every(s => s.answers.length > 0)) break;
       }
-    }
-    walkSubs(rootNode);
 
-    // 汇总答案：优先保留所有可用部分（即使组合题只有部分小题有答案也会展示！）
+      const rawAnswers = bestSlots ? bestSlots.flatMap(s => s.answers) : [];
+      const rawAnalyses = bestSlots ? bestSlots.flatMap(s => s.analyses) : [];
+
+      const dedupSubs = items => {
+        const out = [];
+        const seenLabelFp = new Set();
+        const seenHeavyFp = new Set();
+        let collapsedHeavy = false;
+        for (const it of items) {
+          const fp = normalizeRichFingerprint(it.html);
+          if (!fp) {
+            out.push(it);
+            continue;
+          }
+          const hasImg = /<img\b/i.test(it.html);
+          const isHeavy = hasImg || stripText(it.html).length >= 24;
+          if (isHeavy && seenHeavyFp.has(fp)) {
+            collapsedHeavy = true;
+            continue;
+          }
+          const labelKey = `${String(it.label || '').trim()}::${fp}`;
+          if (seenLabelFp.has(labelKey)) continue;
+          seenLabelFp.add(labelKey);
+          if (isHeavy) seenHeavyFp.add(fp);
+          out.push(it);
+        }
+        // 若多个小题重复挂载了同一张大题总答案图/长答案，折叠后只保留 1 份且去掉误导性的 "(1)" 前缀
+        if (collapsedHeavy && out.length === 1) {
+          return [{ label: '', html: out[0].html }];
+        }
+        return out;
+      };
+
+      return {
+        answers: dedupSubs(rawAnswers),
+        analyses: dedupSubs(rawAnalyses)
+      };
+    }
+
+    const rootGroups = getChildSourceGroups(rootNode);
+    const { answers: subAnswers, analyses: subAnalyses } = rootGroups.length
+      ? extractFromGroups(rootGroups, parentTitle, rootAliases)
+      : { answers: [], analyses: [] };
+
+    // 汇总答案：优先保留所有可用部分（即使组合题只有部分小题有答案也会展示），并彻底消除父子重复
     let finalAnswer = '';
     if (subAnswers.length) {
-      const hasMedia = subAnswers.some(s => /<(?:img|svg|table|br)\b/i.test(s.html));
-      const allShort = !hasMedia && subAnswers.every(s => stripText(s.html).length <= 16);
-      const subCombined = subAnswers
-        .map(s => `${escapeHtml(s.label)} ${s.html}`)
-        .join(allShort ? '；' : '<br>');
+      const rootCombined = rootAnswers.join(' / ');
+      const formatSubList = list => {
+        const hasMedia = list.some(s => /<(?:img|svg|table|br)\b/i.test(s.html));
+        const allShort = !hasMedia && list.every(s => stripText(s.html).length <= 16);
+        return {
+          allShort,
+          html: list.map(s => (s.label ? `${escapeHtml(s.label)} ${s.html}` : s.html)).join(allShort ? '；' : '<br>')
+        };
+      };
+
       if (rootAnswers.length) {
-        const rootText = stripText(rootAnswers.join(' '));
-        const subText = stripText(subCombined);
-        finalAnswer = rootText && subText && rootText.includes(subText)
-          ? rootAnswers.join(' / ')
-          : `${rootAnswers.join(' / ')}${allShort && stripText(rootAnswers.join('')).length <= 16 ? '；' : '<br>'}${subCombined}`;
+        const allSubsInRoot = subAnswers.every(s => richContains(rootCombined, s.html));
+        const rootInSubs = richContains(subAnswers.map(s => s.html).join(' '), rootCombined);
+        if (allSubsInRoot) {
+          finalAnswer = rootCombined;
+        } else if (rootInSubs) {
+          finalAnswer = formatSubList(subAnswers).html;
+        } else {
+          const extraSubs = subAnswers.filter(s => !richContains(rootCombined, s.html));
+          if (!extraSubs.length) {
+            finalAnswer = rootCombined;
+          } else {
+            const subFmt = formatSubList(extraSubs);
+            const sep = subFmt.allShort && stripText(rootCombined).length <= 16 ? '；' : '<br>';
+            finalAnswer = `${rootCombined}${sep}${subFmt.html}`;
+          }
+        }
       } else {
-        finalAnswer = subCombined;
+        finalAnswer = formatSubList(subAnswers).html;
       }
     } else if (rootAnswers.length) {
       finalAnswer = rootAnswers.join(' / ');
@@ -513,8 +708,24 @@
 
     let finalAnalysis = '';
     if (subAnalyses.length) {
-      const subAnaCombined = subAnalyses.map(s => `${escapeHtml(s.label)} ${s.html}`).join('<br>');
-      finalAnalysis = rootAnalyses.length ? `${rootAnalyses.join('<br>')}<br>${subAnaCombined}` : subAnaCombined;
+      const fmtAna = list => list.map(s => (s.label ? `${escapeHtml(s.label)} ${s.html}` : s.html)).join('<br>');
+      const rootAnaCombined = rootAnalyses.join('<br>');
+      if (rootAnalyses.length) {
+        const allSubsInRoot = subAnalyses.every(s => richContains(rootAnaCombined, s.html));
+        const rootInSubs = richContains(subAnalyses.map(s => s.html).join(' '), rootAnaCombined);
+        if (allSubsInRoot) {
+          finalAnalysis = rootAnaCombined;
+        } else if (rootInSubs) {
+          finalAnalysis = fmtAna(subAnalyses);
+        } else {
+          const extraSubs = subAnalyses.filter(s => !richContains(rootAnaCombined, s.html));
+          finalAnalysis = extraSubs.length
+            ? `${rootAnaCombined}<br>${fmtAna(extraSubs)}`
+            : rootAnaCombined;
+        }
+      } else {
+        finalAnalysis = fmtAna(subAnalyses);
+      }
     } else if (rootAnalyses.length) {
       finalAnalysis = rootAnalyses.join('<br>');
     }
@@ -2972,7 +3183,9 @@
       const cleanAns = compactAnswerHtml(q.answer);
       const cleanAna = compactAnswerHtml(q.analysisHtml);
       if (cleanAns) parts.push(`<strong>答案：</strong>${cleanAns}`);
-      if (state.layout.showAnalysis && cleanAna) parts.push(`<strong>解析：</strong>${cleanAna}`);
+      if (state.layout.showAnalysis && cleanAna && !(cleanAns && richContains(cleanAns, cleanAna))) {
+        parts.push(`<strong>解析：</strong>${cleanAna}`);
+      }
       if (parts.length) inlineAnsHtml = `<div class="mb-q-answer">${parts.join('<br>')}</div>`;
     }
 
@@ -3567,7 +3780,9 @@
           const cleanAna = compactAnswerHtml(q.analysisHtml);
           if (cleanAns) parts.push(`<strong>${displayNo}.</strong> ${cleanAns}`);
           else parts.push(`<strong>${displayNo}.</strong>`);
-          if (state.layout.showAnalysis && cleanAna) parts.push(`<span style="color:#4b5563">（解析：${cleanAna}）</span>`);
+          if (state.layout.showAnalysis && cleanAna && !(cleanAns && richContains(cleanAns, cleanAna))) {
+            parts.push(`<span style="color:#4b5563">（解析：${cleanAna}）</span>`);
+          }
           itemEl.innerHTML = parts.join(' ');
           applyAnswerKeyImageSizing(itemEl, ansColW, q, maxAnsH);
           stage.appendChild(itemEl);
