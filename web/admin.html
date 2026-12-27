@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>管理后台 - 上课投屏平台</title>
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./admin.css?v=20261226-dlux1">
+  <link rel="stylesheet" href="./admin.css?v=20261227-cjacc1">
   <link rel="stylesheet" href="./mistakeBook.css?v=20261227-mb20">
 </head>
 <body>
@@ -404,6 +404,37 @@
               <button type="submit" class="btn-primary">保存修改</button>
             </form>
           </div>
+
+          <!-- 晨计平台账号管理 -->
+          <div class="account-card">
+            <div class="account-card-head">
+              <h2>晨计平台账号</h2>
+              <span class="account-status-badge" id="chenjiBindBadge">加载中…</span>
+            </div>
+            <p class="class-help" style="margin:0 0 0.85rem">按当前教师账号加密保存，用于错题集打印、班级导入与从晨计生成讲评课件。</p>
+            <form id="chenjiAccountForm">
+              <label>
+                <span>晨计账号 / 手机号</span>
+                <input type="text" id="accountChenjiUsername" required maxlength="100" autocomplete="off" placeholder="输入晨计登录账号或手机号">
+              </label>
+              <label>
+                <span>晨计密码</span>
+                <div class="account-pw-row">
+                  <input type="password" id="accountChenjiPassword" required maxlength="200" autocomplete="off" placeholder="输入晨计登录密码">
+                  <button type="button" class="btn-secondary btn-sm" id="toggleAccountChenjiPw" aria-label="显示或隐藏晨计密码">显示</button>
+                </div>
+              </label>
+              <p class="class-help" id="accountChenjiInfo" hidden></p>
+              <p class="form-error" id="accountChenjiError" hidden></p>
+              <div class="account-chenji-actions">
+                <button type="submit" class="btn-primary" id="saveAccountChenjiBtn">保存晨计账号</button>
+                <div class="account-chenji-subactions">
+                  <button type="button" class="btn-secondary" id="testAccountChenjiBtn">测试连接并保存</button>
+                  <button type="button" class="btn-danger" id="clearAccountChenjiBtn" hidden>清除绑定</button>
+                </div>
+              </div>
+            </form>
+          </div>
         </div>
       </div>
     </section>
@@ -451,6 +482,6 @@
 
   <script src="./studentRoster.js?v=20260919a"></script>
   <script src="./mistakeBook.js?v=20261227-mb24"></script>
-  <script src="./admin.js?v=20261226-bdel1"></script>
+  <script src="./admin.js?v=20261227-cjacc1"></script>
 </body>
 </html>

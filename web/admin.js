@@ -87,6 +87,13 @@ async function bootstrap() {
 
 function showLogin() {
   window.MyClassMistakeBook?.reset();
+  if ($('#accountChenjiUsername')) $('#accountChenjiUsername').value = '';
+  if ($('#accountChenjiPassword')) {
+    $('#accountChenjiPassword').value = '';
+    $('#accountChenjiPassword').type = 'password';
+  }
+  if ($('#toggleAccountChenjiPw')) $('#toggleAccountChenjiPw').textContent = '显示';
+  setChenjiBindBadge(false);
   fontRequest++;
   fontItems = [];
   fontSupported = false;
@@ -491,7 +498,204 @@ function loadProfile() {
   if (currentUser) {
     $('#profileUsername').value = currentUser.username;
   }
+  loadChenjiAccountSettings();
 }
+
+// --- 账户设置：晨计平台账号密码管理 ---
+let chenjiAccountBusy = false;
+
+function setChenjiBindBadge(bound, accountText = '') {
+  const badge = $('#chenjiBindBadge');
+  const clearBtn = $('#clearAccountChenjiBtn');
+  if (badge) {
+    badge.textContent = bound ? '已绑定' : '未绑定';
+    badge.classList.toggle('is-bound', Boolean(bound));
+    badge.title = bound && accountText ? `当前已绑定晨计账号：${accountText}` : '尚未绑定晨计账号';
+  }
+  if (clearBtn) clearBtn.hidden = !bound;
+}
+
+async function loadChenjiAccountSettings() {
+  const accInput = $('#accountChenjiUsername');
+  const pwInput = $('#accountChenjiPassword');
+  const infoEl = $('#accountChenjiInfo');
+  const errEl = $('#accountChenjiError');
+  const toggleBtn = $('#toggleAccountChenjiPw');
+  if (!accInput || !pwInput) return;
+
+  if (errEl) errEl.hidden = true;
+  if (infoEl) infoEl.hidden = true;
+  pwInput.type = 'password';
+  if (toggleBtn) toggleBtn.textContent = '显示';
+
+  if (!token) {
+    setChenjiBindBadge(false);
+    return;
+  }
+  try {
+    const res = await fetch(`${API_BASE}/chenji/credentials`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (res.status === 428) {
+      accInput.value = '';
+      pwInput.value = '';
+      setChenjiBindBadge(false);
+      return;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `读取晨计账号失败（HTTP ${res.status}）`);
+    accInput.value = data.account || '';
+    pwInput.value = data.password || '';
+    setChenjiBindBadge(Boolean(data.account), data.account || '');
+  } catch (err) {
+    setChenjiBindBadge(false);
+    if (errEl) {
+      errEl.textContent = err.message || '读取晨计账号失败';
+      errEl.hidden = false;
+    }
+  }
+}
+
+$('#toggleAccountChenjiPw')?.addEventListener('click', () => {
+  const pwInput = $('#accountChenjiPassword');
+  const btn = $('#toggleAccountChenjiPw');
+  if (!pwInput || !btn) return;
+  const showing = pwInput.type === 'text';
+  pwInput.type = showing ? 'password' : 'text';
+  btn.textContent = showing ? '显示' : '隐藏';
+});
+
+async function saveChenjiCredentialsToServer(account, password) {
+  const data = await apiPut('/chenji/credentials', { account, password });
+  setChenjiBindBadge(true, data.account || account);
+  window.MyClassMistakeBook?.reset?.();
+  return data;
+}
+
+$('#chenjiAccountForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (chenjiAccountBusy) return;
+  const account = $('#accountChenjiUsername').value.trim();
+  const password = $('#accountChenjiPassword').value;
+  const errEl = $('#accountChenjiError');
+  const infoEl = $('#accountChenjiInfo');
+  errEl.hidden = true;
+  infoEl.hidden = true;
+
+  if (!account || !password) {
+    errEl.textContent = '请输入完整的晨计账号和密码';
+    errEl.hidden = false;
+    return;
+  }
+
+  chenjiAccountBusy = true;
+  const saveBtn = $('#saveAccountChenjiBtn');
+  const testBtn = $('#testAccountChenjiBtn');
+  const clearBtn = $('#clearAccountChenjiBtn');
+  saveBtn.disabled = true;
+  if (testBtn) testBtn.disabled = true;
+  if (clearBtn) clearBtn.disabled = true;
+  saveBtn.textContent = '保存中…';
+  try {
+    await saveChenjiCredentialsToServer(account, password);
+    infoEl.textContent = `已加密保存晨计账号「${account}」，错题集打印、班级导入与晨计课件将自动使用该账号。`;
+    infoEl.hidden = false;
+    toast('晨计账号和密码已保存', 'success');
+  } catch (err) {
+    errEl.textContent = err.message || '保存晨计账号失败';
+    errEl.hidden = false;
+  } finally {
+    chenjiAccountBusy = false;
+    saveBtn.disabled = false;
+    if (testBtn) testBtn.disabled = false;
+    if (clearBtn) clearBtn.disabled = false;
+    saveBtn.textContent = '保存晨计账号';
+  }
+});
+
+$('#testAccountChenjiBtn')?.addEventListener('click', async () => {
+  if (chenjiAccountBusy) return;
+  const account = $('#accountChenjiUsername').value.trim();
+  const password = $('#accountChenjiPassword').value;
+  const errEl = $('#accountChenjiError');
+  const infoEl = $('#accountChenjiInfo');
+  errEl.hidden = true;
+  infoEl.hidden = true;
+
+  if (!account || !password) {
+    errEl.textContent = '请先输入晨计账号和密码再测试连接';
+    errEl.hidden = false;
+    return;
+  }
+
+  chenjiAccountBusy = true;
+  const saveBtn = $('#saveAccountChenjiBtn');
+  const testBtn = $('#testAccountChenjiBtn');
+  const clearBtn = $('#clearAccountChenjiBtn');
+  saveBtn.disabled = true;
+  testBtn.disabled = true;
+  if (clearBtn) clearBtn.disabled = true;
+  testBtn.textContent = '验证中…';
+  try {
+    const { loginChenjiDirectly } = await import('./ios/js/chenji.mjs?v=20261226-cjfix1');
+    const session = await loginChenjiDirectly(account, password);
+    await saveChenjiCredentialsToServer(account, password);
+    const teacherName = session?.userName ? `（${session.userName}）` : '';
+    infoEl.textContent = `验证成功${teacherName}！已加密保存晨计账号「${account}」。`;
+    infoEl.hidden = false;
+    toast(`晨计连接验证成功${teacherName}并已保存`, 'success');
+  } catch (err) {
+    errEl.textContent = err?.message || '连接晨计验证失败，请检查账号密码或当前设备网络';
+    errEl.hidden = false;
+  } finally {
+    chenjiAccountBusy = false;
+    saveBtn.disabled = false;
+    testBtn.disabled = false;
+    if (clearBtn) clearBtn.disabled = false;
+    testBtn.textContent = '测试连接并保存';
+  }
+});
+
+$('#clearAccountChenjiBtn')?.addEventListener('click', async () => {
+  if (chenjiAccountBusy) return;
+  if (!confirm('确定清除当前教师账号下保存的晨计用户名和密码吗？')) return;
+  const errEl = $('#accountChenjiError');
+  const infoEl = $('#accountChenjiInfo');
+  errEl.hidden = true;
+  infoEl.hidden = true;
+
+  chenjiAccountBusy = true;
+  const saveBtn = $('#saveAccountChenjiBtn');
+  const testBtn = $('#testAccountChenjiBtn');
+  const clearBtn = $('#clearAccountChenjiBtn');
+  saveBtn.disabled = true;
+  if (testBtn) testBtn.disabled = true;
+  clearBtn.disabled = true;
+  clearBtn.textContent = '清除中…';
+  try {
+    await apiDelete('/chenji/credentials');
+    $('#accountChenjiUsername').value = '';
+    $('#accountChenjiPassword').value = '';
+    $('#accountChenjiPassword').type = 'password';
+    if ($('#toggleAccountChenjiPw')) $('#toggleAccountChenjiPw').textContent = '显示';
+    setChenjiBindBadge(false);
+    window.MyClassMistakeBook?.reset?.();
+    infoEl.textContent = '已清除当前账号绑定的晨计凭据。';
+    infoEl.hidden = false;
+    toast('已清除晨计账号绑定', 'info');
+  } catch (err) {
+    errEl.textContent = err.message || '清除绑定失败';
+    errEl.hidden = false;
+  } finally {
+    chenjiAccountBusy = false;
+    saveBtn.disabled = false;
+    if (testBtn) testBtn.disabled = false;
+    clearBtn.disabled = false;
+    clearBtn.textContent = '清除绑定';
+  }
+});
 
 // --- Usage statistics (administrator only) ---
 function usageDate(time) { return new Date(time + 8 * 3600000).toISOString().slice(0, 10); }
