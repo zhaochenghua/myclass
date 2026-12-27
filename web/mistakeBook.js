@@ -10,8 +10,8 @@
   const MAX_STORED_OVERRIDES = 800;
 
   const DENSITY_PRESETS = {
-    ultra: { fontSize: 9, lineHeight: 1.24, gapPx: 4, marginMm: 7, imageScale: 84, defaultSpacePx: 0 },
-    compact: { fontSize: 9.5, lineHeight: 1.32, gapPx: 6, marginMm: 9, imageScale: 92, defaultSpacePx: 0 },
+    ultra: { fontSize: 9, lineHeight: 1.24, gapPx: 4, marginMm: 7, imageScale: 100, defaultSpacePx: 0 },
+    compact: { fontSize: 9.5, lineHeight: 1.32, gapPx: 6, marginMm: 9, imageScale: 100, defaultSpacePx: 0 },
     standard: { fontSize: 10.5, lineHeight: 1.46, gapPx: 11, marginMm: 12, imageScale: 100, defaultSpacePx: 24 },
     spacious: { fontSize: 11.5, lineHeight: 1.62, gapPx: 16, marginMm: 15, imageScale: 100, defaultSpacePx: 56 }
   };
@@ -4027,9 +4027,9 @@
       }
     }
 
-    // 每道题独立以本题内最宽的非行内图作为缩放基准（不跨题共享，避免某一道偏宽题把整份错题集的图都缩得过小）；
-    // 同时用 Math.max(qMaxW, safeColW) 防止像素本就小于栏宽的小图被强行放大失真
-    const refOrigW = Math.max(qMaxW, safeColW);
+    // 每道题独立以本题内最宽的非行内图作为缩放基准并将该最宽图宽度拉满当前栏宽（safeColW），
+    // 本题内其他图严格按原始尺寸等比缩放；仅对极小图标（< 栏宽 45%）限制最大放大倍率避免严重失真
+    const refOrigW = Math.max(qMaxW, Math.round(safeColW * 0.45));
     const unifiedRatio = (safeColW / Math.max(1, refOrigW)) * scale;
 
     for (const { img, imgIdx, deleted, dim, inlineSym } of entries) {
@@ -4686,8 +4686,8 @@
     for (const e of entries) {
       if (e.dim && !e.inlineSym && e.dim.w > maxW) maxW = e.dim.w;
     }
-    // 每题答案独立以本题答案内最宽图为准等比缩放（不跨题受其他偏宽题影响，也不放大超小原图）
-    const refOrigW = Math.max(maxW, safeColW);
+    // 每题答案独立以本题答案内最宽图为准拉满栏宽并让其他图等比缩放
+    const refOrigW = Math.max(maxW, Math.round(safeColW * 0.45));
     const ratio = (safeColW / Math.max(1, refOrigW)) * scale;
 
     for (const { img, dim, inlineSym } of entries) {
