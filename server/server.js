@@ -231,6 +231,34 @@ const upload = multer({
   }
 });
 
+const mistakeZipUploadRoot = path.join(tempRoot, 'mistake-book-zip-uploads');
+fs.mkdirSync(mistakeZipUploadRoot, { recursive: true });
+const mistakeZipUpload = multer({
+  dest: mistakeZipUploadRoot,
+  limits: {
+    fileSize: 32 * 1024 * 1024,
+    files: 2510,
+    fields: 16
+  }
+});
+
+function parseMistakeZipRequest(req, res, next) {
+  if (req.is('multipart/form-data')) {
+    mistakeZipUpload.fields([
+      { name: 'manifest', maxCount: 1 },
+      { name: 'asset', maxCount: 2500 }
+    ])(req, res, err => {
+      if (!err) return next();
+      const status = err.code === 'LIMIT_FILE_SIZE' || err.code === 'LIMIT_FILE_COUNT' ? 413 : 400;
+      next(publicError(status, err.code === 'LIMIT_FILE_COUNT'
+        ? '导出的图片数量过多（超过 2500 张），请分批导出'
+        : `导出数据过大或格式无效（${err.message || err.code}）`));
+    });
+    return;
+  }
+  next();
+}
+
 fs.mkdirSync(coursewareRoot, { recursive: true });
 fs.mkdirSync(tempRoot, { recursive: true });
 const PPT_ANIMATION_MODE = process.env.PPT_ANIMATION_MODE || 'expand';
@@ -698,17 +726,54 @@ app.post(`${PATH_PREFIX}/api/usage/event`, requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
-// 批量导出所有学生独立错题集 PDF 并打包为 ZIP（离线服务器通过本地 Chromium 渲染，不发起外网请求）
-app.post(`${PATH_PREFIX}/api/mistake-book/export-zip`, requireAuth, async (req, res, next) => {
+// 批量导出所有学生独立错题集 PDF 并打包为 ZIP（离线服务器通过本地 Chromium 渲染，支持 multipart 二进制分片上传与 JSON 兼容模式）
+app.post(`${PATH_PREFIX}/api/mistake-book/export-zip`, requireAuth, parseMistakeZipRequest, async (req, res, next) => {
   let result = null;
   let cleaned = false;
+  const uploadedPaths = [];
+  if (req.files && typeof req.files === 'object') {
+    for (const list of Object.values(req.files)) {
+      if (Array.isArray(list)) {
+        for (const f of list) {
+          if (f?.path) uploadedPaths.push(f.path);
+        }
+      }
+    }
+  }
+  const cleanupUploads = () => {
+    for (const p of uploadedPaths) {
+      fs.promises.unlink(p).catch(() => {});
+    }
+  };
   const cleanupOnce = () => {
-    if (cleaned || !result) return;
+    if (cleaned) return;
     cleaned = true;
-    result.cleanup();
+    cleanupUploads();
+    if (result) result.cleanup();
   };
   try {
-    result = await mistakeBookPdfZip.buildZip(req.body);
+    let payload = req.body;
+    const manifestFile = req.files?.manifest?.[0];
+    if (manifestFile) {
+      let manifest;
+      try {
+        manifest = JSON.parse(await fs.promises.readFile(manifestFile.path, 'utf8'));
+      } catch {
+        throw publicError(400, '导出清单数据格式无效');
+      }
+      if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+        throw publicError(400, '导出清单数据格式无效');
+      }
+      payload = {
+        ...manifest,
+        uploadedAssets: Array.isArray(req.files?.asset) ? req.files.asset : []
+      };
+    }
+
+    result = await mistakeBookPdfZip.buildZip(payload);
+    // 已移入 workDir 的资源不再需要临时上传目录中的副本，manifest 也已读取完毕
+    cleanupUploads();
+
     recordUsage(req.user, 'mistakePrints', { count: result.docCount });
     recordUsage(req.user, 'exports', { count: 1 });
     res.set({

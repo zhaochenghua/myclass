@@ -8,13 +8,15 @@ const { pathToFileURL } = require('node:url');
 const { createZipArchive, contentDisposition, safeFileName } = require('./fontArchive');
 
 const MAX_DOCS = 120;
-const MAX_ASSETS = 1200;
+const MAX_ASSETS = 2500;
 const MAX_ASSET_BYTES = 12 * 1024 * 1024;
-const MAX_BODY_HTML_CHARS = 1500000;
+const MAX_BODY_HTML_CHARS = 3000000;
+const MAX_RAW_BODY_HTML_CHARS = 24000000;
 const DOC_TIMEOUT_MS = Math.max(8000, Number(process.env.MISTAKE_PDF_DOC_TIMEOUT_MS || 35000));
 const BATCH_TIMEOUT_MS = Math.max(30000, Number(process.env.MISTAKE_PDF_BATCH_TIMEOUT_MS || 240000));
 
 const DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|gif|webp|bmp|svg\+xml);base64,([A-Za-z0-9+/=\s]+)$/i;
+const UPLOADED_ASSET_NAME_RE = /^([a-zA-Z0-9_-]{1,32})\.(png|jpe?g|gif|webp|bmp|svg)$/i;
 const ASSET_PLACEHOLDER_RE = /__MB_ASSET_([a-zA-Z0-9_-]{1,32})__/g;
 
 function fail(status, message) {
@@ -100,15 +102,18 @@ function sleep(ms) {
 
 function sanitizeMistakeBodyHtml(rawHtml, assetRelMap) {
   if (typeof rawHtml !== 'string') throw fail(400, '学生错题 HTML 格式无效');
-  if (rawHtml.length > MAX_BODY_HTML_CHARS) throw fail(413, '单个学生错题内容过大');
+  if (rawHtml.length > MAX_RAW_BODY_HTML_CHARS) throw fail(413, '单个学生错题内容过大');
 
-  // 清除脚本、框架、样式注入和内联事件处理器，且禁止外网 URL 请求（仅允许本地 assets/ 与 data:image/）
+  // 清除脚本、框架、样式注入、内联事件处理器及前端残留的 data-mb-orig-src 属性，且禁止外网 URL 请求（仅允许本地 assets/ 与 data:image/）
   let html = rawHtml
+    .replace(/\sdata-mb-orig-src\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     .replace(/<(script|iframe|object|embed|applet|link|meta|base|form|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
     .replace(/<(script|iframe|object|embed|applet|link|meta|base)\b[^>]*\/?>/gi, '')
     .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     .replace(/\b(?:href|xlink:href)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, '')
     .replace(/\bsrc\s*=\s*(?:"\s*https?:\/\/[^"]*"|'\s*https?:\/\/[^']*')/gi, 'src=""');
+
+  if (html.length > MAX_BODY_HTML_CHARS) throw fail(413, '单个学生错题内容过大');
 
   html = html.replace(ASSET_PLACEHOLDER_RE, (_, id) => {
     const rel = assetRelMap.get(id);
@@ -447,16 +452,43 @@ function createMistakeBookPdfZipExporter({ webRoot, tempRoot }) {
       const cssSrc = path.join(webRoot, 'mistakeBook.css');
       await fsp.copyFile(cssSrc, path.join(workDir, 'mistakeBook.css'));
 
-      // 解码去重后的共享图片资源到本地 assets/ 目录（不发起任何外网请求）
+      // 解码或移入去重后的共享图片资源到本地 assets/ 目录（支持 multipart 二进制文件与旧版 base64 JSON 两种格式，不发起外网请求）
       const assetRelMap = new Map();
+      const uploadedAssets = Array.isArray(body.uploadedAssets) ? body.uploadedAssets : [];
       const rawAssets = body.assets && typeof body.assets === 'object' && !Array.isArray(body.assets)
         ? body.assets
         : {};
       const assetEntries = Object.entries(rawAssets);
-      if (assetEntries.length > MAX_ASSETS) {
+      if (uploadedAssets.length + assetEntries.length > MAX_ASSETS) {
         throw fail(400, `图片资源过多（最多 ${MAX_ASSETS} 张）`);
       }
+
+      for (const file of uploadedAssets) {
+        if (!file || typeof file.path !== 'string') continue;
+        const nameMatch = UPLOADED_ASSET_NAME_RE.exec(path.basename(String(file.originalname || '')));
+        if (!nameMatch) continue;
+        const id = nameMatch[1];
+        const rawExt = nameMatch[2].toLowerCase();
+        const ext = rawExt === 'jpeg' ? 'jpg' : rawExt;
+        const size = Number(file.size);
+        if (Number.isFinite(size) && (size <= 0 || size > MAX_ASSET_BYTES)) continue;
+        const rel = `assets/${id}.${ext}`;
+        const destPath = path.join(workDir, rel);
+        try {
+          await fsp.rename(file.path, destPath);
+        } catch (moveErr) {
+          if (moveErr && moveErr.code === 'EXDEV') {
+            await fsp.copyFile(file.path, destPath);
+            await fsp.unlink(file.path).catch(() => {});
+          } else {
+            throw moveErr;
+          }
+        }
+        assetRelMap.set(id, rel);
+      }
+
       for (const [id, dataUrl] of assetEntries) {
+        if (assetRelMap.has(id)) continue;
         if (!/^[a-zA-Z0-9_-]{1,32}$/.test(id)) continue;
         if (typeof dataUrl !== 'string') continue;
         const m = DATA_IMAGE_RE.exec(dataUrl.trim());
