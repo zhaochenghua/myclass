@@ -1944,6 +1944,69 @@ body.is-col-resizing * {
   width: 100%;
 }
 
+.account-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-bottom: 0.55rem;
+}
+
+.account-card-head h2 {
+  margin: 0;
+}
+
+.account-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.account-status-badge.is-bound {
+  background: rgba(101, 240, 200, 0.16);
+  color: var(--accent);
+  border: 1px solid rgba(101, 240, 200, 0.35);
+}
+
+.account-pw-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.45rem;
+}
+
+.account-pw-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.account-pw-row .btn-secondary {
+  flex-shrink: 0;
+  padding: 0 0.75rem;
+  white-space: nowrap;
+}
+
+.account-chenji-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.account-chenji-subactions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.account-chenji-subactions button {
+  flex: 1 1 120px;
+}
+
 /* ---- Toast 提示 ---- */
 .toast-container {
   position: fixed;
