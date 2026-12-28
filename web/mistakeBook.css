@@ -1820,19 +1820,13 @@ body.mb-is-q-dragging * {
   width: auto;
 }
 
-/* ---- 移动端适配 ---- */
-@media (max-width: 960px) {
+/* ---- 平板竖屏与移动端适配：控制面板在上、A4 实时预览常驻显示在页面底部 ---- */
+@media (max-width: 1024px) {
   .mb-mobile-switch {
     display: grid;
   }
   .mb-workspace {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .mb-root[data-mobile-view="preview"] .mb-sidebar {
-    display: none;
-  }
-  .mb-root[data-mobile-view="controls"] .mb-preview-col {
-    display: none;
   }
   .mb-preview-toolbar {
     position: static;

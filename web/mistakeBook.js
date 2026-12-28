@@ -1450,14 +1450,20 @@
     });
     el('mbBatchPackAllBtn').addEventListener('click', () => repackAllBatchDocs('当前排版参数'));
 
-    // 移动端切换
+    // 平板竖屏 / 移动端快捷定位（预览区常驻显示在页面底部，点击快捷条平滑滚动定位，不再隐藏预览区）
     el('mbMobileSwitch').addEventListener('click', e => {
       const btn = e.target.closest('button[data-view]');
       if (!btn) return;
       state.mobileView = btn.dataset.view;
       el('mbRoot').dataset.mobileView = state.mobileView;
       el('mbMobileSwitch').querySelectorAll('button').forEach(b => b.classList.toggle('is-active', b === btn));
-      if (state.mobileView === 'preview') applyPreviewZoom();
+      applyPreviewZoom();
+      const target = state.mobileView === 'preview'
+        ? el('mbRoot')?.querySelector('.mb-preview-col')
+        : el('mbRoot')?.querySelector('.mb-sidebar');
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     });
 
     // 文档标题与副标题（批量模式下同步更新当前学生文档）
