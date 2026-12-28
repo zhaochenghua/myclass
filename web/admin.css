@@ -61,18 +61,12 @@ body {
 }
 
 .admin-brand-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
   flex-shrink: 0;
   width: 38px;
   height: 38px;
   border-radius: 11px;
-  background: linear-gradient(135deg, #65f0c8 0%, #38bdf8 100%);
-  color: #061317;
-  font-weight: 800;
-  font-size: 0.95rem;
-  letter-spacing: -0.02em;
+  object-fit: cover;
   box-shadow: 0 4px 16px rgba(101, 240, 200, 0.25);
 }
 
