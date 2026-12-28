@@ -2642,8 +2642,8 @@ function syncPenPositionUI() {
   const hint = $('settingsPenPositionHint');
   if (hint) {
     hint.textContent = enabled
-      ? '手写笔悬停或书写时在本设备显示笔尖位置指示点；不影响大屏和录课，仅对本设备生效。'
-      : '已关闭本设备的笔尖位置指示点并恢复系统光标；大屏和录课仍会显示笔位置，仅对本设备生效。';
+      ? '手写笔悬停或书写时在本设备显示笔尖位置指示点，录课时更便于学生看清讲解位置；仅对本设备生效。'
+      : '已关闭本设备的笔尖位置指示点并恢复系统光标；录课时建议开启以便学生看清讲解位置，仅对本设备生效。';
   }
 }
 
@@ -7227,6 +7227,29 @@ async function startRecordRecording() {
   if (!content) {
     toast('画面还没有准备好，请稍后再试', { warn: true });
     return;
+  }
+  // 录课前若关闭了「显示笔位置」，弹窗提醒开启，方便学生看清老师当前讲解的位置
+  if (!showPenPosition()) {
+    session.busy = true;
+    refreshRecordBar();
+    let choice = null;
+    try {
+      choice = await showAppDialog({
+        title: '建议开启「显示笔位置」',
+        message: '当前「显示笔位置」选项已关闭。录课时开启笔位置指示，学生能清楚看到老师当前讲解和指向的位置，录课效果会更好。\n\n是否立即开启并开始录制？',
+        confirmText: '开启并开始录制',
+        cancelText: '暂不开启，直接录制'
+      });
+    } finally {
+      session.busy = false;
+      refreshRecordBar();
+    }
+    if (choice === null || state.screen !== 'Record') return;
+    if (choice === true) {
+      setShowPenPosition(true);
+      syncPenPositionUI();
+      toast('已开启「显示笔位置」');
+    }
   }
   const size = recordFrameSize(content.width, content.height);
   const canvas = document.createElement('canvas');
