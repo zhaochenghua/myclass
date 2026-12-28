@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>管理后台 - 上课投屏平台</title>
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./admin.css?v=20261227-cjacc2">
+  <link rel="stylesheet" href="./admin.css?v=20261228-adminicon1">
   <link rel="stylesheet" href="./mistakeBook.css?v=20261228-mb22">
 </head>
 <body>
   <main class="admin-page">
     <header class="admin-header">
       <div class="admin-brand">
-        <span class="admin-brand-mark" aria-hidden="true">MC</span>
+        <img class="admin-brand-mark" src="./ios/icons/icon-180.png" alt="" aria-hidden="true">
         <div class="admin-brand-text">
           <h1>管理后台</h1>
           <span class="admin-brand-sub">MyClass 教学与班级工作台</span>
@@ -473,14 +473,36 @@
       </div>
     </div>
 
+    <!-- 加密 PDF 密码弹窗 -->
+    <div class="modal-overlay" id="pdfPasswordModal" hidden>
+      <div class="modal-card">
+        <h3>该 PDF 已加密</h3>
+        <p id="pdfPasswordHint" style="margin:0 0 0.9rem;color:var(--text-muted, #94a3b8);font-size:0.9rem;line-height:1.5;word-break:break-all;"></p>
+        <form id="pdfPasswordForm">
+          <label>
+            <span>PDF 打开密码</span>
+            <div style="display:flex;gap:0.5rem;align-items:center;">
+              <input type="password" id="pdfPasswordInput" required maxlength="256" autocomplete="off" placeholder="请输入打开密码" style="flex:1;min-width:0;">
+              <button type="button" class="btn-secondary" id="pdfPasswordToggle" aria-label="显示密码" style="flex:none;white-space:nowrap;">显示</button>
+            </div>
+          </label>
+          <p class="form-error" id="pdfPasswordError" hidden></p>
+          <div class="modal-actions">
+            <button type="button" class="btn-secondary" id="pdfPasswordCancel">取消</button>
+            <button type="submit" class="btn-primary" id="pdfPasswordSubmit">解锁并上传</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- 全局提示 Toast -->
     <div class="toast-container" id="toastContainer"></div>
   </main>
 
-  <script src="./admin-legacy-boot.js?v=20261228-leg2"
+  <script src="./admin-legacy-boot.js?v=20261228-pdfpw1"
           data-roster-src="./studentRoster.js?v=20260919a"
           data-mistake-src="./mistakeBook.js?v=20261228-mb33"
-          data-admin-src="./admin.js?v=20261228-leg1"
-          data-legacy-src="./admin.legacy.js?v=20261228-leg2"></script>
+          data-admin-src="./admin.js?v=20261228-pdfpw1"
+          data-legacy-src="./admin.legacy.js?v=20261228-pdfpw1"></script>
 </body>
 </html>

@@ -19,6 +19,7 @@ const { createMistakeBookPdfZipExporter } = require('./mistakeBookPdfZip');
 const { decodeCoursewareFileName, resolveFriendlyUploadFileName } = require('./coursewareFilename');
 const { extractCoursewareZip } = require('./coursewareZip');
 const { createPdfPageRenderer, isServerPdfRenderAvailable } = require('./pdfPageRenderer');
+const { preparePdfForPublish } = require('./pdfDecrypt');
 const { createCoursewareAdjustments } = require('./coursewareAdjustments');
 const { expandAnimations, PROFILE: ANIMATION_PROFILE, STATIC_PROFILE } = require('./expandAnimations');
 const { createClassStore } = require('./classStore');
@@ -1406,15 +1407,29 @@ app.post(`${PATH_PREFIX}/api/courseware`, requireAuth, upload.single('file'), as
     // share=true → 所有人可见(owner=admin)；否则仅上传者可见(owner=userId)
     const ownerId = req.body.share === 'true' && !req.user.temporary ? 'admin' : req.user.id;
     const uploadId = req.get('X-Upload-Id') || '';
+    const pdfPassword = typeof req.body?.pdfPassword === 'string' ? req.body.pdfPassword.slice(0, 256) : '';
     const uploadName = await resolveFriendlyUploadFileName(req.file.path, preferredCoursewareName(req.file, req.body));
     const originalExt = path.extname(uploadName).toLowerCase();
 
-    async function publishSingleUploadedFile(fileObj, rawName, itemUploadId) {
+    async function publishSingleUploadedFile(fileObj, rawName, itemUploadId, itemPdfPassword = '') {
       let currentFile = fileObj;
       let currentName = await resolveFriendlyUploadFileName(fileObj.path, rawName);
       const ext = path.extname(currentName);
       let itemConvertedPath = '';
       try {
+        if (ext.toLowerCase() === '.pdf') {
+          const decryptedPath = path.join(tempRoot, `${crypto.randomUUID()}.decrypted.pdf`);
+          const dec = await preparePdfForPublish(currentFile.path, decryptedPath, itemPdfPassword);
+          if (dec.decrypted) {
+            itemConvertedPath = decryptedPath;
+            currentFile = {
+              ...currentFile,
+              path: decryptedPath,
+              size: dec.size
+            };
+            await fs.promises.rm(fileObj.path, { force: true }).catch(() => {});
+          }
+        }
         if (VIDEO_EXTENSIONS.has(ext.toLowerCase()) && VIDEO_TRANSCODE_ENABLED) {
           itemConvertedPath = path.join(tempRoot, `${crypto.randomUUID()}.transcoded.mp4`);
           try {
@@ -1501,7 +1516,7 @@ app.post(`${PATH_PREFIX}/api/courseware`, requireAuth, upload.single('file'), as
       }
     }
 
-    const result = await publishSingleUploadedFile(req.file, uploadName, uploadId);
+    const result = await publishSingleUploadedFile(req.file, uploadName, uploadId, pdfPassword);
     res.json(result);
   } catch (error) {
     next(error);
@@ -1857,7 +1872,9 @@ app.use((error, req, res, next) => {
   res.status(status).json({
     error: isMulterSizeError
       ? `课件文件过大，请控制在 ${formatBytes(COURSEWARE_MAX_BYTES)} 以内`
-      : error.publicMessage || error.message || '服务器处理失败'
+      : error.publicMessage || error.message || '服务器处理失败',
+    ...(error.code && error.publicMessage ? { code: error.code } : {}),
+    ...(error.needsPassword ? { needsPassword: true } : {})
   });
 });
 
