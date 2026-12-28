@@ -57,17 +57,22 @@ export class CoursewareClient {
   }
 
   /**
-   * 上传课件（multipart：file + displayNameBase64）。
+   * 上传课件（multipart：file + displayNameBase64 + 可选 pdfPassword）。
    * @param {File} file
    * @param {(percent:number)=>void} onProgress
    * @param {AbortSignal} signal
+   * @param {string} [uploadId]
+   * @param {{ pdfPassword?: string }} [options]
    */
-  upload(file, onProgress, signal, uploadId = '') {
+  upload(file, onProgress, signal, uploadId = '', options = {}) {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) { reject(new Error('__ABORTED__')); return; }
       const uploadFile = normalizedUploadFile(file);
       const form = new FormData();
       form.append('displayNameBase64', toBase64Utf8(uploadFile.name));
+      if (options && typeof options.pdfPassword === 'string' && options.pdfPassword) {
+        form.append('pdfPassword', options.pdfPassword);
+      }
       form.append('file', uploadFile, uploadFile.name);
 
       const xhr = new XMLHttpRequest();
@@ -100,7 +105,10 @@ export class CoursewareClient {
           resolve(payload);
           return;
         }
-        reject(new Error(payload?.error || `课件上传失败：HTTP ${xhr.status}`));
+        const err = new Error(payload?.error || `课件上传失败：HTTP ${xhr.status}`);
+        if (payload?.code) err.code = payload.code;
+        if (payload?.needsPassword) err.needsPassword = true;
+        reject(err);
       };
 
       xhr.onerror = () => reject(new Error('网络连接中断，请确认手机和服务器网络正常后重试'));

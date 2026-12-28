@@ -441,6 +441,100 @@ function closeRenameModal() {
   $('#renameModal').hidden = true;
 }
 
+// --- 加密 PDF 密码弹窗 ---
+let pendingPdfPasswordResolve = null;
+
+function settlePdfPasswordModal(value) {
+  const modal = $('#pdfPasswordModal');
+  const input = $('#pdfPasswordInput');
+  const toggle = $('#pdfPasswordToggle');
+  if (modal) modal.hidden = true;
+  if (input) {
+    input.value = '';
+    input.type = 'password';
+  }
+  if (toggle) {
+    toggle.textContent = '显示';
+    toggle.setAttribute('aria-label', '显示密码');
+  }
+  const resolve = pendingPdfPasswordResolve;
+  pendingPdfPasswordResolve = null;
+  if (resolve) resolve(value);
+}
+
+$('#pdfPasswordToggle')?.addEventListener('click', () => {
+  const input = $('#pdfPasswordInput');
+  const toggle = $('#pdfPasswordToggle');
+  if (!input || !toggle) return;
+  const showing = input.type === 'text';
+  input.type = showing ? 'password' : 'text';
+  toggle.textContent = showing ? '显示' : '隐藏';
+  toggle.setAttribute('aria-label', showing ? '显示密码' : '隐藏密码');
+  input.focus();
+});
+
+$('#pdfPasswordCancel')?.addEventListener('click', () => settlePdfPasswordModal(null));
+$('#pdfPasswordModal')?.addEventListener('click', (e) => {
+  if (e.target === $('#pdfPasswordModal')) settlePdfPasswordModal(null);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && pendingPdfPasswordResolve && !$('#pdfPasswordModal')?.hidden) {
+    e.preventDefault();
+    settlePdfPasswordModal(null);
+  }
+});
+
+$('#pdfPasswordForm')?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = $('#pdfPasswordInput');
+  const errEl = $('#pdfPasswordError');
+  const pwd = input ? input.value : '';
+  if (!pwd) {
+    if (errEl) {
+      errEl.textContent = '请输入 PDF 打开密码';
+      errEl.hidden = false;
+    }
+    input?.focus();
+    return;
+  }
+  if (errEl) errEl.hidden = true;
+  settlePdfPasswordModal(pwd);
+});
+
+function promptPdfPassword(fileName, errorMessage = '') {
+  if (pendingPdfPasswordResolve) settlePdfPasswordModal(null);
+  return new Promise((resolve) => {
+    pendingPdfPasswordResolve = resolve;
+    const modal = $('#pdfPasswordModal');
+    const hint = $('#pdfPasswordHint');
+    const input = $('#pdfPasswordInput');
+    const toggle = $('#pdfPasswordToggle');
+    const errEl = $('#pdfPasswordError');
+    if (hint) {
+      hint.textContent = `「${fileName || 'PDF 文件'}」受密码保护，请输入打开密码。服务器解密后保存，后续大屏与平板可直接播放。`;
+    }
+    if (input) {
+      input.value = '';
+      input.type = 'password';
+    }
+    if (toggle) {
+      toggle.textContent = '显示';
+      toggle.setAttribute('aria-label', '显示密码');
+    }
+    if (errEl) {
+      if (errorMessage) {
+        errEl.textContent = errorMessage;
+        errEl.hidden = false;
+      } else {
+        errEl.textContent = '';
+        errEl.hidden = true;
+      }
+    }
+    if (modal) modal.hidden = false;
+    setTimeout(() => input?.focus(), 20);
+  });
+}
+
 // --- 账户设置：修改密码 ---
 $('#changePasswordForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -1415,14 +1509,14 @@ function downloadCourseware(id, button = null) {
   toast(`已开始下载「${fileName}」，请留意浏览器下载提示（无需重复点击）`, 'info');
 }
 
-async function uploadCourseware(file) {
+async function uploadCourseware(file, pdfPassword = '') {
   const prog = $('#uploadProgress');
   const fill = $('#progressFill');
   const text = $('#progressText');
   const share = $('#uploadShareCheckbox').checked;
   prog.hidden = false;
   fill.style.width = '0%';
-  text.textContent = '上传中...';
+  text.textContent = pdfPassword ? '正在解密并上传 PDF...' : '上传中...';
 
   try {
     const formData = new FormData();
@@ -1431,6 +1525,7 @@ async function uploadCourseware(file) {
     for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
     formData.append('displayNameBase64', btoa(binary));
     formData.append('share', share ? 'true' : 'false');
+    if (pdfPassword) formData.append('pdfPassword', pdfPassword);
     formData.append('file', file);
     if (/\.zip$/i.test(file.name || '')) {
       text.textContent = '上传并解压批量导入中...';
@@ -1442,6 +1537,17 @@ async function uploadCourseware(file) {
     });
     if (!res.ok) {
       const d = await res.json().catch(() => ({}));
+      if (d.needsPassword || d.code === 'PDF_PASSWORD_REQUIRED' || d.code === 'PDF_PASSWORD_INCORRECT') {
+        prog.hidden = true;
+        fill.style.width = '0%';
+        const errHint = d.code === 'PDF_PASSWORD_INCORRECT' ? (d.error || 'PDF 密码错误，请重新输入') : '';
+        const entered = await promptPdfPassword(file.name, errHint);
+        if (entered !== null) {
+          return uploadCourseware(file, entered);
+        }
+        toast('已取消上传加密 PDF', 'info');
+        return;
+      }
       throw new Error(d.error || '上传失败');
     }
     const data = await res.json().catch(() => ({}));

@@ -34,7 +34,7 @@ import { loadPageMapping, pageMapping, slidePage, slideCount } from './coursewar
 import { layoutPoint, layoutRect, layoutSize, setupDisplayControls } from './orientation.mjs?v=20261221-fs1';
 import { buildStoreZipBlob } from './simpleZip.mjs?v=20261223-batchops1';
 import { createDocumentPreview } from './documentPreview.mjs?v=20261226-vidins1';
-import { showAppDialog, dismissAppDialog } from './dialogs.mjs?v=20261224-fix7';
+import { showAppDialog, showPasswordDialog, dismissAppDialog } from './dialogs.mjs?v=20261228-pdfpw1';
 import { createQuickPagePicker } from './quickPage.mjs?v=20261224-srvpdf1';
 import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
 import { createVideoScrubber } from './videoRemote.mjs?v=20261224-embedvid1';
@@ -64,7 +64,7 @@ import { createClassroom } from './classroom.js?v=20261223-cjclass1';
 import { LivePublisher } from './publisher.js';
 import { MediaPipeline } from './pipeline.js?v=20261222-neutral1';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
-import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261224-fix6';
+import { CoursewareClient, coursewareFormatLabel } from './courseware.js?v=20261228-pdfpw1';
 import { mediaKind, prepareImageFile, ensureMediaUploaded } from './mediaFiles.mjs?v=20261012-ios3';
 import { AnnotationBoard, drawAnnotationStroke, stylusBusy, PEN_WIDTH_LEVELS, PEN_TYPES } from './annotation.js?v=20261226-ink1';
 import { MicroLessonRecorder, MICRO_LESSON_FPS, microLessonRecordingSupported, recordFrameSize, microLessonLibrary } from './microLesson.js?v=20261221-share1';
@@ -4799,11 +4799,27 @@ function pickCoursewareFile() {
   input.click();
 }
 
-async function uploadCourseware(file) {
+function isPdfPasswordError(error) {
+  return Boolean(error && (error.needsPassword || error.code === 'PDF_PASSWORD_REQUIRED' || error.code === 'PDF_PASSWORD_INCORRECT'));
+}
+
+async function promptPdfUploadPassword(file, error) {
+  const wrong = error?.code === 'PDF_PASSWORD_INCORRECT';
+  return showPasswordDialog({
+    title: '该 PDF 已加密',
+    message: `「${file?.name || 'PDF 文件'}」受密码保护，请输入打开密码。服务器解密后保存，后续大屏与平板均可直接打开播放。`,
+    placeholder: '请输入 PDF 打开密码',
+    errorText: wrong ? (error?.message || 'PDF 密码错误，请重新输入') : '',
+    confirmText: '解锁并上传',
+    cancelText: '取消'
+  });
+}
+
+async function uploadCourseware(file, pdfPassword = '') {
   if (!file) return;
   const controller = new AbortController();
   state.uploadAbort = controller;
-  showOverlay(`正在上传：${file.name}`, {
+  showOverlay(`${pdfPassword ? '正在解密并上传' : '正在上传'}：${file.name}`, {
     progress: true,
     onCancel: () => controller.abort()
   });
@@ -4817,10 +4833,12 @@ async function uploadCourseware(file) {
         const type = mediaKind(file.name, file.type);
         const isZip = /\.zip$/i.test(file.name || '');
         setOverlayText(ratio >= 1
-          ? `已上传：${file.name}\n${isZip ? '服务器正在解压并批量导入课件…' : (type === 'video' ? '服务器正在转码压缩视频（最高 1080p）…' : '服务器正在处理…')}`
-          : `正在上传：${file.name}\n${Math.round(ratio * 100)}%（${formatBytes(file.size)}）`);
+          ? `已上传：${file.name}\n${pdfPassword ? '服务器正在解密并处理 PDF…' : (isZip ? '服务器正在解压并批量导入课件…' : (type === 'video' ? '服务器正在转码压缩视频（最高 1080p）…' : '服务器正在处理…'))}`
+          : `${pdfPassword ? '正在解密并上传' : '正在上传'}：${file.name}\n${Math.round(ratio * 100)}%（${formatBytes(file.size)}）`);
       },
-      controller.signal
+      controller.signal,
+      '',
+      { pdfPassword }
     );
     setOverlayCancelVisible(false);
     setOverlayText('上传完成');
@@ -4853,6 +4871,15 @@ async function uploadCourseware(file) {
     }
   } catch (error) {
     hideOverlay();
+    state.uploadAbort = null;
+    if (isPdfPasswordError(error)) {
+      const entered = await promptPdfUploadPassword(file, error);
+      if (entered !== null) {
+        return uploadCourseware(file, entered);
+      }
+      toast('已取消上传加密 PDF');
+      return;
+    }
     if (error.message !== '__ABORTED__') {
       toast(error.message || '课件上传失败', { warn: true, duration: 3500 });
     }
@@ -9074,7 +9101,7 @@ function bindRecordTools() {
 }
 
 /** 录制微课列表里上传课件：传完刷新列表并直接开录（图片会带上整组图片一起翻页） */
-async function uploadRecordCourseware(file) {
+async function uploadRecordCourseware(file, pdfPassword = '') {
   if (!file || !state.coursewareClient) return;
   const allowOffice = recordSession.mode === 'annotate';
   const okExt = allowOffice
@@ -9086,7 +9113,7 @@ async function uploadRecordCourseware(file) {
   }
   const controller = new AbortController();
   state.uploadAbort = controller;
-  showOverlay(`正在上传：${file.name}`, { progress: true, onCancel: () => controller.abort() });
+  showOverlay(`${pdfPassword ? '正在解密并上传' : '正在上传'}：${file.name}`, { progress: true, onCancel: () => controller.abort() });
   try {
     const result = await state.coursewareClient.upload(
       file,
@@ -9094,10 +9121,12 @@ async function uploadRecordCourseware(file) {
         setOverlayProgress(ratio);
         if (ratio >= 1) setOverlayCancelVisible(false);
         setOverlayText(ratio >= 1
-          ? `已上传：${file.name}\n服务器正在处理…`
-          : `正在上传：${file.name}\n${Math.round(ratio * 100)}%（${formatBytes(file.size)}）`);
+          ? `已上传：${file.name}\n${pdfPassword ? '服务器正在解密并处理 PDF…' : '服务器正在处理…'}`
+          : `${pdfPassword ? '正在解密并上传' : '正在上传'}：${file.name}\n${Math.round(ratio * 100)}%（${formatBytes(file.size)}）`);
       },
-      controller.signal
+      controller.signal,
+      '',
+      { pdfPassword }
     );
     setOverlayCancelVisible(false);
     setOverlayText('上传完成');
@@ -9114,6 +9143,15 @@ async function uploadRecordCourseware(file) {
     await startMicroLesson(target);
   } catch (error) {
     hideOverlay();
+    state.uploadAbort = null;
+    if (isPdfPasswordError(error)) {
+      const entered = await promptPdfUploadPassword(file, error);
+      if (entered !== null) {
+        return uploadRecordCourseware(file, entered);
+      }
+      toast('已取消上传加密 PDF');
+      return;
+    }
     if (error.message !== '__ABORTED__') {
       toast(error.message || '课件上传失败', { warn: true, duration: 3500 });
     }
