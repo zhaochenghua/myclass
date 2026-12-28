@@ -400,7 +400,11 @@
   }
 
   function loadChenjiModule() {
-    if (!chenjiModPromise) chenjiModPromise = import(CHENJI_MODULE_URL);
+    if (!chenjiModPromise) {
+      chenjiModPromise = window.__myclassLegacyModules?.chenji
+        ? Promise.resolve(window.__myclassLegacyModules.chenji)
+        : import(CHENJI_MODULE_URL);
+    }
     return chenjiModPromise;
   }
 

@@ -1,5 +1,24 @@
 const API_BASE = './api';
-let token = localStorage.getItem('admin_token') || '';
+function readInitialAdminToken() {
+  try {
+    const direct = localStorage.getItem('admin_token') || '';
+    if (direct) return direct;
+    // 从备课/iOS 端进入后台管理时，若 admin_token 未及时落盘，兜底读取同源 myclass.ios.token
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('from') === 'ios') {
+      const rawIos = localStorage.getItem('myclass.ios.token');
+      if (rawIos) {
+        const parsed = JSON.parse(rawIos);
+        if (typeof parsed === 'string' && parsed.trim()) {
+          localStorage.setItem('admin_token', parsed.trim());
+          return parsed.trim();
+        }
+      }
+    }
+  } catch { /* ignore */ }
+  return '';
+}
+let token = readInitialAdminToken();
 let currentUser = null; // { id, username, role }
 let teachingClasses = [];
 let editingClass = null;
@@ -637,7 +656,7 @@ $('#testAccountChenjiBtn')?.addEventListener('click', async () => {
   if (clearBtn) clearBtn.disabled = true;
   testBtn.textContent = '验证中…';
   try {
-    const { loginChenjiDirectly } = await import('./ios/js/chenji.mjs?v=20261226-cjfix1');
+    const { loginChenjiDirectly } = window.__myclassLegacyModules?.chenji || await import('./ios/js/chenji.mjs?v=20261226-cjfix1');
     const session = await loginChenjiDirectly(account, password);
     await saveChenjiCredentialsToServer(account, password);
     const teacherName = session?.userName ? `（${session.userName}）` : '';
@@ -1300,7 +1319,7 @@ $('#batchDownloadCoursewareButton')?.addEventListener('click', async (event) => 
   if (batchBtn) batchBtn.classList.add('is-downloading');
   toast(`正在准备打包下载 ${items.length} 份课件，请稍候…`, 'info');
   try {
-    const { buildStoreZipBlob } = await import('./ios/js/simpleZip.mjs?v=20261223-batchops1');
+    const { buildStoreZipBlob } = window.__myclassLegacyModules?.simpleZip || await import('./ios/js/simpleZip.mjs?v=20261223-batchops1');
     const entries = [];
     for (let i = 0; i < items.length; i += 1) {
       const item = items[i];
@@ -3081,7 +3100,7 @@ $('#refreshClassesButton').addEventListener('click', () => {
 $('#importChenjiClassButton')?.addEventListener('click', async () => {
   if (!token || classBusy || (rosterDirty && !confirm('当前班级名单尚未保存，导入晨计班级将放弃未保存的修改，是否继续？'))) return;
   try {
-    const { openChenjiClassImporter } = await import('./ios/js/chenjiClassImporter.mjs?v=20261223-cjclass1');
+    const { openChenjiClassImporter } = window.__myclassLegacyModules?.chenjiClassImporter || await import('./ios/js/chenjiClassImporter.mjs?v=20261223-cjclass1');
     const result = await openChenjiClassImporter({
       apiBase: API_BASE,
       token,
