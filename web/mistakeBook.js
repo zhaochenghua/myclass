@@ -845,7 +845,7 @@
     if (!s) return { base: '', isSub: false };
     s = s.replace(/^[一二三四五六七八九十]+\s*[、\.．]\s*/, '');
     s = s.replace(/^(?:原第|第|T|Q)\s*/i, '').replace(/题$/, '').trim();
-    const subMatch = s.match(/^(\d+)\s*(?:[（(\[【]\s*[0-9a-zA-Z一二三四五六七八九十①-⑩]+\s*[)）\]】]|[\.\-－_、]\s*\d+|[①②③④⑤⑥⑦⑧⑨⑩⑴⑵⑶⑷⑸⑹⑺⑻⑼⑽]|第\s*\d+\s*[小问题空])/);
+    const subMatch = s.match(/^(\d+)\s*(?:[（(\[【]\s*[0-9a-zA-Z一二三四五六七八九十①-⑩\-－—~～、,，\s]+\s*[)）\]】]|[\.\-－_、]\s*\d+|[①②③④⑤⑥⑦⑧⑨⑩⑴⑵⑶⑷⑸⑹⑺⑻⑼⑽]|第\s*\d+\s*[小问题空])/);
     if (subMatch) return { base: subMatch[1], isSub: true };
     const plainMatch = s.match(/^(\d+)$/);
     if (plainMatch) return { base: plainMatch[1], isSub: false };
@@ -855,10 +855,11 @@
   function resolveQuestionGroupInfo(q) {
     if (!q) return { key: '', label: '', isSub: false, fromTree: false };
     if (q.groupKey) {
-      const fromTree = String(q.groupKey).includes('::tree:');
+      const gk = String(q.groupKey);
+      const fromTree = gk.includes('::tree:') || gk.includes('::range:');
       const parsed = extractBigQuestionBase(q.origNo || q.no);
       return {
-        key: String(q.groupKey),
+        key: gk,
         label: String(q.groupLabel || (parsed.base ? `原第${parsed.base}题` : '')),
         isSub: parsed.isSub || fromTree,
         fromTree
@@ -918,7 +919,7 @@
           const nextSection = isBroad ? (nodeTitle || section) : section;
           let nextGroupId = parentGroupId;
           let nextGroupLabel = parentGroupLabel;
-          if (!isBroad && (depth >= 1 || /^\d+$/.test(nodeTitle) || /^第\s*\d+\s*题/.test(nodeTitle))) {
+          if (!isBroad && (depth >= 1 || /^\d+(?:\s*[-－—~～至到]\s*\d+)?$/.test(nodeTitle) || /^第\s*\d+/.test(nodeTitle))) {
             const nid = String(node.question_id || node.id || `${depth}_${nodeIdx}_${nodeTitle}`).trim();
             nextGroupId = parentGroupId || `tree:${nid}`;
             nextGroupLabel = parentGroupLabel || nodeTitle;
@@ -2935,6 +2936,9 @@
       };
     });
 
+    // 识别文本中明确标注题号范围的平铺联体题（例如第20题题干写“完成第20-22题”，而20/21/22为平铺兄弟题）
+    assignRangeLinkedGroups(exam.id, paperQuestions);
+
     const markingPoints = mod.collectMarkingPointNodes(tree);
     const allDistIds = [...new Set([
       ...paperQuestions.flatMap(q => q.leafIds),
@@ -3110,12 +3114,100 @@
     return valid.length ? valid : [];
   }
 
+  function assignRangeLinkedGroups(examId, paperQuestions) {
+    if (!Array.isArray(paperQuestions) || paperQuestions.length < 2) return;
+    const plainNoMap = new Map(); // int -> pq
+    for (const pq of paperQuestions) {
+      const m = String(pq?.no || '').trim().match(/^(\d+)$/);
+      if (m) plainNoMap.set(Number(m[1]), pq);
+    }
+    const rangeReList = [
+      /(?:完成|回答|解答|做)\s*第?\s*(\d+)\s*[-－—~～至到]\s*(\d+)\s*(?:小?题)/,
+      /^\s*(?:第\s*)?(\d+)\s*[-－—~～至到]\s*(\d+)\s*题/
+    ];
+    for (const pq of paperQuestions) {
+      if (pq.groupKey && String(pq.groupKey).includes('::tree:')) continue;
+      const mNo = String(pq?.no || '').trim().match(/^(\d+)$/);
+      if (!mNo) continue;
+      const startNo = Number(mNo[1]);
+      const text = stripText(pq.stemHtml || '');
+      if (!text) continue;
+      let endNo = 0;
+      for (const re of rangeReList) {
+        const hit = text.match(re);
+        if (hit && Number(hit[1]) === startNo) {
+          const candidateEnd = Number(hit[2]);
+          if (candidateEnd > startNo && candidateEnd - startNo <= 10) {
+            endNo = candidateEnd;
+            break;
+          }
+        }
+      }
+      if (!endNo) continue;
+      const members = [];
+      for (let n = startNo; n <= endNo; n++) {
+        const member = plainNoMap.get(n);
+        if (member) members.push(member);
+      }
+      if (members.length < 2) continue;
+      const rangeKey = `cj:${examId}::range:${startNo}-${endNo}`;
+      const rangeLabel = `第${startNo}-${endNo}题`;
+      for (const member of members) {
+        if (!member.groupKey || !String(member.groupKey).includes('::tree:')) {
+          member.groupKey = rangeKey;
+          member.groupLabel = rangeLabel;
+        }
+      }
+    }
+  }
+
+  function buildBundleGroupLeadMap(bundle) {
+    const groups = new Map();
+    for (const pq of Array.isArray(bundle?.questions) ? bundle.questions : []) {
+      if (!pq?.groupKey) continue;
+      let arr = groups.get(pq.groupKey);
+      if (!arr) {
+        arr = [];
+        groups.set(pq.groupKey, arr);
+      }
+      arr.push(pq);
+    }
+    const leadByGroupKey = new Map();
+    for (const [gKey, members] of groups.entries()) {
+      if (members.length < 2) continue;
+      leadByGroupKey.set(gKey, members[0]);
+    }
+    return leadByGroupKey;
+  }
+
+  function buildSupplementedStemAndKey(bundle, pq, cleanStem, leadPq) {
+    const baseSharedKey = `cj:${bundle.examId}:${pq.questionId || pq.no}`;
+    if (!leadPq || leadPq === pq) {
+      return { stemHtml: cleanStem, sharedKey: baseSharedKey, supplemented: false };
+    }
+    const cleanLeadStem = sanitizeHtml(leadPq.stemHtml, bundle.imageMap);
+    if (!hasRealQuestionContent(cleanLeadStem, []) || richContains(cleanStem, cleanLeadStem)) {
+      return { stemHtml: cleanStem, sharedKey: baseSharedKey, supplemented: false };
+    }
+    const labelText = `关联公共题干（原第${leadPq.no}题）`;
+    const combinedHtml = `<div class="mb-shared-stem-box"><div class="mb-shared-stem-label">${escapeHtml(labelText)}</div>${cleanLeadStem}</div>${cleanStem}`;
+    const leadId = leadPq.questionId || leadPq.no;
+    return {
+      stemHtml: combinedHtml,
+      sharedKey: `${baseSharedKey}:with-lead:${leadId}`,
+      supplemented: true
+    };
+  }
+
   function collectStudentMistakesAcrossBundles(rosterStudent, bundles) {
     const items = [];
     let seq = 1;
     for (const bundle of bundles) {
       const st = findStudentInBundle(bundle, rosterStudent);
       if (!st || st.absent) continue;
+      const leadByGroupKey = buildBundleGroupLeadMap(bundle);
+      const pickedEntries = [];
+      const pickedPqSet = new Set();
       bundle.questions.forEach((pq, idx) => {
         const qKey = makePaperQuestionKey(bundle.examId, pq, idx);
         if (state.chenji.excludedQuestionKeys.has(qKey)) return;
@@ -3128,16 +3220,32 @@
         const cleanStem = sanitizeHtml(pq.stemHtml, bundle.imageMap);
         const cleanOptions = filterImportedOptions(pq.options, cleanStem, bundle.imageMap);
         if (!hasRealQuestionContent(cleanStem, cleanOptions)) return;
+        pickedEntries.push({ pq, info, cleanStem, cleanOptions });
+        pickedPqSet.add(pq);
+      });
+
+      const supplementedGroups = new Set();
+      for (const { pq, info, cleanStem, cleanOptions } of pickedEntries) {
+        const leadPq = pq.groupKey ? leadByGroupKey.get(pq.groupKey) : null;
+        const shouldSupplement = Boolean(
+          leadPq && leadPq !== pq && !pickedPqSet.has(leadPq) && !supplementedGroups.has(pq.groupKey)
+        );
+        const resolved = shouldSupplement
+          ? buildSupplementedStemAndKey(bundle, pq, cleanStem, leadPq)
+          : { stemHtml: cleanStem, sharedKey: `cj:${bundle.examId}:${pq.questionId || pq.no}`, supplemented: false };
+        if (resolved.supplemented && pq.groupKey) {
+          supplementedGroups.add(pq.groupKey);
+        }
         const seqNo = seq++;
         items.push(makeQuestion({
-          sharedKey: `cj:${bundle.examId}:${pq.questionId || pq.no}`,
+          sharedKey: resolved.sharedKey,
           origNo: pq.no,
           groupKey: pq.groupKey || '',
           groupLabel: pq.groupLabel || '',
           originalIndex: seqNo,
           no: String(seqNo),
           source: `${bundle.examName} 原第${pq.no}题 · 得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
-          stemHtml: cleanStem,
+          stemHtml: resolved.stemHtml,
           options: cleanOptions,
           answer: sanitizeHtml(pq.answer, bundle.imageMap),
           analysisHtml: sanitizeHtml(pq.analysisHtml, bundle.imageMap),
@@ -3146,7 +3254,7 @@
           isWrong: true,
           examPaperW: bundle.paperWidthPx || 0
         }));
-      });
+      }
     }
     return items;
   }
@@ -3339,6 +3447,9 @@
       const items = [];
       let seq = 1;
       for (const bundle of bundles) {
+        const leadByGroupKey = buildBundleGroupLeadMap(bundle);
+        const pickedEntries = [];
+        const pickedPqSet = new Set();
         bundle.questions.forEach((pq, idx) => {
           const qKey = makePaperQuestionKey(bundle.examId, pq, idx);
           if (state.chenji.excludedQuestionKeys.has(qKey)) return;
@@ -3347,16 +3458,32 @@
           const cleanStem = sanitizeHtml(pq.stemHtml, bundle.imageMap);
           const cleanOptions = filterImportedOptions(pq.options, cleanStem, bundle.imageMap);
           if (!hasRealQuestionContent(cleanStem, cleanOptions)) return;
+          pickedEntries.push({ pq, rateNum, cleanStem, cleanOptions });
+          pickedPqSet.add(pq);
+        });
+
+        const supplementedGroups = new Set();
+        for (const { pq, rateNum, cleanStem, cleanOptions } of pickedEntries) {
+          const leadPq = pq.groupKey ? leadByGroupKey.get(pq.groupKey) : null;
+          const shouldSupplement = Boolean(
+            leadPq && leadPq !== pq && !pickedPqSet.has(leadPq) && !supplementedGroups.has(pq.groupKey)
+          );
+          const resolved = shouldSupplement
+            ? buildSupplementedStemAndKey(bundle, pq, cleanStem, leadPq)
+            : { stemHtml: cleanStem, sharedKey: `cj:${bundle.examId}:${pq.questionId || pq.no}`, supplemented: false };
+          if (resolved.supplemented && pq.groupKey) {
+            supplementedGroups.add(pq.groupKey);
+          }
           const seqNo = seq++;
           items.push(makeQuestion({
-            sharedKey: `cj:${bundle.examId}:${pq.questionId || pq.no}`,
+            sharedKey: resolved.sharedKey,
             origNo: pq.no,
             groupKey: pq.groupKey || '',
             groupLabel: pq.groupLabel || '',
             originalIndex: seqNo,
             no: String(seqNo),
             source: `${bundle.examName} 原第${pq.no}题 · 班级得分率 ${pq.classRate ? pq.classRate + '%' : '-'}`,
-            stemHtml: cleanStem,
+            stemHtml: resolved.stemHtml,
             options: cleanOptions,
             answer: sanitizeHtml(pq.answer, bundle.imageMap),
             analysisHtml: sanitizeHtml(pq.analysisHtml, bundle.imageMap),
@@ -3365,7 +3492,7 @@
             isWrong: Number.isFinite(rateNum) && rateNum < 60,
             examPaperW: bundle.paperWidthPx || 0
           }));
-        });
+        }
       }
       state.batchDocs = null;
       state.questions = items;
@@ -5056,11 +5183,13 @@
 
     const segments = [[]];
     let curHasVisible = false;
+    let justPushedSharedLabel = false;
 
     function pushSegmentBreak() {
       if (segments[segments.length - 1].length > 0 && curHasVisible) {
         segments.push([]);
         curHasVisible = false;
+        justPushedSharedLabel = false;
       }
     }
 
@@ -5071,6 +5200,7 @@
           if (text.trim()) {
             segments[segments.length - 1].push(escapeHtml(text));
             curHasVisible = true;
+            justPushedSharedLabel = false;
           }
           continue;
         }
@@ -5090,6 +5220,7 @@
               const imgHtml = `<div class="mb-split-img-slot"><img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" data-mb-img-idx="${imgIdx}" data-mb-slice-idx="${s}" data-mb-slice-count="${sliceCount}" data-mb-slice-start="${bounds[s]}" data-mb-slice-end="${bounds[s + 1]}"></div>`;
               segments[segments.length - 1].push(imgHtml);
               curHasVisible = true;
+              justPushedSharedLabel = false;
             }
           } else {
             const dim = getImageDimensions(src);
@@ -5098,10 +5229,12 @@
             if (isInlineFormula) {
               segments[segments.length - 1].push(node.outerHTML);
               curHasVisible = true;
+              justPushedSharedLabel = false;
             } else {
-              if (splitCols && curHasVisible) pushSegmentBreak();
+              if (splitCols && curHasVisible && !justPushedSharedLabel) pushSegmentBreak();
               segments[segments.length - 1].push(`<div class="mb-split-img-slot">${node.outerHTML}</div>`);
               curHasVisible = true;
+              justPushedSharedLabel = false;
             }
           }
           continue;
@@ -5124,8 +5257,12 @@
           walkNodes(node);
         } else {
           segments[segments.length - 1].push(node.outerHTML);
-          if (stripText(node.innerHTML) || innerImgs.some(im => !q.deletedImages?.[Number(im.dataset.mbImgIdx ?? 0)])) {
+          if (node.classList?.contains('mb-shared-stem-label')) {
             curHasVisible = true;
+            justPushedSharedLabel = true;
+          } else if (stripText(node.innerHTML) || innerImgs.some(im => !q.deletedImages?.[Number(im.dataset.mbImgIdx ?? 0)])) {
+            curHasVisible = true;
+            justPushedSharedLabel = false;
           }
         }
       }

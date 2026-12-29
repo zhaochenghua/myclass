@@ -1109,6 +1109,24 @@
   margin-bottom: 0;
 }
 
+.mb-shared-stem-box {
+  margin: 0 0 5px;
+  padding: 0 0 4px;
+  border-bottom: 1px dashed #cbd5e1;
+}
+
+.mb-shared-stem-label {
+  display: inline-block;
+  margin: 0 0 3px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 0.78em;
+  line-height: 1.45;
+  font-weight: 600;
+}
+
 .mb-q-stem img,
 .mb-q-options img,
 .mb-q-answer img,
