@@ -11,6 +11,11 @@
   const CHENJI_MODULE_URL = './ios/js/chenji.mjs?v=20261226-cjfix1';
   const SHARED_OVERRIDES_KEY = 'myclass.mistakeBook.qOverrides.v1';
   const MAX_STORED_OVERRIDES = 800;
+  const DRAFT_DB_NAME = 'myclass_mistake_book_v1';
+  const DRAFT_STORE_NAME = 'drafts';
+  const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+  const DATA_URL_GLOBAL_RE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g;
+  const DRAFT_IMG_TOKEN_RE = /mbimg:\/\/(\d+)/g;
 
   const DENSITY_PRESETS = {
     ultra: { fontSize: 9, lineHeight: 1.24, gapPx: 4, marginMm: 7, imageScale: 100, defaultSpacePx: 0 },
@@ -46,6 +51,14 @@
   let nextQuestionSeq = 1;
   let currentPreviewScale = 1;
   let classRefreshToken = 0;
+  let draftDbPromise = null;
+  let draftSaveTimer = 0;
+  let draftRestoring = false;
+  let draftAutoRestoreAttempted = false;
+  let historyGuardArmed = false;
+  let lastBackInterceptAt = 0;
+  let intentionalBackUntil = 0;
+  let navigationGuardsBound = false;
   const imageDimCache = new Map(); // src -> { w, h }
   const imageProbePending = new Set();
   const croppedImageCache = new Map(); // `${srcKey}::${cropKey}` -> dataUrl
@@ -1005,6 +1018,410 @@
     return `id:${q.id}|sf:${q.spanFull ? 1 : 0}|sp:${q.spacePx ?? 'd'}|is:${q.imageScale}|m:${modSig}`;
   }
 
+  function setDraftStatusText(text) {
+    const node = el('mbDraftStatus');
+    if (!node) return;
+    if (!text) {
+      node.hidden = true;
+      node.textContent = '';
+      return;
+    }
+    node.textContent = text;
+    node.hidden = false;
+  }
+
+  function formatDraftTime(ts) {
+    const d = new Date(ts || Date.now());
+    const pad = n => String(n).padStart(2, '0');
+    const hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const now = new Date();
+    if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) {
+      return hhmm;
+    }
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hhmm}`;
+  }
+
+  function hasActiveMistakeWork() {
+    return Boolean(
+      state.questions.length > 0
+      || (Array.isArray(state.batchDocs) && state.batchDocs.some(d => Array.isArray(d?.questions) && d.questions.length > 0))
+    );
+  }
+
+  function isMistakeTabVisible() {
+    const tab = el('tab-mistakes');
+    return Boolean(tab && !tab.hidden);
+  }
+
+  function getDraftStorageKey() {
+    const user = hostCtx?.getUser?.();
+    const uid = String(user?.username || user?.id || 'default').trim() || 'default';
+    return `draft:${uid}`;
+  }
+
+  function openDraftDb() {
+    if (draftDbPromise) return draftDbPromise;
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    draftDbPromise = new Promise(resolve => {
+      try {
+        const req = indexedDB.open(DRAFT_DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(DRAFT_STORE_NAME)) {
+            db.createObjectStore(DRAFT_STORE_NAME, { keyPath: 'key' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+    return draftDbPromise;
+  }
+
+  function dehydrateHtmlForDraft(html, imageToId, images) {
+    if (typeof html !== 'string' || !html.includes('data:image/')) return html || '';
+    return html.replace(DATA_URL_GLOBAL_RE, match => {
+      let idx = imageToId.get(match);
+      if (idx === undefined) {
+        idx = images.length;
+        imageToId.set(match, idx);
+        images.push(match);
+      }
+      return `mbimg://${idx}`;
+    });
+  }
+
+  function hydrateHtmlFromDraft(html, images) {
+    if (typeof html !== 'string' || !html.includes('mbimg://')) return html || '';
+    return html.replace(DRAFT_IMG_TOKEN_RE, (_, idStr) => {
+      const idx = Number(idStr);
+      return Number.isFinite(idx) && images[idx] ? images[idx] : '';
+    });
+  }
+
+  function serializeQuestionForDraft(q, imageToId, images) {
+    return {
+      id: q.id,
+      sharedKey: q.sharedKey || '',
+      origNo: q.origNo || '',
+      groupKey: q.groupKey || '',
+      groupLabel: q.groupLabel || '',
+      originalIndex: q.originalIndex,
+      no: q.no || '',
+      source: q.source || '',
+      stemHtml: dehydrateHtmlForDraft(q.stemHtml || '', imageToId, images),
+      options: (Array.isArray(q.options) ? q.options : []).map(o => ({
+        title: o?.title || '',
+        html: dehydrateHtmlForDraft(o?.html || '', imageToId, images)
+      })),
+      answer: dehydrateHtmlForDraft(q.answer || '', imageToId, images),
+      analysisHtml: dehydrateHtmlForDraft(q.analysisHtml || '', imageToId, images),
+      classRate: q.classRate || '',
+      studentResult: q.studentResult || '',
+      isWrong: Boolean(q.isWrong),
+      examPaperW: Number(q.examPaperW) || 0,
+      spanFull: Boolean(q.spanFull),
+      imageScale: Number(q.imageScale) || 100,
+      imageWidths: clonePlain(q.imageWidths),
+      imageOffsets: clonePlain(q.imageOffsets),
+      imageCrops: clonePlain(q.imageCrops),
+      imageSplits: clonePlain(q.imageSplits),
+      splitAcrossCols: Boolean(q.splitAcrossCols),
+      deletedImages: clonePlain(q.deletedImages),
+      spacePx: q.spacePx === null || q.spacePx === undefined ? null : Number(q.spacePx),
+      pageBreakBefore: Boolean(q.pageBreakBefore),
+      _contentEdited: Boolean(q._contentEdited),
+      _noAutoSplit: Boolean(q._noAutoSplit)
+    };
+  }
+
+  function deserializeQuestionFromDraft(raw, images) {
+    const seq = nextQuestionSeq++;
+    const restoredId = String(raw?.id || `q_${seq}_${Date.now().toString(36)}`);
+    return {
+      id: restoredId,
+      sharedKey: String(raw?.sharedKey || ''),
+      origNo: String(raw?.origNo || ''),
+      groupKey: String(raw?.groupKey || ''),
+      groupLabel: String(raw?.groupLabel || ''),
+      originalIndex: Number.isFinite(raw?.originalIndex) ? raw.originalIndex : seq,
+      no: String(raw?.no || seq),
+      source: String(raw?.source || ''),
+      stemHtml: hydrateHtmlFromDraft(raw?.stemHtml || '', images),
+      options: (Array.isArray(raw?.options) ? raw.options : []).map(o => ({
+        title: String(o?.title || ''),
+        html: hydrateHtmlFromDraft(o?.html || '', images)
+      })),
+      answer: hydrateHtmlFromDraft(raw?.answer || '', images),
+      analysisHtml: hydrateHtmlFromDraft(raw?.analysisHtml || '', images),
+      classRate: String(raw?.classRate || ''),
+      studentResult: String(raw?.studentResult || ''),
+      isWrong: Boolean(raw?.isWrong),
+      examPaperW: Number(raw?.examPaperW) || 0,
+      spanFull: Boolean(raw?.spanFull),
+      imageScale: Number(raw?.imageScale) || 100,
+      imageWidths: clonePlain(raw?.imageWidths),
+      imageOffsets: clonePlain(raw?.imageOffsets),
+      imageCrops: clonePlain(raw?.imageCrops),
+      imageSplits: clonePlain(raw?.imageSplits),
+      splitAcrossCols: Boolean(raw?.splitAcrossCols),
+      deletedImages: clonePlain(raw?.deletedImages),
+      spacePx: raw?.spacePx === null || raw?.spacePx === undefined ? null : Number(raw.spacePx),
+      pageBreakBefore: Boolean(raw?.pageBreakBefore),
+      _contentEdited: Boolean(raw?._contentEdited),
+      _noAutoSplit: Boolean(raw?._noAutoSplit)
+    };
+  }
+
+  function buildDraftSnapshot() {
+    syncActiveBatchDoc();
+    const imageToId = new Map();
+    const images = [];
+    const batchDocs = Array.isArray(state.batchDocs) && state.batchDocs.length
+      ? state.batchDocs.map(doc => ({
+        studentName: doc.studentName || '',
+        studentCode: doc.studentCode || '',
+        title: doc.title || '',
+        subtitle: doc.subtitle || '',
+        questions: (doc.questions || []).map(q => serializeQuestionForDraft(q, imageToId, images))
+      }))
+      : null;
+    const questions = batchDocs
+      ? []
+      : (state.questions || []).map(q => serializeQuestionForDraft(q, imageToId, images));
+    return {
+      key: getDraftStorageKey(),
+      version: 1,
+      savedAt: Date.now(),
+      title: state.title || '',
+      subtitle: state.subtitle || '',
+      zoomMode: state.zoomMode || 'auto',
+      layout: clonePlain(state.layout),
+      questions,
+      batchDocs,
+      batchIndex: Math.max(0, Number(state.batchIndex) || 0),
+      batchSummaryText: state.batchSummaryText || '',
+      images
+    };
+  }
+
+  async function saveDraftNow() {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = 0;
+    if (draftRestoring || !mounted) return;
+    if (!hasActiveMistakeWork()) {
+      await clearSavedDraft();
+      return;
+    }
+    try {
+      const db = await openDraftDb();
+      if (!db) return;
+      const snapshot = buildDraftSnapshot();
+      await new Promise(resolve => {
+        try {
+          const tx = db.transaction(DRAFT_STORE_NAME, 'readwrite');
+          tx.objectStore(DRAFT_STORE_NAME).put(snapshot);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
+        } catch {
+          resolve(false);
+        }
+      });
+      setDraftStatusText(`草稿已自动保存 ${formatDraftTime(snapshot.savedAt)}`);
+    } catch {
+      // 忽略 IndexedDB 配额或隐私模式异常
+    }
+  }
+
+  async function clearSavedDraft() {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = 0;
+    setDraftStatusText('');
+    try {
+      const db = await openDraftDb();
+      if (!db) return;
+      const key = getDraftStorageKey();
+      await new Promise(resolve => {
+        try {
+          const tx = db.transaction(DRAFT_STORE_NAME, 'readwrite');
+          tx.objectStore(DRAFT_STORE_NAME).delete(key);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        } catch {
+          resolve(false);
+        }
+      });
+    } catch {}
+  }
+
+  async function loadSavedDraft() {
+    try {
+      const db = await openDraftDb();
+      if (!db) return null;
+      const key = getDraftStorageKey();
+      const record = await new Promise(resolve => {
+        try {
+          const tx = db.transaction(DRAFT_STORE_NAME, 'readonly');
+          const req = tx.objectStore(DRAFT_STORE_NAME).get(key);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+      if (!record || typeof record !== 'object') return null;
+      if (record.savedAt && Date.now() - Number(record.savedAt) > DRAFT_MAX_AGE_MS) {
+        clearSavedDraft();
+        return null;
+      }
+      return record;
+    } catch {
+      return null;
+    }
+  }
+
+  function scheduleDraftSave(delayMs = 900) {
+    if (draftRestoring || !mounted) return;
+    if (!hasActiveMistakeWork()) {
+      clearTimeout(draftSaveTimer);
+      draftSaveTimer = 0;
+      clearSavedDraft();
+      return;
+    }
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = setTimeout(() => {
+      saveDraftNow();
+    }, delayMs);
+  }
+
+  async function tryRestoreSavedDraft() {
+    if (draftAutoRestoreAttempted || hasActiveMistakeWork()) return false;
+    draftAutoRestoreAttempted = true;
+    const record = await loadSavedDraft();
+    if (!record) return false;
+    const hasBatch = Array.isArray(record.batchDocs) && record.batchDocs.some(d => Array.isArray(d?.questions) && d.questions.length > 0);
+    const hasSingle = Array.isArray(record.questions) && record.questions.length > 0;
+    if (!hasBatch && !hasSingle) return false;
+
+    draftRestoring = true;
+    try {
+      const images = Array.isArray(record.images) ? record.images : [];
+      for (const dataUrl of images) {
+        if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+          getImageDimensions(dataUrl);
+        }
+      }
+      if (record.layout && typeof record.layout === 'object') {
+        Object.assign(state.layout, record.layout);
+      }
+      state.zoomMode = record.zoomMode || 'auto';
+      state.batchSummaryText = record.batchSummaryText || '';
+      if (hasBatch) {
+        state.batchDocs = record.batchDocs.map(doc => ({
+          studentName: doc.studentName || '',
+          studentCode: doc.studentCode || '',
+          title: doc.title || '',
+          subtitle: doc.subtitle || '',
+          questions: (doc.questions || []).map(q => deserializeQuestionFromDraft(q, images))
+        }));
+        state.batchIndex = Math.max(0, Math.min(Number(record.batchIndex) || 0, state.batchDocs.length - 1));
+        loadActiveBatchDocIntoEditor();
+      } else {
+        state.batchDocs = null;
+        state.batchIndex = 0;
+        state.questions = record.questions.map(q => deserializeQuestionFromDraft(q, images));
+        state.title = record.title || state.title;
+        state.subtitle = record.subtitle || '';
+        if (el('mbDocTitle')) el('mbDocTitle').value = state.title;
+        if (el('mbDocSubtitle')) el('mbDocSubtitle').value = state.subtitle;
+      }
+      if (el('mbZoomSelect')) el('mbZoomSelect').value = state.zoomMode;
+      syncLayoutControls();
+      renderAll();
+      const timeText = formatDraftTime(record.savedAt);
+      setDraftStatusText(`已自动恢复草稿 ${timeText}`);
+      const detail = hasBatch
+        ? `${state.batchDocs.length} 名学生`
+        : `${state.questions.length} 题`;
+      notify(`已自动恢复上次未完成的错题集草稿（保存于 ${timeText} · ${detail}）`, 'success');
+      return true;
+    } catch {
+      return false;
+    } finally {
+      draftRestoring = false;
+      syncHistoryBackGuard();
+    }
+  }
+
+  function syncHistoryBackGuard() {
+    if (!hasActiveMistakeWork() || !isMistakeTabVisible()) return;
+    if (historyGuardArmed) return;
+    try {
+      if (!history.state || !history.state.myclassMistakeGuard) {
+        history.pushState({ myclassMistakeGuard: true, ts: Date.now() }, '', location.href);
+      }
+      historyGuardArmed = true;
+    } catch {}
+  }
+
+  function bindNavigationProtectionGuards() {
+    if (navigationGuardsBound) return;
+    navigationGuardsBound = true;
+
+    const blockMouseSideBack = (event) => {
+      if ((event.button === 3 || event.button === 4) && isMistakeTabVisible() && hasActiveMistakeWork()) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.type === 'mouseup' && event.button === 3) {
+          saveDraftNow();
+          const now = Date.now();
+          if (now - lastBackInterceptAt > 1500) {
+            lastBackInterceptAt = now;
+            notify('已拦截鼠标侧键返回，错题集排版已保留并自动存草稿', 'info');
+          }
+        }
+      }
+    };
+    window.addEventListener('mousedown', blockMouseSideBack, true);
+    window.addEventListener('mouseup', blockMouseSideBack, true);
+    window.addEventListener('auxclick', blockMouseSideBack, true);
+
+    window.addEventListener('popstate', () => {
+      if (!isMistakeTabVisible() || !hasActiveMistakeWork()) {
+        historyGuardArmed = false;
+        return;
+      }
+      saveDraftNow();
+      const now = Date.now();
+      if (now - lastBackInterceptAt > 3000) {
+        lastBackInterceptAt = now;
+        try {
+          history.pushState({ myclassMistakeGuard: true, ts: now }, '', location.href);
+          historyGuardArmed = true;
+        } catch {}
+        notify('已拦截误触返回，错题集排版已保留并自动存草稿！若确实要返回上一页，请在 3 秒内再按一次返回。', 'info');
+      } else {
+        historyGuardArmed = false;
+        lastBackInterceptAt = 0;
+        intentionalBackUntil = Date.now() + 2500;
+        try { history.back(); } catch {}
+      }
+    });
+
+    window.addEventListener('pagehide', () => {
+      if (hasActiveMistakeWork()) saveDraftNow();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden' && hasActiveMistakeWork()) {
+        saveDraftNow();
+      }
+    });
+  }
+
   // =========================================================================
   // UI 挂载与骨架渲染
   // =========================================================================
@@ -1017,8 +1434,11 @@
       <div class="mb-root" id="mbRoot" data-mobile-view="controls">
         <div class="mb-topbar">
           <div class="mb-topbar-title">
-            <h2>学生错题集 A4 打印版生成</h2>
-            <p>支持从晨计一键提取学生个人/班级高频错题，或手动粘贴截图；实时双栏排版与智能紧凑装箱，最大化 A4 页面利用率。</p>
+            <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
+              <h2>学生错题集 A4 打印版生成</h2>
+              <span class="mb-draft-badge" id="mbDraftStatus" hidden></span>
+            </div>
+            <p>支持从晨计一键提取学生个人/班级高频错题，或手动粘贴截图；实时双栏排版与智能紧凑装箱，最大化 A4 页面利用率。排版会自动保存草稿并拦截误触返回。</p>
           </div>
           <div class="mb-topbar-actions">
             <button type="button" class="btn-secondary" id="mbDemoBtn">载入示例错题</button>
@@ -1455,6 +1875,7 @@
       if (!confirm('确定清空当前错题集中的所有题目吗？')) return;
       state.questions = [];
       state.batchDocs = null;
+      clearSavedDraft();
       renderAll();
     });
     el('mbPrintTopBtn').addEventListener('click', () => triggerPrint(false));
@@ -6548,6 +6969,9 @@
       sidebarBadge.textContent = '--';
       sidebarBadge.className = 'mb-badge';
       mobileBadge.textContent = '';
+      if (draftAutoRestoreAttempted && !draftRestoring && !hasActiveMistakeWork()) {
+        clearSavedDraft();
+      }
       return;
     }
 
@@ -6589,6 +7013,8 @@
     mobileBadge.textContent = `(${totalPages}页)`;
 
     applyPreviewZoom();
+    syncHistoryBackGuard();
+    scheduleDraftSave();
   }
 
   function applyPreviewZoom() {
@@ -7025,10 +7451,28 @@
     open(ctx) {
       hostCtx = ctx;
       ensureMounted();
+      bindNavigationProtectionGuards();
       syncLayoutControls();
       requestAnimationFrame(() => applyPreviewZoom());
+      if (hasActiveMistakeWork()) {
+        syncHistoryBackGuard();
+      } else {
+        tryRestoreSavedDraft();
+      }
+    },
+    hasUnsavedWork() {
+      return hasActiveMistakeWork();
+    },
+    shouldWarnBeforeUnload() {
+      if (Date.now() < intentionalBackUntil) return false;
+      return hasActiveMistakeWork();
+    },
+    flushDraftNow() {
+      saveDraftNow();
     },
     reset() {
+      historyGuardArmed = false;
+      draftAutoRestoreAttempted = false;
       state.chenji.connected = false;
       state.chenji.session = null;
       state.chenji.exams = [];

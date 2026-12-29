@@ -41,6 +41,19 @@
   font-size: 0.84rem;
 }
 
+.mb-draft-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.52rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--accent);
+  background: rgba(101, 240, 200, 0.12);
+  border: 1px solid rgba(101, 240, 200, 0.34);
+  white-space: nowrap;
+}
+
 .mb-topbar-actions {
   display: flex;
   flex-wrap: wrap;
