@@ -4707,6 +4707,7 @@
 
       if (!normalized.length) {
         delete q.imageSplits[imgIdx];
+        clearSliceLayoutEntries(q, imgIdx);
         recordAndSyncSharedOverride(q);
         syncActiveBatchDoc();
         closeModal();
@@ -4729,8 +4730,8 @@
 
       q.imageSplits[imgIdx] = normalized;
       q._noAutoSplit = false;
-      // 拆分后清除旧的垂直偏移，避免各切片出现异常重叠
-      if (q.imageOffsets && q.imageOffsets[imgIdx]) delete q.imageOffsets[imgIdx];
+      // 拆分后将整图旧宽度迁移至各切片独立管理，并清除旧的垂直偏移避免切片异常重叠
+      migrateImageLayoutToSlices(q, imgIdx, normalized.length + 1);
       recordAndSyncSharedOverride(q);
       syncActiveBatchDoc();
       closeModal();
@@ -4855,7 +4856,7 @@
         }
         if (!q.imageSplits || typeof q.imageSplits !== 'object') q.imageSplits = {};
         q.imageSplits[imgIdx] = cuts;
-        if (q.imageOffsets && q.imageOffsets[imgIdx]) delete q.imageOffsets[imgIdx];
+        migrateImageLayoutToSlices(q, imgIdx, cuts.length + 1);
         recordAndSyncSharedOverride(q);
         syncActiveBatchDoc();
         scheduleRelayout();
@@ -4954,7 +4955,7 @@
         }
         if (!q.imageSplits || typeof q.imageSplits !== 'object') q.imageSplits = {};
         q.imageSplits[imgIdx] = cuts;
-        if (q.imageOffsets && q.imageOffsets[imgIdx]) delete q.imageOffsets[imgIdx];
+        migrateImageLayoutToSlices(q, imgIdx, cuts.length + 1);
         modified = true;
         splitCount++;
       }
@@ -5083,9 +5084,10 @@
           const cuts = normalizeSplitPoints(q.imageSplits?.[imgIdx]);
           if (cuts.length) {
             const bounds = [0, ...cuts, 1];
-            for (let s = 0; s < bounds.length - 1; s++) {
+            const sliceCount = bounds.length - 1;
+            for (let s = 0; s < sliceCount; s++) {
               if (s > 0) pushSegmentBreak();
-              const imgHtml = `<div class="mb-split-img-slot"><img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" data-mb-img-idx="${imgIdx}" data-mb-slice-start="${bounds[s]}" data-mb-slice-end="${bounds[s + 1]}"></div>`;
+              const imgHtml = `<div class="mb-split-img-slot"><img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" data-mb-img-idx="${imgIdx}" data-mb-slice-idx="${s}" data-mb-slice-count="${sliceCount}" data-mb-slice-start="${bounds[s]}" data-mb-slice-end="${bounds[s + 1]}"></div>`;
               segments[segments.length - 1].push(imgHtml);
               curHasVisible = true;
             }
@@ -5157,6 +5159,80 @@
       includeSpace: i === nonEmptyHtmls.length - 1,
       forcedMaxW
     }));
+  }
+
+  function getImageLayoutKey(img, imgIdx) {
+    const sliceIdx = img?.dataset?.mbSliceIdx;
+    if (sliceIdx !== undefined && sliceIdx !== '') {
+      return `${imgIdx}:s${sliceIdx}`;
+    }
+    return String(imgIdx);
+  }
+
+  function readImageWidthEntry(q, layoutKey, imgIdx) {
+    if (!q?.imageWidths || typeof q.imageWidths !== 'object') return undefined;
+    if (Object.prototype.hasOwnProperty.call(q.imageWidths, layoutKey)) {
+      return q.imageWidths[layoutKey];
+    }
+    const baseKey = String(imgIdx);
+    if (layoutKey !== baseKey && Object.prototype.hasOwnProperty.call(q.imageWidths, baseKey)) {
+      return q.imageWidths[baseKey];
+    }
+    return undefined;
+  }
+
+  function readImageOffsetEntry(q, layoutKey) {
+    if (!q?.imageOffsets || typeof q.imageOffsets !== 'object') return undefined;
+    if (Object.prototype.hasOwnProperty.call(q.imageOffsets, layoutKey)) {
+      return q.imageOffsets[layoutKey];
+    }
+    return undefined;
+  }
+
+  function migrateImageLayoutToSlices(q, imgIdx, sliceCount) {
+    const baseKey = String(imgIdx);
+    const prefix = `${baseKey}:s`;
+    if (q.imageWidths && typeof q.imageWidths === 'object') {
+      if (Object.prototype.hasOwnProperty.call(q.imageWidths, baseKey)) {
+        const baseVal = q.imageWidths[baseKey];
+        for (let s = 0; s < sliceCount; s++) {
+          const sk = `${prefix}${s}`;
+          if (!Object.prototype.hasOwnProperty.call(q.imageWidths, sk)) {
+            q.imageWidths[sk] = typeof baseVal === 'object' && baseVal !== null ? clonePlain(baseVal) : baseVal;
+          }
+        }
+        delete q.imageWidths[baseKey];
+      }
+      for (const k of Object.keys(q.imageWidths)) {
+        if (!k.startsWith(prefix)) continue;
+        const sIdx = Number(k.slice(prefix.length));
+        if (!Number.isInteger(sIdx) || sIdx < 0 || sIdx >= sliceCount) {
+          delete q.imageWidths[k];
+        }
+      }
+    }
+    if (q.imageOffsets && typeof q.imageOffsets === 'object') {
+      if (Object.prototype.hasOwnProperty.call(q.imageOffsets, baseKey)) {
+        delete q.imageOffsets[baseKey];
+      }
+      for (const k of Object.keys(q.imageOffsets)) {
+        if (!k.startsWith(prefix)) continue;
+        const sIdx = Number(k.slice(prefix.length));
+        if (!Number.isInteger(sIdx) || sIdx < 0 || sIdx >= sliceCount) {
+          delete q.imageOffsets[k];
+        }
+      }
+    }
+  }
+
+  function clearSliceLayoutEntries(q, imgIdx = null) {
+    const isMatch = (k) => (imgIdx === null ? /^\d+:s\d+$/.test(k) : k.startsWith(`${imgIdx}:s`));
+    for (const map of [q?.imageWidths, q?.imageOffsets]) {
+      if (!map || typeof map !== 'object') continue;
+      for (const k of Object.keys(map)) {
+        if (isMatch(k)) delete map[k];
+      }
+    }
   }
 
   function applySmartImageSizing(block, colW, q, forcedMaxW = 0, interactive = false, docPaperW = 0) {
@@ -5259,12 +5335,13 @@
       img.setAttribute('height', String(nh));
       img.style.aspectRatio = `${nw} / ${nh}`;
 
-      const resolvedOff = resolveImageOffset(q.imageOffsets?.[imgIdx], safeColW);
+      const layoutKey = getImageLayoutKey(img, imgIdx);
+      const resolvedOff = resolveImageOffset(readImageOffsetEntry(q, layoutKey), safeColW);
       const ox = resolvedOff.x;
       const oy = resolvedOff.y;
 
-      // 若用户手动拖拽过本题该图宽度，优先使用手动宽度（按栏宽比例自适应）
-      const manualW = resolveManualImageWidth(q.imageWidths?.[imgIdx], safeColW);
+      // 若用户手动拖拽过本题该图（或拆分后的该段）宽度，优先使用对应独立宽度（按栏宽比例自适应）
+      const manualW = resolveManualImageWidth(readImageWidthEntry(q, layoutKey, imgIdx), safeColW);
       if (Number.isFinite(manualW) && manualW > 0) {
         const clampedW = Math.round(clampNum(manualW, 20, safeColW));
         const renderedH = Math.max(12, Math.round(clampedW * (nh / Math.max(1, nw))));
@@ -5619,6 +5696,8 @@
       if (img.dataset.mbInlineFormula === '1') continue;
       if (!img.parentNode || img.parentNode.classList?.contains('mb-img-wrap')) continue;
       const imgIdx = Number(img.dataset.mbImgIdx ?? 0);
+      const layoutKey = getImageLayoutKey(img, imgIdx);
+      const sliceCount = Number(img.dataset.mbSliceCount) || 0;
       const origSrc = img.dataset.mbOrigSrc || img.getAttribute('src') || '';
       const isBlockImg = img.style.display === 'block';
       const wrap = document.createElement('span');
@@ -5629,7 +5708,7 @@
       img.parentNode.insertBefore(wrap, img);
       wrap.appendChild(img);
 
-      const initOff = resolveImageOffset(q.imageOffsets?.[imgIdx], safeColW);
+      const initOff = resolveImageOffset(readImageOffsetEntry(q, layoutKey), safeColW);
       const initOx = initOff.x;
       const initOy = initOff.y;
 
@@ -5687,8 +5766,8 @@
       img.addEventListener('dblclick', e => {
         e.preventDefault();
         e.stopPropagation();
-        if (q.imageOffsets && q.imageOffsets[imgIdx]) {
-          delete q.imageOffsets[imgIdx];
+        if (q.imageOffsets && q.imageOffsets[layoutKey]) {
+          delete q.imageOffsets[layoutKey];
           recordAndSyncSharedOverride(q);
           syncActiveBatchDoc();
           renderAll();
@@ -5707,7 +5786,7 @@
         const scale = Math.max(0.2, currentPreviewScale || 1);
         const startClientX = e.clientX;
         const startClientY = e.clientY;
-        const curOff = resolveImageOffset(q.imageOffsets?.[imgIdx], safeColW);
+        const curOff = resolveImageOffset(readImageOffsetEntry(q, layoutKey), safeColW);
         const origOx = curOff.x;
         const origOy = curOff.y;
 
@@ -5761,7 +5840,7 @@
             return;
           }
           if (!q.imageOffsets || typeof q.imageOffsets !== 'object') q.imageOffsets = {};
-          q.imageOffsets[imgIdx] = { x: latestX, y: latestY, baseColW: safeColW };
+          q.imageOffsets[layoutKey] = { x: latestX, y: latestY, baseColW: safeColW };
           recordAndSyncSharedOverride(q);
           syncActiveBatchDoc();
           scheduleRelayout();
@@ -5775,8 +5854,11 @@
       handle.addEventListener('dblclick', e => {
         e.preventDefault();
         e.stopPropagation();
-        if (q.imageWidths && q.imageWidths[imgIdx] !== undefined) {
-          delete q.imageWidths[imgIdx];
+        if (sliceCount > 1 && q.imageWidths && Object.prototype.hasOwnProperty.call(q.imageWidths, String(imgIdx))) {
+          migrateImageLayoutToSlices(q, imgIdx, sliceCount);
+        }
+        if (q.imageWidths && q.imageWidths[layoutKey] !== undefined) {
+          delete q.imageWidths[layoutKey];
           recordAndSyncSharedOverride(q);
           syncActiveBatchDoc();
           renderAll();
@@ -5808,7 +5890,7 @@
           img.style.maxHeight = 'none';
           const newH = Math.round(latestW * aspect);
           img.dataset.mbRenderH = String(newH);
-          const curOff = resolveImageOffset(q.imageOffsets?.[imgIdx], safeColW);
+          const curOff = resolveImageOffset(readImageOffsetEntry(q, layoutKey), safeColW);
           if (curOff.y) {
             applyImageOffsetLayout(wrap, img, imgIdx, curOff.x, curOff.y, newH);
           }
@@ -5823,7 +5905,10 @@
           wrap.classList.remove('is-resizing');
           document.body.classList.remove('mb-is-img-resizing');
           if (!q.imageWidths || typeof q.imageWidths !== 'object') q.imageWidths = {};
-          q.imageWidths[imgIdx] = { w: latestW, baseColW: safeColW };
+          if (sliceCount > 1 && Object.prototype.hasOwnProperty.call(q.imageWidths, String(imgIdx))) {
+            migrateImageLayoutToSlices(q, imgIdx, sliceCount);
+          }
+          q.imageWidths[layoutKey] = { w: latestW, baseColW: safeColW };
           recordAndSyncSharedOverride(q);
           syncActiveBatchDoc();
           scheduleRelayout();
@@ -5871,6 +5956,7 @@
       q.imageSplits = {};
       q.splitAcrossCols = false;
       q._noAutoSplit = true;
+      clearSliceLayoutEntries(q, null);
       recordAndSyncSharedOverride(q);
       notify('已取消本题跨栏 / 跨页拆分，还原整图（已同步同题）', 'info');
     } else if (act === 'restore-imgs') {
