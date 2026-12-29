@@ -217,6 +217,9 @@ function renderTabs(role) {
       if (tab === 'account') loadProfile();
       if (tab === 'classes') loadTeachingClasses();
       if (tab === 'fonts') loadFonts();
+      if (tab !== 'mistakes') {
+        window.MyClassMistakeBook?.flushDraftNow?.();
+      }
       if (tab === 'mistakes') {
         window.MyClassMistakeBook?.open({
           apiBase: API_BASE,
@@ -3305,7 +3308,11 @@ $('#refreshHomeworkStatsButton').addEventListener('click', async () => {
 });
 $('#exportHomeworkStatsButton').addEventListener('click', exportHomeworkStatsCsv);
 window.addEventListener('beforeunload', event => {
-  if (rosterDirty || homeworkPending.size) { event.preventDefault(); event.returnValue = ''; }
+  const mbWarn = Boolean(window.MyClassMistakeBook?.shouldWarnBeforeUnload?.());
+  if (mbWarn) {
+    window.MyClassMistakeBook?.flushDraftNow?.();
+  }
+  if (rosterDirty || homeworkPending.size || mbWarn) { event.preventDefault(); event.returnValue = ''; }
 });
 
 // --- Toast 提示 ---
