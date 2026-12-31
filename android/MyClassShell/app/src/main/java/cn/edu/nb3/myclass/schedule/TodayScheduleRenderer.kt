@@ -11,157 +11,246 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * 渲染「今日课程与下节提醒」4x2 桌面小工具：
- * 直观显示今日日期/第几周/距下节课倒计时，以及今日每节课的班级、教室与上节课课件进度（文件名、第几页、还剩几页）。
+ * 「今日课程与进度」4x2 / 4x3 / 4x4 自适应现代卡片渲染器：
+ * - 顶部胶囊状态栏（正在上课 / XX分钟后上课倒计时）；
+ * - 柔和玻璃质感的课程卡片，带时间轴、教室胶囊、角标及可视化课件进度条；
+ * - 已结束课程柔和淡化，当前/下节课高亮描边；
+ * - 当被拖窄为 2x2 时自动切换为「下节课聚焦卡」。
  */
 object TodayScheduleRenderer {
 
     private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
 
     fun render(context: Context, schedule: TeacherSchedule, widthDp: Int, heightDp: Int): Bitmap {
-        val density = context.resources.displayMetrics.density.coerceIn(1.5f, 3.0f)
-        val wPx = (widthDp.coerceIn(220, 520) * density).roundToInt()
-        val hPx = (heightDp.coerceIn(110, 360) * density).roundToInt()
+        // 如果用户把今日课程小工具缩窄成 2x2，自动用聚焦卡片渲染，保证极度美观
+        if (widthDp < 210) {
+            return NextClassRenderer.renderBody(context, schedule, widthDp, heightDp, drawBg = false)
+        }
+
+        val density = context.resources.displayMetrics.density.coerceIn(2.0f, 3.25f)
+        val wPx = (widthDp.coerceIn(200, 600) * density).roundToInt()
+        val hPx = (heightDp.coerceIn(88, 560) * density).roundToInt()
 
         val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        canvas.drawColor(Color.parseColor("#0F172A"))
+        val pal = WidgetStyle.resolvePalette(context)
 
         val today = LocalDate.now()
         val now = LocalTime.now()
         val day = ScheduleEngine.resolveDay(schedule, today)
 
-        val pad = 10f * density
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val padX = 10f * density
+        val padTop = 3f * density
+        val padBottom = 8f * density
 
-        // 状态摘要行
         val activeSession = day.sessions.firstOrNull { now >= it.startTime && now <= it.endTime }
         val nextSession = day.sessions.firstOrNull { now < it.startTime }
-        val statusText = when {
-            day.isHoliday && day.sessions.isEmpty() -> "今日${day.holidayNote}，好好休息"
-            activeSession != null -> "正在上课 · ${activeSession.displayTitle()}（${activeSession.periodRangeText()}）"
+
+        // 1. 顶部状态胶囊行
+        val pillH = 22f * density
+        val statusColor: Int
+        val statusBg: Int
+        val pillBadge: String
+        val statusDetail: String
+        when {
+            day.isHoliday && day.sessions.isEmpty() -> {
+                statusColor = Color.parseColor("#EC4899")
+                statusBg = WidgetStyle.withAlpha(statusColor, 0x24)
+                pillBadge = "放假"
+                statusDetail = "今日${day.holidayNote}，好好休息"
+            }
+            activeSession != null -> {
+                statusColor = pal.activeGreen
+                statusBg = pal.activeGreenSoft
+                pillBadge = "上课中"
+                statusDetail = "${activeSession.displayTitle()} · ${activeSession.periodRangeText()} ${activeSession.startTime.format(TIME_FMT)}-${activeSession.endTime.format(TIME_FMT)}"
+            }
             nextSession != null -> {
                 val mins = Duration.between(now, nextSession.startTime).toMinutes().coerceAtLeast(1)
-                val durStr = if (mins >= 60) "${mins / 60}小时${mins % 60}分后" else "${mins}分钟后"
-                "$durStr · ${nextSession.displayTitle()}（${nextSession.startTime.format(TIME_FMT)}）"
+                val durStr = if (mins >= 60) "${mins / 60}h${mins % 60}m后" else "${mins}分钟后"
+                statusColor = pal.accent
+                statusBg = pal.accentSoft
+                pillBadge = durStr
+                val loc = nextSession.location.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
+                statusDetail = "下节 ${nextSession.displayTitle()}（${nextSession.startTime.format(TIME_FMT)}$loc）"
             }
-            day.sessions.isEmpty() -> "今日暂无课程"
-            else -> "今日 ${day.sessions.size} 节课已全部结束"
+            day.sessions.isEmpty() -> {
+                statusColor = pal.textMuted
+                statusBg = pal.cardBg
+                pillBadge = "空闲"
+                statusDetail = "今日暂无排课"
+            }
+            else -> {
+                statusColor = pal.activeGreen
+                statusBg = pal.activeGreenSoft
+                pillBadge = "已结课"
+                statusDetail = "今日 ${day.sessions.size} 节课已全部完成"
+            }
         }
 
-        paint.color = when {
-            activeSession != null -> Color.parseColor("#34D399")
-            nextSession != null -> Color.parseColor("#38BDF8")
-            else -> Color.parseColor("#94A3B8")
-        }
-        paint.textSize = 11.5f * density
-        paint.typeface = Typeface.DEFAULT_BOLD
-        canvas.drawText(ellipsize(statusText, wPx - pad * 2, paint), pad, pad + 11f * density, paint)
+        val badgeTextPaint = WidgetStyle.makePaint(statusColor, 9.5f * density, bold = true)
+        val badgeW = badgeTextPaint.measureText(pillBadge) + 14f * density
+        val badgeRect = RectF(padX, padTop, padX + badgeW, padTop + pillH)
+        canvas.drawRoundRect(badgeRect, pillH * 0.5f, pillH * 0.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = statusBg })
+        canvas.drawText(pillBadge, padX + 7f * density, badgeRect.centerY() + 3.4f * density, badgeTextPaint)
 
-        val listTop = pad + 20f * density
-        val availH = hPx - listTop - pad
+        val detailPaint = WidgetStyle.makePaint(pal.textPrimary, 10.5f * density, bold = true)
+        val detailLeft = badgeRect.right + 7f * density
+        val detailMaxW = (wPx - padX - detailLeft).coerceAtLeast(40f)
+        canvas.drawText(WidgetStyle.ellipsize(statusDetail, detailMaxW, detailPaint), detailLeft, badgeRect.centerY() + 3.8f * density, detailPaint)
+
+        // 2. 课程列表区域
+        val listTop = badgeRect.bottom + 7f * density
+        val availH = hPx - listTop - padBottom
         if (day.sessions.isEmpty()) {
-            paint.color = Color.parseColor("#64748B")
-            paint.textSize = 11f * density
-            paint.typeface = Typeface.DEFAULT
             val outOfTerm = !day.isHoliday && schedule.courses.isNotEmpty() &&
                 (day.weekNumber < 1 || day.weekNumber > schedule.term.totalWeeks)
+            val emptyCard = RectF(padX, listTop, wPx - padX, hPx - padBottom)
+            canvas.drawRoundRect(emptyCard, 12f * density, 12f * density, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.cardBg })
             val msg = when {
-                day.isHoliday -> "今天已标记为「${day.holidayNote}」，点击进入课表管理"
-                outOfTerm -> "第${day.weekNumber}周已超出学期范围（共${schedule.term.totalWeeks}周），点击调整起始周"
-                else -> "今天无排课，点击这里设置课表或临时加课"
+                day.isHoliday -> "今天已标记「${day.holidayNote}」，点击进入课表"
+                outOfTerm -> "第${day.weekNumber}周已超出学期(${schedule.term.totalWeeks}周)，点击调整起始周"
+                else -> "今天没有排课，点击这里设置课表或临时加课"
             }
-            canvas.drawText(ellipsize(msg, wPx - pad * 2, paint), pad, listTop + availH * 0.45f, paint)
+            val ep = WidgetStyle.makePaint(pal.textSecondary, 10.5f * density, align = Paint.Align.CENTER)
+            canvas.drawText(WidgetStyle.ellipsize(msg, emptyCard.width() - 16f * density, ep), emptyCard.centerX(), emptyCard.centerY() + 3.8f * density, ep)
             return bmp
         }
 
-        // 优先展示当前及后续课程；若全部结束则展示今天最后几节
         val upcoming = day.sessions.filter { now <= it.endTime }
-        val toShow = if (upcoming.isNotEmpty()) upcoming else day.sessions
-        val rowH = 38f * density
-        val gap = 5f * density
-        val maxRows = ((availH + gap) / (rowH + gap)).toInt().coerceIn(1, 6)
-        val visible = toShow.take(maxRows)
+        val ordered = if (upcoming.isNotEmpty()) upcoming else day.sessions
+        val gap = 6f * density
+        val idealRowH = 44f * density
+        val maxRows = ((availH + gap) / (38f * density + gap)).toInt().coerceIn(1, 7)
+        val visible = ordered.take(maxRows)
+        val rowH = min(idealRowH, (availH - gap * (visible.size - 1)) / visible.size).coerceAtLeast(32f * density)
 
-        val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val timeMainPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val timeSubPaint = WidgetStyle.makePaint(pal.textMuted, 8.2f * density)
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val tagBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val tagTextPaint = WidgetStyle.makePaint(Color.WHITE, 8f * density, bold = true)
 
         var y = listTop
         for (s in visible) {
             val isNow = s.uid == activeSession?.uid
             val isNext = s.uid == nextSession?.uid
-            val rect = RectF(pad, y, wPx - pad, y + rowH)
-            cardPaint.color = when {
-                isNow -> Color.parseColor("#113A2F")
-                isNext -> Color.parseColor("#172B4D")
-                else -> Color.parseColor("#1E293B")
-            }
-            canvas.drawRoundRect(rect, 7f * density, 7f * density, cardPaint)
+            val isFinished = now.isAfter(s.endTime)
+            val accentColor = WidgetStyle.parseSafeColor(s.color, s.displayTitle())
+            val rect = RectF(padX, y, wPx - padX, y + rowH)
 
-            // 左侧色条
-            accentPaint.color = runCatching { Color.parseColor(s.color) }.getOrElse { Color.parseColor("#38BDF8") }
-            canvas.drawRoundRect(RectF(rect.left, rect.top + 4f * density, rect.left + 3.5f * density, rect.bottom - 4f * density), 2f * density, 2f * density, accentPaint)
+            WidgetStyle.drawCourseSurface(
+                canvas = canvas,
+                rect = rect,
+                accentColor = accentColor,
+                density = density,
+                pal = pal,
+                radiusDp = 11f,
+                highlightGlow = isNow || isNext,
+                dimmed = isFinished && !isNow
+            )
 
             // 时间列
-            val timeX = rect.left + 9f * density
-            paint.color = if (isNow || isNext) Color.parseColor("#F8FAFC") else Color.parseColor("#CBD5E1")
-            paint.textSize = 10f * density
-            paint.typeface = Typeface.DEFAULT_BOLD
-            canvas.drawText(s.startTime.format(TIME_FMT), timeX, rect.top + 14.5f * density, paint)
+            val timeX = rect.left + 11f * density
+            timeMainPaint.color = if (isNow || isNext) accentColor else pal.textPrimary
+            timeMainPaint.textSize = 10.8f * density
+            timeMainPaint.typeface = Typeface.DEFAULT_BOLD
+            canvas.drawText(s.startTime.format(TIME_FMT), timeX, rect.top + rowH * 0.43f, timeMainPaint)
+            canvas.drawText(s.periodLabel.take(4), timeX, rect.top + rowH * 0.77f, timeSubPaint)
 
-            paint.color = Color.parseColor("#94A3B8")
-            paint.textSize = 8.2f * density
-            paint.typeface = Typeface.DEFAULT
-            canvas.drawText(s.periodLabel.take(4), timeX, rect.top + 28f * density, paint)
+            // 细竖分隔线
+            val sepX = rect.left + 50f * density
+            canvas.drawLine(
+                sepX,
+                rect.top + 8f * density,
+                sepX,
+                rect.bottom - 8f * density,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.gridLine; strokeWidth = 0.8f * density }
+            )
 
-            // 主信息：班级 + 教室/学科 + 角标
-            val infoX = rect.left + 50f * density
-            val infoW = (rect.right - infoX - 8f * density).coerceAtLeast(40f)
-            val badgePrefix = when (s.badge) {
-                "加" -> "[加] "
-                "调" -> "[调] "
+            val infoX = sepX + 8f * density
+            var infoRight = rect.right - 9f * density
+
+            // 右上角状态/教室胶囊
+            val rightChip = when {
+                isNow -> "上课中"
+                s.badge == "加" -> "加课"
+                s.badge == "调" -> "调课"
+                s.location.isNotBlank() -> s.location
                 else -> ""
             }
-            val meta = listOfNotNull(
-                s.subject.takeIf { it.isNotBlank() && it != s.displayTitle() },
-                s.location.takeIf { it.isNotBlank() }
-            ).joinToString(" · ")
-            val line1 = "$badgePrefix${s.displayTitle()}${if (meta.isNotBlank()) "  $meta" else ""}"
-            paint.color = Color.WHITE
-            paint.textSize = 10.5f * density
-            paint.typeface = Typeface.DEFAULT_BOLD
-            canvas.drawText(ellipsize(line1, infoW, paint), infoX, rect.top + 15f * density, paint)
+            if (rightChip.isNotEmpty()) {
+                val chipColor = when {
+                    isNow -> pal.activeGreen
+                    s.badge == "加" -> Color.parseColor("#EA580C")
+                    s.badge == "调" -> Color.parseColor("#E11D48")
+                    else -> accentColor
+                }
+                tagTextPaint.color = if (isNow || s.badge.isNotEmpty()) Color.WHITE else chipColor
+                val chipW = min(72f * density, tagTextPaint.measureText(rightChip) + 10f * density)
+                val chipRect = RectF(infoRight - chipW, rect.top + 5.5f * density, infoRight, rect.top + 19.5f * density)
+                tagBgPaint.color = if (isNow || s.badge.isNotEmpty()) chipColor else WidgetStyle.withAlpha(chipColor, 0x22)
+                canvas.drawRoundRect(chipRect, 7f * density, 7f * density, tagBgPaint)
+                canvas.drawText(
+                    WidgetStyle.ellipsize(rightChip, chipW - 8f * density, tagTextPaint),
+                    chipRect.left + 5f * density,
+                    chipRect.centerY() + 2.8f * density,
+                    tagTextPaint
+                )
+                infoRight = chipRect.left - 6f * density
+            }
 
-            // 第二行：上节课件进度（或备注）
+            // 主标题：班级 + 学科
+            val infoW = (infoRight - infoX).coerceAtLeast(40f)
+            val subjSuffix = s.subject.takeIf { it.isNotBlank() && it != s.displayTitle() }?.let { " · $it" } ?: ""
+            titlePaint.color = if (isFinished && !isNow) pal.textSecondary else pal.textPrimary
+            titlePaint.textSize = 11f * density
+            titlePaint.typeface = Typeface.DEFAULT_BOLD
+            canvas.drawText(WidgetStyle.ellipsize("${s.displayTitle()}$subjSuffix", infoW, titlePaint), infoX, rect.top + rowH * 0.43f, titlePaint)
+
+            // 第二行：上节课件进度 + 迷你进度条
             val prog = if (schedule.reminder.showLastProgress) {
                 ScheduleStore.lookupClassProgress(context, s.classId, s.className)
             } else null
-            val line2 = when {
-                prog != null -> "上次：${prog.formatSummary()}"
-                s.note.isNotBlank() -> "备注：${s.note}"
-                s.sourceHint.isNotBlank() -> s.sourceHint
-                else -> "${s.startTime.format(TIME_FMT)}-${s.endTime.format(TIME_FMT)}"
+
+            val fullSubW = (rect.right - infoX - 9f * density).coerceAtLeast(40f)
+            subPaint.textSize = 8.6f * density
+            subPaint.typeface = Typeface.DEFAULT
+            if (prog != null) {
+                subPaint.color = if (isNow || isNext) pal.accent else pal.textSecondary
+                val ratio = if (prog.pageCount > 0) prog.page.toFloat() / prog.pageCount.toFloat() else 0f
+                val barW = if (prog.pageCount > 0 && fullSubW > 130f * density) 38f * density else 0f
+                val textMaxW = if (barW > 0f) fullSubW - barW - 6f * density else fullSubW
+                canvas.drawText(WidgetStyle.ellipsize("上节：${prog.formatSummary()}", textMaxW, subPaint), infoX, rect.top + rowH * 0.78f, subPaint)
+                if (barW > 0f) {
+                    WidgetStyle.drawProgressBar(
+                        canvas,
+                        rect.right - 9f * density - barW,
+                        rect.top + rowH * 0.78f - 4.5f * density,
+                        barW,
+                        4f * density,
+                        ratio,
+                        accentColor,
+                        pal
+                    )
+                }
+            } else {
+                subPaint.color = pal.textMuted
+                val line2 = when {
+                    s.note.isNotBlank() -> s.note
+                    s.sourceHint.isNotBlank() -> s.sourceHint
+                    else -> "${s.startTime.format(TIME_FMT)} - ${s.endTime.format(TIME_FMT)}"
+                }
+                canvas.drawText(WidgetStyle.ellipsize(line2, fullSubW, subPaint), infoX, rect.top + rowH * 0.78f, subPaint)
             }
-            paint.color = if (prog != null) Color.parseColor("#7DD3FC") else Color.parseColor("#94A3B8")
-            paint.textSize = 8.5f * density
-            paint.typeface = Typeface.DEFAULT
-            canvas.drawText(ellipsize(line2, infoW, paint), infoX, rect.top + 29.5f * density, paint)
 
             y += rowH + gap
         }
-
         return bmp
-    }
-
-    private fun ellipsize(text: String, maxWidth: Float, paint: Paint): String {
-        if (paint.measureText(text) <= maxWidth) return text
-        var end = text.length
-        while (end > 1 && paint.measureText(text.substring(0, end) + "…") > maxWidth) {
-            end--
-        }
-        return if (end <= 1) text.take(1) else text.substring(0, end) + "…"
     }
 }

@@ -61,29 +61,45 @@ class WeekTimetableWidgetProvider : AppWidgetProvider() {
         fun updateWidgets(context: Context, mgr: AppWidgetManager, appWidgetIds: IntArray) {
             val schedule = ScheduleStore.load(context)
             val today = LocalDate.now()
+            val pal = WidgetStyle.resolvePalette(context)
+            val bgRes = WidgetStyle.cardBackgroundRes(context)
+            val btnRes = WidgetStyle.btnBackgroundRes(context)
 
             for (appWidgetId in appWidgetIds) {
                 val offset = ScheduleStore.getWidgetWeekOffset(context, appWidgetId)
                 val week = ScheduleEngine.resolveWeek(schedule, offset, today)
-                val options = mgr.getAppWidgetOptions(appWidgetId)
-                val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320).coerceAtLeast(240)
-                val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 280).coerceAtLeast(200)
-                val bodyHeightDp = (minH - 42).coerceAtLeast(160)
+                val (wDp, hDp) = WidgetStyle.resolveWidgetSizeDp(
+                    context,
+                    mgr.getAppWidgetOptions(appWidgetId),
+                    defaultW = 330,
+                    defaultH = 340
+                )
+                val bodyHeightDp = (hDp - 44).coerceAtLeast(140)
 
                 val weekLabel = when {
                     week.weekNumber <= 0 -> "未开学（距第1周 ${1 - week.weekNumber} 周）"
-                    week.weekNumber > schedule.term.totalWeeks -> "第${week.weekNumber}周（已结课）"
+                    week.weekNumber > schedule.term.totalWeeks -> "第${week.weekNumber}周 · 已超学期"
                     else -> "第${week.weekNumber}周${if (offset == 0) " · 本周" else ""}"
                 }
                 val startD = week.weekStartMonday
                 val endD = startD.plusDays((week.visibleDayCount - 1).toLong())
-                val rangeLabel = "${startD.monthValue}/${startD.dayOfMonth}-${endD.monthValue}/${endD.dayOfMonth} · ${week.bellSchedule.name}"
+                val rangeLabel = "${startD.monthValue}/${startD.dayOfMonth} - ${endD.monthValue}/${endD.dayOfMonth} · ${week.bellSchedule.name}"
 
                 val views = RemoteViews(context.packageName, R.layout.widget_week_schedule)
+                views.setInt(R.id.widgetWeekRoot, "setBackgroundResource", bgRes)
+                views.setInt(R.id.widgetWeekPrev, "setBackgroundResource", btnRes)
+                views.setInt(R.id.widgetWeekNext, "setBackgroundResource", btnRes)
+                views.setInt(R.id.widgetWeekManage, "setBackgroundResource", btnRes)
+                views.setTextColor(R.id.widgetWeekTitle, pal.headerText)
+                views.setTextColor(R.id.widgetWeekSub, pal.headerSubText)
+                views.setTextColor(R.id.widgetWeekPrev, pal.btnText)
+                views.setTextColor(R.id.widgetWeekNext, pal.btnText)
+                views.setTextColor(R.id.widgetWeekManage, pal.accent)
+
                 views.setTextViewText(R.id.widgetWeekTitle, weekLabel)
                 views.setTextViewText(R.id.widgetWeekSub, rangeLabel)
 
-                val bmp = WeekTimetableRenderer.render(context, schedule, offset, minW, bodyHeightDp)
+                val bmp = WeekTimetableRenderer.render(context, schedule, offset, wDp - 6, bodyHeightDp)
                 views.setImageViewBitmap(R.id.widgetWeekGridImage, bmp)
 
                 views.setOnClickPendingIntent(R.id.widgetWeekPrev, actionPi(context, ACTION_PREV_WEEK, appWidgetId, 1))

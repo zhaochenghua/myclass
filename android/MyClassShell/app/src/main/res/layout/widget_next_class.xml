@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widgetNextRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_widget_card">
+
+    <ImageView
+        android:id="@+id/widgetNextImage"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="下节课与课件进度"
+        android:scaleType="fitCenter" />
+</FrameLayout>

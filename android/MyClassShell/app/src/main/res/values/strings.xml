@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">MyClass</string>
-    <string name="widget_week_schedule_label">MyClass 本周课表</string>
-    <string name="widget_week_schedule_desc">展示本周完整课表，支持单双周、连堂、调课加课、放假调休与上下周切换</string>
-    <string name="widget_today_schedule_label">MyClass 今日课程与进度</string>
-    <string name="widget_today_schedule_desc">展示今日下节课倒计时、教室及该班上节课课件页码进度</string>
+    <string name="widget_week_schedule_label">MyClass 本周课表 (4×4)</string>
+    <string name="widget_week_schedule_desc">完整网格展示本周课表，支持错峰作息、单双周、连堂、调课加课与上下周切换</string>
+    <string name="widget_today_schedule_label">MyClass 今日课程 (4×2)</string>
+    <string name="widget_today_schedule_desc">展示今日下节课倒计时、教室及各班上节课课件进度条（可缩放至 2×2~4×4）</string>
+    <string name="widget_next_class_label">MyClass 下节课卡片 (2×2)</string>
+    <string name="widget_next_class_desc">精致小卡片，一眼看下节课倒计时、班级教室与上节课件剩余页数进度条</string>
+    <string name="widget_compact_week_label">MyClass 紧凑周课表 (4×2)</string>
+    <string name="widget_compact_week_desc">只占 2 行高度的高颜值全周概览，按天紧凑堆叠课程卡片并高亮今日</string>
 </resources>

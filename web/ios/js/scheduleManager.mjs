@@ -1552,15 +1552,38 @@ export function createScheduleManager(ctx) {
       </div>
 
       <div class="sched-card">
-        <h3>手机桌面小工具（本周课表 & 今日课程）</h3>
+        <h3>手机桌面小工具（4 种尺寸 · 自由缩放）</h3>
         <p style="margin:0 0 10px;font-size:12.5px;color:#94a3b8">
-          在手机桌面直接看本周完整课表（支持上下周切换、自动展开周末与调休补班），或看今日下节课倒计时与该班上节课件剩余页数。
+          已提供 2×2 精致小卡、4×2 今日课程、4×2 紧凑周表、4×4 完整周表 4 种卡片，添加到桌面后均可长按自由拖拽调整大小。
         </p>
-        <div class="sched-row">
-          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="rmPinWeekBtn">添加「本周课表」小工具${perm.weekWidgetCount ? `（桌面已有 ${perm.weekWidgetCount} 个）` : ''}</button>
-          <button type="button" class="sched-btn sched-btn-sm" id="rmPinTodayBtn">添加「今日课程与进度」小工具${perm.todayWidgetCount ? `（桌面已有 ${perm.todayWidgetCount} 个）` : ''}</button>
+        <div class="sched-check-row" style="padding-top:4px">
+          <span>卡片视觉风格</span>
+          <div class="sched-pill-group" id="rmWidgetThemePills">
+            ${[
+              ['glass_dark', '深空磨砂'],
+              ['porcelain_light', '清透白瓷'],
+              ['transparent', '极简透明'],
+              ['auto', '跟随系统']
+            ].map(([val, label]) => `<button type="button" class="sched-pill${(perm.widgetTheme || 'glass_dark') === val ? ' is-active' : ''}" data-wtheme="${val}">${label}</button>`).join('')}
+          </div>
         </div>
-        <p style="margin:8px 0 0;font-size:11.5px;color:#64748b">若部分品牌桌面未弹出添加确认窗，也可长按手机桌面空白处 →「添加小工具」→ 找到 MyClass 拖到桌面。</p>
+        <div class="sched-check-row">
+          <span>背景不透明度</span>
+          <div class="sched-pill-group" id="rmWidgetOpacityPills">
+            ${[
+              ['low', '高透'],
+              ['medium', '磨砂'],
+              ['high', '实色']
+            ].map(([val, label]) => `<button type="button" class="sched-pill${(perm.widgetOpacity || 'medium') === val ? ' is-active' : ''}" data-wopacity="${val}">${label}</button>`).join('')}
+          </div>
+        </div>
+        <div class="sched-row" style="margin-top:10px;gap:8px">
+          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" data-pin-widget="next">2×2 下节课卡片${perm.nextWidgetCount ? `（已有 ${perm.nextWidgetCount}）` : ''}</button>
+          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" data-pin-widget="today">4×2 今日课程${perm.todayWidgetCount ? `（已有 ${perm.todayWidgetCount}）` : ''}</button>
+          <button type="button" class="sched-btn sched-btn-sm" data-pin-widget="compact_week">4×2 紧凑周表${perm.compactWeekWidgetCount ? `（已有 ${perm.compactWeekWidgetCount}）` : ''}</button>
+          <button type="button" class="sched-btn sched-btn-sm" data-pin-widget="week">4×4 完整周表${perm.weekWidgetCount ? `（已有 ${perm.weekWidgetCount}）` : ''}</button>
+        </div>
+        <p style="margin:8px 0 0;font-size:11.5px;color:#64748b">提示：切换风格/透明度会立即刷新桌面所有小工具；若部分品牌桌面未弹出添加窗，可长按桌面空白处 →「添加小工具」→ 找到 MyClass 选择任意尺寸拖出。</p>
       </div>
     ` : `
       <div class="sched-card">
@@ -1650,13 +1673,41 @@ export function createScheduleManager(ctx) {
         if (ok) ctx.toast?.('已发送测试提醒，请查看手机通知栏');
         else ctx.toast?.('请先开启通知权限后再测试提醒', { warn: true });
       });
-      body.querySelector('#rmPinWeekBtn')?.addEventListener('click', () => {
-        const ok = window.MyClassNative.pinWeekScheduleWidget();
-        ctx.toast?.(ok ? '请在系统弹窗中确认添加到桌面' : '请长按手机桌面空白处 → 添加小工具 → 选择 MyClass 本周课表');
+      let curWidgetTheme = perm?.widgetTheme || 'glass_dark';
+      let curWidgetOpacity = perm?.widgetOpacity || 'medium';
+      body.querySelector('#rmWidgetThemePills')?.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-wtheme]');
+        if (!b) return;
+        curWidgetTheme = b.dataset.wtheme;
+        if (typeof window.MyClassNative.setWidgetStyle === 'function') {
+          window.MyClassNative.setWidgetStyle(curWidgetTheme, curWidgetOpacity);
+          ctx.toast?.('已切换桌面小工具视觉风格，桌面卡片已实时刷新');
+          renderActiveTab();
+        }
       });
-      body.querySelector('#rmPinTodayBtn')?.addEventListener('click', () => {
-        const ok = window.MyClassNative.pinTodayScheduleWidget();
-        ctx.toast?.(ok ? '请在系统弹窗中确认添加到桌面' : '请长按手机桌面空白处 → 添加小工具 → 选择 MyClass 今日课程');
+      body.querySelector('#rmWidgetOpacityPills')?.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-wopacity]');
+        if (!b) return;
+        curWidgetOpacity = b.dataset.wopacity;
+        if (typeof window.MyClassNative.setWidgetStyle === 'function') {
+          window.MyClassNative.setWidgetStyle(curWidgetTheme, curWidgetOpacity);
+          ctx.toast?.('已更新桌面小工具背景透明度');
+          renderActiveTab();
+        }
+      });
+      body.querySelectorAll('button[data-pin-widget]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const kind = btn.dataset.pinWidget;
+          let ok = false;
+          if (typeof window.MyClassNative.pinScheduleWidget === 'function') {
+            ok = window.MyClassNative.pinScheduleWidget(kind);
+          } else if (kind === 'week') {
+            ok = window.MyClassNative.pinWeekScheduleWidget();
+          } else {
+            ok = window.MyClassNative.pinTodayScheduleWidget();
+          }
+          ctx.toast?.(ok ? '请在系统弹窗中确认添加到桌面' : '请长按手机桌面空白处 → 添加小工具 → 找到 MyClass 选择对应尺寸');
+        });
       });
     }
   }

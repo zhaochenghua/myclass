@@ -44,25 +44,35 @@ class TodayScheduleWidgetProvider : AppWidgetProvider() {
             val schedule = ScheduleStore.load(context)
             val today = LocalDate.now()
             val day = ScheduleEngine.resolveDay(schedule, today)
+            val pal = WidgetStyle.resolvePalette(context)
+            val bgRes = WidgetStyle.cardBackgroundRes(context)
+            val btnRes = WidgetStyle.btnBackgroundRes(context)
 
             val dateTitle = "${today.monthValue}月${today.dayOfMonth}日 ${ScheduleEngine.weekdayLabel(day.dayOfWeek)}"
-            val weekPart = if (day.weekNumber > 0) "第${day.weekNumber}周" else "未开学"
+            val weekPart = if (day.weekNumber in 1..schedule.term.totalWeeks) "第${day.weekNumber}周" else if (day.weekNumber <= 0) "未开学" else "第${day.weekNumber}周"
             val tagPart = when {
                 day.isHoliday -> " · ${day.holidayNote}"
-                day.workdayAsDayOfWeek > 0 -> " · 按${ScheduleEngine.weekdayLabel(day.workdayAsDayOfWeek)}课表"
-                else -> " · ${day.sessions.size} 节课"
+                day.workdayAsDayOfWeek > 0 -> " · 补${ScheduleEngine.weekdayLabel(day.workdayAsDayOfWeek)}"
+                else -> " · ${day.sessions.size}节课"
             }
 
             for (appWidgetId in appWidgetIds) {
-                val options = mgr.getAppWidgetOptions(appWidgetId)
-                val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 300).coerceAtLeast(220)
-                val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 160).coerceAtLeast(120)
-                val bodyH = (minH - 38).coerceAtLeast(100)
+                val (wDp, hDp) = WidgetStyle.resolveWidgetSizeDp(
+                    context,
+                    mgr.getAppWidgetOptions(appWidgetId),
+                    defaultW = 320,
+                    defaultH = 165
+                )
+                val bodyH = (hDp - 38).coerceAtLeast(88)
 
                 val views = RemoteViews(context.packageName, R.layout.widget_today_schedule)
+                views.setInt(R.id.widgetTodayRoot, "setBackgroundResource", bgRes)
+                views.setInt(R.id.widgetTodayRefresh, "setBackgroundResource", btnRes)
+                views.setTextColor(R.id.widgetTodayTitle, pal.headerText)
+                views.setTextColor(R.id.widgetTodayRefresh, pal.accent)
                 views.setTextViewText(R.id.widgetTodayTitle, "$dateTitle · $weekPart$tagPart")
 
-                val bmp = TodayScheduleRenderer.render(context, schedule, minW, bodyH)
+                val bmp = TodayScheduleRenderer.render(context, schedule, wDp - 4, bodyH)
                 views.setImageViewBitmap(R.id.widgetTodayImage, bmp)
 
                 val refreshIntent = Intent(context, TodayScheduleWidgetProvider::class.java).apply {
