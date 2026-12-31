@@ -136,9 +136,14 @@ test('Zhejiang high school class name matcher aligns timetable aliases with MyCl
   assert.equal(matchClassCandidate('高二(4)班', realClasses)?.id, 'c3');
   assert.equal(matchClassCandidate('2806班', realClasses)?.id, 'c4');
   assert.equal(matchClassCandidate('高二6班', realClasses)?.id, 'c4');
+  assert.equal(matchClassCandidate('高二2806通学', realClasses)?.id, 'c4');
+  assert.equal(matchClassCandidate('高二2804通学', realClasses)?.id, 'c3');
   assert.equal(matchClassCandidate('高二通1', realClasses)?.id, 'c1');
+  assert.equal(matchClassCandidate('高二通用1班 (选考)', realClasses)?.id, 'c1');
+  assert.equal(matchClassCandidate('高三通选1班 (选考)', realClasses)?.id, 'c2');
   assert.equal(matchClassCandidate('高三通用选考1班', realClasses)?.id, 'c2');
   assert.equal(matchClassCandidate('德语班', realClasses)?.id, 'c5');
+  assert.equal(matchClassCandidate('高二2801通学', realClasses), null);
   // Ambiguous without grade when both 高二通选1 and 高三通选1 exist -> null (prompt user to choose!)
   assert.equal(matchClassCandidate('通选1', realClasses), null);
 });

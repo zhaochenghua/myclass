@@ -351,6 +351,10 @@ export function parseZhejiangClassSignature(rawName) {
     grade = `高${rest[0]}`;
     rest = rest.slice(1);
   }
+  rest = rest.replace(/(?:选考|学考)$/, '').replace(/班$/, '');
+  if (/^\d+(?:通学|信学|物学|化学|生学|政学|史学|地学)$/.test(rest)) {
+    rest = rest.replace(/(?:通学|信学|物学|化学|生学|政学|史学|地学)$/, '');
+  }
   let track = '';
   if (/通用技术选考|通用选考|通技选考|通选|通技|技选|技术选考|技术|通用|^通(?=\d)/.test(rest)) {
     track = '通选';
@@ -591,12 +595,20 @@ export function findTodayStatus(schedule, now = new Date()) {
  * 生成可一键复制给任意 AI（DeepSeek / 豆包 / Kimi / 通义千问 / ChatGPT / Gemini）的标准化提示词。
  * 自动带上当前教师在 MyClass（及从晨计导入）里的真实班级清单，确保 AI 输出的班级名和 classId 精准对齐。
  */
-export function buildAiImportPrompt({ classesList = [], currentSchedule = null } = {}) {
+export function buildAiImportPrompt({ classesList = [], currentSchedule = null, today = new Date() } = {}) {
   const classLines = Array.isArray(classesList) && classesList.length
     ? classesList.map((c) => `  - className: "${c.name}"  |  classId: "${c.id}"`).join('\n')
     : '  （当前账号尚未导入班级，请直接按课表上的班级名称填写 className，classId 留空 ""）';
 
-  const curTerm = currentSchedule?.term?.name || '2026学年第二学期';
+  const todayStr = formatDateYmd(today);
+  const thisMonday = formatDateYmd(getMondayOf(today));
+  const curTermObj = currentSchedule?.term;
+  const curWeek = curTermObj ? weekNumberFor(curTermObj, today) : 0;
+  const curTotalWeeks = curTermObj?.totalWeeks || 22;
+  const curValid = Boolean(curTermObj?.startMonday) && curWeek >= 1 && curWeek <= curTotalWeeks;
+  const suggestedStartMonday = curValid ? curTermObj.startMonday : thisMonday;
+  const curTerm = (curValid && curTermObj?.name) ? curTermObj.name : `${today.getFullYear()}学年学期`;
+
   return [
     '你是一个专门帮助浙江省高中教师整理课表、作息表和校历的助手。',
     '接下来我会把我的【课表】【作息时间表】【学校校历（含放假/调休/考试周）】以图片、PDF、表格或文字发给你。',
@@ -604,26 +616,31 @@ export function buildAiImportPrompt({ classesList = [], currentSchedule = null }
     '',
     '### 一、我当前在 MyClass / 晨计平台中的精确班级列表（极其重要！）',
     classLines,
-    '⚠️ 班级名称对齐规则：',
-    '1. 课表上的班级简称（例如「高二(4)班」「2804」「高二通1」「高三通1」「德语班」）必须优先映射为上面列表里**完全一致的 className 和 classId**（如 `高二2804`、`高二通选1`、`高三通选1`、`高二德语班`），这样课前提醒才能精准读取该班上节课的课件页码和剩余页数！',
-    '2. 如果课表上出现列表中没有的班级或活动（如教研、监考、社团），正常填写 className，classId 留空 ""。',
+    '⚠️ 班级名称与教室对齐规则：',
+    '1. 课表上的班级简称或带学科后缀（例如「高二(4)班」「高二2806通学」「高二通用1班(选考)」「高三通选1班(选考)」「德语班」）必须优先映射为上面列表里**完全一致的 className 和 classId**（如 `高二2804`、`高二2806`、`高二通选1`、`高三通选1`、`高二德语班`），这样课前提醒才能精准读取该班上节课的课件页码和剩余页数！',
+    '2. 课表里方括号/括号中的教室号（如 `【2701】`、`【2803】`）请填入 `location` 字段；若同一格有合班（如 `高二2801通学 / 高二2802通学`），请不要漏掉，按合班名保留一条课程（无对应 classId 则留空 `""`）。',
+    '3. 请仔细区分课表中的「高二」与「高三」（尤其走班选考班），不要混淆年级！',
     '',
-    '### 二、错峰吃饭与周末作息规则（极其重要！）',
-    '1. 浙江高中高一/高二/高三经常**错峰吃饭**（如第4节下课、第5节上课时间不同），请分别在 `bellSchedules` 中建立对应作息表（例如 `bell-g2`、`bell-g3`），并在 `gradeBellRules` 中配置 `[{"keyword":"高二","bellId":"bell-g2"},{"keyword":"高三","bellId":"bell-g3"}]`（也可以在单门课上单独指定 `bellId`）。',
+    '### 二、学期起始周规则（极其重要！避免导入后看不到课）',
+    `1. 当前日期是 **${todayStr}**。`,
+    `2. 只有当用户明确提供了**本学期校历或开学日期**时，才按校历填写 \`term.startMonday\`。如果用户只发了课表和作息表、**没有发校历**，**严禁**根据作息表图片角落里的历史印发日期（如“2025年4月”）倒推旧学期！请直接填 \`"startMonday": "${suggestedStartMonday}"\`，确保今天落在第 \`1 ~ totalWeeks\` 周内！`,
+    '',
+    '### 三、错峰吃饭与周末作息规则（极其重要！）',
+    '1. 浙江高中高一/高二/高三经常**错峰吃饭**（如第4节、时段2、第5节时间不同），请分别在 `bellSchedules` 中建立对应作息表（例如 `bell-g2`、`bell-g3`），并在 `gradeBellRules` 中配置 `[{"keyword":"高二","bellId":"bell-g2"},{"keyword":"高三","bellId":"bell-g3"}]`（也可以在单门课上单独指定 `bellId`）。',
     '2. 如果**周六或周日**的上课时间表与周一至周五不同，请单独建一套周末作息表（例如 `bell-weekend`），并在 `weekdayBellMap` 中配置 `{"6":"bell-weekend","7":"bell-weekend"}`。',
-    '3. 所有作息表的 `index` 节次编号应保持一致（例如 1=早自修, 2=第1节, ..., 5=第4节, 6=第5节, ..., 10=晚1节），这样同一张周课表网格才能整齐对齐。',
+    '3. 所有作息表的 `index` 节次编号应保持一致（例如 1=时段1/早自修, 2=第1节, ...），并且课程的 `startPeriod` 必须精准对应作息表中对应节次的 `index`。',
     '',
-    '### 三、校历放假与调休补班规则',
+    '### 四、校历放假与调休补班规则',
     '- 放假/考试停课的每一天都在 `dayOverrides` 中写一条 `{"date":"YYYY-MM-DD","type":"holiday","note":"事由"}`（连续多天请逐日展开）。',
     '- 调休补班（例如周日按周四课表上课）写 `{"date":"YYYY-MM-DD","type":"workday_as","asDayOfWeek":4,"note":"补周四课"}`（若当天使用特殊作息表，可附加 `"bellId":"..."`）。',
     '',
-    '### 四、严格 JSON 格式模板',
+    '### 五、严格 JSON 格式模板',
     '```json',
     '{',
     '  "version": 1,',
     '  "term": {',
     `    "name": "${curTerm}",`,
-    '    "startMonday": "2026-02-23",',
+    `    "startMonday": "${suggestedStartMonday}",`,
     '    "totalWeeks": 22,',
     '    "showWeekendMode": "auto"',
     '  },',

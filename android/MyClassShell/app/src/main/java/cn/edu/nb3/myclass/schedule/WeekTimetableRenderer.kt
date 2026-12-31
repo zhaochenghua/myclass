@@ -257,7 +257,14 @@ object WeekTimetableRenderer {
         }
 
         if (totalSessionsDrawn == 0) {
-            drawEmptyHint(canvas, wPx, hPx, density, "本周暂无排课，点击右上角「管理」添加课程")
+            val outOfTerm = schedule.courses.isNotEmpty() &&
+                (week.weekNumber < 1 || week.weekNumber > schedule.term.totalWeeks)
+            val emptyMsg = if (outOfTerm) {
+                "第${week.weekNumber}周超出学期(${schedule.term.totalWeeks}周)，点「管理」调起始周"
+            } else {
+                "本周暂无排课，点击右上角「管理」添加课程"
+            }
+            drawEmptyHint(canvas, wPx, hPx, density, emptyMsg)
         }
         return bmp
     }
