@@ -36,9 +36,89 @@ function validDate(value) {
 
 function normalizeClassName(name) {
   return cleanStr(name, 60)
+    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/高1/g, '高一').replace(/高2/g, '高二').replace(/高3/g, '高三')
     .toLowerCase()
     .replace(/[\s()（）【】\[\]\-－_·•]/g, '')
     .replace(/班$/, '');
+}
+
+/**
+ * 浙江高中班级名称结构化签名：
+ * 支持识别 `高二2804` ↔ `高二(4)班` / `2804班`、`高二通选1` ↔ `高二通用选考1` / `高二通1`、`高二德语班` ↔ `德语班` 等别名。
+ */
+function parseZhejiangClassSignature(rawName) {
+  const norm = normalizeClassName(rawName);
+  if (!norm) return { norm: '', grade: '', track: '', num: null, cohort: '' };
+  let rest = norm;
+  let grade = '';
+  const gm = rest.match(/^(高一|高二|高三|初一|初二|初三)/);
+  if (gm) {
+    grade = gm[1];
+    rest = rest.slice(grade.length);
+  } else if (/^[一二三]\d/.test(rest)) {
+    grade = `高${rest[0]}`;
+    rest = rest.slice(1);
+  }
+
+  let track = '';
+  if (/通用技术选考|通用选考|通技选考|通选|通技|技选|技术选考|技术|通用|^通(?=\d)/.test(rest)) {
+    track = '通选';
+    rest = rest.replace(/通用技术选考|通用选考|通技选考|通选|通技|技选|技术选考|技术|通用|^通(?=\d)/, '');
+  } else if (/信息选考|信选|信息技术|^信(?=\d)/.test(rest)) {
+    track = '信选';
+    rest = rest.replace(/信息选考|信选|信息技术|^信(?=\d)/, '');
+  } else {
+    const nonNum = rest.replace(/\d+/g, '');
+    if (nonNum) track = nonNum;
+  }
+
+  let num = null;
+  let cohort = '';
+  const nm = rest.match(/(\d+)/);
+  if (nm) {
+    const digits = nm[1];
+    if (!track && digits.length === 4 && /^2\d/.test(digits)) {
+      cohort = digits.slice(0, 2);
+      num = Number(digits.slice(2));
+    } else if (!track && digits.length === 3 && /^[123]/.test(digits)) {
+      if (!grade) grade = digits[0] === '1' ? '高一' : (digits[0] === '2' ? '高二' : '高三');
+      num = Number(digits.slice(1));
+    } else {
+      num = Number(digits);
+    }
+  }
+  return { norm, grade, track, num, cohort };
+}
+
+function matchClassCandidate(queryName, candidates) {
+  const qNorm = normalizeClassName(queryName);
+  if (!qNorm || !Array.isArray(candidates) || !candidates.length) return null;
+  // 1. 精确归一化命中
+  const exact = candidates.find((c) => normalizeClassName(c.name) === qNorm);
+  if (exact) return exact;
+  // 2. 结构化唯一匹配（处理 2804 <-> (4)班、通1 <-> 通选1、德语 <-> 高二德语班）
+  const qSig = parseZhejiangClassSignature(queryName);
+  const scored = [];
+  for (const c of candidates) {
+    const cSig = parseZhejiangClassSignature(c.name);
+    if (qSig.grade && cSig.grade && qSig.grade !== cSig.grade) continue;
+    if (qSig.track !== cSig.track) continue;
+    if (qSig.num !== null && cSig.num !== null && qSig.num !== cSig.num) continue;
+    if ((qSig.num === null) !== (cSig.num === null)) continue;
+    if (!qSig.track && qSig.num === null) continue;
+    const score = (qSig.grade && qSig.grade === cSig.grade ? 10 : 0)
+      + (qSig.cohort && qSig.cohort === cSig.cohort ? 5 : 0)
+      + (qSig.track ? 3 : 0)
+      + (qSig.num !== null ? 3 : 0);
+    scored.push({ candidate: c, score });
+  }
+  if (!scored.length) return null;
+  scored.sort((a, b) => b.score - a.score);
+  if (scored.length === 1 || scored[0].score > scored[1].score) {
+    return scored[0].candidate;
+  }
+  return null;
 }
 
 function sanitizeBellSchedule(raw, idx) {
@@ -103,6 +183,30 @@ function sanitizeSchedule(input) {
     ? cleanStr(input.activeBellId, 48)
     : (bellSchedules[0]?.id || '');
 
+  // 分星期作息映射（例如周六/周日使用不同作息表）
+  const weekdayBellMap = {};
+  if (input.weekdayBellMap && typeof input.weekdayBellMap === 'object' && !Array.isArray(input.weekdayBellMap)) {
+    for (let d = 1; d <= 7; d += 1) {
+      const bid = cleanStr(input.weekdayBellMap[String(d)], 48);
+      if (bid && bellIds.has(bid)) {
+        Object.defineProperty(weekdayBellMap, String(d), { value: bid, enumerable: true, configurable: true, writable: true });
+      }
+    }
+  }
+
+  // 年级/班级关键词错峰作息规则（例如 高二 -> 高二作息，高三 -> 高三作息）
+  const rawGradeRules = Array.isArray(input.gradeBellRules) ? input.gradeBellRules.slice(0, 20) : [];
+  const gradeBellRules = [];
+  const seenKeywords = new Set();
+  for (const r of rawGradeRules) {
+    if (!r || typeof r !== 'object') continue;
+    const keyword = cleanStr(r.keyword, 24);
+    const bellId = cleanStr(r.bellId, 48);
+    if (!keyword || !bellId || !bellIds.has(bellId) || seenKeywords.has(keyword)) continue;
+    seenKeywords.add(keyword);
+    gradeBellRules.push({ keyword, bellId });
+  }
+
   const rawCourses = Array.isArray(input.courses) ? input.courses.slice(0, MAX_COURSES) : [];
   const courses = [];
   const courseIds = new Set();
@@ -117,6 +221,7 @@ function sanitizeSchedule(input) {
     courseIds.add(id);
     const startWeek = clampInt(c.startWeek, 1, 36, 1);
     const endWeek = clampInt(c.endWeek, startWeek, 36, term.totalWeeks);
+    const courseBellId = cleanStr(c.bellId, 48);
     courses.push({
       id,
       classId: cleanStr(c.classId, 64),
@@ -130,6 +235,7 @@ function sanitizeSchedule(input) {
       weekType: ['all', 'odd', 'even'].includes(c.weekType) ? c.weekType : 'all',
       startWeek,
       endWeek,
+      bellId: courseBellId && bellIds.has(courseBellId) ? courseBellId : '',
       color: cleanStr(c.color, 20) || '#1d6fe8',
       note: cleanStr(c.note, 120),
       remindEnabled: c.remindEnabled !== false
@@ -143,10 +249,12 @@ function sanitizeSchedule(input) {
     const date = cleanStr(d.date, 16);
     if (!validDate(date)) continue;
     const type = d.type === 'workday_as' ? 'workday_as' : 'holiday';
+    const dayBellId = cleanStr(d.bellId, 48);
     dayOverridesByDate.set(date, {
       date,
       type,
       asDayOfWeek: type === 'workday_as' ? clampInt(d.asDayOfWeek, 1, 7, 1) : 0,
+      bellId: dayBellId && bellIds.has(dayBellId) ? dayBellId : '',
       note: cleanStr(d.note, 60)
     });
   }
@@ -163,6 +271,7 @@ function sanitizeSchedule(input) {
     const id = cleanStr(s.id, 64) || `so-${crypto.randomBytes(4).toString('hex')}`;
     if (sessionIds.has(id)) continue;
     sessionIds.add(id);
+    const sessBellId = cleanStr(s.bellId, 48);
     sessionOverrides.push({
       id,
       date,
@@ -175,6 +284,7 @@ function sanitizeSchedule(input) {
       location: cleanStr(s.location, 40),
       startPeriod: clampInt(s.startPeriod, 1, 30, 1),
       span: clampInt(s.span, 1, 6, 1),
+      bellId: sessBellId && bellIds.has(sessBellId) ? sessBellId : '',
       color: cleanStr(s.color, 20) || '#0ea5e9',
       note: cleanStr(s.note, 120),
       sourceHint: cleanStr(s.sourceHint, 60),
@@ -202,6 +312,8 @@ function sanitizeSchedule(input) {
     updatedAt: Date.now(),
     term,
     activeBellId,
+    weekdayBellMap,
+    gradeBellRules,
     bellSchedules,
     courses,
     dayOverrides,
@@ -349,5 +461,7 @@ function createScheduleStore(filePath) {
 module.exports = {
   createScheduleStore,
   sanitizeSchedule,
-  normalizeClassName
+  normalizeClassName,
+  parseZhejiangClassSignature,
+  matchClassCandidate
 };

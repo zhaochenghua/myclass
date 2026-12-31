@@ -15,8 +15,11 @@ import {
   resolveWeek,
   findTodayStatus,
   lookupClassProgress,
-  formatProgressSummary
-} from './scheduleEngine.mjs?v=20261231-sched1';
+  formatProgressSummary,
+  matchClassCandidate,
+  buildAiImportPrompt,
+  parseAiImportedText
+} from './scheduleEngine.mjs?v=20270101-sched2';
 
 const LOCAL_STORAGE_KEY = 'myclass.schedule.v1';
 
@@ -122,8 +125,33 @@ export function createScheduleManager(ctx) {
   let classProgress = { byClassId: {}, byClassName: {}, byNormalizedName: {} };
   let classesList = [];
   let overlay = null;
-  let activeTab = 'week'; // week | overrides | bells | reminder
+  let activeTab = 'week'; // week | ai | overrides | bells | reminder
   let weekOffset = 0;
+  let aiImportDraftText = '';
+  let aiParsedPreview = null; // { rawPayload, normalized, classRows: [{ rawName, matchedClassId, renameToClass }], importMode }
+
+  async function copyTextCompat(text) {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch { /* fallback below */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', 'readonly');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
 
   function loadLocalSchedule() {
     try {
@@ -278,6 +306,7 @@ export function createScheduleManager(ctx) {
         </div>
         <div class="sched-tabs" id="schedTabsBar" role="tablist">
           <button type="button" class="sched-tab" data-tab="week">本周课表</button>
+          <button type="button" class="sched-tab" data-tab="ai">AI 提示词与导入</button>
           <button type="button" class="sched-tab" data-tab="overrides">调课 / 加课 / 放假</button>
           <button type="button" class="sched-tab" data-tab="bells">作息表与学期</button>
           <button type="button" class="sched-tab" data-tab="reminder">提醒与桌面小工具</button>
@@ -319,6 +348,7 @@ export function createScheduleManager(ctx) {
     });
     const body = overlay.querySelector('#schedBody');
     if (activeTab === 'week') renderWeekTab(body);
+    else if (activeTab === 'ai') renderAiImportTab(body);
     else if (activeTab === 'overrides') renderOverridesTab(body);
     else if (activeTab === 'bells') renderBellsTab(body);
     else renderReminderTab(body);
@@ -385,10 +415,11 @@ export function createScheduleManager(ctx) {
             if (periods[rowIdx + k] && periods[rowIdx + k].index === p.index + k) rowSpan++;
           }
           const badgeCls = s.badge === '加' ? 'sched-badge sched-badge-add' : (s.badge === '调' ? 'sched-badge sched-badge-mod' : 'sched-badge');
-          const subText = [s.location, s.subject && s.subject !== s.className ? s.subject : ''].filter(Boolean).join('·');
+          const diffTime = s.start !== p.start ? s.start : '';
+          const subText = [diffTime, s.location, s.subject && s.subject !== s.className ? s.subject : ''].filter(Boolean).join('·');
           cells.push(`
             <td rowspan="${rowSpan}" class="sched-slot${dayObj.dateStr === todayStr ? ' is-today' : ''}">
-              <div class="sched-course-card" style="background:${esc(s.color)}" data-session-uid="${esc(s.uid)}" data-day-idx="${d}">
+              <div class="sched-course-card" style="background:${esc(s.color)}" data-session-uid="${esc(s.uid)}" data-day-idx="${d}" title="${esc(`${s.start}-${s.end} ${s.bellName || ''}`)}">
                 ${s.badge ? `<span class="${badgeCls}">${esc(s.badge)}</span>` : ''}
                 <div class="sched-course-title">${esc(s.className || s.subject || s.type)}</div>
                 ${subText ? `<div class="sched-course-sub">${esc(subText)}</div>` : ''}
@@ -420,6 +451,7 @@ export function createScheduleManager(ctx) {
           <button type="button" class="sched-btn sched-btn-sm" id="schedNextWeek">下周 ›</button>
         </div>
         <div class="sched-row">
+          <button type="button" class="sched-btn sched-btn-sm" id="schedOpenAiBtn">AI 导入课表</button>
           <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="schedQuickAddCourse">+ 常规课</button>
           <button type="button" class="sched-btn sched-btn-sm" id="schedQuickTempAdd">+ 临时加课</button>
         </div>
@@ -441,6 +473,7 @@ export function createScheduleManager(ctx) {
       renderActiveTab();
       ctx.toast?.('已同步各班最新课件页码进度');
     });
+    body.querySelector('#schedOpenAiBtn').addEventListener('click', () => { activeTab = 'ai'; renderActiveTab(); });
     body.querySelector('#schedQuickAddCourse').addEventListener('click', () => openCourseEditorModal({ mode: 'regular', dayOfWeek: 1, startPeriod: 2 }));
     body.querySelector('#schedQuickTempAdd').addEventListener('click', () => openCourseEditorModal({ mode: 'temp', dateStr: todayStr, startPeriod: 2 }));
 
@@ -544,6 +577,13 @@ export function createScheduleManager(ctx) {
             <span>结束周</span>
             <input type="number" id="ceEndWeek" min="1" max="36" value="${existingCourse?.endWeek || schedule.term.totalWeeks}">
           </label>
+          <label class="sched-field">
+            <span>作息表（错峰/周末可单独指定）</span>
+            <select id="ceBellId">
+              <option value="">自动（按年级错峰与星期规则）</option>
+              ${schedule.bellSchedules.map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}
+            </select>
+          </label>
         </div>
         <label class="sched-field" style="margin-top:10px">
           <span>课前备注（提醒时会一同显示）</span>
@@ -574,6 +614,7 @@ export function createScheduleManager(ctx) {
     $m('#ceStartPeriod').value = String(existingCourse?.startPeriod || startPeriod);
     $m('#ceSpan').value = String(existingCourse?.span || 1);
     $m('#ceWeekType').value = existingCourse?.weekType || 'all';
+    $m('#ceBellId').value = existingCourse?.bellId || '';
     if ($m('#ceClassPick') && existingCourse?.classId) {
       $m('#ceClassPick').value = existingCourse.classId;
     }
@@ -628,8 +669,9 @@ export function createScheduleManager(ctx) {
         return;
       }
       const pickedClassId = $m('#ceClassPick')?.value || (existingCourse?.className === className ? (existingCourse?.classId || '') : '');
-      const matchedCls = !pickedClassId ? classesList.find((c) => c.name === className) : null;
+      const matchedCls = !pickedClassId ? matchClassCandidate(className, classesList) : null;
       const finalClassId = pickedClassId || matchedCls?.id || '';
+      const chosenBellId = $m('#ceBellId')?.value || '';
 
       if (curMode === 'temp') {
         const dt = $m('#ceDate').value;
@@ -646,6 +688,7 @@ export function createScheduleManager(ctx) {
           location: $m('#ceLocation').value.trim(),
           startPeriod: Number($m('#ceStartPeriod').value) || 1,
           span: Number($m('#ceSpan').value) || 1,
+          bellId: chosenBellId,
           color: selectedColor,
           note: $m('#ceNote').value.trim(),
           sourceHint: '临时加课',
@@ -669,6 +712,7 @@ export function createScheduleManager(ctx) {
           weekType: $m('#ceWeekType').value || 'all',
           startWeek: sw,
           endWeek: ew,
+          bellId: chosenBellId,
           color: selectedColor,
           note: $m('#ceNote').value.trim(),
           remindEnabled: $m('#ceRemind').checked
@@ -823,6 +867,267 @@ export function createScheduleManager(ctx) {
       closeSub();
       if (regular) openCourseEditorModal({ existingCourse: regular });
     });
+  }
+
+  // ------------------------------------------------------------ Tab AI: 复制提示词与格式化导入
+  function buildAiPreviewState(rawPayload) {
+    const normalized = normalizeSchedule({
+      ...schedule,
+      ...rawPayload,
+      reminder: rawPayload.reminder ? { ...schedule.reminder, ...rawPayload.reminder } : schedule.reminder
+    });
+    const rawNames = new Map(); // rawName -> existingClassId
+    for (const c of normalized.courses) {
+      if (c.className && !rawNames.has(c.className)) rawNames.set(c.className, c.classId || '');
+    }
+    for (const s of normalized.sessionOverrides) {
+      if (s.className && !rawNames.has(s.className)) rawNames.set(s.className, s.classId || '');
+    }
+    const classRows = [...rawNames.entries()].map(([rawName, existingId]) => {
+      let matched = existingId ? classesList.find((c) => c.id === existingId) : null;
+      let autoMatched = false;
+      if (!matched) {
+        matched = matchClassCandidate(rawName, classesList);
+        autoMatched = Boolean(matched);
+      }
+      return {
+        rawName,
+        matchedClassId: matched ? matched.id : '',
+        autoMatched,
+        renameToClass: Boolean(matched)
+      };
+    });
+    return {
+      rawPayload,
+      normalized,
+      classRows,
+      importMode: 'replace'
+    };
+  }
+
+  function renderAiImportTab(body) {
+    const promptText = buildAiImportPrompt({ classesList, currentSchedule: schedule });
+    const clsNamesText = classesList.length
+      ? classesList.map((c) => c.name).join('、')
+      : '暂无班级（可先在班级管理或从晨计导入班级，导入后提醒会自动带出该班课件进度）';
+
+    let previewHtml = '';
+    if (aiParsedPreview) {
+      const p = aiParsedPreview;
+      const n = p.normalized;
+      const weekendBindings = [6, 7]
+        .filter((d) => n.weekdayBellMap?.[String(d)])
+        .map((d) => `${WEEKDAY_NAMES[d]}→${n.bellSchedules.find((b) => b.id === n.weekdayBellMap[String(d)])?.name || ''}`)
+        .join('，');
+      const gradeBindings = (n.gradeBellRules || [])
+        .map((r) => `${r.keyword}→${n.bellSchedules.find((b) => b.id === r.bellId)?.name || ''}`)
+        .join('，');
+      const holCount = n.dayOverrides.filter((d) => d.type === 'holiday').length;
+      const workCount = n.dayOverrides.filter((d) => d.type === 'workday_as').length;
+
+      const classAlignRows = p.classRows.map((row, idx) => {
+        const clsObj = classesList.find((c) => c.id === row.matchedClassId);
+        const prog = clsObj ? lookupClassProgress(classProgress, clsObj.id, clsObj.name) : null;
+        const badge = clsObj
+          ? `<span class="sched-perm-badge sched-perm-ok">${row.autoMatched ? '智能对齐' : '已精确匹配'}</span>`
+          : '<span class="sched-perm-badge sched-perm-warn">未关联班级</span>';
+        const opts = `<option value="">-- 不关联（保留原名） --</option>`
+          + classesList.map((c) => `<option value="${esc(c.id)}"${c.id === row.matchedClassId ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
+        return `
+          <div class="sched-list-item" style="flex-wrap:wrap">
+            <div style="min-width:130px;flex:1">
+              <strong>课表原名：${esc(row.rawName)}</strong> ${badge}
+              <small>${prog ? `已匹配到上节进度：${esc(formatProgressSummary(prog))}` : (clsObj ? `将关联至 MyClass 班级「${esc(clsObj.name)}」` : '若这是你的教学班，请在右侧手动选择对应班级')}</small>
+            </div>
+            <div style="min-width:170px">
+              <select data-align-idx="${idx}" style="width:100%;padding:6px 8px;border-radius:8px;border:1px solid rgba(148,163,184,.25);background:#111c33;color:#f8fafc;font:inherit;font-size:12.5px">
+                ${opts}
+              </select>
+            </div>
+          </div>
+        `;
+      }).join('') || '<p style="color:#94a3b8;font-size:12.5px;margin:4px 0">本次配置中不含课程班级项（如仅导入了校历放假/作息表）。</p>';
+
+      previewHtml = `
+        <div class="sched-card" id="aiImportPreviewCard" style="border-color:rgba(56,189,248,.45)">
+          <h3>解析预览与班级名称对齐确认</h3>
+          <div style="font-size:13px;line-height:1.7;color:#cbd5e1;margin-bottom:10px">
+            <div><strong>学期：</strong>${esc(n.term.name)}（第1周周一：${esc(n.term.startMonday)}，共 ${n.term.totalWeeks} 周）</div>
+            <div><strong>作息表：</strong>共 ${n.bellSchedules.length} 套${gradeBindings ? ` · 错峰：${esc(gradeBindings)}` : ''}${weekendBindings ? ` · 周末：${esc(weekendBindings)}` : ''}</div>
+            <div><strong>课表与校历：</strong>常规课 ${n.courses.length} 节 · 放假 ${holCount} 天 · 调休补班 ${workCount} 天 · 临时调整 ${n.sessionOverrides.length} 条</div>
+          </div>
+          <div style="margin-bottom:10px">
+            <div style="font-size:12.5px;font-weight:600;color:#7dd3fc;margin-bottom:4px">班级名称与 MyClass / 晨计班级对齐检查（确保提醒能准确带出上节课件进度）：</div>
+            ${classAlignRows}
+          </div>
+          <div class="sched-pill-group" id="aiModePills" style="margin-bottom:12px">
+            <button type="button" class="sched-pill${p.importMode === 'replace' ? ' is-active' : ''}" data-im="replace">完整覆盖导入（推荐）</button>
+            <button type="button" class="sched-pill${p.importMode === 'merge' ? ' is-active' : ''}" data-im="merge">增量合并（保留原课程，补充作息与校历）</button>
+          </div>
+          <div class="sched-row">
+            <button type="button" class="sched-btn sched-btn-primary" id="aiConfirmImportBtn">确认导入并生效</button>
+            <button type="button" class="sched-btn" id="aiCancelPreviewBtn">取消预览</button>
+          </div>
+        </div>
+      `;
+    }
+
+    body.innerHTML = `
+      <div class="sched-card">
+        <h3>第一步：复制专属提示词给任意 AI（DeepSeek / 豆包 / Kimi / 千问 / Gemini）</h3>
+        <p style="margin:0 0 8px;font-size:12.5px;color:#94a3b8">
+          提示词已自动带入你的 MyClass 班级清单、<strong>高二/高三错峰吃饭作息</strong>、<strong>周末独立作息</strong>以及<strong>校历放假/调休补班</strong>格式要求。复制后，把你的课表截图、作息表和学校校历一起发给 AI 即可生成标准导入文本。
+        </p>
+        <div style="font-size:12px;color:#7dd3fc;margin-bottom:10px">已自动注入你的班级：${esc(clsNamesText)}</div>
+        <div class="sched-row">
+          <button type="button" class="sched-btn sched-btn-primary" id="aiCopyPromptBtn">一键复制 AI 提示词</button>
+          <button type="button" class="sched-btn" id="aiTogglePromptBtn">展开查看提示词</button>
+          <button type="button" class="sched-btn" id="aiExportCurBtn">导出当前课表 JSON</button>
+        </div>
+        <textarea id="aiPromptPreview" readonly rows="10" hidden style="margin-top:10px;width:100%;padding:8px 10px;border-radius:10px;border:1px solid rgba(148,163,184,.25);background:#0b1324;color:#cbd5e1;font-family:ui-monospace,monospace;font-size:12px;box-sizing:border-box">${esc(promptText)}</textarea>
+      </div>
+
+      <div class="sched-card">
+        <h3>第二步：粘贴 AI 生成的文本并导入</h3>
+        <label class="sched-field">
+          <span>直接粘贴 AI 回复全文（自动识别 \`\`\`json 代码块，无需手动删多余文字）</span>
+          <textarea id="aiImportInput" rows="7" placeholder="把 AI 生成的 JSON 或回复粘贴到这里...">${esc(aiImportDraftText)}</textarea>
+        </label>
+        <div class="sched-row" style="margin-top:10px">
+          <button type="button" class="sched-btn sched-btn-primary" id="aiParseBtn">解析并预览导入</button>
+          <button type="button" class="sched-btn" id="aiClearInputBtn">清空输入</button>
+        </div>
+      </div>
+
+      ${previewHtml}
+    `;
+
+    body.querySelector('#aiCopyPromptBtn').addEventListener('click', async () => {
+      const ok = await copyTextCompat(promptText);
+      if (ok) ctx.toast?.('已复制专属 AI 提示词！直接粘贴给 AI 并附上你的课表与校历即可');
+      else {
+        body.querySelector('#aiPromptPreview').hidden = false;
+        body.querySelector('#aiPromptPreview').select();
+        ctx.toast?.('请长按下方文本框全选复制提示词', { warn: true });
+      }
+    });
+
+    body.querySelector('#aiTogglePromptBtn').addEventListener('click', (e) => {
+      const box = body.querySelector('#aiPromptPreview');
+      box.hidden = !box.hidden;
+      e.target.textContent = box.hidden ? '展开查看提示词' : '收起提示词';
+    });
+
+    body.querySelector('#aiExportCurBtn').addEventListener('click', async () => {
+      const out = JSON.stringify(schedule, null, 2);
+      const ok = await copyTextCompat(out);
+      aiImportDraftText = out;
+      body.querySelector('#aiImportInput').value = out;
+      ctx.toast?.(ok ? '已复制当前课表 JSON（可发给 AI 做微调后再导入）' : '已填入下方文本框，可手动复制');
+    });
+
+    body.querySelector('#aiImportInput').addEventListener('input', (e) => {
+      aiImportDraftText = e.target.value;
+    });
+
+    body.querySelector('#aiClearInputBtn').addEventListener('click', () => {
+      aiImportDraftText = '';
+      aiParsedPreview = null;
+      renderActiveTab();
+    });
+
+    body.querySelector('#aiParseBtn').addEventListener('click', () => {
+      aiImportDraftText = body.querySelector('#aiImportInput').value;
+      try {
+        const rawPayload = parseAiImportedText(aiImportDraftText);
+        aiParsedPreview = buildAiPreviewState(rawPayload);
+        renderActiveTab();
+        ctx.toast?.('解析成功，请核对下方班级对齐后点击「确认导入」');
+      } catch (err) {
+        ctx.toast?.(err?.message || '解析失败', { warn: true, duration: 4000 });
+      }
+    });
+
+    if (aiParsedPreview) {
+      body.querySelectorAll('select[data-align-idx]').forEach((sel) => {
+        sel.addEventListener('change', () => {
+          const idx = Number(sel.dataset.alignIdx);
+          const row = aiParsedPreview.classRows[idx];
+          if (!row) return;
+          row.matchedClassId = sel.value;
+          row.autoMatched = false;
+          row.renameToClass = Boolean(sel.value);
+          renderActiveTab();
+        });
+      });
+
+      body.querySelector('#aiModePills')?.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-im]');
+        if (!b) return;
+        aiParsedPreview.importMode = b.dataset.im;
+        renderActiveTab();
+      });
+
+      body.querySelector('#aiCancelPreviewBtn')?.addEventListener('click', () => {
+        aiParsedPreview = null;
+        renderActiveTab();
+      });
+
+      body.querySelector('#aiConfirmImportBtn')?.addEventListener('click', () => {
+        const { rawPayload, normalized, classRows, importMode } = aiParsedPreview;
+        const alignMap = new Map(classRows.map((r) => [r.rawName, r]));
+        const applyAlign = (item) => {
+          const row = alignMap.get(item.className);
+          if (!row || !row.matchedClassId) return item;
+          const cls = classesList.find((c) => c.id === row.matchedClassId);
+          return {
+            ...item,
+            classId: row.matchedClassId,
+            className: cls ? cls.name : item.className
+          };
+        };
+
+        const alignedCourses = normalized.courses.map(applyAlign);
+        const alignedSessions = normalized.sessionOverrides.map(applyAlign);
+
+        if (importMode === 'merge') {
+          const mergedBells = new Map(schedule.bellSchedules.map((b) => [b.id, b]));
+          if (Array.isArray(rawPayload.bellSchedules)) {
+            for (const b of normalized.bellSchedules) mergedBells.set(b.id, b);
+          }
+          const mergedDays = new Map(schedule.dayOverrides.map((d) => [d.date, d]));
+          if (Array.isArray(rawPayload.dayOverrides)) {
+            for (const d of normalized.dayOverrides) mergedDays.set(d.date, d);
+          }
+          const mergedGradeRules = new Map((schedule.gradeBellRules || []).map((r) => [r.keyword, r]));
+          if (Array.isArray(rawPayload.gradeBellRules)) {
+            for (const r of normalized.gradeBellRules) mergedGradeRules.set(r.keyword, r);
+          }
+          schedule = normalizeSchedule({
+            ...schedule,
+            term: rawPayload.term ? normalized.term : schedule.term,
+            activeBellId: rawPayload.activeBellId || schedule.activeBellId,
+            weekdayBellMap: { ...(schedule.weekdayBellMap || {}), ...(rawPayload.weekdayBellMap ? normalized.weekdayBellMap : {}) },
+            gradeBellRules: [...mergedGradeRules.values()],
+            bellSchedules: [...mergedBells.values()],
+            courses: [...schedule.courses, ...(Array.isArray(rawPayload.courses) ? alignedCourses : [])],
+            dayOverrides: [...mergedDays.values()],
+            sessionOverrides: [...schedule.sessionOverrides, ...(Array.isArray(rawPayload.sessionOverrides) ? alignedSessions : [])]
+          });
+        } else {
+          schedule = normalizeSchedule({
+            ...normalized,
+            courses: alignedCourses,
+            sessionOverrides: alignedSessions,
+            reminder: rawPayload.reminder ? normalized.reminder : schedule.reminder
+          });
+        }
+        aiParsedPreview = null;
+        aiImportDraftText = '';
+        activeTab = 'week';
+        persistSchedule('AI 课表与校历已导入生效，已同步闹钟提醒与桌面小工具！');
+      });
+    }
   }
 
   // ------------------------------------------------------------ Tab 2: 调课 / 加课 / 放假（含法定节假日与补班）
@@ -992,6 +1297,55 @@ export function createScheduleManager(ctx) {
           <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="btSaveBellBtn" style="margin-left:auto">保存当前作息表</button>
         </div>
       </div>
+
+      <div class="sched-card">
+        <h3>周末 / 分星期作息绑定（解决周末与工作日作息不同）</h3>
+        <p style="margin:0 0 8px;font-size:12px;color:#94a3b8">例如周六补课或周日返校晚自修与周一至周五时间不同，可在此为周六、周日单独指定作息表。</p>
+        <div class="sched-form-grid">
+          <label class="sched-field">
+            <span>周六使用作息表</span>
+            <select id="btSatBell">
+              <option value="">跟随默认 / 年级作息</option>
+              ${schedule.bellSchedules.map((b) => `<option value="${esc(b.id)}"${schedule.weekdayBellMap?.['6'] === b.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="sched-field">
+            <span>周日使用作息表</span>
+            <select id="btSunBell">
+              <option value="">跟随默认 / 年级作息</option>
+              ${schedule.bellSchedules.map((b) => `<option value="${esc(b.id)}"${schedule.weekdayBellMap?.['7'] === b.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+        <div class="sched-row" style="margin-top:10px">
+          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="btSaveWeekendBellBtn">保存周末作息绑定</button>
+        </div>
+      </div>
+
+      <div class="sched-card">
+        <h3>年级 / 班级错峰作息规则（解决高二 / 高三错峰吃饭）</h3>
+        <p style="margin:0 0 8px;font-size:12px;color:#94a3b8">当班级名包含关键词（如「高二」「高三」）时，工作日自动套用对应错峰作息表，无需逐节课修改。</p>
+        <div class="sched-form-grid">
+          <label class="sched-field"><span>年级/班级关键词</span><input type="text" id="btGradeKw" placeholder="如：高二 / 高三 / 高一"></label>
+          <label class="sched-field">
+            <span>对应作息表</span>
+            <select id="btGradeBell">
+              ${schedule.bellSchedules.map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+        <div class="sched-row" style="margin-top:8px">
+          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="btAddGradeRuleBtn">+ 添加错峰规则</button>
+        </div>
+        <div style="margin-top:8px">
+          ${(schedule.gradeBellRules || []).map((r, idx) => `
+            <div class="sched-list-item">
+              <div><strong>含「${esc(r.keyword)}」的班级</strong><small>工作日自动使用：${esc(schedule.bellSchedules.find((b) => b.id === r.bellId)?.name || r.bellId)}</small></div>
+              <button type="button" class="sched-btn sched-btn-danger sched-btn-sm" data-del-grade-rule="${idx}">删除</button>
+            </div>
+          `).join('') || '<p style="color:#64748b;font-size:12px;margin:6px 0 0">暂未设置错峰规则（所有年级共用默认作息表）</p>'}
+        </div>
+      </div>
     `;
 
     body.querySelector('#btSaveTermBtn').addEventListener('click', () => {
@@ -1063,6 +1417,33 @@ export function createScheduleManager(ctx) {
       bell.name = body.querySelector('#btBellName').value.trim() || bell.name;
       bell.periods = readEditedPeriods();
       persistSchedule('作息表已保存，上课提醒时间已自动重新计算');
+    });
+
+    body.querySelector('#btSaveWeekendBellBtn').addEventListener('click', () => {
+      const nextMap = { ...(schedule.weekdayBellMap || {}) };
+      const satVal = body.querySelector('#btSatBell').value;
+      const sunVal = body.querySelector('#btSunBell').value;
+      if (satVal) nextMap['6'] = satVal; else delete nextMap['6'];
+      if (sunVal) nextMap['7'] = sunVal; else delete nextMap['7'];
+      schedule.weekdayBellMap = nextMap;
+      persistSchedule('已保存周末独立作息绑定');
+    });
+
+    body.querySelector('#btAddGradeRuleBtn').addEventListener('click', () => {
+      const kw = body.querySelector('#btGradeKw').value.trim();
+      const bid = body.querySelector('#btGradeBell').value;
+      if (!kw || !bid) { ctx.toast?.('请填写年级/班级关键词并选择作息表', { warn: true }); return; }
+      schedule.gradeBellRules = (schedule.gradeBellRules || []).filter((r) => r.keyword !== kw);
+      schedule.gradeBellRules.push({ keyword: kw, bellId: bid });
+      persistSchedule(`已添加错峰规则：「${kw}」自动套用对应作息表`);
+    });
+
+    body.querySelectorAll('[data-del-grade-rule]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.delGradeRule);
+        schedule.gradeBellRules = (schedule.gradeBellRules || []).filter((_, i) => i !== idx);
+        persistSchedule('已删除该错峰规则');
+      });
     });
   }
 

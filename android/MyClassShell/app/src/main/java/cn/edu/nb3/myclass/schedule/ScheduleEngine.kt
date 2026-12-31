@@ -91,18 +91,52 @@ object ScheduleEngine {
         return diffWeeks + 1
     }
 
+    /**
+     * 解析一节课应采用的作息表（支持高二/高三错峰吃饭 + 周末独立作息 + 特殊日作息）：
+     * 1. 临时调整指定的 bellId
+     * 2. 当日放假/调休覆盖指定的 bellId
+     * 3. 课程自身显式指定的 bellId
+     * 4. 周末（周六/周日）在 weekdayBellMap 中配置的周末作息
+     * 5. 年级/班级关键词错峰规则（gradeBellRules，如 高二 -> 高二作息，高三 -> 高三作息）
+     * 6. 工作日在 weekdayBellMap 中配置的作息
+     * 7. 全局默认 activeBellId
+     */
+    fun resolveBellForSession(
+        schedule: TeacherSchedule,
+        effectiveDow: Int,
+        className: String,
+        subject: String,
+        courseBellId: String = "",
+        dayBellId: String = "",
+        overrideBellId: String = ""
+    ): BellSchedule {
+        schedule.bellById(overrideBellId)?.let { return it }
+        schedule.bellById(dayBellId)?.let { return it }
+        schedule.bellById(courseBellId)?.let { return it }
+        if (effectiveDow == 6 || effectiveDow == 7) {
+            schedule.bellById(schedule.weekdayBellMap[effectiveDow])?.let { return it }
+        }
+        val matchTarget = "$className $subject"
+        for (rule in schedule.gradeBellRules) {
+            if (rule.keyword.isNotBlank() && matchTarget.contains(rule.keyword)) {
+                schedule.bellById(rule.bellId)?.let { return it }
+            }
+        }
+        schedule.bellById(schedule.weekdayBellMap[effectiveDow])?.let { return it }
+        return schedule.activeBell()
+    }
+
     fun resolveDay(schedule: TeacherSchedule, date: LocalDate): ResolvedDay {
         val dateStr = date.toString()
         val dow = date.dayOfWeek.value // 1..7
         val weekNo = weekNumberFor(schedule.term, date)
-        val bell = schedule.activeBell()
-        val periodMap = bell.periods.associateBy { it.index }
 
         val dayOverride = schedule.dayOverrides.firstOrNull { it.date == dateStr }
         val isHoliday = dayOverride?.type == "holiday"
         val workdayAs = if (dayOverride?.type == "workday_as" && dayOverride.asDayOfWeek in 1..7) {
             dayOverride.asDayOfWeek
         } else 0
+        val dayBellId = dayOverride?.bellId ?: ""
 
         val daySessOverrides = schedule.sessionOverrides.filter { it.date == dateStr }
         val cancelByCourseId = daySessOverrides
@@ -118,10 +152,10 @@ object ScheduleEngine {
             .associateBy { it.targetCourseId }
 
         val resolved = mutableListOf<ResolvedSession>()
+        val effectiveDow = if (workdayAs > 0) workdayAs else dow
 
         // 1. 常规课程（放假整天不排常规课；调休补班则按目标星期排课）
         if (!isHoliday) {
-            val effectiveDow = if (workdayAs > 0) workdayAs else dow
             val inTermRange = parseDate(schedule.term.startMonday) == null || weekNo in 1..schedule.term.totalWeeks
             if (inTermRange) {
                 for (c in schedule.courses) {
@@ -134,6 +168,13 @@ object ScheduleEngine {
                     val mod = modifyByCourseId[c.id]
                     val startP = mod?.startPeriod ?: c.startPeriod
                     val span = mod?.span ?: c.span
+                    val finalClassName = mod?.className?.ifBlank { c.className } ?: c.className
+                    val finalSubject = mod?.subject?.ifBlank { c.subject } ?: c.subject
+                    val bell = resolveBellForSession(
+                        schedule, effectiveDow, finalClassName, finalSubject,
+                        courseBellId = c.bellId, dayBellId = dayBellId, overrideBellId = mod?.bellId ?: ""
+                    )
+                    val periodMap = bell.periods.associateBy { it.index }
                     val slotStart = periodMap[startP] ?: bell.periods.firstOrNull() ?: continue
                     val slotEnd = periodMap[startP + span - 1] ?: slotStart
                     val st = parseTime(slotStart.start) ?: continue
@@ -150,8 +191,8 @@ object ScheduleEngine {
                             courseId = c.id,
                             date = date,
                             classId = mod?.classId?.ifBlank { c.classId } ?: c.classId,
-                            className = mod?.className?.ifBlank { c.className } ?: c.className,
-                            subject = mod?.subject?.ifBlank { c.subject } ?: c.subject,
+                            className = finalClassName,
+                            subject = finalSubject,
                             type = mod?.type?.ifBlank { c.type } ?: c.type,
                             location = mod?.location?.ifBlank { c.location } ?: c.location,
                             startPeriod = startP,
@@ -173,6 +214,11 @@ object ScheduleEngine {
 
         // 2. 临时加课 / 调入课 / 临时活动（即便在节假日也能叠加，例如假期值班或临时补课）
         for (add in daySessOverrides.filter { it.action == "add" }) {
+            val bell = resolveBellForSession(
+                schedule, effectiveDow, add.className, add.subject,
+                courseBellId = "", dayBellId = dayBellId, overrideBellId = add.bellId
+            )
+            val periodMap = bell.periods.associateBy { it.index }
             val slotStart = periodMap[add.startPeriod] ?: bell.periods.firstOrNull() ?: continue
             val slotEnd = periodMap[add.startPeriod + add.span - 1] ?: slotStart
             val st = parseTime(slotStart.start) ?: continue
