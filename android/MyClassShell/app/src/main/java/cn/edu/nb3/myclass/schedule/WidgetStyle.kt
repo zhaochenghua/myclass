@@ -10,13 +10,17 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
+import android.util.SizeF
+import android.widget.RemoteViews
 import cn.edu.nb3.myclass.R
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
- * 桌面小工具统一视觉主题、精准尺寸解析与现代圆角磨砂卡片绘制工具。
- * 解决竖屏误用 MIN_HEIGHT 导致文字被拉伸的问题，并提供深空磨砂 / 清透白瓷 / 极简透明 / 跟随系统 4 种风格。
+ * 桌面小工具统一视觉主题、API 31+ 精准尺寸自适应（消除左右黑边/留白与拉伸）以及智能班级名折行工具。
  */
 data class WidgetPalette(
     val isLight: Boolean,
@@ -53,15 +57,16 @@ object WidgetStyle {
     const val THEME_PORCELAIN_LIGHT = "porcelain_light"
     const val THEME_TRANSPARENT = "transparent"
 
-    const val OPACITY_LOW = "low"       // 高透
-    const val OPACITY_MEDIUM = "medium" // 磨砂（默认）
-    const val OPACITY_HIGH = "high"     // 实色
+    const val OPACITY_LOW = "low"
+    const val OPACITY_MEDIUM = "medium"
+    const val OPACITY_HIGH = "high"
 
-    // 柔和现代 Morandi / 霓虹色板（用作课程左侧色条与浅底染色）
     val COURSE_ACCENTS = listOf(
         "#3B82F6", "#14B8A6", "#F59E0B", "#8B5CF6",
         "#EC4899", "#0EA5E9", "#10B981", "#F43F5E"
     )
+
+    private val GRADE_PREFIX_RE = Regex("^(高一|高二|高三|初一|初二|初三)(.+)$")
 
     fun resolvePalette(context: Context): WidgetPalette {
         val rawTheme = ScheduleStore.getWidgetTheme(context)
@@ -155,9 +160,56 @@ object WidgetStyle {
     }
 
     /**
-     * 按屏幕方向精准解析小工具实际 dp 宽高：
-     * Android 竖屏时宽=MIN_WIDTH、高=MAX_HEIGHT；横屏时宽=MAX_WIDTH、高=MIN_HEIGHT。
+     * 计算渲染像素密度：既保证视网膜级清晰度，又在多尺寸 RemoteViews 映射时安全控内存，避免触发桌面 Bitmap 限制。
      */
+    fun safeRenderDensity(context: Context, widthDp: Int, heightDp: Int, maxPixels: Int = 720_000): Float {
+        val raw = context.resources.displayMetrics.density.coerceIn(2.0f, 3.0f)
+        val estPixels = widthDp.toFloat() * heightDp.toFloat() * raw * raw
+        if (estPixels <= maxPixels) return raw
+        return (raw * sqrt(maxPixels / estPixels)).coerceAtLeast(1.5f)
+    }
+
+    /**
+     * Android 12+ (API 31+) 使用 OPTION_APPWIDGET_SIZES + RemoteViews(sizeMap)，
+     * 让桌面按小工具真实槽位 dp 尺寸 1:1 精确显示，彻底消除左右空白柱和拉伸变形！
+     */
+    fun buildAdaptiveRemoteViews(
+        context: Context,
+        mgr: AppWidgetManager,
+        appWidgetId: Int,
+        defaultW: Int,
+        defaultH: Int,
+        builder: (widthDp: Int, heightDp: Int) -> RemoteViews
+    ): RemoteViews {
+        val options = mgr.getAppWidgetOptions(appWidgetId)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && options != null) {
+            @Suppress("DEPRECATION")
+            val sizes: ArrayList<SizeF>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                options.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)
+            } else {
+                options.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+            }
+            val valid = sizes?.filter { it.width >= 60f && it.height >= 40f }.orEmpty()
+            if (valid.size == 1) {
+                val sz = valid[0]
+                return builder(sz.width.roundToInt().coerceIn(110, 620), sz.height.roundToInt().coerceIn(72, 720))
+            }
+            if (valid.size > 1) {
+                val map = LinkedHashMap<SizeF, RemoteViews>()
+                for (sz in valid.take(3)) {
+                    map[sz] = builder(
+                        sz.width.roundToInt().coerceIn(110, 620),
+                        sz.height.roundToInt().coerceIn(72, 720)
+                    )
+                }
+                return RemoteViews(map)
+            }
+        }
+        val (wDp, hDp) = resolveWidgetSizeDp(context, options, defaultW, defaultH)
+        return builder(wDp, hDp)
+    }
+
+    /** Android 11 及以下兜底：按屏幕方向取真实宽高 */
     fun resolveWidgetSizeDp(context: Context, options: Bundle?, defaultW: Int, defaultH: Int): Pair<Int, Int> {
         if (options == null) return defaultW to defaultH
         val isLand = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -178,7 +230,6 @@ object WidgetStyle {
         return w.coerceIn(110, 620) to h.coerceIn(72, 720)
     }
 
-    /** 绘制带渐变、玻璃高光边缘的大圆角底卡 */
     fun drawCardBackground(canvas: Canvas, w: Float, h: Float, density: Float, pal: WidgetPalette, radiusDp: Float = 22f) {
         val radius = min(radiusDp * density, min(w, h) * 0.25f)
         val inset = 0.75f * density
@@ -189,7 +240,6 @@ object WidgetStyle {
         }
         canvas.drawRoundRect(rect, radius, radius, bgPaint)
 
-        // 顶部柔和微光（营造现代磨砂玻璃质感）
         val glossH = min(h * 0.35f, 70f * density)
         val glossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
@@ -209,62 +259,55 @@ object WidgetStyle {
         canvas.drawRoundRect(rect, radius, radius, borderPaint)
     }
 
-    /** 为课程卡片绘制高级柔和玻璃底 + 左侧高亮色条 + 可选发光边 */
     fun drawCourseSurface(
         canvas: Canvas,
         rect: RectF,
         accentColor: Int,
         density: Float,
         pal: WidgetPalette,
-        radiusDp: Float = 9f,
+        radiusDp: Float = 8f,
         highlightGlow: Boolean = false,
-        dimmed: Boolean = false
+        dimmed: Boolean = false,
+        slimBar: Boolean = false
     ) {
         val r = radiusDp * density
         val fillAlpha = when {
-            dimmed -> if (pal.isLight) 0x14 else 0x22
-            highlightGlow -> if (pal.isLight) 0x2E else 0x52
-            pal.isLight -> 0x1F
-            pal.isUltraTransparent -> 0x48
-            else -> 0x36
+            dimmed -> if (pal.isLight) 0x16 else 0x28
+            highlightGlow -> if (pal.isLight) 0x30 else 0x56
+            pal.isLight -> 0x20
+            pal.isUltraTransparent -> 0x4E
+            else -> 0x3C
         }
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = withAlpha(accentColor, fillAlpha)
         }
+        if (pal.isLight && !dimmed) {
+            val baseTint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(Color.WHITE, 0x55) }
+            canvas.drawRoundRect(rect, r, r, baseTint)
+        }
         canvas.drawRoundRect(rect, r, r, fillPaint)
 
-        // 浅色主题先铺一层干净白底微光，避免发灰
-        if (pal.isLight && !dimmed) {
-            val baseTint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = withAlpha(Color.WHITE, 0x55)
-            }
-            canvas.drawRoundRect(rect, r, r, baseTint)
-            canvas.drawRoundRect(rect, r, r, fillPaint)
-        }
-
-        // 边框或当前/下节课高亮发光环
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = if (highlightGlow) 1.5f * density else 0.8f * density
-            color = if (highlightGlow) withAlpha(accentColor, 0xE6) else withAlpha(accentColor, if (pal.isLight) 0x40 else 0x52)
+            strokeWidth = if (highlightGlow) 1.4f * density else 0.75f * density
+            color = if (highlightGlow) withAlpha(accentColor, 0xEE) else withAlpha(accentColor, if (pal.isLight) 0x46 else 0x5C)
         }
         canvas.drawRoundRect(rect, r, r, borderPaint)
 
-        // 左侧圆角竖色条
-        val barW = 3.2f * density
-        val barInsetY = min(5f * density, rect.height() * 0.2f)
+        val barW = (if (slimBar) 2.2f else 3.2f) * density
+        val barInsetX = (if (slimBar) 1.2f else 2.2f) * density
+        val barInsetY = min((if (slimBar) 3.5f else 5f) * density, rect.height() * 0.2f)
         val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = withAlpha(accentColor, if (dimmed) 0x80 else 0xFF)
+            color = withAlpha(accentColor, if (dimmed) 0x90 else 0xFF)
         }
         canvas.drawRoundRect(
-            RectF(rect.left + 2.2f * density, rect.top + barInsetY, rect.left + 2.2f * density + barW, rect.bottom - barInsetY),
+            RectF(rect.left + barInsetX, rect.top + barInsetY, rect.left + barInsetX + barW, rect.bottom - barInsetY),
             barW * 0.5f,
             barW * 0.5f,
             barPaint
         )
     }
 
-    /** 绘制细长胶囊状课件进度条 */
     fun drawProgressBar(
         canvas: Canvas,
         left: Float,
@@ -305,7 +348,6 @@ object WidgetStyle {
         return if (end <= 1) text.take(1) else text.substring(0, end) + "…"
     }
 
-    /** 将较长的班级名智能折成最多 2 行，避免在窄格中截断成“高三…” */
     fun wrapTwoLines(text: String, maxWidth: Float, paint: Paint): List<String> {
         if (text.isEmpty() || maxWidth <= 4f) return emptyList()
         if (paint.measureText(text) <= maxWidth) return listOf(text)
@@ -317,6 +359,59 @@ object WidgetStyle {
         val rem = text.substring(line1.length)
         if (rem.isEmpty()) return listOf(line1)
         return listOf(line1, ellipsize(rem, maxWidth, paint))
+    }
+
+    /**
+     * 针对高中班级名智能排版（高二2804 → ["高二", "2804"]，高三通选1 → ["高三", "通选1"]）：
+     * 优先单行完整显示；单行放不下时按年级边界优雅断两行，并在必要时微调字号，尽量做到零省略号！
+     */
+    fun fitClassNameLines(
+        text: String,
+        maxWidth: Float,
+        maxHeight: Float,
+        preferredPx: Float,
+        minPx: Float,
+        paint: Paint
+    ): Pair<Float, List<String>> {
+        val clean = text.trim()
+        if (clean.isEmpty() || maxWidth <= 4f) return preferredPx to emptyList()
+
+        // 1. 先尝试单行（允许温和缩小最多 18% 以保持单行饱满）
+        paint.textSize = preferredPx
+        if (paint.measureText(clean) <= maxWidth) return preferredPx to listOf(clean)
+        val oneLineShrink = preferredPx * (maxWidth / paint.measureText(clean))
+        if (oneLineShrink >= maxOf(minPx, preferredPx * 0.80f)) {
+            paint.textSize = oneLineShrink
+            return oneLineShrink to listOf(clean)
+        }
+
+        // 2. 若高度支持 2 行，优先按「高一/高二/高三」语义分两行，再微调字号让两行都完整露出
+        val canTwoLines = maxHeight >= minPx * 2.15f
+        if (canTwoLines) {
+            val gradeMatch = GRADE_PREFIX_RE.matchEntire(clean)
+            val candidatePair = if (gradeMatch != null) {
+                listOf(gradeMatch.groupValues[1], gradeMatch.groupValues[2])
+            } else {
+                val mid = (clean.length + 1) / 2
+                listOf(clean.substring(0, mid), clean.substring(mid))
+            }
+            val maxTwoLinePx = min(preferredPx, maxHeight / 2.25f)
+            var sz = maxTwoLinePx.coerceAtLeast(minPx)
+            paint.textSize = sz
+            val widest = maxOf(paint.measureText(candidatePair[0]), paint.measureText(candidatePair[1]))
+            if (widest > maxWidth) {
+                sz = (sz * (maxWidth / widest)).coerceAtLeast(minPx)
+            }
+            paint.textSize = sz
+            val l1 = ellipsize(candidatePair[0], maxWidth, paint)
+            val l2 = ellipsize(candidatePair[1], maxWidth, paint)
+            return sz to listOf(l1, l2)
+        }
+
+        // 3. 极矮单行格：缩小至 minPx 后完整或紧凑显示
+        val finalSz = oneLineShrink.coerceIn(minPx, preferredPx)
+        paint.textSize = finalSz
+        return finalSz to listOf(ellipsize(clean, maxWidth, paint))
     }
 
     fun makePaint(color: Int, textSizePx: Float, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT): Paint =

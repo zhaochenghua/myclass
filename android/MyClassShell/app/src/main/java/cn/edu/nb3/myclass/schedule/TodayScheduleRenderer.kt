@@ -31,9 +31,11 @@ object TodayScheduleRenderer {
             return NextClassRenderer.renderBody(context, schedule, widthDp, heightDp, drawBg = false)
         }
 
-        val density = context.resources.displayMetrics.density.coerceIn(2.0f, 3.25f)
-        val wPx = (widthDp.coerceIn(200, 600) * density).roundToInt()
-        val hPx = (heightDp.coerceIn(88, 560) * density).roundToInt()
+        val safeW = widthDp.coerceIn(190, 620)
+        val safeH = heightDp.coerceIn(82, 580)
+        val density = WidgetStyle.safeRenderDensity(context, safeW, safeH)
+        val wPx = (safeW * density).roundToInt()
+        val hPx = (safeH * density).roundToInt()
 
         val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -43,9 +45,9 @@ object TodayScheduleRenderer {
         val now = LocalTime.now()
         val day = ScheduleEngine.resolveDay(schedule, today)
 
-        val padX = 10f * density
-        val padTop = 3f * density
-        val padBottom = 8f * density
+        val padX = 7f * density
+        val padTop = 2f * density
+        val padBottom = 6f * density
 
         val activeSession = day.sessions.firstOrNull { now >= it.startTime && now <= it.endTime }
         val nextSession = day.sessions.firstOrNull { now < it.startTime }

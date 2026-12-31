@@ -33,9 +33,11 @@ object NextClassRenderer {
         heightDp: Int,
         drawBg: Boolean
     ): Bitmap {
-        val density = context.resources.displayMetrics.density.coerceIn(2.0f, 3.25f)
-        val wPx = (widthDp.coerceIn(120, 480) * density).roundToInt()
-        val hPx = (heightDp.coerceIn(72, 380) * density).roundToInt()
+        val safeW = widthDp.coerceIn(115, 520)
+        val safeH = heightDp.coerceIn(68, 420)
+        val density = WidgetStyle.safeRenderDensity(context, safeW, safeH)
+        val wPx = (safeW * density).roundToInt()
+        val hPx = (safeH * density).roundToInt()
 
         val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -65,7 +67,7 @@ object NextClassRenderer {
             }
         }
 
-        val pad = (if (heightDp < 100) 10f else 13f) * density
+        val pad = (if (heightDp < 100) 9f else 11f) * density
         val contentW = (wPx - pad * 2).coerceAtLeast(60f)
         val isCompactH = heightDp < 108
 

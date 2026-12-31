@@ -34,19 +34,6 @@ class NextClassWidgetProvider : AppWidgetProvider() {
             val bgRes = WidgetStyle.cardBackgroundRes(context)
 
             for (appWidgetId in appWidgetIds) {
-                val (wDp, hDp) = WidgetStyle.resolveWidgetSizeDp(
-                    context,
-                    mgr.getAppWidgetOptions(appWidgetId),
-                    defaultW = 165,
-                    defaultH = 165
-                )
-
-                val views = RemoteViews(context.packageName, R.layout.widget_next_class)
-                views.setInt(R.id.widgetNextRoot, "setBackgroundResource", bgRes)
-
-                val bmp = NextClassRenderer.renderBody(context, schedule, wDp, hDp, drawBg = false)
-                views.setImageViewBitmap(R.id.widgetNextImage, bmp)
-
                 val openIntent = Intent(context, MainActivity::class.java).apply {
                     putExtra(MainActivity.EXTRA_OPEN_SCHEDULE, true)
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -57,9 +44,16 @@ class NextClassWidgetProvider : AppWidgetProvider() {
                     openIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
-                views.setOnClickPendingIntent(R.id.widgetNextRoot, openPi)
-                views.setOnClickPendingIntent(R.id.widgetNextImage, openPi)
 
+                val views = WidgetStyle.buildAdaptiveRemoteViews(context, mgr, appWidgetId, defaultW = 165, defaultH = 165) { wDp, hDp ->
+                    RemoteViews(context.packageName, R.layout.widget_next_class).apply {
+                        setInt(R.id.widgetNextRoot, "setBackgroundResource", bgRes)
+                        val bmp = NextClassRenderer.renderBody(context, schedule, wDp, hDp, drawBg = false)
+                        setImageViewBitmap(R.id.widgetNextImage, bmp)
+                        setOnClickPendingIntent(R.id.widgetNextRoot, openPi)
+                        setOnClickPendingIntent(R.id.widgetNextImage, openPi)
+                    }
+                }
                 mgr.updateAppWidget(appWidgetId, views)
             }
         }
