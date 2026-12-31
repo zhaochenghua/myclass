@@ -15,6 +15,8 @@ object ScheduleStore {
     private const val KEY_AUTH_TOKEN = "sync_auth_token"
     private const val KEY_BASE_URLS = "sync_base_urls"
     private const val KEY_WIDGET_OFFSET_PREFIX = "widget_week_offset_"
+    private const val KEY_WIDGET_THEME = "widget_theme"
+    private const val KEY_WIDGET_OPACITY = "widget_opacity"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -62,6 +64,32 @@ object ScheduleStore {
 
     fun clearWidgetWeekOffset(context: Context, appWidgetId: Int) {
         prefs(context).edit().remove(KEY_WIDGET_OFFSET_PREFIX + appWidgetId).apply()
+    }
+
+    fun getWidgetTheme(context: Context): String =
+        prefs(context).getString(KEY_WIDGET_THEME, WidgetStyle.THEME_GLASS_DARK) ?: WidgetStyle.THEME_GLASS_DARK
+
+    fun getWidgetOpacity(context: Context): String =
+        prefs(context).getString(KEY_WIDGET_OPACITY, WidgetStyle.OPACITY_MEDIUM) ?: WidgetStyle.OPACITY_MEDIUM
+
+    fun setWidgetStyle(context: Context, theme: String, opacity: String) {
+        val cleanTheme = when (theme) {
+            WidgetStyle.THEME_AUTO,
+            WidgetStyle.THEME_GLASS_DARK,
+            WidgetStyle.THEME_PORCELAIN_LIGHT,
+            WidgetStyle.THEME_TRANSPARENT -> theme
+            else -> WidgetStyle.THEME_GLASS_DARK
+        }
+        val cleanOpacity = when (opacity) {
+            WidgetStyle.OPACITY_LOW,
+            WidgetStyle.OPACITY_MEDIUM,
+            WidgetStyle.OPACITY_HIGH -> opacity
+            else -> WidgetStyle.OPACITY_MEDIUM
+        }
+        prefs(context).edit()
+            .putString(KEY_WIDGET_THEME, cleanTheme)
+            .putString(KEY_WIDGET_OPACITY, cleanOpacity)
+            .apply()
     }
 
     fun normalizeClassName(name: String?): String =

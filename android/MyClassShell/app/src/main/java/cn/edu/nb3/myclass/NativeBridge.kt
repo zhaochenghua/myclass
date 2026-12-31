@@ -245,12 +245,28 @@ class NativeBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun pinWeekScheduleWidget(): Boolean {
         if (!trusted()) return false
-        return activity.requestPinScheduleWidget(weekWidget = true)
+        return activity.requestPinScheduleWidgetByType("week")
     }
 
     @JavascriptInterface
     fun pinTodayScheduleWidget(): Boolean {
         if (!trusted()) return false
-        return activity.requestPinScheduleWidget(weekWidget = false)
+        return activity.requestPinScheduleWidgetByType("today")
+    }
+
+    @JavascriptInterface
+    fun pinScheduleWidget(kind: String): Boolean {
+        if (!trusted()) return false
+        return activity.requestPinScheduleWidgetByType(kind)
+    }
+
+    @JavascriptInterface
+    fun setWidgetStyle(theme: String, opacity: String): Boolean {
+        if (!trusted()) return false
+        return runCatching {
+            cn.edu.nb3.myclass.schedule.ScheduleStore.setWidgetStyle(activity, theme, opacity)
+            cn.edu.nb3.myclass.schedule.ClassAlarmScheduler.refreshAllWidgets(activity)
+            true
+        }.getOrDefault(false)
     }
 }

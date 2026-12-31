@@ -986,6 +986,12 @@ class MainActivity : ComponentActivity() {
         val todayWidgetCount = mgr.getAppWidgetIds(
             ComponentName(this, cn.edu.nb3.myclass.schedule.TodayScheduleWidgetProvider::class.java)
         ).size
+        val nextWidgetCount = mgr.getAppWidgetIds(
+            ComponentName(this, cn.edu.nb3.myclass.schedule.NextClassWidgetProvider::class.java)
+        ).size
+        val compactWeekWidgetCount = mgr.getAppWidgetIds(
+            ComponentName(this, cn.edu.nb3.myclass.schedule.CompactWeekWidgetProvider::class.java)
+        ).size
         return JSONObject()
             .put("notifications", cn.edu.nb3.myclass.schedule.ClassAlarmScheduler.hasNotificationPermission(this))
             .put("exactAlarm", cn.edu.nb3.myclass.schedule.ClassAlarmScheduler.canScheduleExactAlarms(this))
@@ -993,6 +999,10 @@ class MainActivity : ComponentActivity() {
             .put("pinWidgetSupported", pinSupported)
             .put("weekWidgetCount", weekWidgetCount)
             .put("todayWidgetCount", todayWidgetCount)
+            .put("nextWidgetCount", nextWidgetCount)
+            .put("compactWeekWidgetCount", compactWeekWidgetCount)
+            .put("widgetTheme", cn.edu.nb3.myclass.schedule.ScheduleStore.getWidgetTheme(this))
+            .put("widgetOpacity", cn.edu.nb3.myclass.schedule.ScheduleStore.getWidgetOpacity(this))
             .toString()
     }
 
@@ -1048,16 +1058,20 @@ class MainActivity : ComponentActivity() {
         runCatching { startActivity(intent) }
     }
 
-    fun requestPinScheduleWidget(weekWidget: Boolean): Boolean {
+    fun requestPinScheduleWidget(weekWidget: Boolean): Boolean =
+        requestPinScheduleWidgetByType(if (weekWidget) "week" else "today")
+
+    fun requestPinScheduleWidgetByType(kind: String): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         val mgr = AppWidgetManager.getInstance(this)
         if (!mgr.isRequestPinAppWidgetSupported) return false
-        val provider = ComponentName(
-            this,
-            if (weekWidget) cn.edu.nb3.myclass.schedule.WeekTimetableWidgetProvider::class.java
-            else cn.edu.nb3.myclass.schedule.TodayScheduleWidgetProvider::class.java
-        )
-        return runCatching { mgr.requestPinAppWidget(provider, null, null) }.getOrDefault(false)
+        val cls = when (kind) {
+            "week" -> cn.edu.nb3.myclass.schedule.WeekTimetableWidgetProvider::class.java
+            "compact_week" -> cn.edu.nb3.myclass.schedule.CompactWeekWidgetProvider::class.java
+            "next" -> cn.edu.nb3.myclass.schedule.NextClassWidgetProvider::class.java
+            else -> cn.edu.nb3.myclass.schedule.TodayScheduleWidgetProvider::class.java
+        }
+        return runCatching { mgr.requestPinAppWidget(ComponentName(this, cls), null, null) }.getOrDefault(false)
     }
 
     companion object {
