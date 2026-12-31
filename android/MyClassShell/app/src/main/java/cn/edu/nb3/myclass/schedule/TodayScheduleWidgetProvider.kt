@@ -57,24 +57,6 @@ class TodayScheduleWidgetProvider : AppWidgetProvider() {
             }
 
             for (appWidgetId in appWidgetIds) {
-                val (wDp, hDp) = WidgetStyle.resolveWidgetSizeDp(
-                    context,
-                    mgr.getAppWidgetOptions(appWidgetId),
-                    defaultW = 320,
-                    defaultH = 165
-                )
-                val bodyH = (hDp - 38).coerceAtLeast(88)
-
-                val views = RemoteViews(context.packageName, R.layout.widget_today_schedule)
-                views.setInt(R.id.widgetTodayRoot, "setBackgroundResource", bgRes)
-                views.setInt(R.id.widgetTodayRefresh, "setBackgroundResource", btnRes)
-                views.setTextColor(R.id.widgetTodayTitle, pal.headerText)
-                views.setTextColor(R.id.widgetTodayRefresh, pal.accent)
-                views.setTextViewText(R.id.widgetTodayTitle, "$dateTitle · $weekPart$tagPart")
-
-                val bmp = TodayScheduleRenderer.render(context, schedule, wDp - 4, bodyH)
-                views.setImageViewBitmap(R.id.widgetTodayImage, bmp)
-
                 val refreshIntent = Intent(context, TodayScheduleWidgetProvider::class.java).apply {
                     action = ACTION_REFRESH
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
@@ -85,8 +67,6 @@ class TodayScheduleWidgetProvider : AppWidgetProvider() {
                     refreshIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
-                views.setOnClickPendingIntent(R.id.widgetTodayRefresh, refreshPi)
-
                 val openIntent = Intent(context, MainActivity::class.java).apply {
                     putExtra(MainActivity.EXTRA_OPEN_SCHEDULE, true)
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -97,9 +77,24 @@ class TodayScheduleWidgetProvider : AppWidgetProvider() {
                     openIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
-                views.setOnClickPendingIntent(R.id.widgetTodayTitle, openPi)
-                views.setOnClickPendingIntent(R.id.widgetTodayImage, openPi)
 
+                val views = WidgetStyle.buildAdaptiveRemoteViews(context, mgr, appWidgetId, defaultW = 320, defaultH = 165) { wDp, hDp ->
+                    val bodyH = (hDp - 37).coerceAtLeast(82)
+                    RemoteViews(context.packageName, R.layout.widget_today_schedule).apply {
+                        setInt(R.id.widgetTodayRoot, "setBackgroundResource", bgRes)
+                        setInt(R.id.widgetTodayRefresh, "setBackgroundResource", btnRes)
+                        setTextColor(R.id.widgetTodayTitle, pal.headerText)
+                        setTextColor(R.id.widgetTodayRefresh, pal.accent)
+                        setTextViewText(R.id.widgetTodayTitle, "$dateTitle · $weekPart$tagPart")
+
+                        val bmp = TodayScheduleRenderer.render(context, schedule, (wDp - 4).coerceAtLeast(130), bodyH)
+                        setImageViewBitmap(R.id.widgetTodayImage, bmp)
+
+                        setOnClickPendingIntent(R.id.widgetTodayRefresh, refreshPi)
+                        setOnClickPendingIntent(R.id.widgetTodayTitle, openPi)
+                        setOnClickPendingIntent(R.id.widgetTodayImage, openPi)
+                    }
+                }
                 mgr.updateAppWidget(appWidgetId, views)
             }
         }

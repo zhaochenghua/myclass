@@ -15,8 +15,7 @@ import kotlin.math.roundToInt
 
 /**
  * 「紧凑周课表」4x2 / 3x2 / 5x2 渲染器：
- * 按星期横向分列，每列只按时间顺序紧凑堆叠当天真实有课的精致小卡片（不占空白节次空间），
- * 让老师只用桌面 2 行高度就能一眼总览全周课程安排与今日高亮！
+ * 充分利用卡片宽度，智能按「高二/2804」「高三/通选1」语义断行完整展示班级名与上课时间，零浪费边距！
  */
 object CompactWeekRenderer {
 
@@ -29,9 +28,11 @@ object CompactWeekRenderer {
         widthDp: Int,
         heightDp: Int
     ): Bitmap {
-        val density = context.resources.displayMetrics.density.coerceIn(2.0f, 3.25f)
-        val wPx = (widthDp.coerceIn(200, 620) * density).roundToInt()
-        val hPx = (heightDp.coerceIn(88, 320) * density).roundToInt()
+        val safeW = widthDp.coerceIn(180, 620)
+        val safeH = heightDp.coerceIn(82, 340)
+        val density = WidgetStyle.safeRenderDensity(context, safeW, safeH)
+        val wPx = (safeW * density).roundToInt()
+        val hPx = (safeH * density).roundToInt()
 
         val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -42,18 +43,18 @@ object CompactWeekRenderer {
         val week = ScheduleEngine.resolveWeek(schedule, weekOffset, today)
         val dayCount = week.visibleDayCount.coerceIn(5, 7)
 
-        val padX = 7f * density
-        val padTop = 2f * density
-        val padBottom = 6f * density
-        val headerH = 22f * density
-        val colGap = 4f * density
+        val padX = 4f * density
+        val padTop = 1f * density
+        val padBottom = 4f * density
+        val headerH = 20f * density
+        val colGap = 2.5f * density
         val colW = (wPx - padX * 2 - colGap * (dayCount - 1)) / dayCount
-        val bodyTop = padTop + headerH + 3f * density
+        val bodyTop = padTop + headerH + 2f * density
         val bodyBottom = hPx - padBottom
         val bodyH = (bodyBottom - bodyTop).coerceAtLeast(36f * density)
 
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val dayHeadPaint = WidgetStyle.makePaint(pal.textPrimary, 9.6f * density, align = Paint.Align.CENTER)
+        val dayHeadPaint = WidgetStyle.makePaint(pal.textPrimary, (if (dayCount >= 7) 8.8f else 9.6f) * density, align = Paint.Align.CENTER)
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val timePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -66,26 +67,25 @@ object CompactWeekRenderer {
             val x2 = x1 + colW
             val cx = (x1 + x2) * 0.5f
 
-            // 列柔和底板
             bgPaint.color = when {
                 isToday -> pal.todayColBg
                 day.isHoliday -> pal.holidayColBg
                 else -> WidgetStyle.withAlpha(pal.cardBg, if (pal.isLight) 0x70 else 0x55)
             }
-            canvas.drawRoundRect(RectF(x1, padTop, x2, bodyBottom), 10f * density, 10f * density, bgPaint)
+            canvas.drawRoundRect(RectF(x1, padTop, x2, bodyBottom), 8.5f * density, 8.5f * density, bgPaint)
 
-            // 顶部星期胶囊
             val dayLabel = when {
                 day.isHoliday -> "${ScheduleEngine.weekdayShort(day.dayOfWeek)}休"
-                day.workdayAsDayOfWeek > 0 -> "${ScheduleEngine.weekdayShort(day.dayOfWeek)}补"
+                day.workdayAsDayOfWeek > 0 -> "${ScheduleEngine.weekdayShort(day.dayOfWeek)}补${ScheduleEngine.weekdayShort(day.workdayAsDayOfWeek)}"
+                dayCount >= 7 -> "周${ScheduleEngine.weekdayShort(day.dayOfWeek)}"
                 else -> "周${ScheduleEngine.weekdayShort(day.dayOfWeek)} ${day.date.dayOfMonth}"
             }
             if (isToday) {
                 bgPaint.color = pal.todayPillBg
                 canvas.drawRoundRect(
-                    RectF(x1 + 3f * density, padTop + 2f * density, x2 - 3f * density, padTop + headerH - 1f * density),
-                    8f * density,
-                    8f * density,
+                    RectF(x1 + 2f * density, padTop + 1.5f * density, x2 - 2f * density, padTop + headerH - 1f * density),
+                    7f * density,
+                    7f * density,
                     bgPaint
                 )
                 dayHeadPaint.color = pal.todayPillText
@@ -94,9 +94,8 @@ object CompactWeekRenderer {
                 dayHeadPaint.color = if (day.isHoliday) Color.parseColor("#EC4899") else pal.textSecondary
                 dayHeadPaint.typeface = Typeface.DEFAULT
             }
-            canvas.drawText(WidgetStyle.ellipsize(dayLabel, colW - 6f * density, dayHeadPaint), cx, padTop + 14.5f * density, dayHeadPaint)
+            canvas.drawText(WidgetStyle.ellipsize(dayLabel, colW - 4f * density, dayHeadPaint), cx, padTop + 13.5f * density, dayHeadPaint)
 
-            // 当天课程紧凑卡片堆叠
             val sessions = day.sessions
             if (sessions.isEmpty()) {
                 val emptyPaint = WidgetStyle.makePaint(pal.textMuted, 8.5f * density, align = Paint.Align.CENTER)
@@ -105,13 +104,13 @@ object CompactWeekRenderer {
                 continue
             }
 
-            val cardGap = 3f * density
-            val maxItems = ((bodyH + cardGap) / (21f * density + cardGap)).toInt().coerceIn(1, 5)
+            val cardGap = 2.5f * density
+            val maxItems = ((bodyH + cardGap) / (22f * density + cardGap)).toInt().coerceIn(1, 5)
             val hasOverflow = sessions.size > maxItems
             val visibleCount = if (hasOverflow) (maxItems - 1).coerceAtLeast(1) else sessions.size
-            val overflowReserve = if (hasOverflow) 13f * density else 0f
+            val overflowReserve = if (hasOverflow) 12f * density else 0f
             val cardH = min(
-                32f * density,
+                36f * density,
                 ((bodyH - overflowReserve - cardGap * (visibleCount - 1)) / visibleCount)
             ).coerceAtLeast(18f * density)
 
@@ -124,7 +123,7 @@ object CompactWeekRenderer {
                 val accent = WidgetStyle.parseSafeColor(s.color, s.displayTitle())
                 val isHighlight = s.uid == activeUid || s.uid == nextUid
                 val isFinished = isPastDay || (isToday && nowTime.isAfter(s.endTime))
-                val r = RectF(x1 + 3f * density, y, x2 - 3f * density, y + cardH)
+                val r = RectF(x1 + 2f * density, y, x2 - 2f * density, y + cardH)
 
                 WidgetStyle.drawCourseSurface(
                     canvas = canvas,
@@ -132,25 +131,43 @@ object CompactWeekRenderer {
                     accentColor = accent,
                     density = density,
                     pal = pal,
-                    radiusDp = 6.5f,
+                    radiusDp = 6f,
                     highlightGlow = isHighlight,
-                    dimmed = isFinished && !isHighlight
+                    dimmed = isFinished && !isHighlight,
+                    slimBar = true
                 )
 
-                val tx = r.left + 6.5f * density
-                val tw = (r.right - tx - 2.5f * density).coerceAtLeast(12f)
-                titlePaint.textSize = min(8.8f * density, cardH * 0.42f)
+                val tx = r.left + 4.8f * density
+                val tw = (r.right - tx - 1.8f * density).coerceAtLeast(14f)
+                val timeSize = 6.8f * density
+                val showTime = cardH >= 24f * density
+                val maxTitleH = (cardH - 2.5f * density - (if (showTime) timeSize * 1.25f else 0f)).coerceAtLeast(8f * density)
+
                 titlePaint.typeface = Typeface.DEFAULT_BOLD
                 titlePaint.color = if (isFinished && !isHighlight) pal.textSecondary else pal.textPrimary
+                val (usedSz, lines) = WidgetStyle.fitClassNameLines(
+                    text = s.displayTitle(),
+                    maxWidth = tw,
+                    maxHeight = maxTitleH,
+                    preferredPx = min(9.2f * density, cardH * 0.38f),
+                    minPx = 6.6f * density,
+                    paint = titlePaint
+                )
 
-                if (cardH >= 24f * density) {
-                    canvas.drawText(WidgetStyle.ellipsize(s.displayTitle(), tw, titlePaint), tx, r.top + cardH * 0.46f, titlePaint)
-                    timePaint.textSize = 7.3f * density
+                val lineH = usedSz * 1.12f
+                val canShowTime = showTime && (lineH * lines.size + timeSize * 1.2f <= cardH - 2f * density)
+                val totalH = lineH * lines.size + (if (canShowTime) timeSize * 1.15f else 0f)
+                var cy = r.centerY() - totalH * 0.5f + usedSz * 0.85f
+                titlePaint.textSize = usedSz
+                for (ln in lines) {
+                    canvas.drawText(ln, tx, cy, titlePaint)
+                    cy += lineH
+                }
+                if (canShowTime) {
+                    timePaint.textSize = timeSize
                     timePaint.color = if (isHighlight) accent else pal.textMuted
                     val sub = "${s.startTime.format(TIME_FMT)} ${s.location}".trim()
-                    canvas.drawText(WidgetStyle.ellipsize(sub, tw, timePaint), tx, r.top + cardH * 0.84f, timePaint)
-                } else {
-                    canvas.drawText(WidgetStyle.ellipsize(s.displayTitle(), tw, titlePaint), tx, r.centerY() + titlePaint.textSize * 0.36f, titlePaint)
+                    canvas.drawText(WidgetStyle.ellipsize(sub, tw, timePaint), tx, cy - (lineH - timeSize * 1.1f) * 0.25f, timePaint)
                 }
 
                 y += cardH + cardGap
@@ -158,19 +175,19 @@ object CompactWeekRenderer {
             }
 
             if (hasOverflow) {
-                val morePaint = WidgetStyle.makePaint(pal.accent, 7.6f * density, bold = true, align = Paint.Align.CENTER)
-                canvas.drawText("+${sessions.size - visibleCount}节", cx, bodyBottom - 2.5f * density, morePaint)
+                val morePaint = WidgetStyle.makePaint(pal.accent, 7.4f * density, bold = true, align = Paint.Align.CENTER)
+                canvas.drawText("+${sessions.size - visibleCount}节", cx, bodyBottom - 2f * density, morePaint)
             }
         }
 
         if (totalDrawn == 0 && schedule.courses.isNotEmpty() && (week.weekNumber < 1 || week.weekNumber > schedule.term.totalWeeks)) {
-            val pill = RectF(wPx * 0.12f, hPx * 0.42f, wPx * 0.88f, hPx * 0.64f)
+            val pill = RectF(wPx * 0.08f, hPx * 0.42f, wPx * 0.92f, hPx * 0.64f)
             canvas.drawRoundRect(pill, 10f * density, 10f * density, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.cardBg })
-            val p = WidgetStyle.makePaint(pal.accent, 9.8f * density, bold = true, align = Paint.Align.CENTER)
+            val p = WidgetStyle.makePaint(pal.accent, 9.6f * density, bold = true, align = Paint.Align.CENTER)
             canvas.drawText(
                 WidgetStyle.ellipsize("第${week.weekNumber}周超出学期(${schedule.term.totalWeeks}周)，点击调起始周", pill.width() - 12f * density, p),
                 pill.centerX(),
-                pill.centerY() + 3.5f * density,
+                pill.centerY() + 3.4f * density,
                 p
             )
         }

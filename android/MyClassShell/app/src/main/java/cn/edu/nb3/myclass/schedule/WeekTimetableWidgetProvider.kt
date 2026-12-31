@@ -68,13 +68,6 @@ class WeekTimetableWidgetProvider : AppWidgetProvider() {
             for (appWidgetId in appWidgetIds) {
                 val offset = ScheduleStore.getWidgetWeekOffset(context, appWidgetId)
                 val week = ScheduleEngine.resolveWeek(schedule, offset, today)
-                val (wDp, hDp) = WidgetStyle.resolveWidgetSizeDp(
-                    context,
-                    mgr.getAppWidgetOptions(appWidgetId),
-                    defaultW = 330,
-                    defaultH = 340
-                )
-                val bodyHeightDp = (hDp - 44).coerceAtLeast(140)
 
                 val weekLabel = when {
                     week.weekNumber <= 0 -> "未开学（距第1周 ${1 - week.weekNumber} 周）"
@@ -84,32 +77,36 @@ class WeekTimetableWidgetProvider : AppWidgetProvider() {
                 val startD = week.weekStartMonday
                 val endD = startD.plusDays((week.visibleDayCount - 1).toLong())
                 val rangeLabel = "${startD.monthValue}/${startD.dayOfMonth} - ${endD.monthValue}/${endD.dayOfMonth} · ${week.bellSchedule.name}"
-
-                val views = RemoteViews(context.packageName, R.layout.widget_week_schedule)
-                views.setInt(R.id.widgetWeekRoot, "setBackgroundResource", bgRes)
-                views.setInt(R.id.widgetWeekPrev, "setBackgroundResource", btnRes)
-                views.setInt(R.id.widgetWeekNext, "setBackgroundResource", btnRes)
-                views.setInt(R.id.widgetWeekManage, "setBackgroundResource", btnRes)
-                views.setTextColor(R.id.widgetWeekTitle, pal.headerText)
-                views.setTextColor(R.id.widgetWeekSub, pal.headerSubText)
-                views.setTextColor(R.id.widgetWeekPrev, pal.btnText)
-                views.setTextColor(R.id.widgetWeekNext, pal.btnText)
-                views.setTextColor(R.id.widgetWeekManage, pal.accent)
-
-                views.setTextViewText(R.id.widgetWeekTitle, weekLabel)
-                views.setTextViewText(R.id.widgetWeekSub, rangeLabel)
-
-                val bmp = WeekTimetableRenderer.render(context, schedule, offset, wDp - 6, bodyHeightDp)
-                views.setImageViewBitmap(R.id.widgetWeekGridImage, bmp)
-
-                views.setOnClickPendingIntent(R.id.widgetWeekPrev, actionPi(context, ACTION_PREV_WEEK, appWidgetId, 1))
-                views.setOnClickPendingIntent(R.id.widgetWeekTitleBox, actionPi(context, ACTION_THIS_WEEK, appWidgetId, 2))
-                views.setOnClickPendingIntent(R.id.widgetWeekNext, actionPi(context, ACTION_NEXT_WEEK, appWidgetId, 3))
-
+                val prevPi = actionPi(context, ACTION_PREV_WEEK, appWidgetId, 1)
+                val thisPi = actionPi(context, ACTION_THIS_WEEK, appWidgetId, 2)
+                val nextPi = actionPi(context, ACTION_NEXT_WEEK, appWidgetId, 3)
                 val openPi = openSchedulePi(context, appWidgetId)
-                views.setOnClickPendingIntent(R.id.widgetWeekManage, openPi)
-                views.setOnClickPendingIntent(R.id.widgetWeekGridImage, openPi)
 
+                val views = WidgetStyle.buildAdaptiveRemoteViews(context, mgr, appWidgetId, defaultW = 330, defaultH = 330) { wDp, hDp ->
+                    val bodyHeightDp = (hDp - 42).coerceAtLeast(120)
+                    RemoteViews(context.packageName, R.layout.widget_week_schedule).apply {
+                        setInt(R.id.widgetWeekRoot, "setBackgroundResource", bgRes)
+                        setInt(R.id.widgetWeekPrev, "setBackgroundResource", btnRes)
+                        setInt(R.id.widgetWeekNext, "setBackgroundResource", btnRes)
+                        setInt(R.id.widgetWeekManage, "setBackgroundResource", btnRes)
+                        setTextColor(R.id.widgetWeekTitle, pal.headerText)
+                        setTextColor(R.id.widgetWeekSub, pal.headerSubText)
+                        setTextColor(R.id.widgetWeekPrev, pal.btnText)
+                        setTextColor(R.id.widgetWeekNext, pal.btnText)
+                        setTextColor(R.id.widgetWeekManage, pal.accent)
+                        setTextViewText(R.id.widgetWeekTitle, weekLabel)
+                        setTextViewText(R.id.widgetWeekSub, rangeLabel)
+
+                        val bmp = WeekTimetableRenderer.render(context, schedule, offset, (wDp - 4).coerceAtLeast(180), bodyHeightDp)
+                        setImageViewBitmap(R.id.widgetWeekGridImage, bmp)
+
+                        setOnClickPendingIntent(R.id.widgetWeekPrev, prevPi)
+                        setOnClickPendingIntent(R.id.widgetWeekTitleBox, thisPi)
+                        setOnClickPendingIntent(R.id.widgetWeekNext, nextPi)
+                        setOnClickPendingIntent(R.id.widgetWeekManage, openPi)
+                        setOnClickPendingIntent(R.id.widgetWeekGridImage, openPi)
+                    }
+                }
                 mgr.updateAppWidget(appWidgetId, views)
             }
         }

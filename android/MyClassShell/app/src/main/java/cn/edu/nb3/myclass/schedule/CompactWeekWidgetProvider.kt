@@ -71,13 +71,6 @@ class CompactWeekWidgetProvider : AppWidgetProvider() {
             for (appWidgetId in appWidgetIds) {
                 val offset = ScheduleStore.getWidgetWeekOffset(context, appWidgetId)
                 val week = ScheduleEngine.resolveWeek(schedule, offset, today)
-                val (wDp, hDp) = WidgetStyle.resolveWidgetSizeDp(
-                    context,
-                    mgr.getAppWidgetOptions(appWidgetId),
-                    defaultW = 330,
-                    defaultH = 165
-                )
-                val bodyH = (hDp - 36).coerceAtLeast(88)
 
                 val startD = week.weekStartMonday
                 val endD = startD.plusDays((week.visibleDayCount - 1).toLong())
@@ -87,25 +80,9 @@ class CompactWeekWidgetProvider : AppWidgetProvider() {
                     else -> "第${week.weekNumber}周${if (offset == 0) " · 本周" else ""}"
                 }
                 val sub = "${startD.monthValue}/${startD.dayOfMonth}-${endD.monthValue}/${endD.dayOfMonth}"
-
-                val views = RemoteViews(context.packageName, R.layout.widget_compact_week)
-                views.setInt(R.id.widgetCompactRoot, "setBackgroundResource", bgRes)
-                views.setInt(R.id.widgetCompactPrev, "setBackgroundResource", btnRes)
-                views.setInt(R.id.widgetCompactNext, "setBackgroundResource", btnRes)
-                views.setTextColor(R.id.widgetCompactTitle, pal.headerText)
-                views.setTextColor(R.id.widgetCompactSub, pal.headerSubText)
-                views.setTextColor(R.id.widgetCompactPrev, pal.btnText)
-                views.setTextColor(R.id.widgetCompactNext, pal.btnText)
-                views.setTextViewText(R.id.widgetCompactTitle, title)
-                views.setTextViewText(R.id.widgetCompactSub, sub)
-
-                val bmp = CompactWeekRenderer.render(context, schedule, offset, wDp - 4, bodyH)
-                views.setImageViewBitmap(R.id.widgetCompactImage, bmp)
-
-                views.setOnClickPendingIntent(R.id.widgetCompactPrev, actionPi(context, ACTION_PREV_WEEK, appWidgetId, 1))
-                views.setOnClickPendingIntent(R.id.widgetCompactTitleBox, actionPi(context, ACTION_THIS_WEEK, appWidgetId, 2))
-                views.setOnClickPendingIntent(R.id.widgetCompactNext, actionPi(context, ACTION_NEXT_WEEK, appWidgetId, 3))
-
+                val prevPi = actionPi(context, ACTION_PREV_WEEK, appWidgetId, 1)
+                val thisPi = actionPi(context, ACTION_THIS_WEEK, appWidgetId, 2)
+                val nextPi = actionPi(context, ACTION_NEXT_WEEK, appWidgetId, 3)
                 val openIntent = Intent(context, MainActivity::class.java).apply {
                     putExtra(MainActivity.EXTRA_OPEN_SCHEDULE, true)
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -116,8 +93,29 @@ class CompactWeekWidgetProvider : AppWidgetProvider() {
                     openIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
-                views.setOnClickPendingIntent(R.id.widgetCompactImage, openPi)
 
+                val views = WidgetStyle.buildAdaptiveRemoteViews(context, mgr, appWidgetId, defaultW = 330, defaultH = 165) { wDp, hDp ->
+                    val bodyH = (hDp - 35).coerceAtLeast(82)
+                    RemoteViews(context.packageName, R.layout.widget_compact_week).apply {
+                        setInt(R.id.widgetCompactRoot, "setBackgroundResource", bgRes)
+                        setInt(R.id.widgetCompactPrev, "setBackgroundResource", btnRes)
+                        setInt(R.id.widgetCompactNext, "setBackgroundResource", btnRes)
+                        setTextColor(R.id.widgetCompactTitle, pal.headerText)
+                        setTextColor(R.id.widgetCompactSub, pal.headerSubText)
+                        setTextColor(R.id.widgetCompactPrev, pal.btnText)
+                        setTextColor(R.id.widgetCompactNext, pal.btnText)
+                        setTextViewText(R.id.widgetCompactTitle, title)
+                        setTextViewText(R.id.widgetCompactSub, sub)
+
+                        val bmp = CompactWeekRenderer.render(context, schedule, offset, (wDp - 4).coerceAtLeast(180), bodyH)
+                        setImageViewBitmap(R.id.widgetCompactImage, bmp)
+
+                        setOnClickPendingIntent(R.id.widgetCompactPrev, prevPi)
+                        setOnClickPendingIntent(R.id.widgetCompactTitleBox, thisPi)
+                        setOnClickPendingIntent(R.id.widgetCompactNext, nextPi)
+                        setOnClickPendingIntent(R.id.widgetCompactImage, openPi)
+                    }
+                }
                 mgr.updateAppWidget(appWidgetId, views)
             }
         }
