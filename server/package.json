@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "check": "node --check server.js && node --check guestAccounts.js && node --check websocket.js && node --check roomManager.js && node --check coursewareStore.js && node --check coursewareFilename.js && node --check coursewareZip.js && node --check pdfPageRenderer.js && node --check pdfDecrypt.js && node --check classStore.js && node --check expandAnimations.js && node --check fontStore.js && node --check fontHttp.js && node --check fontArchive.js && node --check fontNames.js && node --check documentFonts.js && node --check missingFonts.js && node --check fontRegeneration.js && node --check pptxVideos.js && node --check pptxNotes.js && node --check chenjiSession.js && node --check chenjiCredentials.js && node --check chenjiCourseware.js && node --check mistakeBookPdfZip.js",
+    "check": "node --check server.js && node --check guestAccounts.js && node --check websocket.js && node --check roomManager.js && node --check coursewareStore.js && node --check coursewareFilename.js && node --check coursewareZip.js && node --check pdfPageRenderer.js && node --check pdfDecrypt.js && node --check classStore.js && node --check scheduleStore.js && node --check expandAnimations.js && node --check fontStore.js && node --check fontHttp.js && node --check fontArchive.js && node --check fontNames.js && node --check documentFonts.js && node --check missingFonts.js && node --check fontRegeneration.js && node --check pptxVideos.js && node --check pptxNotes.js && node --check chenjiSession.js && node --check chenjiCredentials.js && node --check chenjiCourseware.js && node --check mistakeBookPdfZip.js",
     "test": "node --test"
   },
   "engines": {

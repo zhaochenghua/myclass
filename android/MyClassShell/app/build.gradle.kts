@@ -24,8 +24,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // 必须大于原生版（2.0.0 / 2026120701），否则系统拒绝覆盖安装。
-        versionCode = 2026122402
-        versionName = "2.1.6-2026122402"
+        versionCode = 2026123101
+        versionName = "2.2.0-2026123101"
 
         // 服务端 /api/config 的 apkVersion 与这里比较；SERVER_BASE_URL 同时也是网页入口。
         buildConfigField("String", "SERVER_BASE_URL", internalServerUrl.asBuildConfigString())
@@ -66,6 +66,8 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

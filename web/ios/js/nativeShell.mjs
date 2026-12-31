@@ -178,6 +178,12 @@ export function setupNativeShell(ctx) {
     stopped: (event) => stopScreen({ notify: true, toastText: event.reason || '屏幕共享已停止' }),
     stylusButton: (event) => {
       window.dispatchEvent(new CustomEvent('myclass-native-stylus-button', { detail: event || {} }));
+    },
+    openSchedule: (event) => {
+      ctx.openSchedule?.(event?.tab || 'week');
+    },
+    schedulePermissionChanged: () => {
+      ctx.onSchedulePermissionChanged?.();
     }
   };
 
@@ -200,6 +206,9 @@ export function setupNativeShell(ctx) {
       return true;
     }
 
+    if (clickIfVisible('.sched-submodal-shade #ceCancelBtn')) return true;
+    if (clickIfVisible('.sched-submodal-shade #saCloseBtn')) return true;
+    if (clickIfVisible('#scheduleManagerModal #schedCloseBtn')) return true;
     if (clickIfVisible('.cj-cls-overlay .cj-cls-close')) return true;
     if (clickIfVisible('.qr-scanner-modal .qr-scanner-close')) return true;
     if (clickIfVisible('.app-dialog .app-dialog-close')) return true;

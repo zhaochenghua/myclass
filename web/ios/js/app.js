@@ -40,6 +40,7 @@ import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
 import { createVideoScrubber } from './videoRemote.mjs?v=20261224-embedvid1';
 import { openImageCropper, openCoursewareSnipDialog } from './imageCropper.mjs?v=20261222-prep3';
 import { openChenjiAnswerPicker } from './chenjiAnswerPicker.mjs?v=20261226-cjfix1';
+import { createScheduleManager } from './scheduleManager.mjs?v=20261231-sched1';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：
 //   auth -> home(备课 / 上课 / 设置) -> 课堂菜单 -> (live | courseware | record)
@@ -78,6 +79,7 @@ let recordListPreviews = null;
 let coursewareLinkControls = null;
 let documentPreview = null;
 let quickPagePicker = null;
+let scheduleManager = null;
 let recordQuickPagePicker = null;
 let recordListFilter = 'all';
 let qrScanner = null;
@@ -752,8 +754,12 @@ function showHome(tab = 'class') {
   showView('Home');
   homeNav?.select(target, { animate: false });
   syncSettingsUI();
+  scheduleManager?.updateSettingsCardSummary?.();
   if (state.token) {
-    setTimeout(() => { clipboardLinkControls?.checkAuto?.(); }, 250);
+    setTimeout(() => {
+      clipboardLinkControls?.checkAuto?.();
+      scheduleManager?.syncFromServer?.();
+    }, 250);
   }
 }
 
@@ -9298,6 +9304,9 @@ function persistCoursewareProgress(cw, { immediate = false } = {}) {
     page,
     pageCount,
     classId
+  }).then((res) => {
+    scheduleManager?.refreshClassProgressOnly?.();
+    return res;
   }).catch(() => false);
 
   clearTimeout(progressSaveTimer);
@@ -10580,13 +10589,18 @@ let clipboardLinkControls = null;
 let nativeShell = null;
 function setupAndroidShell() {
   if (!window.MyClassNative) return;
-  import('./nativeShell.mjs?v=20261224-wacomkeys2').then(({ setupNativeShell }) => {
+  import('./nativeShell.mjs?v=20261231-sched1').then(({ setupNativeShell }) => {
     nativeShell = setupNativeShell({
       state: () => state,
       toast,
       uploadFile: (file) => uploadCourseware(file),
       isRecording: () => Boolean(recordSession.recorder),
       checkClipboardLink: (payload) => clipboardLinkControls?.checkAuto?.(payload),
+      openSchedule: (tab) => {
+        if (state.token) showHome('settings');
+        scheduleManager?.open?.(tab || 'week');
+      },
+      onSchedulePermissionChanged: () => scheduleManager?.onNativePermissionChanged?.(),
       // 屏幕共享前先让出大屏：结束摄像头直播和图片视频投屏
       prepareScreenShare: () => {
         if (state.media.index >= 0) stopMediaCast();
@@ -10597,6 +10611,16 @@ function setupAndroidShell() {
 }
 
 // ---------------------------------------------------------------- 启动
+
+scheduleManager = createScheduleManager({
+  getToken: () => state.token,
+  getApiBase: () => state.apiBase,
+  toast
+});
+$('settingsOpenSchedule')?.addEventListener('click', () => scheduleManager.open('week'));
+$('settingsOpenScheduleOverrides')?.addEventListener('click', () => scheduleManager.open('overrides'));
+$('settingsOpenScheduleReminder')?.addEventListener('click', () => scheduleManager.open('reminder'));
+scheduleManager.updateSettingsCardSummary();
 
 displayControls = setupDisplayControls({ toast });
 setupGlobalStylusCursor();

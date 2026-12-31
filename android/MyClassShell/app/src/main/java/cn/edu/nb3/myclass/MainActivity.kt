@@ -3,7 +3,9 @@ package cn.edu.nb3.myclass
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.appwidget.AppWidgetManager
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -19,6 +21,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.InputDevice
@@ -101,6 +104,7 @@ class MainActivity : ComponentActivity() {
     private val scheduledRecheck = Runnable { recheckServerIfNeeded(force = false) }
     private val scheduledClipboardCheck = Runnable { notifyClipboardIfLink() }
     @Volatile private var pendingSharedLinkText: String? = null
+    @Volatile private var pendingOpenSchedule = false
 
     /** 课件播放页打开时由网页置位：音量键翻页。 */
     @Volatile var pagingKeys = false
@@ -200,6 +204,7 @@ class MainActivity : ComponentActivity() {
         })
 
         handleIncoming(intent)
+        cn.edu.nb3.myclass.schedule.ClassAlarmScheduler.rescheduleAll(this)
         registerNetworkMonitor()
         connectToServer()
     }
@@ -526,6 +531,10 @@ class MainActivity : ComponentActivity() {
                 main.removeCallbacks(scheduledClipboardCheck)
                 main.postDelayed(scheduledClipboardCheck, 350L)
             }
+            if (pendingOpenSchedule && currentHostTrusted) {
+                pendingOpenSchedule = false
+                main.postDelayed({ emit("openSchedule", JSONObject()) }, 450L)
+            }
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -809,6 +818,15 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncoming(intent: Intent?) {
         if (intent == null) return
+        if (intent.getBooleanExtra(EXTRA_OPEN_SCHEDULE, false)) {
+            intent.removeExtra(EXTRA_OPEN_SCHEDULE)
+            if (currentHostTrusted && webView != null) {
+                main.postDelayed({ emit("openSchedule", JSONObject()) }, 200L)
+            } else {
+                pendingOpenSchedule = true
+            }
+            return
+        }
         if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE &&
             intent.action != Intent.ACTION_VIEW) return
         thread(name = "myclass-share") {
@@ -957,7 +975,93 @@ class MainActivity : ComponentActivity() {
         if (notifyWeb) emit("stopped", JSONObject().put("reason", reason))
     }
 
+    fun currentBaseUrl(): String? = baseUrl
+
+    fun getReminderPermissionStatusJson(): String {
+        val mgr = AppWidgetManager.getInstance(this)
+        val pinSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mgr.isRequestPinAppWidgetSupported
+        val weekWidgetCount = mgr.getAppWidgetIds(
+            ComponentName(this, cn.edu.nb3.myclass.schedule.WeekTimetableWidgetProvider::class.java)
+        ).size
+        val todayWidgetCount = mgr.getAppWidgetIds(
+            ComponentName(this, cn.edu.nb3.myclass.schedule.TodayScheduleWidgetProvider::class.java)
+        ).size
+        return JSONObject()
+            .put("notifications", cn.edu.nb3.myclass.schedule.ClassAlarmScheduler.hasNotificationPermission(this))
+            .put("exactAlarm", cn.edu.nb3.myclass.schedule.ClassAlarmScheduler.canScheduleExactAlarms(this))
+            .put("batteryUnrestricted", cn.edu.nb3.myclass.schedule.ClassAlarmScheduler.isIgnoringBatteryOptimizations(this))
+            .put("pinWidgetSupported", pinSupported)
+            .put("weekWidgetCount", weekWidgetCount)
+            .put("todayWidgetCount", todayWidgetCount)
+            .toString()
+    }
+
+    fun requestPostNotificationsPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            emit("schedulePermissionChanged", JSONObject(getReminderPermissionStatusJson()))
+            return
+        }
+        if (cn.edu.nb3.myclass.schedule.ClassAlarmScheduler.hasNotificationPermission(this)) {
+            emit("schedulePermissionChanged", JSONObject(getReminderPermissionStatusJson()))
+            return
+        }
+        permissionContinuation?.invoke(emptyMap())
+        permissionContinuation = {
+            emit("schedulePermissionChanged", JSONObject(getReminderPermissionStatusJson()))
+        }
+        permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+    }
+
+    fun openExactAlarmSettings() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = Uri.parse("package:$packageName")
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$packageName")
+            }
+        }
+        runCatching { startActivity(intent) }.onFailure {
+            Toast.makeText(this, "请在系统设置 → 应用管理 → MyClass 中开启闹钟与提醒权限", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun openBatteryOptimizationSettings() {
+        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        runCatching { startActivity(intent) }.onFailure {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            }
+        }
+    }
+
+    fun openNotificationChannelSettings() {
+        cn.edu.nb3.myclass.schedule.ClassAlarmScheduler.ensureChannels(this)
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        }
+        runCatching { startActivity(intent) }
+    }
+
+    fun requestPinScheduleWidget(weekWidget: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val mgr = AppWidgetManager.getInstance(this)
+        if (!mgr.isRequestPinAppWidgetSupported) return false
+        val provider = ComponentName(
+            this,
+            if (weekWidget) cn.edu.nb3.myclass.schedule.WeekTimetableWidgetProvider::class.java
+            else cn.edu.nb3.myclass.schedule.TodayScheduleWidgetProvider::class.java
+        )
+        return runCatching { mgr.requestPinAppWidget(provider, null, null) }.getOrDefault(false)
+    }
+
     companion object {
         private const val SHARE_PATH = "/__myclass_native__/share/"
+        const val EXTRA_OPEN_SCHEDULE = "myclass_open_schedule"
     }
 }
