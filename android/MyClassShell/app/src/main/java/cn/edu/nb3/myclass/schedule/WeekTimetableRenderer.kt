@@ -224,11 +224,17 @@ object WeekTimetableRenderer {
                     canvas.drawText(s.badge, badgeRect.centerX(), badgeRect.bottom - 2.3f * density, textPaint)
                 }
 
-                // 卡片文字：班级 + 教室/学科
+                // 卡片文字：班级 + 错峰/周末时间（若与左侧默认行时间不同）或教室/学科
                 val availW = (rect.width() - 5f * density).coerceAtLeast(16f)
                 val cardH = rect.height()
                 val titleText = ellipsize(s.displayTitle(), availW, 9.4f * density, true)
-                val subRaw = s.location.ifBlank { if (s.subject != s.displayTitle()) s.subject else "" }
+                val rowDefaultStart = visiblePeriods[startRow].start
+                val sessionStartStr = String.format("%02d:%02d", s.startTime.hour, s.startTime.minute)
+                val timeDiffTag = if (sessionStartStr != rowDefaultStart) sessionStartStr else ""
+                val subRaw = listOf(
+                    timeDiffTag,
+                    s.location.ifBlank { if (s.subject != s.displayTitle()) s.subject else "" }
+                ).filter { it.isNotBlank() }.joinToString(" ")
                 val subText = if (subRaw.isNotBlank()) ellipsize(subRaw, availW, 7.6f * density, false) else ""
 
                 textPaint.textAlign = Paint.Align.LEFT

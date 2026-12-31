@@ -1,4 +1,4 @@
-// 浙江省高中教师上课日历与提醒核心计算引擎（与安卓原生 ScheduleEngine.kt 保持完全一致的数据结构与算法）
+// 浙江省高中教师上课日历与提醒核心计算引擎（与服务端 scheduleStore.js 及安卓原生 ScheduleEngine.kt 完全同步）
 
 export const WEEKDAY_NAMES = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 export const WEEKDAY_SHORT = ['', '一', '二', '三', '四', '五', '六', '日'];
@@ -45,6 +45,24 @@ export function defaultZhejiangBells() {
         { index: 11, name: '晚2节', group: 'evening', start: '19:20', end: '20:10' },
         { index: 12, name: '晚3节', group: 'evening', start: '20:20', end: '21:10' }
       ]
+    },
+    {
+      id: 'zj-weekend',
+      name: '周末/周六补课作息',
+      periods: [
+        { index: 1, name: '早自修', group: 'morning_study', start: '07:30', end: '08:00' },
+        { index: 2, name: '第1节', group: 'morning', start: '08:10', end: '08:55' },
+        { index: 3, name: '第2节', group: 'morning', start: '09:05', end: '09:50' },
+        { index: 4, name: '第3节', group: 'morning', start: '10:10', end: '10:55' },
+        { index: 5, name: '第4节', group: 'morning', start: '11:05', end: '11:50' },
+        { index: 6, name: '第5节', group: 'afternoon', start: '13:30', end: '14:15' },
+        { index: 7, name: '第6节', group: 'afternoon', start: '14:25', end: '15:10' },
+        { index: 8, name: '第7节', group: 'afternoon', start: '15:25', end: '16:10' },
+        { index: 9, name: '第8节', group: 'afternoon', start: '16:20', end: '17:05' },
+        { index: 10, name: '晚1节', group: 'evening', start: '18:30', end: '19:20' },
+        { index: 11, name: '晚2节', group: 'evening', start: '19:30', end: '20:20' },
+        { index: 12, name: '晚3节', group: 'evening', start: '20:30', end: '21:20' }
+      ]
     }
   ];
 }
@@ -66,7 +84,7 @@ export function parseDateYmd(str) {
 
 export function getMondayOf(date) {
   const dt = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const jsDay = dt.getDay(); // 0=Sun..6=Sat
+  const jsDay = dt.getDay();
   const diff = jsDay === 0 ? -6 : 1 - jsDay;
   dt.setDate(dt.getDate() + diff);
   return dt;
@@ -95,6 +113,8 @@ export function defaultZhejiangSchedule(today = new Date()) {
       showWeekendMode: 'auto'
     },
     activeBellId: bells[0].id,
+    weekdayBellMap: {},
+    gradeBellRules: [],
     bellSchedules: bells,
     courses: [],
     dayOverrides: [],
@@ -130,19 +150,113 @@ export function normalizeSchedule(raw) {
       id: String(b?.id || `bell-${i + 1}`).trim(),
       name: String(b?.name || `作息方案 ${i + 1}`).trim(),
       periods: (Array.isArray(b?.periods) ? b.periods : [])
-        .filter((p) => p && /^\d{2}:\d{2}$/.test(String(p.start || '')) && /^\d{2}:\d{2}$/.test(String(p.end || '')))
-        .map((p, j) => ({
-          index: Number(p.index) || (j + 1),
-          name: String(p.name || `第${j + 1}节`).trim(),
-          group: ['morning_study', 'morning', 'afternoon', 'evening'].includes(p.group) ? p.group : 'morning',
-          start: String(p.start),
-          end: String(p.end)
-        }))
+        .filter((p) => p && /^\d{1,2}:\d{2}$/.test(String(p.start || '')) && /^\d{1,2}:\d{2}$/.test(String(p.end || '')))
+        .map((p, j) => {
+          const padHm = (t) => String(t).replace(/^(\d):/, '0$1:');
+          return {
+            index: Number(p.index) || (j + 1),
+            name: String(p.name || `第${j + 1}节`).trim(),
+            group: ['morning_study', 'morning', 'afternoon', 'evening'].includes(p.group) ? p.group : 'morning',
+            start: padHm(p.start),
+            end: padHm(p.end)
+          };
+        })
         .sort((a, b2) => a.index - b2.index)
     })).filter((b) => b.periods.length > 0)
     : base.bellSchedules;
   const finalBells = bells.length ? bells : base.bellSchedules;
-  const activeBellId = finalBells.some((b) => b.id === raw.activeBellId) ? raw.activeBellId : finalBells[0].id;
+  const validBellIds = new Set(finalBells.map((b) => b.id));
+  const activeBellId = validBellIds.has(raw.activeBellId) ? raw.activeBellId : finalBells[0].id;
+
+  const weekdayBellMap = {};
+  if (raw.weekdayBellMap && typeof raw.weekdayBellMap === 'object' && !Array.isArray(raw.weekdayBellMap)) {
+    for (let d = 1; d <= 7; d += 1) {
+      const bid = String(raw.weekdayBellMap[String(d)] || '').trim();
+      if (bid && validBellIds.has(bid)) weekdayBellMap[String(d)] = bid;
+    }
+  }
+
+  const gradeBellRules = [];
+  const seenKw = new Set();
+  if (Array.isArray(raw.gradeBellRules)) {
+    for (const r of raw.gradeBellRules) {
+      if (!r || typeof r !== 'object') continue;
+      const keyword = String(r.keyword || '').trim().slice(0, 24);
+      const bellId = String(r.bellId || '').trim();
+      if (keyword && bellId && validBellIds.has(bellId) && !seenKw.has(keyword)) {
+        seenKw.add(keyword);
+        gradeBellRules.push({ keyword, bellId });
+      }
+    }
+  }
+
+  const courses = (Array.isArray(raw.courses) ? raw.courses : [])
+    .filter((c) => c && typeof c === 'object' && (String(c.className || '').trim() || String(c.subject || '').trim()))
+    .map((c, idx) => {
+      const sw = Math.max(1, Math.min(36, Number(c.startWeek) || 1));
+      const ew = Math.max(sw, Math.min(36, Number(c.endWeek) || term.totalWeeks));
+      const cBell = String(c.bellId || '').trim();
+      return {
+        id: String(c.id || `c-${idx + 1}`).trim(),
+        classId: String(c.classId || '').trim(),
+        className: String(c.className || '').trim(),
+        subject: String(c.subject || '').trim(),
+        type: String(c.type || '正课').trim() || '正课',
+        location: String(c.location || '').trim(),
+        dayOfWeek: Math.max(1, Math.min(7, Number(c.dayOfWeek) || 1)),
+        startPeriod: Math.max(1, Math.min(30, Number(c.startPeriod) || 1)),
+        span: Math.max(1, Math.min(6, Number(c.span) || 1)),
+        weekType: ['all', 'odd', 'even'].includes(c.weekType) ? c.weekType : 'all',
+        startWeek: sw,
+        endWeek: ew,
+        bellId: validBellIds.has(cBell) ? cBell : '',
+        color: String(c.color || COURSE_COLORS[idx % COURSE_COLORS.length]).trim(),
+        note: String(c.note || '').trim(),
+        remindEnabled: c.remindEnabled !== false
+      };
+    });
+
+  const dayOverrides = (Array.isArray(raw.dayOverrides) ? raw.dayOverrides : [])
+    .filter((d) => d && typeof d === 'object' && parseDateYmd(d.date))
+    .map((d) => {
+      const type = d.type === 'workday_as' ? 'workday_as' : 'holiday';
+      const dBell = String(d.bellId || '').trim();
+      return {
+        date: String(d.date).trim(),
+        type,
+        asDayOfWeek: type === 'workday_as' ? Math.max(1, Math.min(7, Number(d.asDayOfWeek) || 1)) : 0,
+        bellId: validBellIds.has(dBell) ? dBell : '',
+        note: String(d.note || '').trim()
+      };
+    })
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const sessionOverrides = (Array.isArray(raw.sessionOverrides) ? raw.sessionOverrides : [])
+    .filter((s) => s && typeof s === 'object' && parseDateYmd(s.date))
+    .map((s, idx) => {
+      const action = ['add', 'cancel', 'modify'].includes(s.action) ? s.action : 'add';
+      const sBell = String(s.bellId || '').trim();
+      return {
+        id: String(s.id || `so-${idx + 1}`).trim(),
+        date: String(s.date).trim(),
+        action,
+        targetCourseId: String(s.targetCourseId || '').trim(),
+        classId: String(s.classId || '').trim(),
+        className: String(s.className || '').trim(),
+        subject: String(s.subject || '').trim(),
+        type: String(s.type || (action === 'add' ? '加课' : '调课')).trim(),
+        location: String(s.location || '').trim(),
+        startPeriod: Math.max(1, Math.min(30, Number(s.startPeriod) || 1)),
+        span: Math.max(1, Math.min(6, Number(s.span) || 1)),
+        bellId: validBellIds.has(sBell) ? sBell : '',
+        color: String(s.color || '#0ea5e9').trim(),
+        note: String(s.note || '').trim(),
+        sourceHint: String(s.sourceHint || '').trim(),
+        remindEnabled: s.remindEnabled !== false
+      };
+    })
+    .sort((a, b) => a.date.localeCompare(b.date) || a.startPeriod - b.startPeriod);
+
   const remRaw = raw.reminder && typeof raw.reminder === 'object' ? raw.reminder : {};
   const reminder = {
     enabled: remRaw.enabled !== false,
@@ -161,16 +275,47 @@ export function normalizeSchedule(raw) {
     updatedAt: Number(raw.updatedAt) || Date.now(),
     term,
     activeBellId,
+    weekdayBellMap,
+    gradeBellRules,
     bellSchedules: finalBells,
-    courses: Array.isArray(raw.courses) ? raw.courses : [],
-    dayOverrides: Array.isArray(raw.dayOverrides) ? raw.dayOverrides : [],
-    sessionOverrides: Array.isArray(raw.sessionOverrides) ? raw.sessionOverrides : [],
+    courses,
+    dayOverrides,
+    sessionOverrides,
     reminder
   };
 }
 
 export function activeBellOf(schedule) {
   return schedule.bellSchedules.find((b) => b.id === schedule.activeBellId) || schedule.bellSchedules[0];
+}
+
+export function bellById(schedule, id) {
+  if (!id) return null;
+  return (schedule.bellSchedules || []).find((b) => b.id === id) || null;
+}
+
+/** 与安卓原生 ScheduleEngine.resolveBellForSession 完全一致的 7 级优先级作息解析 */
+export function resolveBellForSession(schedule, effectiveDow, className, subject, { courseBellId = '', dayBellId = '', overrideBellId = '' } = {}) {
+  const b1 = bellById(schedule, overrideBellId);
+  if (b1) return b1;
+  const b2 = bellById(schedule, dayBellId);
+  if (b2) return b2;
+  const b3 = bellById(schedule, courseBellId);
+  if (b3) return b3;
+  if (effectiveDow === 6 || effectiveDow === 7) {
+    const bw = bellById(schedule, schedule.weekdayBellMap?.[String(effectiveDow)]);
+    if (bw) return bw;
+  }
+  const target = `${className || ''} ${subject || ''}`;
+  for (const rule of schedule.gradeBellRules || []) {
+    if (rule?.keyword && target.includes(rule.keyword)) {
+      const bg = bellById(schedule, rule.bellId);
+      if (bg) return bg;
+    }
+  }
+  const bd = bellById(schedule, schedule.weekdayBellMap?.[String(effectiveDow)]);
+  if (bd) return bd;
+  return activeBellOf(schedule);
 }
 
 export function weekNumberFor(term, date) {
@@ -185,9 +330,80 @@ export function weekNumberFor(term, date) {
 export function normalizeClassName(name) {
   return String(name || '')
     .trim()
+    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/高1/g, '高一').replace(/高2/g, '高二').replace(/高3/g, '高三')
     .toLowerCase()
     .replace(/[\s()（）【】\[\]\-－_·•]/g, '')
     .replace(/班$/, '');
+}
+
+/** 浙江高中班级结构化签名：高二(4)班 ↔ 高二2804、高二通1 ↔ 高二通选1、德语班 ↔ 高二德语班 */
+export function parseZhejiangClassSignature(rawName) {
+  const norm = normalizeClassName(rawName);
+  if (!norm) return { norm: '', grade: '', track: '', num: null, cohort: '' };
+  let rest = norm;
+  let grade = '';
+  const gm = rest.match(/^(高一|高二|高三|初一|初二|初三)/);
+  if (gm) {
+    grade = gm[1];
+    rest = rest.slice(grade.length);
+  } else if (/^[一二三]\d/.test(rest)) {
+    grade = `高${rest[0]}`;
+    rest = rest.slice(1);
+  }
+  let track = '';
+  if (/通用技术选考|通用选考|通技选考|通选|通技|技选|技术选考|技术|通用|^通(?=\d)/.test(rest)) {
+    track = '通选';
+    rest = rest.replace(/通用技术选考|通用选考|通技选考|通选|通技|技选|技术选考|技术|通用|^通(?=\d)/, '');
+  } else if (/信息选考|信选|信息技术|^信(?=\d)/.test(rest)) {
+    track = '信选';
+    rest = rest.replace(/信息选考|信选|信息技术|^信(?=\d)/, '');
+  } else {
+    const nonNum = rest.replace(/\d+/g, '');
+    if (nonNum) track = nonNum;
+  }
+  let num = null;
+  let cohort = '';
+  const nm = rest.match(/(\d+)/);
+  if (nm) {
+    const digits = nm[1];
+    if (!track && digits.length === 4 && /^2\d/.test(digits)) {
+      cohort = digits.slice(0, 2);
+      num = Number(digits.slice(2));
+    } else if (!track && digits.length === 3 && /^[123]/.test(digits)) {
+      if (!grade) grade = digits[0] === '1' ? '高一' : (digits[0] === '2' ? '高二' : '高三');
+      num = Number(digits.slice(1));
+    } else {
+      num = Number(digits);
+    }
+  }
+  return { norm, grade, track, num, cohort };
+}
+
+export function matchClassCandidate(queryName, candidates) {
+  const qNorm = normalizeClassName(queryName);
+  if (!qNorm || !Array.isArray(candidates) || !candidates.length) return null;
+  const exact = candidates.find((c) => normalizeClassName(c.name) === qNorm);
+  if (exact) return exact;
+  const qSig = parseZhejiangClassSignature(queryName);
+  const scored = [];
+  for (const c of candidates) {
+    const cSig = parseZhejiangClassSignature(c.name);
+    if (qSig.grade && cSig.grade && qSig.grade !== cSig.grade) continue;
+    if (qSig.track !== cSig.track) continue;
+    if (qSig.num !== null && cSig.num !== null && qSig.num !== cSig.num) continue;
+    if ((qSig.num === null) !== (cSig.num === null)) continue;
+    if (!qSig.track && qSig.num === null) continue;
+    const score = (qSig.grade && qSig.grade === cSig.grade ? 10 : 0)
+      + (qSig.cohort && qSig.cohort === cSig.cohort ? 5 : 0)
+      + (qSig.track ? 3 : 0)
+      + (qSig.num !== null ? 3 : 0);
+    scored.push({ candidate: c, score });
+  }
+  if (!scored.length) return null;
+  scored.sort((a, b) => b.score - a.score);
+  if (scored.length === 1 || scored[0].score > scored[1].score) return scored[0].candidate;
+  return null;
 }
 
 export function lookupClassProgress(progressMap, classId, className) {
@@ -203,6 +419,9 @@ export function lookupClassProgress(progressMap, classId, className) {
     if (norm && progressMap.byNormalizedName && progressMap.byNormalizedName[norm]) {
       return progressMap.byNormalizedName[norm];
     }
+    const candidates = Object.entries(progressMap.byClassName || {}).map(([name, val]) => ({ id: val.classId || name, name, val }));
+    const hit = matchClassCandidate(className, candidates);
+    if (hit) return hit.val;
   }
   return null;
 }
@@ -222,13 +441,13 @@ export function resolveDay(schedule, date) {
   const dateStr = formatDateYmd(date);
   const dow = isoDayOfWeek(date);
   const weekNumber = weekNumberFor(schedule.term, date);
-  const bell = activeBellOf(schedule);
-  const periodMap = new Map(bell.periods.map((p) => [p.index, p]));
 
   const dayOverride = (schedule.dayOverrides || []).find((d) => d.date === dateStr) || null;
   const isHoliday = dayOverride?.type === 'holiday';
   const workdayAs = dayOverride?.type === 'workday_as' && dayOverride.asDayOfWeek >= 1 && dayOverride.asDayOfWeek <= 7
     ? Number(dayOverride.asDayOfWeek) : 0;
+  const dayBellId = dayOverride?.bellId || '';
+  const effectiveDow = workdayAs || dow;
 
   const daySess = (schedule.sessionOverrides || []).filter((s) => s.date === dateStr);
   const cancelByCourseId = new Set(daySess.filter((s) => s.action === 'cancel' && s.targetCourseId).map((s) => s.targetCourseId));
@@ -237,7 +456,6 @@ export function resolveDay(schedule, date) {
 
   const sessions = [];
   if (!isHoliday) {
-    const effectiveDow = workdayAs || dow;
     const hasStart = Boolean(parseDateYmd(schedule.term?.startMonday));
     const inTerm = !hasStart || (weekNumber >= 1 && weekNumber <= (schedule.term?.totalWeeks || 22));
     if (inTerm) {
@@ -251,6 +469,14 @@ export function resolveDay(schedule, date) {
         const mod = modifyByCourseId.get(c.id);
         const startPeriod = Number(mod?.startPeriod || c.startPeriod) || 1;
         const span = Number(mod?.span || c.span) || 1;
+        const finalClassName = mod?.className || c.className || '';
+        const finalSubject = mod?.subject || c.subject || '';
+        const bell = resolveBellForSession(schedule, effectiveDow, finalClassName, finalSubject, {
+          courseBellId: c.bellId || '',
+          dayBellId,
+          overrideBellId: mod?.bellId || ''
+        });
+        const periodMap = new Map(bell.periods.map((p) => [p.index, p]));
         const slotStart = periodMap.get(startPeriod) || bell.periods[0];
         const slotEnd = periodMap.get(startPeriod + span - 1) || slotStart;
         if (!slotStart) continue;
@@ -262,13 +488,14 @@ export function resolveDay(schedule, date) {
           isTempAdd: false,
           dateStr,
           classId: mod?.classId || c.classId || '',
-          className: mod?.className || c.className || '',
-          subject: mod?.subject || c.subject || '',
+          className: finalClassName,
+          subject: finalSubject,
           type: mod?.type || c.type || '正课',
           location: mod?.location || c.location || '',
           startPeriod,
           span,
           periodLabel: slotStart.name,
+          bellName: bell.name,
           group: slotStart.group,
           start: slotStart.start,
           end: slotEnd.end,
@@ -285,6 +512,11 @@ export function resolveDay(schedule, date) {
   for (const add of daySess.filter((s) => s.action === 'add')) {
     const startPeriod = Number(add.startPeriod) || 1;
     const span = Number(add.span) || 1;
+    const bell = resolveBellForSession(schedule, effectiveDow, add.className || '', add.subject || '', {
+      dayBellId,
+      overrideBellId: add.bellId || ''
+    });
+    const periodMap = new Map(bell.periods.map((p) => [p.index, p]));
     const slotStart = periodMap.get(startPeriod) || bell.periods[0];
     const slotEnd = periodMap.get(startPeriod + span - 1) || slotStart;
     if (!slotStart) continue;
@@ -303,6 +535,7 @@ export function resolveDay(schedule, date) {
       startPeriod,
       span,
       periodLabel: slotStart.name,
+      bellName: bell.name,
       group: slotStart.group,
       start: slotStart.start,
       end: slotEnd.end,
@@ -352,4 +585,155 @@ export function findTodayStatus(schedule, now = new Date()) {
   const current = day.sessions.find((s) => nowHm >= s.start && nowHm <= s.end) || null;
   const next = day.sessions.find((s) => nowHm < s.start) || null;
   return { day, current, next };
+}
+
+/**
+ * 生成可一键复制给任意 AI（DeepSeek / 豆包 / Kimi / 通义千问 / ChatGPT / Gemini）的标准化提示词。
+ * 自动带上当前教师在 MyClass（及从晨计导入）里的真实班级清单，确保 AI 输出的班级名和 classId 精准对齐。
+ */
+export function buildAiImportPrompt({ classesList = [], currentSchedule = null } = {}) {
+  const classLines = Array.isArray(classesList) && classesList.length
+    ? classesList.map((c) => `  - className: "${c.name}"  |  classId: "${c.id}"`).join('\n')
+    : '  （当前账号尚未导入班级，请直接按课表上的班级名称填写 className，classId 留空 ""）';
+
+  const curTerm = currentSchedule?.term?.name || '2026学年第二学期';
+  return [
+    '你是一个专门帮助浙江省高中教师整理课表、作息表和校历的助手。',
+    '接下来我会把我的【课表】【作息时间表】【学校校历（含放假/调休/考试周）】以图片、PDF、表格或文字发给你。',
+    '请你仔细核对后，严格输出一个 **纯 JSON** 代码块（用 ```json 和 ``` 包裹，不要包含注释、尾逗号或多余解释），以便我直接导入 MyClass 上课提醒系统。',
+    '',
+    '### 一、我当前在 MyClass / 晨计平台中的精确班级列表（极其重要！）',
+    classLines,
+    '⚠️ 班级名称对齐规则：',
+    '1. 课表上的班级简称（例如「高二(4)班」「2804」「高二通1」「高三通1」「德语班」）必须优先映射为上面列表里**完全一致的 className 和 classId**（如 `高二2804`、`高二通选1`、`高三通选1`、`高二德语班`），这样课前提醒才能精准读取该班上节课的课件页码和剩余页数！',
+    '2. 如果课表上出现列表中没有的班级或活动（如教研、监考、社团），正常填写 className，classId 留空 ""。',
+    '',
+    '### 二、错峰吃饭与周末作息规则（极其重要！）',
+    '1. 浙江高中高一/高二/高三经常**错峰吃饭**（如第4节下课、第5节上课时间不同），请分别在 `bellSchedules` 中建立对应作息表（例如 `bell-g2`、`bell-g3`），并在 `gradeBellRules` 中配置 `[{"keyword":"高二","bellId":"bell-g2"},{"keyword":"高三","bellId":"bell-g3"}]`（也可以在单门课上单独指定 `bellId`）。',
+    '2. 如果**周六或周日**的上课时间表与周一至周五不同，请单独建一套周末作息表（例如 `bell-weekend`），并在 `weekdayBellMap` 中配置 `{"6":"bell-weekend","7":"bell-weekend"}`。',
+    '3. 所有作息表的 `index` 节次编号应保持一致（例如 1=早自修, 2=第1节, ..., 5=第4节, 6=第5节, ..., 10=晚1节），这样同一张周课表网格才能整齐对齐。',
+    '',
+    '### 三、校历放假与调休补班规则',
+    '- 放假/考试停课的每一天都在 `dayOverrides` 中写一条 `{"date":"YYYY-MM-DD","type":"holiday","note":"事由"}`（连续多天请逐日展开）。',
+    '- 调休补班（例如周日按周四课表上课）写 `{"date":"YYYY-MM-DD","type":"workday_as","asDayOfWeek":4,"note":"补周四课"}`（若当天使用特殊作息表，可附加 `"bellId":"..."`）。',
+    '',
+    '### 四、严格 JSON 格式模板',
+    '```json',
+    '{',
+    '  "version": 1,',
+    '  "term": {',
+    `    "name": "${curTerm}",`,
+    '    "startMonday": "2026-02-23",',
+    '    "totalWeeks": 22,',
+    '    "showWeekendMode": "auto"',
+    '  },',
+    '  "activeBellId": "bell-g3",',
+    '  "weekdayBellMap": {',
+    '    "6": "bell-weekend",',
+    '    "7": "bell-weekend"',
+    '  },',
+    '  "gradeBellRules": [',
+    '    { "keyword": "高二", "bellId": "bell-g2" },',
+    '    { "keyword": "高三", "bellId": "bell-g3" }',
+    '  ],',
+    '  "bellSchedules": [',
+    '    {',
+    '      "id": "bell-g2",',
+    '      "name": "高二错峰作息",',
+    '      "periods": [',
+    '        { "index": 1, "name": "早自修", "group": "morning_study", "start": "07:20", "end": "07:50" },',
+    '        { "index": 2, "name": "第1节", "group": "morning", "start": "08:00", "end": "08:40" }',
+    '      ]',
+    '    },',
+    '    {',
+    '      "id": "bell-g3",',
+    '      "name": "高三错峰作息",',
+    '      "periods": [',
+    '        { "index": 1, "name": "早自修", "group": "morning_study", "start": "07:20", "end": "07:50" },',
+    '        { "index": 2, "name": "第1节", "group": "morning", "start": "08:00", "end": "08:40" }',
+    '      ]',
+    '    },',
+    '    {',
+    '      "id": "bell-weekend",',
+    '      "name": "周末作息",',
+    '      "periods": [',
+    '        { "index": 2, "name": "第1节", "group": "morning", "start": "08:10", "end": "08:55" }',
+    '      ]',
+    '    }',
+    '  ],',
+    '  "courses": [',
+    '    {',
+    '      "classId": "",',
+    '      "className": "高二2804",',
+    '      "subject": "通用技术",',
+    '      "type": "正课",',
+    '      "location": "1号楼302",',
+    '      "dayOfWeek": 1,',
+    '      "startPeriod": 2,',
+    '      "span": 1,',
+    '      "weekType": "all",',
+    '      "startWeek": 1,',
+    '      "endWeek": 20,',
+    '      "bellId": "",',
+    '      "note": "",',
+    '      "remindEnabled": true',
+    '    }',
+    '  ],',
+    '  "dayOverrides": [',
+    '    { "date": "2026-05-01", "type": "holiday", "note": "劳动节放假" },',
+    '    { "date": "2026-05-09", "type": "workday_as", "asDayOfWeek": 5, "note": "补周五课" }',
+    '  ],',
+    '  "sessionOverrides": []',
+    '}',
+    '```',
+    '',
+    '字段说明：`dayOfWeek` 为 1(周一)~7(周日)；`weekType` 为 `"all"`(每周) / `"odd"`(单周) / `"even"`(双周)；`group` 为 `"morning_study"`(早自修) / `"morning"`(上午) / `"afternoon"`(下午) / `"evening"`(晚自修)；连堂课请将 `span` 设为 2 或 3。',
+    '请现在等待我发送课表、作息表和校历，收到后直接输出上述标准 JSON。'
+  ].join('\n');
+}
+
+/** 容错解析 AI 回复中的 JSON（自动提取 ```json 代码块、移除 // 注释和尾逗号） */
+export function parseAiImportedText(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) throw new Error('请先粘贴 AI 生成的课表配置文本');
+
+  let candidate = text;
+  const fenced = text.match(/```(?:json|jsonc|javascript)?\s*([\s\S]*?)```/i);
+  if (fenced && fenced[1]) {
+    candidate = fenced[1].trim();
+  } else {
+    const firstBrace = text.indexOf('{');
+    const lastBrace = text.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      candidate = text.slice(firstBrace, lastBrace + 1);
+    }
+  }
+
+  let parsed = null;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    // 容错清理：移除行内 // 注释（避开 http://）与多余尾逗号
+    const cleaned = candidate
+      .replace(/(^|[^:\\])\/\/[^\n\r]*/g, '$1')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/,\s*([}\]])/g, '$1');
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch (err) {
+      throw new Error(`JSON 解析失败：${err.message}。请确认完整复制了 AI 输出的大括号内容。`);
+    }
+  }
+
+  const payload = parsed?.schedule && typeof parsed.schedule === 'object' ? parsed.schedule : parsed;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('识别到的 JSON 不是有效的课表对象');
+  }
+  const hasAnySection = Boolean(
+    payload.term || payload.bellSchedules || payload.courses || payload.dayOverrides || payload.sessionOverrides
+  );
+  if (!hasAnySection) {
+    throw new Error('JSON 中未包含 term、bellSchedules、courses 或 dayOverrides 字段');
+  }
+  return payload;
 }

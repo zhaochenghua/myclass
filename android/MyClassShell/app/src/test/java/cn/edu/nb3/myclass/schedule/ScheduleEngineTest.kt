@@ -197,4 +197,61 @@ class ScheduleEngineTest {
         val done = ClassProgressInfo("c1", "高三通选1", "cw1", "555芯片讲评", "555.pdf", 22, 22, 0, "")
         assertEquals("《555芯片讲评》已讲完（共 22 页）", done.formatSummary())
     }
+
+    @Test
+    fun staggeredGradeLunchAndDifferentWeekendBellsResolveExactTimes() {
+        val g2Bell = BellSchedule(
+            id = "g2-bell",
+            name = "高二作息",
+            periods = listOf(
+                PeriodSlot(5, "第4节", "morning", "10:40", "11:20"),
+                PeriodSlot(6, "第5节", "afternoon", "13:15", "13:55")
+            )
+        )
+        val g3Bell = BellSchedule(
+            id = "g3-bell",
+            name = "高三作息",
+            periods = listOf(
+                PeriodSlot(5, "第4节", "morning", "10:50", "11:30"),
+                PeriodSlot(6, "第5节", "afternoon", "13:30", "14:10")
+            )
+        )
+        val satBell = BellSchedule(
+            id = "sat-bell",
+            name = "周六补课作息",
+            periods = listOf(
+                PeriodSlot(5, "第4节", "morning", "11:05", "11:50"),
+                PeriodSlot(6, "第5节", "afternoon", "13:45", "14:30")
+            )
+        )
+        val sched = TeacherSchedule(
+            term = TermConfig(startMonday = "2026-02-23", totalWeeks = 20),
+            activeBellId = "g3-bell",
+            weekdayBellMap = mapOf(6 to "sat-bell"),
+            gradeBellRules = listOf(
+                GradeBellRule("高二", "g2-bell"),
+                GradeBellRule("高三", "g3-bell")
+            ),
+            bellSchedules = listOf(g2Bell, g3Bell, satBell),
+            courses = listOf(
+                CourseRule(id = "c1", className = "高二2804", subject = "通用技术", dayOfWeek = 1, startPeriod = 5),
+                CourseRule(id = "c2", className = "高三通选1", subject = "通用技术", dayOfWeek = 1, startPeriod = 6),
+                CourseRule(id = "c3", className = "高三通选1", subject = "通用技术", dayOfWeek = 6, startPeriod = 6)
+            )
+        )
+
+        // Monday: 高二 uses g2-bell (10:40), 高三 uses g3-bell (13:30)
+        val mon = ScheduleEngine.resolveDay(sched, LocalDate.of(2026, 2, 23))
+        assertEquals("10:40", mon.sessions[0].startTime.toString())
+        assertEquals("13:30", mon.sessions[1].startTime.toString())
+
+        // Saturday: 高三 Saturday class uses sat-bell (13:45) instead of weekday g3-bell!
+        val sat = ScheduleEngine.resolveDay(sched, LocalDate.of(2026, 2, 28))
+        assertEquals("13:45", sat.sessions[0].startTime.toString())
+
+        // JSON round-trip preserves weekdayBellMap & gradeBellRules
+        val parsed = ScheduleJson.parseSchedule(ScheduleJson.toJson(sched))
+        assertEquals("sat-bell", parsed.weekdayBellMap[6])
+        assertEquals(2, parsed.gradeBellRules.size)
+    }
 }

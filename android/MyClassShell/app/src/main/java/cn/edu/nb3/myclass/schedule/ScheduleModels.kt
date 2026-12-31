@@ -27,6 +27,11 @@ data class BellSchedule(
     val periods: List<PeriodSlot>
 )
 
+data class GradeBellRule(
+    val keyword: String,
+    val bellId: String
+)
+
 data class CourseRule(
     val id: String,
     val classId: String = "",
@@ -40,6 +45,7 @@ data class CourseRule(
     val weekType: String = "all", // all | odd | even
     val startWeek: Int = 1,
     val endWeek: Int = 22,
+    val bellId: String = "", // 可选：单门课独立作息（如高二/高三错峰）
     val color: String = "#1d6fe8",
     val note: String = "",
     val remindEnabled: Boolean = true
@@ -49,6 +55,7 @@ data class DayOverride(
     val date: String, // YYYY-MM-DD
     val type: String, // holiday | workday_as
     val asDayOfWeek: Int = 0, // 1..7 when workday_as
+    val bellId: String = "", // 可选：该日单独使用的作息表
     val note: String = ""
 )
 
@@ -64,6 +71,7 @@ data class SessionOverride(
     val location: String = "",
     val startPeriod: Int = 1,
     val span: Int = 1,
+    val bellId: String = "",
     val color: String = "#0ea5e9",
     val note: String = "",
     val sourceHint: String = "",
@@ -88,6 +96,8 @@ data class TeacherSchedule(
     val updatedAt: Long = 0L,
     val term: TermConfig = TermConfig(),
     val activeBellId: String = "zj-summer",
+    val weekdayBellMap: Map<Int, String> = emptyMap(), // 1..7 -> bellId（如周六/周日不同作息）
+    val gradeBellRules: List<GradeBellRule> = emptyList(), // 错峰作息（如 高二 -> g2, 高三 -> g3）
     val bellSchedules: List<BellSchedule> = defaultZhejiangBells(),
     val courses: List<CourseRule> = emptyList(),
     val dayOverrides: List<DayOverride> = emptyList(),
@@ -98,6 +108,9 @@ data class TeacherSchedule(
         bellSchedules.firstOrNull { it.id == activeBellId }
             ?: bellSchedules.firstOrNull()
             ?: defaultZhejiangBells().first()
+
+    fun bellById(id: String?): BellSchedule? =
+        if (id.isNullOrBlank()) null else bellSchedules.firstOrNull { it.id == id }
 }
 
 data class ClassProgressInfo(
@@ -159,6 +172,24 @@ fun defaultZhejiangBells(): List<BellSchedule> = listOf(
             PeriodSlot(10, "晚1节", "evening", "18:20", "19:10"),
             PeriodSlot(11, "晚2节", "evening", "19:20", "20:10"),
             PeriodSlot(12, "晚3节", "evening", "20:20", "21:10")
+        )
+    ),
+    BellSchedule(
+        id = "zj-weekend",
+        name = "周末/周六补课作息",
+        periods = listOf(
+            PeriodSlot(1, "早自修", "morning_study", "07:30", "08:00"),
+            PeriodSlot(2, "第1节", "morning", "08:10", "08:55"),
+            PeriodSlot(3, "第2节", "morning", "09:05", "09:50"),
+            PeriodSlot(4, "第3节", "morning", "10:10", "10:55"),
+            PeriodSlot(5, "第4节", "morning", "11:05", "11:50"),
+            PeriodSlot(6, "第5节", "afternoon", "13:30", "14:15"),
+            PeriodSlot(7, "第6节", "afternoon", "14:25", "15:10"),
+            PeriodSlot(8, "第7节", "afternoon", "15:25", "16:10"),
+            PeriodSlot(9, "第8节", "afternoon", "16:20", "17:05"),
+            PeriodSlot(10, "晚1节", "evening", "18:30", "19:20"),
+            PeriodSlot(11, "晚2节", "evening", "19:30", "20:20"),
+            PeriodSlot(12, "晚3节", "evening", "20:30", "21:20")
         )
     )
 )
@@ -234,6 +265,29 @@ object ScheduleJson {
         val finalBells = if (bells.isEmpty()) defaultZhejiangBells() else bells
         val activeBellId = root.optString("activeBellId", "")
             .takeIf { id -> finalBells.any { it.id == id } } ?: finalBells.first().id
+        val validBellIds = finalBells.map { it.id }.toSet()
+
+        val weekdayBellMap = mutableMapOf<Int, String>()
+        val wbObj = root.optJSONObject("weekdayBellMap")
+        if (wbObj != null) {
+            for (d in 1..7) {
+                val bid = wbObj.optString(d.toString(), "").trim()
+                if (bid in validBellIds) weekdayBellMap[d] = bid
+            }
+        }
+
+        val gradeBellRules = mutableListOf<GradeBellRule>()
+        val gbArr = root.optJSONArray("gradeBellRules")
+        if (gbArr != null) {
+            for (i in 0 until gbArr.length()) {
+                val o = gbArr.optJSONObject(i) ?: continue
+                val kw = o.optString("keyword", "").trim()
+                val bid = o.optString("bellId", "").trim()
+                if (kw.isNotEmpty() && bid in validBellIds) {
+                    gradeBellRules.add(GradeBellRule(kw, bid))
+                }
+            }
+        }
 
         val coursesArr = root.optJSONArray("courses")
         val courses = mutableListOf<CourseRule>()
@@ -245,6 +299,7 @@ object ScheduleJson {
                 if (cls.isEmpty() && subj.isEmpty()) continue
                 val sw = co.optInt("startWeek", 1).coerceIn(1, 36)
                 val ew = co.optInt("endWeek", term.totalWeeks).coerceIn(sw, 36)
+                val cBell = co.optString("bellId", "").trim().takeIf { it in validBellIds } ?: ""
                 courses.add(
                     CourseRule(
                         id = co.optString("id", "c-$i").ifBlank { "c-$i" },
@@ -260,6 +315,7 @@ object ScheduleJson {
                             .takeIf { it in setOf("all", "odd", "even") } ?: "all",
                         startWeek = sw,
                         endWeek = ew,
+                        bellId = cBell,
                         color = co.optString("color", "#1d6fe8").ifBlank { "#1d6fe8" },
                         note = co.optString("note", "").trim(),
                         remindEnabled = co.optBoolean("remindEnabled", true)
@@ -276,11 +332,13 @@ object ScheduleJson {
                 val date = o.optString("date", "").trim()
                 if (date.length != 10) continue
                 val type = if (o.optString("type") == "workday_as") "workday_as" else "holiday"
+                val dBell = o.optString("bellId", "").trim().takeIf { it in validBellIds } ?: ""
                 dayOverrides.add(
                     DayOverride(
                         date = date,
                         type = type,
                         asDayOfWeek = if (type == "workday_as") o.optInt("asDayOfWeek", 1).coerceIn(1, 7) else 0,
+                        bellId = dBell,
                         note = o.optString("note", "").trim()
                     )
                 )
@@ -296,6 +354,7 @@ object ScheduleJson {
                 if (date.length != 10) continue
                 val action = o.optString("action", "add")
                     .takeIf { it in setOf("add", "cancel", "modify") } ?: "add"
+                val sBell = o.optString("bellId", "").trim().takeIf { it in validBellIds } ?: ""
                 sessionOverrides.add(
                     SessionOverride(
                         id = o.optString("id", "so-$i").ifBlank { "so-$i" },
@@ -309,6 +368,7 @@ object ScheduleJson {
                         location = o.optString("location", "").trim(),
                         startPeriod = o.optInt("startPeriod", 1).coerceIn(1, 30),
                         span = o.optInt("span", 1).coerceIn(1, 6),
+                        bellId = sBell,
                         color = o.optString("color", "#0ea5e9").ifBlank { "#0ea5e9" },
                         note = o.optString("note", "").trim(),
                         sourceHint = o.optString("sourceHint", "").trim(),
@@ -337,6 +397,8 @@ object ScheduleJson {
             updatedAt = root.optLong("updatedAt", 0L),
             term = term,
             activeBellId = activeBellId,
+            weekdayBellMap = weekdayBellMap,
+            gradeBellRules = gradeBellRules,
             bellSchedules = finalBells,
             courses = courses,
             dayOverrides = dayOverrides,
@@ -390,6 +452,18 @@ object ScheduleJson {
         }
         root.put("bellSchedules", bellsArr)
 
+        val wbObj = JSONObject()
+        for ((d, bid) in schedule.weekdayBellMap) {
+            wbObj.put(d.toString(), bid)
+        }
+        root.put("weekdayBellMap", wbObj)
+
+        val gbArr = JSONArray()
+        for (r in schedule.gradeBellRules) {
+            gbArr.put(JSONObject().put("keyword", r.keyword).put("bellId", r.bellId))
+        }
+        root.put("gradeBellRules", gbArr)
+
         val coursesArr = JSONArray()
         for (c in schedule.courses) {
             coursesArr.put(
@@ -406,6 +480,7 @@ object ScheduleJson {
                     .put("weekType", c.weekType)
                     .put("startWeek", c.startWeek)
                     .put("endWeek", c.endWeek)
+                    .put("bellId", c.bellId)
                     .put("color", c.color)
                     .put("note", c.note)
                     .put("remindEnabled", c.remindEnabled)
@@ -420,6 +495,7 @@ object ScheduleJson {
                     .put("date", d.date)
                     .put("type", d.type)
                     .put("asDayOfWeek", d.asDayOfWeek)
+                    .put("bellId", d.bellId)
                     .put("note", d.note)
             )
         }
@@ -440,6 +516,7 @@ object ScheduleJson {
                     .put("location", s.location)
                     .put("startPeriod", s.startPeriod)
                     .put("span", s.span)
+                    .put("bellId", s.bellId)
                     .put("color", s.color)
                     .put("note", s.note)
                     .put("sourceHint", s.sourceHint)

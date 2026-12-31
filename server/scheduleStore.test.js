@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { createScheduleStore, normalizeClassName } = require('./scheduleStore');
+const { createScheduleStore, normalizeClassName, matchClassCandidate } = require('./scheduleStore');
 
 test('scheduleStore saves, validates, and isolates per-teacher schedules', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'myclass-sched-'));
@@ -123,4 +123,22 @@ test('latestProgressByClass picks most recent courseware per class and calculate
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+test('Zhejiang high school class name matcher aligns timetable aliases with MyClass/Chenji names', () => {
+  const realClasses = [
+    { id: 'c1', name: '高二通选1' },
+    { id: 'c2', name: '高三通选1' },
+    { id: 'c3', name: '高二2804' },
+    { id: 'c4', name: '高二2806' },
+    { id: 'c5', name: '高二德语班' }
+  ];
+  assert.equal(matchClassCandidate('高二(4)班', realClasses)?.id, 'c3');
+  assert.equal(matchClassCandidate('2806班', realClasses)?.id, 'c4');
+  assert.equal(matchClassCandidate('高二6班', realClasses)?.id, 'c4');
+  assert.equal(matchClassCandidate('高二通1', realClasses)?.id, 'c1');
+  assert.equal(matchClassCandidate('高三通用选考1班', realClasses)?.id, 'c2');
+  assert.equal(matchClassCandidate('德语班', realClasses)?.id, 'c5');
+  // Ambiguous without grade when both 高二通选1 and 高三通选1 exist -> null (prompt user to choose!)
+  assert.equal(matchClassCandidate('通选1', realClasses), null);
 });

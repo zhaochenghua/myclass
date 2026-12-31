@@ -67,9 +67,61 @@ object ScheduleStore {
     fun normalizeClassName(name: String?): String =
         (name ?: "")
             .trim()
+            .replace(Regex("[０-９]")) { (it.value[0].code - 0xfee0).toChar().toString() }
+            .replace("高1", "高一").replace("高2", "高二").replace("高3", "高三")
             .lowercase()
             .replace(Regex("[\\s()（）【】\\[\\]\\-－_·•]"), "")
             .replace(Regex("班$"), "")
+
+    private data class ClassSig(val norm: String, val grade: String, val track: String, val num: Int?, val cohort: String)
+
+    private fun parseClassSig(raw: String?): ClassSig {
+        val norm = normalizeClassName(raw)
+        if (norm.isEmpty()) return ClassSig("", "", "", null, "")
+        var rest = norm
+        var grade = ""
+        val gm = Regex("^(高一|高二|高三|初一|初二|初三)").find(rest)
+        if (gm != null) {
+            grade = gm.groupValues[1]
+            rest = rest.substring(grade.length)
+        } else if (Regex("^[一二三]\\d").containsMatchIn(rest)) {
+            grade = "高${rest[0]}"
+            rest = rest.substring(1)
+        }
+        var track = ""
+        val techRe = Regex("通用技术选考|通用选考|通技选考|通选|通技|技选|技术选考|技术|通用|^通(?=\\d)")
+        val infoRe = Regex("信息选考|信选|信息技术|^信(?=\\d)")
+        when {
+            techRe.containsMatchIn(rest) -> {
+                track = "通选"
+                rest = techRe.replaceFirst(rest, "")
+            }
+            infoRe.containsMatchIn(rest) -> {
+                track = "信选"
+                rest = infoRe.replaceFirst(rest, "")
+            }
+            else -> {
+                val nonNum = rest.replace(Regex("\\d+"), "")
+                if (nonNum.isNotEmpty()) track = nonNum
+            }
+        }
+        var num: Int? = null
+        var cohort = ""
+        val nm = Regex("(\\d+)").find(rest)
+        if (nm != null) {
+            val digits = nm.groupValues[1]
+            if (track.isEmpty() && digits.length == 4 && digits.startsWith("2")) {
+                cohort = digits.substring(0, 2)
+                num = digits.substring(2).toIntOrNull()
+            } else if (track.isEmpty() && digits.length == 3 && digits[0] in '1'..'3') {
+                if (grade.isEmpty()) grade = when (digits[0]) { '1' -> "高一"; '2' -> "高二"; else -> "高三" }
+                num = digits.substring(1).toIntOrNull()
+            } else {
+                num = digits.toIntOrNull()
+            }
+        }
+        return ClassSig(norm, grade, track, num, cohort)
+    }
 
     fun lookupClassProgress(context: Context, classId: String, className: String): ClassProgressInfo? {
         val raw = prefs(context).getString(KEY_PROGRESS_JSON, null) ?: return null
@@ -86,17 +138,28 @@ object ScheduleStore {
                 if (norm.isNotEmpty() && byNorm?.has(norm) == true) {
                     byNorm.optJSONObject(norm)
                 } else {
-                    // 兜底模糊匹配（如课表填「高三1」，班级名「高三1班」）
-                    var matched: JSONObject? = null
+                    // 浙江高中班级结构化匹配（高二(4)班 ↔ 高二2804、高二通1 ↔ 高二通选1、德语班 ↔ 高二德语班）
+                    val qSig = parseClassSig(className)
+                    val scored = mutableListOf<Pair<JSONObject, Int>>()
                     val keys = byName?.keys()
                     while (keys != null && keys.hasNext()) {
                         val k = keys.next()
-                        if (normalizeClassName(k) == norm) {
-                            matched = byName.optJSONObject(k)
-                            break
-                        }
+                        val entry = byName.optJSONObject(k) ?: continue
+                        val cSig = parseClassSig(k)
+                        if (qSig.grade.isNotEmpty() && cSig.grade.isNotEmpty() && qSig.grade != cSig.grade) continue
+                        if (qSig.track != cSig.track) continue
+                        if (qSig.num != cSig.num) continue
+                        if (qSig.track.isEmpty() && qSig.num == null) continue
+                        val score = (if (qSig.grade.isNotEmpty() && qSig.grade == cSig.grade) 10 else 0) +
+                            (if (qSig.cohort.isNotEmpty() && qSig.cohort == cSig.cohort) 5 else 0) +
+                            (if (qSig.track.isNotEmpty()) 3 else 0) +
+                            (if (qSig.num != null) 3 else 0)
+                        scored.add(entry to score)
                     }
-                    matched
+                    scored.sortByDescending { it.second }
+                    if (scored.size == 1 || (scored.size > 1 && scored[0].second > scored[1].second)) {
+                        scored[0].first
+                    } else null
                 }
             }
             else -> null
