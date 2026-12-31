@@ -88,6 +88,10 @@ object ScheduleStore {
             grade = "高${rest[0]}"
             rest = rest.substring(1)
         }
+        rest = rest.replace(Regex("(?:选考|学考)$"), "").replace(Regex("班$"), "")
+        if (Regex("^\\d+(?:通学|信学|物学|化学|生学|政学|史学|地学)$").containsMatchIn(rest)) {
+            rest = rest.replace(Regex("(?:通学|信学|物学|化学|生学|政学|史学|地学)$"), "")
+        }
         var track = ""
         val techRe = Regex("通用技术选考|通用选考|通技选考|通选|通技|技选|技术选考|技术|通用|^通(?=\\d)")
         val infoRe = Regex("信息选考|信选|信息技术|^信(?=\\d)")

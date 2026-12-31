@@ -9,6 +9,7 @@ import {
   activeBellOf,
   formatDateYmd,
   parseDateYmd,
+  getMondayOf,
   addDays,
   weekNumberFor,
   resolveDay,
@@ -19,7 +20,7 @@ import {
   matchClassCandidate,
   buildAiImportPrompt,
   parseAiImportedText
-} from './scheduleEngine.mjs?v=20270101-sched2';
+} from './scheduleEngine.mjs?v=20270101-sched3';
 
 const LOCAL_STORAGE_KEY = 'myclass.schedule.v1';
 
@@ -273,6 +274,8 @@ export function createScheduleManager(ctx) {
         nextEl.textContent = `${prefix}：${target.className || target.subject}（${target.periodLabel} ${target.start}${target.location ? ` · ${target.location}` : ''}）${progStr}`;
       } else if (day.sessions.length) {
         nextEl.textContent = `今日 ${day.sessions.length} 节课已全部结束`;
+      } else if (schedule.courses.length && (weekNo < 1 || weekNo > schedule.term.totalWeeks)) {
+        nextEl.textContent = `⚠️ 当前第 ${weekNo} 周已超出学期范围（${schedule.term.startMonday} 起 ${schedule.term.totalWeeks} 周），点此修正起始周即可显示 ${schedule.courses.length} 节课`;
       } else {
         nextEl.textContent = `今日暂无排课（已录入 ${schedule.courses.length} 节常规课）`;
       }
@@ -436,6 +439,20 @@ export function createScheduleManager(ctx) {
       </tr>`;
     }).join('');
 
+    const outOfTerm = schedule.courses.length > 0 && (week.weekNumber < 1 || week.weekNumber > schedule.term.totalWeeks);
+    const outOfTermBanner = outOfTerm ? `
+      <div class="sched-banner" style="background:rgba(120,53,15,.42);border-color:rgba(245,158,11,.55)">
+        <div class="sched-banner-main">
+          <div class="sched-banner-title" style="color:#fbbf24">当前查看的第 ${week.weekNumber} 周不在学期范围内，已录入的 ${schedule.courses.length} 节常规课未显示</div>
+          <div class="sched-banner-sub">当前学期设置为 ${esc(schedule.term.startMonday)} 起共 ${schedule.term.totalWeeks} 周（常见原因：AI 按作息表上的历史日期填了旧学期）。</div>
+        </div>
+        <div class="sched-row">
+          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="schedFixTermNowBtn">把本周设为第 1 周（立即显示）</button>
+          <button type="button" class="sched-btn sched-btn-sm" id="schedGoBellsBtn">修改学期起始周</button>
+        </div>
+      </div>
+    ` : '';
+
     body.innerHTML = `
       <div class="sched-banner">
         <div class="sched-banner-main">
@@ -444,6 +461,7 @@ export function createScheduleManager(ctx) {
         </div>
         <button type="button" class="sched-btn sched-btn-sm" id="schedRefreshProgBtn">刷新进度</button>
       </div>
+      ${outOfTermBanner}
       <div class="sched-weekbar">
         <div class="sched-weeknav">
           <button type="button" class="sched-btn sched-btn-sm" id="schedPrevWeek">‹ 上周</button>
@@ -474,6 +492,17 @@ export function createScheduleManager(ctx) {
       ctx.toast?.('已同步各班最新课件页码进度');
     });
     body.querySelector('#schedOpenAiBtn').addEventListener('click', () => { activeTab = 'ai'; renderActiveTab(); });
+    body.querySelector('#schedFixTermNowBtn')?.addEventListener('click', () => {
+      const thisMon = formatDateYmd(getMondayOf(new Date()));
+      schedule.term = {
+        ...schedule.term,
+        startMonday: thisMon,
+        name: `${new Date().getFullYear()}学年学期`
+      };
+      weekOffset = 0;
+      persistSchedule(`已将本周（${thisMon}）设为第 1 周，课表已立即显示！`);
+    });
+    body.querySelector('#schedGoBellsBtn')?.addEventListener('click', () => { activeTab = 'bells'; renderActiveTab(); });
     body.querySelector('#schedQuickAddCourse').addEventListener('click', () => openCourseEditorModal({ mode: 'regular', dayOfWeek: 1, startPeriod: 2 }));
     body.querySelector('#schedQuickTempAdd').addEventListener('click', () => openCourseEditorModal({ mode: 'temp', dateStr: todayStr, startPeriod: 2 }));
 
@@ -897,11 +926,21 @@ export function createScheduleManager(ctx) {
         renameToClass: Boolean(matched)
       };
     });
+    const today = new Date();
+    const todayWeek = weekNumberFor(normalized.term, today);
+    const termOutOfRange = todayWeek < 1 || todayWeek > normalized.term.totalWeeks;
+    const curWeek = weekNumberFor(schedule.term, today);
+    const curValid = curWeek >= 1 && curWeek <= schedule.term.totalWeeks;
+    const fallbackStartMonday = curValid ? schedule.term.startMonday : formatDateYmd(getMondayOf(today));
     return {
       rawPayload,
       normalized,
       classRows,
-      importMode: 'replace'
+      importMode: 'replace',
+      termOutOfRange,
+      todayWeek,
+      autoFixTermStart: termOutOfRange,
+      fallbackStartMonday
     };
   }
 
@@ -956,6 +995,15 @@ export function createScheduleManager(ctx) {
             <div><strong>作息表：</strong>共 ${n.bellSchedules.length} 套${gradeBindings ? ` · 错峰：${esc(gradeBindings)}` : ''}${weekendBindings ? ` · 周末：${esc(weekendBindings)}` : ''}</div>
             <div><strong>课表与校历：</strong>常规课 ${n.courses.length} 节 · 放假 ${holCount} 天 · 调休补班 ${workCount} 天 · 临时调整 ${n.sessionOverrides.length} 条</div>
           </div>
+          ${p.termOutOfRange ? `
+            <div style="padding:9px 11px;border-radius:10px;background:rgba(120,53,15,.42);border:1px solid rgba(245,158,11,.55);margin-bottom:10px;font-size:12.5px;color:#fde68a">
+              <div style="font-weight:700;color:#fbbf24;margin-bottom:4px">⚠️ 检测到 AI 填写的学期日期（${esc(n.term.startMonday)} 起 ${n.term.totalWeeks} 周）不包含今天（今天处于第 ${p.todayWeek} 周），按原日期导入会导致本周看不到课！</div>
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:#fef3c7">
+                <input type="checkbox" id="aiAutoFixTermChk" ${p.autoFixTermStart ? 'checked' : ''} style="width:16px;height:16px;accent-color:#f59e0b;flex:none">
+                <span>自动修正开学第 1 周为 <strong>${esc(p.fallbackStartMonday)}</strong>（推荐，导入后本周课表立即显示）</span>
+              </label>
+            </div>
+          ` : ''}
           <div style="margin-bottom:10px">
             <div style="font-size:12.5px;font-weight:600;color:#7dd3fc;margin-bottom:4px">班级名称与 MyClass / 晨计班级对齐检查（确保提醒能准确带出上节课件进度）：</div>
             ${classAlignRows}
@@ -1061,6 +1109,10 @@ export function createScheduleManager(ctx) {
         });
       });
 
+      body.querySelector('#aiAutoFixTermChk')?.addEventListener('change', (e) => {
+        aiParsedPreview.autoFixTermStart = Boolean(e.target.checked);
+      });
+
       body.querySelector('#aiModePills')?.addEventListener('click', (e) => {
         const b = e.target.closest('button[data-im]');
         if (!b) return;
@@ -1074,7 +1126,7 @@ export function createScheduleManager(ctx) {
       });
 
       body.querySelector('#aiConfirmImportBtn')?.addEventListener('click', () => {
-        const { rawPayload, normalized, classRows, importMode } = aiParsedPreview;
+        const { rawPayload, normalized, classRows, importMode, termOutOfRange, autoFixTermStart, fallbackStartMonday } = aiParsedPreview;
         const alignMap = new Map(classRows.map((r) => [r.rawName, r]));
         const applyAlign = (item) => {
           const row = alignMap.get(item.className);
@@ -1089,6 +1141,9 @@ export function createScheduleManager(ctx) {
 
         const alignedCourses = normalized.courses.map(applyAlign);
         const alignedSessions = normalized.sessionOverrides.map(applyAlign);
+        const effectiveTerm = (termOutOfRange && autoFixTermStart)
+          ? { ...normalized.term, startMonday: fallbackStartMonday }
+          : normalized.term;
 
         if (importMode === 'merge') {
           const mergedBells = new Map(schedule.bellSchedules.map((b) => [b.id, b]));
@@ -1105,7 +1160,7 @@ export function createScheduleManager(ctx) {
           }
           schedule = normalizeSchedule({
             ...schedule,
-            term: rawPayload.term ? normalized.term : schedule.term,
+            term: rawPayload.term ? effectiveTerm : schedule.term,
             activeBellId: rawPayload.activeBellId || schedule.activeBellId,
             weekdayBellMap: { ...(schedule.weekdayBellMap || {}), ...(rawPayload.weekdayBellMap ? normalized.weekdayBellMap : {}) },
             gradeBellRules: [...mergedGradeRules.values()],
@@ -1117,6 +1172,7 @@ export function createScheduleManager(ctx) {
         } else {
           schedule = normalizeSchedule({
             ...normalized,
+            term: effectiveTerm,
             courses: alignedCourses,
             sessionOverrides: alignedSessions,
             reminder: rawPayload.reminder ? normalized.reminder : schedule.reminder
@@ -1125,7 +1181,10 @@ export function createScheduleManager(ctx) {
         aiParsedPreview = null;
         aiImportDraftText = '';
         activeTab = 'week';
-        persistSchedule('AI 课表与校历已导入生效，已同步闹钟提醒与桌面小工具！');
+        weekOffset = 0;
+        persistSchedule(termOutOfRange && autoFixTermStart
+          ? `AI 课表已导入并自动修正开学周一为 ${fallbackStartMonday}，本周课表已生效！`
+          : 'AI 课表与校历已导入生效，已同步闹钟提醒与桌面小工具！');
       });
     }
   }

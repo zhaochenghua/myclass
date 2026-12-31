@@ -67,7 +67,13 @@ object TodayScheduleRenderer {
             paint.color = Color.parseColor("#64748B")
             paint.textSize = 11f * density
             paint.typeface = Typeface.DEFAULT
-            val msg = if (day.isHoliday) "今天已标记为「${day.holidayNote}」，点击进入课表管理" else "今天无排课，点击这里设置课表或临时加课"
+            val outOfTerm = !day.isHoliday && schedule.courses.isNotEmpty() &&
+                (day.weekNumber < 1 || day.weekNumber > schedule.term.totalWeeks)
+            val msg = when {
+                day.isHoliday -> "今天已标记为「${day.holidayNote}」，点击进入课表管理"
+                outOfTerm -> "第${day.weekNumber}周已超出学期范围（共${schedule.term.totalWeeks}周），点击调整起始周"
+                else -> "今天无排课，点击这里设置课表或临时加课"
+            }
             canvas.drawText(ellipsize(msg, wPx - pad * 2, paint), pad, listTop + availH * 0.45f, paint)
             return bmp
         }

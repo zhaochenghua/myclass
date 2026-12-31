@@ -61,6 +61,12 @@ function parseZhejiangClassSignature(rawName) {
     rest = rest.slice(1);
   }
 
+  // 清理课表常见后缀：如「高二2806通学」「高二通用1班(选考)」「高三通选1班(选考)」
+  rest = rest.replace(/(?:选考|学考)$/, '').replace(/班$/, '');
+  if (/^\d+(?:通学|信学|物学|化学|生学|政学|史学|地学)$/.test(rest)) {
+    rest = rest.replace(/(?:通学|信学|物学|化学|生学|政学|史学|地学)$/, '');
+  }
+
   let track = '';
   if (/通用技术选考|通用选考|通技选考|通选|通技|技选|技术选考|技术|通用|^通(?=\d)/.test(rest)) {
     track = '通选';
