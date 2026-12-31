@@ -20,7 +20,7 @@ class NativeBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun version(): String = BuildConfig.VERSION_NAME
 
-    /** 网页据此决定要不要显示「屏幕共享」等仅壳内可用的入口。 */
+    /** 网页据此决定要不要显示「屏幕共享」「上课提醒与桌面小工具」等仅壳内可用的入口。 */
     @JavascriptInterface
     fun capabilities(): String = JSONObject()
         .put("screenShare", true)
@@ -30,6 +30,8 @@ class NativeBridge(private val activity: MainActivity) {
         .put("clipboard", true)
         .put("orientation", true)
         .put("fullscreen", true)
+        .put("scheduleReminder", true)
+        .put("scheduleWidget", true)
         .put("version", BuildConfig.VERSION_NAME)
         .toString()
 
@@ -168,5 +170,87 @@ class NativeBridge(private val activity: MainActivity) {
     fun shareBlob(blobUrl: String, name: String, mime: String) {
         if (!trusted()) return
         activity.downloads.startShare(blobUrl, name, mime)
+    }
+
+    // ------------------------------------------------------------ 上课提醒 / 课表 / 桌面小工具
+
+    @JavascriptInterface
+    fun getSchedule(): String {
+        if (!trusted()) return "{}"
+        return cn.edu.nb3.myclass.schedule.ScheduleStore.loadRawJson(activity)
+    }
+
+    @JavascriptInterface
+    fun saveSchedule(scheduleJson: String): Boolean {
+        if (!trusted()) return false
+        return runCatching {
+            cn.edu.nb3.myclass.schedule.ScheduleStore.saveRawJson(activity, scheduleJson)
+            cn.edu.nb3.myclass.schedule.ClassAlarmScheduler.rescheduleAll(activity)
+            cn.edu.nb3.myclass.schedule.ClassAlarmScheduler.refreshAllWidgets(activity)
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 同步教师令牌、当前服务器地址与各班最新课件页码进度，供离线提醒与课前在线刷新进度使用。 */
+    @JavascriptInterface
+    fun syncClassProgressContext(authToken: String, apiBase: String, progressJson: String) {
+        if (!trusted()) return
+        val base = apiBase.trim().removeSuffix("/api").trimEnd('/')
+        val urls = listOfNotNull(
+            base.takeIf { it.startsWith("http://") || it.startsWith("https://") },
+            activity.currentBaseUrl()
+        )
+        cn.edu.nb3.myclass.schedule.ScheduleStore.saveSyncContext(activity, authToken, urls, progressJson)
+        if (progressJson.isNotBlank()) {
+            cn.edu.nb3.myclass.schedule.ClassAlarmScheduler.refreshAllWidgets(activity)
+        }
+    }
+
+    @JavascriptInterface
+    fun getReminderPermissionStatus(): String {
+        if (!trusted()) return "{}"
+        return activity.getReminderPermissionStatusJson()
+    }
+
+    @JavascriptInterface
+    fun requestNotificationPermission() {
+        if (!trusted()) return
+        activity.runOnUiThread { activity.requestPostNotificationsPermission() }
+    }
+
+    @JavascriptInterface
+    fun openExactAlarmSettings() {
+        if (!trusted()) return
+        activity.runOnUiThread { activity.openExactAlarmSettings() }
+    }
+
+    @JavascriptInterface
+    fun openBatteryOptimizationSettings() {
+        if (!trusted()) return
+        activity.runOnUiThread { activity.openBatteryOptimizationSettings() }
+    }
+
+    @JavascriptInterface
+    fun openNotificationChannelSettings() {
+        if (!trusted()) return
+        activity.runOnUiThread { activity.openNotificationChannelSettings() }
+    }
+
+    @JavascriptInterface
+    fun testClassReminder(): Boolean {
+        if (!trusted()) return false
+        return cn.edu.nb3.myclass.schedule.ClassAlarmScheduler.sendTestNotification(activity)
+    }
+
+    @JavascriptInterface
+    fun pinWeekScheduleWidget(): Boolean {
+        if (!trusted()) return false
+        return activity.requestPinScheduleWidget(weekWidget = true)
+    }
+
+    @JavascriptInterface
+    fun pinTodayScheduleWidget(): Boolean {
+        if (!trusted()) return false
+        return activity.requestPinScheduleWidget(weekWidget = false)
     }
 }

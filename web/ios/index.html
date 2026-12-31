@@ -360,6 +360,19 @@
                       <p class="settings-hint" id="settingsStylusKeyTest">Wacom 出厂默认零配置即用：下侧键默认撤销上一笔；上侧键按住拖动可平移白板画布（课件页可缩放）。如需自定义可在此修改。</p>
                     </div>
                   </section>
+
+                  <section class="settings-card settings-card-schedule" aria-labelledby="settingsScheduleTitle">
+                    <div class="settings-card-head">
+                      <h2 id="settingsScheduleTitle">上课日历与提醒</h2>
+                      <span class="settings-account" id="settingsScheduleSummary">待设置</span>
+                    </div>
+                    <p class="settings-hint" id="settingsScheduleNext">设置学期起始周、夏/冬令时作息表、每周课表、临时加课调课与放假调休；课前提醒将自动附带该班上节课课件页码与剩余页数，并支持手机桌面课表小工具。</p>
+                    <div class="settings-key-learn-row" style="margin-top:10px">
+                      <button class="btn btn-primary settings-key-learn-btn" id="settingsOpenSchedule" type="button">打开上课日历</button>
+                      <button class="btn btn-ghost settings-key-learn-btn" id="settingsOpenScheduleOverrides" type="button">加课 / 调课 / 放假</button>
+                      <button class="btn btn-ghost settings-key-learn-btn" id="settingsOpenScheduleReminder" type="button">提醒与桌面小工具</button>
+                    </div>
+                  </section>
                 </div>
               </div>
             </div>
@@ -1267,7 +1280,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261226-ink1"></script>
     <script src="../board-sync.js?v=20261224-webview74"></script>
-    <script src="./js/legacy-boot.js?v=20261226-ink1" data-app-version="20261228-pdfpw1"></script>
+    <script src="./js/legacy-boot.js?v=20261226-ink1" data-app-version="20261231-sched1"></script>
   </body>
 </html>
 

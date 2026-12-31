@@ -1,0 +1,1233 @@
+import {
+  WEEKDAY_NAMES,
+  WEEKDAY_SHORT,
+  COURSE_COLORS,
+  COURSE_TYPES,
+  defaultZhejiangBells,
+  defaultZhejiangSchedule,
+  normalizeSchedule,
+  activeBellOf,
+  formatDateYmd,
+  parseDateYmd,
+  addDays,
+  weekNumberFor,
+  resolveDay,
+  resolveWeek,
+  findTodayStatus,
+  lookupClassProgress,
+  formatProgressSummary
+} from './scheduleEngine.mjs?v=20261231-sched1';
+
+const LOCAL_STORAGE_KEY = 'myclass.schedule.v1';
+
+function esc(str) {
+  return String(str ?? '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+}
+
+function uid(prefix = 'id') {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+const STYLE_ID = 'myclass-schedule-manager-style';
+const CSS_TEXT = `
+.sched-overlay{position:fixed;top:0;right:0;bottom:0;left:0;inset:0;z-index:26000;display:flex;align-items:center;justify-content:center;background:rgba(4,10,20,.78);padding:10px;box-sizing:border-box}
+.sched-modal{width:100%;max-width:960px;height:100%;max-height:94vh;display:flex;flex-direction:column;background:#0f172a;color:#e2e8f0;border:1px solid rgba(148,163,184,.22);border-radius:18px;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.55);font:14px/1.5 system-ui,-apple-system,sans-serif}
+.sched-head{display:flex;align-items:center;gap:10px;padding:12px 16px;background:#111c33;border-bottom:1px solid rgba(148,163,184,.16);flex:none}
+.sched-head h2{margin:0;font-size:17px;font-weight:700;color:#f8fafc;flex:1;min-width:0}
+.sched-head-sub{font-size:12px;color:#94a3b8;display:block;font-weight:400;margin-top:2px}
+.sched-close{width:36px;height:36px;border-radius:10px;border:1px solid rgba(148,163,184,.24);background:rgba(255,255,255,.04);color:#cbd5e1;font-size:22px;line-height:1;cursor:pointer;flex:none}
+.sched-tabs{display:flex;gap:6px;padding:8px 14px;background:#0b1324;border-bottom:1px solid rgba(148,163,184,.14);flex:none;overflow-x:auto}
+.sched-tab{padding:7px 13px;border-radius:10px;border:1px solid transparent;background:transparent;color:#94a3b8;font:inherit;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+.sched-tab.is-active{background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.4);color:#38bdf8}
+.sched-body{flex:1;min-height:0;overflow:auto;padding:12px 14px 20px;-webkit-overflow-scrolling:touch}
+.sched-banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:rgba(30,41,59,.85);border:1px solid rgba(148,163,184,.18);margin-bottom:10px}
+.sched-banner-main{flex:1;min-width:180px}
+.sched-banner-title{font-weight:700;color:#38bdf8;font-size:13.5px}
+.sched-banner-sub{font-size:12px;color:#cbd5e1;margin-top:2px}
+.sched-weekbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+.sched-weeknav{display:flex;align-items:center;gap:6px}
+.sched-btn{padding:6px 12px;border-radius:9px;border:1px solid rgba(148,163,184,.25);background:rgba(255,255,255,.06);color:#e2e8f0;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+.sched-btn:hover{border-color:#38bdf8;color:#fff}
+.sched-btn-primary{background:#1d6fe8;border-color:#1d6fe8;color:#fff;font-weight:600}
+.sched-btn-danger{background:rgba(225,29,72,.16);border-color:rgba(225,29,72,.45);color:#fda4af}
+.sched-btn-sm{padding:4px 9px;font-size:12px;border-radius:7px}
+.sched-grid-wrap{overflow-x:auto;border:1px solid rgba(148,163,184,.18);border-radius:12px;background:#0b1324}
+.sched-grid{width:100%;min-width:460px;border-collapse:collapse;table-layout:fixed}
+.sched-grid th,.sched-grid td{border:1px solid rgba(148,163,184,.12);vertical-align:top;padding:3px}
+.sched-grid th{background:#111c33;text-align:center;padding:6px 3px;font-size:12px;color:#cbd5e1;font-weight:600}
+.sched-grid th.is-today{background:#172554;color:#38bdf8}
+.sched-grid th.is-holiday{background:#22162b;color:#f9a8d4}
+.sched-grid th small{display:block;font-size:10.5px;color:#64748b;font-weight:400;margin-top:1px}
+.sched-grid th.is-today small{color:#7dd3fc}
+.sched-time-cell{width:56px;text-align:center;background:#0f172a;padding:4px 2px!important;vertical-align:middle!important}
+.sched-time-name{font-size:11.5px;font-weight:700;color:#cbd5e1;display:block}
+.sched-time-hm{font-size:10px;color:#64748b;display:block}
+.sched-group-sep td{border-top:2px solid rgba(148,163,184,.3)}
+.sched-slot{height:52px;cursor:pointer;position:relative;transition:background .12s}
+.sched-slot:hover{background:rgba(56,189,248,.08)}
+.sched-slot.is-today{background:rgba(23,37,84,.32)}
+.sched-course-card{height:100%;min-height:46px;border-radius:8px;padding:4px 5px;color:#fff;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;position:relative;cursor:pointer;overflow:hidden}
+.sched-course-title{font-size:12px;font-weight:700;line-height:1.25;word-break:break-all}
+.sched-course-sub{font-size:10.5px;opacity:.9;line-height:1.2;margin-top:2px;word-break:break-all}
+.sched-badge{position:absolute;top:2px;right:2px;padding:0 4px;border-radius:4px;font-size:10px;font-weight:700;line-height:1.45;background:rgba(15,23,42,.75);color:#fff}
+.sched-badge-add{background:#ea580c}
+.sched-badge-mod{background:#e11d48}
+.sched-card{background:#111c33;border:1px solid rgba(148,163,184,.16);border-radius:14px;padding:12px 14px;margin-bottom:12px}
+.sched-card h3{margin:0 0 8px;font-size:14.5px;color:#f8fafc;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sched-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+.sched-field{display:flex;flex-direction:column;gap:4px}
+.sched-field span{font-size:12px;color:#94a3b8}
+.sched-field input,.sched-field select,.sched-field textarea{padding:8px 10px;border-radius:9px;border:1px solid rgba(148,163,184,.25);background:#0b1324;color:#f8fafc;font:inherit;font-size:13.5px;box-sizing:border-box;width:100%}
+.sched-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sched-list-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border-radius:10px;background:#0b1324;border:1px solid rgba(148,163,184,.14);margin-top:7px}
+.sched-list-item strong{color:#f8fafc;font-size:13.5px}
+.sched-list-item small{color:#94a3b8;font-size:12px;display:block;margin-top:2px}
+.sched-pill-group{display:flex;flex-wrap:wrap;gap:6px}
+.sched-pill{padding:5px 11px;border-radius:999px;border:1px solid rgba(148,163,184,.25);background:#0b1324;color:#cbd5e1;font:inherit;font-size:12.5px;cursor:pointer}
+.sched-pill.is-active{background:rgba(56,189,248,.18);border-color:#38bdf8;color:#38bdf8;font-weight:600}
+.sched-color-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+.sched-color-dot{width:26px;height:26px;border-radius:50%;border:2px solid transparent;cursor:pointer}
+.sched-color-dot.is-active{border-color:#fff;box-shadow:0 0 0 2px #38bdf8}
+.sched-check-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid rgba(148,163,184,.1)}
+.sched-check-row:last-child{border-bottom:0}
+.sched-check-row input[type=checkbox]{width:18px;height:18px;accent-color:#38bdf8;flex:none}
+.sched-perm-badge{padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600}
+.sched-perm-ok{background:rgba(16,185,129,.18);color:#34d399}
+.sched-perm-warn{background:rgba(245,158,11,.18);color:#fbbf24}
+.sched-submodal-shade{position:fixed;top:0;right:0;bottom:0;left:0;inset:0;z-index:27000;display:flex;align-items:center;justify-content:center;background:rgba(2,6,14,.74);padding:12px;box-sizing:border-box}
+.sched-submodal{width:100%;max-width:480px;max-height:90vh;overflow:auto;background:#111c33;border:1px solid rgba(148,163,184,.25);border-radius:16px;padding:16px;color:#e2e8f0;box-shadow:0 20px 56px rgba(0,0,0,.6)}
+.sched-submodal h3{margin:0 0 12px;font-size:16px;color:#f8fafc}
+.sched-submodal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap}
+.sched-bell-row{display:grid;grid-template-columns:46px 1fr 94px 86px 86px 34px;gap:6px;align-items:center;margin-top:6px}
+@media (max-width:640px){
+  .sched-overlay{padding:0}
+  .sched-modal{border-radius:0;max-height:100vh}
+  .sched-bell-row{grid-template-columns:36px 1fr 82px 74px 74px 30px;gap:4px}
+  .sched-bell-row input,.sched-bell-row select{padding:6px 4px;font-size:12px}
+}
+`;
+
+function ensureStyles() {
+  if (document.getElementById(STYLE_ID)) return;
+  const st = document.createElement('style');
+  st.id = STYLE_ID;
+  st.textContent = CSS_TEXT;
+  document.head.appendChild(st);
+}
+
+export function createScheduleManager(ctx) {
+  let schedule = loadLocalSchedule();
+  let classProgress = { byClassId: {}, byClassName: {}, byNormalizedName: {} };
+  let classesList = [];
+  let overlay = null;
+  let activeTab = 'week'; // week | overrides | bells | reminder
+  let weekOffset = 0;
+
+  function loadLocalSchedule() {
+    try {
+      const nativeRaw = window.MyClassNative?.getSchedule?.();
+      if (nativeRaw && nativeRaw.length > 2) return normalizeSchedule(JSON.parse(nativeRaw));
+    } catch { /* ignore */ }
+    try {
+      const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (raw) return normalizeSchedule(JSON.parse(raw));
+    } catch { /* ignore */ }
+    return defaultZhejiangSchedule();
+  }
+
+  function pushToNative(nextSchedule, progressObj = null) {
+    const native = window.MyClassNative;
+    if (!native) return;
+    try {
+      if (nextSchedule && typeof native.saveSchedule === 'function') {
+        native.saveSchedule(JSON.stringify(nextSchedule));
+      }
+    } catch { /* ignore */ }
+    try {
+      if (typeof native.syncClassProgressContext === 'function') {
+        const token = ctx.getToken?.() || '';
+        const apiBase = ctx.getApiBase?.() || '';
+        const progJson = progressObj ? JSON.stringify(progressObj) : '';
+        native.syncClassProgressContext(token, apiBase, progJson);
+      }
+    } catch { /* ignore */ }
+  }
+
+  async function apiFetch(path, options = {}) {
+    const token = ctx.getToken?.();
+    const apiBase = ctx.getApiBase?.();
+    if (!token || !apiBase) return null;
+    const headers = { Authorization: `Bearer ${token}`, ...(options.headers || {}) };
+    if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+    const res = await fetch(`${apiBase}${path}`, { ...options, headers, cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+
+  async function syncFromServer() {
+    const token = ctx.getToken?.();
+    if (!token) {
+      updateSettingsCardSummary();
+      return;
+    }
+    try {
+      const [schedRes, progRes, clsRes] = await Promise.all([
+        apiFetch('/schedule').catch(() => null),
+        apiFetch('/schedule/class-progress').catch(() => null),
+        apiFetch('/classes').catch(() => null)
+      ]);
+      if (Array.isArray(clsRes?.items)) classesList = clsRes.items;
+      if (progRes && typeof progRes === 'object') {
+        classProgress = progRes;
+      }
+      if (schedRes?.schedule && typeof schedRes.schedule === 'object') {
+        const remote = normalizeSchedule(schedRes.schedule);
+        // 若云端更新或本地尚未建课，采用云端；否则保留本地最新并同步上云
+        if ((remote.updatedAt || 0) >= (schedule.updatedAt || 0) || !schedule.courses.length) {
+          schedule = remote;
+          try { localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(schedule)); } catch { /* ignore */ }
+        }
+      }
+      pushToNative(schedule, classProgress);
+    } catch { /* 离线时继续使用本地课表 */ }
+    updateSettingsCardSummary();
+    if (overlay) renderActiveTab();
+  }
+
+  async function refreshClassProgressOnly() {
+    try {
+      const progRes = await apiFetch('/schedule/class-progress');
+      if (progRes && typeof progRes === 'object') {
+        classProgress = progRes;
+        pushToNative(null, classProgress);
+        updateSettingsCardSummary();
+      }
+    } catch { /* ignore */ }
+  }
+
+  async function persistSchedule(notifyMsg = '') {
+    schedule.updatedAt = Date.now();
+    schedule = normalizeSchedule(schedule);
+    try { localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(schedule)); } catch { /* ignore */ }
+    pushToNative(schedule, classProgress);
+    updateSettingsCardSummary();
+    if (overlay) renderActiveTab();
+    if (notifyMsg) ctx.toast?.(notifyMsg);
+    try {
+      await apiFetch('/schedule', { method: 'PUT', body: JSON.stringify({ schedule }) });
+    } catch { /* 离线时已保存在本机与原生闹钟中 */ }
+  }
+
+  function updateSettingsCardSummary() {
+    const summaryEl = document.getElementById('settingsScheduleSummary');
+    const nextEl = document.getElementById('settingsScheduleNext');
+    if (!summaryEl) return;
+    const today = new Date();
+    const weekNo = weekNumberFor(schedule.term, today);
+    const bell = activeBellOf(schedule);
+    const weekText = weekNo > 0 ? `第 ${weekNo} 周` : '未开学';
+    const remText = schedule.reminder.enabled
+      ? `提醒开（提前 ${schedule.reminder.leadMinutes} 分钟）`
+      : '提醒已关闭';
+    summaryEl.textContent = `${weekText} · ${bell.name} · ${remText}`;
+
+    if (nextEl) {
+      const { day, current, next } = findTodayStatus(schedule, today);
+      const target = current || next;
+      if (day.isHoliday && !day.sessions.length) {
+        nextEl.textContent = `今日${day.holidayNote}，共 0 节课`;
+      } else if (target) {
+        const prog = lookupClassProgress(classProgress, target.classId, target.className);
+        const progStr = prog ? ` · 上节：${formatProgressSummary(prog)}` : '';
+        const prefix = current ? '正在上课' : '下节课';
+        nextEl.textContent = `${prefix}：${target.className || target.subject}（${target.periodLabel} ${target.start}${target.location ? ` · ${target.location}` : ''}）${progStr}`;
+      } else if (day.sessions.length) {
+        nextEl.textContent = `今日 ${day.sessions.length} 节课已全部结束`;
+      } else {
+        nextEl.textContent = `今日暂无排课（已录入 ${schedule.courses.length} 节常规课）`;
+      }
+    }
+  }
+
+  function getNativePermStatus() {
+    try {
+      const raw = window.MyClassNative?.getReminderPermissionStatus?.();
+      if (raw) return JSON.parse(raw);
+    } catch { /* ignore */ }
+    return null;
+  }
+
+  function open(initialTab = 'week') {
+    ensureStyles();
+    activeTab = initialTab || 'week';
+    weekOffset = 0;
+    if (overlay) {
+      renderActiveTab();
+      return;
+    }
+    overlay = document.createElement('div');
+    overlay.className = 'sched-overlay';
+    overlay.id = 'scheduleManagerModal';
+    overlay.innerHTML = `
+      <div class="sched-modal" role="dialog" aria-modal="true" aria-label="上课日历与提醒">
+        <div class="sched-head">
+          <h2>上课日历与提醒<span class="sched-head-sub" id="schedHeadSub"></span></h2>
+          <button type="button" class="sched-close" id="schedCloseBtn" aria-label="关闭">×</button>
+        </div>
+        <div class="sched-tabs" id="schedTabsBar" role="tablist">
+          <button type="button" class="sched-tab" data-tab="week">本周课表</button>
+          <button type="button" class="sched-tab" data-tab="overrides">调课 / 加课 / 放假</button>
+          <button type="button" class="sched-tab" data-tab="bells">作息表与学期</button>
+          <button type="button" class="sched-tab" data-tab="reminder">提醒与桌面小工具</button>
+        </div>
+        <div class="sched-body" id="schedBody"></div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+
+    overlay.querySelector('#schedCloseBtn').addEventListener('click', close);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+    overlay.querySelector('#schedTabsBar').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-tab]');
+      if (!btn) return;
+      activeTab = btn.dataset.tab;
+      renderActiveTab();
+    });
+
+    renderActiveTab();
+    syncFromServer();
+  }
+
+  function close() {
+    if (!overlay) return;
+    overlay.remove();
+    overlay = null;
+  }
+
+  function renderActiveTab() {
+    if (!overlay) return;
+    const bell = activeBellOf(schedule);
+    const weekNo = weekNumberFor(schedule.term, new Date());
+    const sub = overlay.querySelector('#schedHeadSub');
+    if (sub) {
+      sub.textContent = `${schedule.term.name} · ${weekNo > 0 ? `当前第 ${weekNo} 周` : '尚未开学'} · ${bell.name}`;
+    }
+    overlay.querySelectorAll('#schedTabsBar .sched-tab').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.tab === activeTab);
+    });
+    const body = overlay.querySelector('#schedBody');
+    if (activeTab === 'week') renderWeekTab(body);
+    else if (activeTab === 'overrides') renderOverridesTab(body);
+    else if (activeTab === 'bells') renderBellsTab(body);
+    else renderReminderTab(body);
+  }
+
+  // ------------------------------------------------------------ Tab 1: 本周课表
+  function renderWeekTab(body) {
+    const today = new Date();
+    const todayStr = formatDateYmd(today);
+    const week = resolveWeek(schedule, weekOffset, today);
+    const { day: todayDay, current, next } = findTodayStatus(schedule, today);
+    const focusSession = current || next;
+    let bannerTitle = '今日暂无待上课程';
+    let bannerSub = todayDay.isHoliday ? `今日已标记：${todayDay.holidayNote}` : '点击课表空白格即可快速添加常规课或临时加课';
+    if (focusSession) {
+      const prog = lookupClassProgress(classProgress, focusSession.classId, focusSession.className);
+      bannerTitle = `${current ? '正在上课' : '下一节课'}：${focusSession.className || focusSession.subject}（${focusSession.periodLabel}${focusSession.span > 1 ? `等${focusSession.span}节` : ''} ${focusSession.start}-${focusSession.end}）`;
+      bannerSub = [
+        focusSession.subject && focusSession.subject !== focusSession.className ? focusSession.subject : '',
+        focusSession.location ? `地点：${focusSession.location}` : '',
+        prog ? `上节进度：${formatProgressSummary(prog)}` : '上节进度：暂无记录'
+      ].filter(Boolean).join(' · ');
+    }
+
+    const startD = week.weekStartMonday;
+    const endD = addDays(startD, week.visibleDayCount - 1);
+    const weekTitle = week.weekNumber <= 0
+      ? `未开学（第 ${week.weekNumber} 周）`
+      : `第 ${week.weekNumber} 周${weekOffset === 0 ? '（本周）' : ''}`;
+
+    const periods = week.bellSchedule.periods;
+    const dayCount = week.visibleDayCount;
+    const occupied = Array.from({ length: dayCount }, () => new Set());
+    const sessionAt = Array.from({ length: dayCount }, () => new Map());
+    for (let d = 0; d < dayCount; d++) {
+      for (const s of week.days[d].sessions) {
+        if (!sessionAt[d].has(s.startPeriod)) {
+          sessionAt[d].set(s.startPeriod, s);
+          for (let k = 1; k < s.span; k++) occupied[d].add(s.startPeriod + k);
+        }
+      }
+    }
+
+    const headCols = week.days.slice(0, dayCount).map((d) => {
+      const isToday = d.dateStr === todayStr;
+      const tag = d.isHoliday
+        ? `休·${d.holidayNote.slice(0, 3)}`
+        : (d.workdayAsDayOfWeek ? `补周${WEEKDAY_SHORT[d.workdayAsDayOfWeek]}` : `${d.date.getMonth() + 1}/${d.date.getDate()}`);
+      return `<th class="${isToday ? 'is-today' : ''}${d.isHoliday ? ' is-holiday' : ''}">周${WEEKDAY_SHORT[d.dayOfWeek]}<small>${esc(tag)}</small></th>`;
+    }).join('');
+
+    let prevGroup = '';
+    const rowsHtml = periods.map((p, rowIdx) => {
+      const sepClass = prevGroup && prevGroup !== p.group ? ' class="sched-group-sep"' : '';
+      prevGroup = p.group;
+      const cells = [];
+      for (let d = 0; d < dayCount; d++) {
+        if (occupied[d].has(p.index)) continue;
+        const dayObj = week.days[d];
+        const s = sessionAt[d].get(p.index);
+        if (s) {
+          let rowSpan = 1;
+          for (let k = 1; k < s.span; k++) {
+            if (periods[rowIdx + k] && periods[rowIdx + k].index === p.index + k) rowSpan++;
+          }
+          const badgeCls = s.badge === '加' ? 'sched-badge sched-badge-add' : (s.badge === '调' ? 'sched-badge sched-badge-mod' : 'sched-badge');
+          const subText = [s.location, s.subject && s.subject !== s.className ? s.subject : ''].filter(Boolean).join('·');
+          cells.push(`
+            <td rowspan="${rowSpan}" class="sched-slot${dayObj.dateStr === todayStr ? ' is-today' : ''}">
+              <div class="sched-course-card" style="background:${esc(s.color)}" data-session-uid="${esc(s.uid)}" data-day-idx="${d}">
+                ${s.badge ? `<span class="${badgeCls}">${esc(s.badge)}</span>` : ''}
+                <div class="sched-course-title">${esc(s.className || s.subject || s.type)}</div>
+                ${subText ? `<div class="sched-course-sub">${esc(subText)}</div>` : ''}
+              </div>
+            </td>
+          `);
+        } else {
+          cells.push(`<td class="sched-slot${dayObj.dateStr === todayStr ? ' is-today' : ''}" data-empty-date="${esc(dayObj.dateStr)}" data-empty-dow="${dayObj.dayOfWeek}" data-empty-period="${p.index}"></td>`);
+        }
+      }
+      return `<tr${sepClass}>
+        <td class="sched-time-cell"><span class="sched-time-name">${esc(p.name)}</span><span class="sched-time-hm">${esc(p.start)}</span></td>
+        ${cells.join('')}
+      </tr>`;
+    }).join('');
+
+    body.innerHTML = `
+      <div class="sched-banner">
+        <div class="sched-banner-main">
+          <div class="sched-banner-title">${esc(bannerTitle)}</div>
+          <div class="sched-banner-sub">${esc(bannerSub)}</div>
+        </div>
+        <button type="button" class="sched-btn sched-btn-sm" id="schedRefreshProgBtn">刷新进度</button>
+      </div>
+      <div class="sched-weekbar">
+        <div class="sched-weeknav">
+          <button type="button" class="sched-btn sched-btn-sm" id="schedPrevWeek">‹ 上周</button>
+          <button type="button" class="sched-btn sched-btn-sm" id="schedThisWeek">${esc(weekTitle)}（${startD.getMonth() + 1}/${startD.getDate()}-${endD.getMonth() + 1}/${endD.getDate()}）</button>
+          <button type="button" class="sched-btn sched-btn-sm" id="schedNextWeek">下周 ›</button>
+        </div>
+        <div class="sched-row">
+          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="schedQuickAddCourse">+ 常规课</button>
+          <button type="button" class="sched-btn sched-btn-sm" id="schedQuickTempAdd">+ 临时加课</button>
+        </div>
+      </div>
+      <div class="sched-grid-wrap">
+        <table class="sched-grid">
+          <thead><tr><th style="width:56px">节次</th>${headCols}</tr></thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+      <p style="margin:8px 2px 0;font-size:12px;color:#94a3b8">提示：点击空白格可快速加课；点击课程可查看上节课件进度、一键调课到其他日期、本次停课或编辑常规课。</p>
+    `;
+
+    body.querySelector('#schedPrevWeek').addEventListener('click', () => { weekOffset -= 1; renderActiveTab(); });
+    body.querySelector('#schedNextWeek').addEventListener('click', () => { weekOffset += 1; renderActiveTab(); });
+    body.querySelector('#schedThisWeek').addEventListener('click', () => { weekOffset = 0; renderActiveTab(); });
+    body.querySelector('#schedRefreshProgBtn').addEventListener('click', async () => {
+      await refreshClassProgressOnly();
+      renderActiveTab();
+      ctx.toast?.('已同步各班最新课件页码进度');
+    });
+    body.querySelector('#schedQuickAddCourse').addEventListener('click', () => openCourseEditorModal({ mode: 'regular', dayOfWeek: 1, startPeriod: 2 }));
+    body.querySelector('#schedQuickTempAdd').addEventListener('click', () => openCourseEditorModal({ mode: 'temp', dateStr: todayStr, startPeriod: 2 }));
+
+    body.querySelectorAll('[data-empty-period]').forEach((td) => {
+      td.addEventListener('click', () => {
+        openCourseEditorModal({
+          mode: 'regular',
+          dateStr: td.dataset.emptyDate,
+          dayOfWeek: Number(td.dataset.emptyDow) || 1,
+          startPeriod: Number(td.dataset.emptyPeriod) || 1
+        });
+      });
+    });
+
+    body.querySelectorAll('.sched-course-card').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const dIdx = Number(card.dataset.dayIdx);
+        const sUid = card.dataset.sessionUid;
+        const session = week.days[dIdx]?.sessions.find((it) => it.uid === sUid);
+        if (session) openSessionActionModal(session);
+      });
+    });
+  }
+
+  // ------------------------------------------------------------ 课程添加/编辑子弹窗
+  function openCourseEditorModal({ mode = 'regular', existingCourse = null, dateStr = formatDateYmd(new Date()), dayOfWeek = 1, startPeriod = 2 } = {}) {
+    const bell = activeBellOf(schedule);
+    const isEdit = Boolean(existingCourse);
+    let curMode = isEdit ? 'regular' : mode;
+    let selectedColor = existingCourse?.color || COURSE_COLORS[schedule.courses.length % COURSE_COLORS.length];
+
+    const shade = document.createElement('div');
+    shade.className = 'sched-submodal-shade';
+
+    const classOptions = classesList.map((c) => `<option value="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)}</option>`).join('');
+    const periodOptions = bell.periods.map((p) => `<option value="${p.index}">${esc(p.name)}（${p.start}-${p.end}）</option>`).join('');
+    const typeOptions = COURSE_TYPES.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+
+    shade.innerHTML = `
+      <div class="sched-submodal">
+        <h3>${isEdit ? '编辑常规课程' : '添加课程 / 临时加课'}</h3>
+        ${isEdit ? '' : `
+          <div class="sched-pill-group" id="ceModeGroup" style="margin-bottom:12px">
+            <button type="button" class="sched-pill${curMode === 'regular' ? ' is-active' : ''}" data-m="regular">每周常规课</button>
+            <button type="button" class="sched-pill${curMode === 'temp' ? ' is-active' : ''}" data-m="temp">仅该日临时加课 / 活动</button>
+          </div>
+        `}
+        <div class="sched-form-grid">
+          ${classesList.length ? `
+            <label class="sched-field">
+              <span>快速关联 MyClass 班级（用于提醒上节进度）</span>
+              <select id="ceClassPick"><option value="">-- 手动填写或不关联 --</option>${classOptions}</select>
+            </label>
+          ` : ''}
+          <label class="sched-field">
+            <span>班级名称 *</span>
+            <input type="text" id="ceClassName" placeholder="如：高三通选1 / 高二(3)班" value="${esc(existingCourse?.className || '')}">
+          </label>
+          <label class="sched-field">
+            <span>学科 / 事项名称</span>
+            <input type="text" id="ceSubject" placeholder="如：通用技术 / 数学 / 晚自修坐班" value="${esc(existingCourse?.subject || '')}">
+          </label>
+          <label class="sched-field">
+            <span>课程类型</span>
+            <select id="ceType">${typeOptions}</select>
+          </label>
+          <label class="sched-field">
+            <span>上课地点 / 教室</span>
+            <input type="text" id="ceLocation" placeholder="如：实验室2 / 1号楼302" value="${esc(existingCourse?.location || '')}">
+          </label>
+          <label class="sched-field" id="ceDowField">
+            <span>星期</span>
+            <select id="ceDow">${[1, 2, 3, 4, 5, 6, 7].map((d) => `<option value="${d}">${WEEKDAY_NAMES[d]}</option>`).join('')}</select>
+          </label>
+          <label class="sched-field" id="ceDateField" hidden>
+            <span>加课日期</span>
+            <input type="date" id="ceDate" value="${esc(dateStr)}">
+          </label>
+          <label class="sched-field">
+            <span>起始节次</span>
+            <select id="ceStartPeriod">${periodOptions}</select>
+          </label>
+          <label class="sched-field">
+            <span>连堂节数</span>
+            <select id="ceSpan">${[1, 2, 3, 4].map((n) => `<option value="${n}">${n === 1 ? '1 节（单节）' : `${n} 节连堂`}</option>`).join('')}</select>
+          </label>
+          <label class="sched-field" id="ceWeekTypeField">
+            <span>单双周</span>
+            <select id="ceWeekType">
+              <option value="all">每周都上</option>
+              <option value="odd">仅单周</option>
+              <option value="even">仅双周</option>
+            </select>
+          </label>
+          <label class="sched-field" id="ceStartWeekField">
+            <span>起始周</span>
+            <input type="number" id="ceStartWeek" min="1" max="36" value="${existingCourse?.startWeek || 1}">
+          </label>
+          <label class="sched-field" id="ceEndWeekField">
+            <span>结束周</span>
+            <input type="number" id="ceEndWeek" min="1" max="36" value="${existingCourse?.endWeek || schedule.term.totalWeeks}">
+          </label>
+        </div>
+        <label class="sched-field" style="margin-top:10px">
+          <span>课前备注（提醒时会一同显示）</span>
+          <input type="text" id="ceNote" placeholder="如：带实验器材 / 讲12月月考卷" value="${esc(existingCourse?.note || '')}">
+        </label>
+        <div class="sched-field" style="margin-top:10px">
+          <span>色块颜色</span>
+          <div class="sched-color-row" id="ceColors">
+            ${COURSE_COLORS.map((col) => `<button type="button" class="sched-color-dot${col === selectedColor ? ' is-active' : ''}" data-col="${col}" style="background:${col}" aria-label="${col}"></button>`).join('')}
+          </div>
+        </div>
+        <label class="sched-check-row" style="margin-top:8px">
+          <span>本课程开启课前通知提醒</span>
+          <input type="checkbox" id="ceRemind" ${existingCourse?.remindEnabled !== false ? 'checked' : ''}>
+        </label>
+        <div class="sched-submodal-actions">
+          ${isEdit ? '<button type="button" class="sched-btn sched-btn-danger" id="ceDeleteBtn" style="margin-right:auto">删除常规课</button>' : ''}
+          <button type="button" class="sched-btn" id="ceCancelBtn">取消</button>
+          <button type="button" class="sched-btn sched-btn-primary" id="ceSaveBtn">保存</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(shade);
+
+    const $m = (s) => shade.querySelector(s);
+    $m('#ceType').value = existingCourse?.type || (curMode === 'temp' ? '加课' : '正课');
+    $m('#ceDow').value = String(existingCourse?.dayOfWeek || dayOfWeek);
+    $m('#ceStartPeriod').value = String(existingCourse?.startPeriod || startPeriod);
+    $m('#ceSpan').value = String(existingCourse?.span || 1);
+    $m('#ceWeekType').value = existingCourse?.weekType || 'all';
+    if ($m('#ceClassPick') && existingCourse?.classId) {
+      $m('#ceClassPick').value = existingCourse.classId;
+    }
+
+    const syncModeFields = () => {
+      const isTemp = curMode === 'temp';
+      $m('#ceDowField').hidden = isTemp;
+      $m('#ceDateField').hidden = !isTemp;
+      $m('#ceWeekTypeField').hidden = isTemp;
+      $m('#ceStartWeekField').hidden = isTemp;
+      $m('#ceEndWeekField').hidden = isTemp;
+    };
+    syncModeFields();
+
+    $m('#ceModeGroup')?.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-m]');
+      if (!b) return;
+      curMode = b.dataset.m;
+      $m('#ceModeGroup').querySelectorAll('button').forEach((x) => x.classList.toggle('is-active', x === b));
+      syncModeFields();
+    });
+
+    $m('#ceClassPick')?.addEventListener('change', (e) => {
+      const opt = e.target.selectedOptions?.[0];
+      if (opt && opt.value) {
+        $m('#ceClassName').value = opt.dataset.name || opt.textContent;
+      }
+    });
+
+    $m('#ceColors').addEventListener('click', (e) => {
+      const dot = e.target.closest('button[data-col]');
+      if (!dot) return;
+      selectedColor = dot.dataset.col;
+      $m('#ceColors').querySelectorAll('button').forEach((x) => x.classList.toggle('is-active', x === dot));
+    });
+
+    const closeSub = () => shade.remove();
+    $m('#ceCancelBtn').addEventListener('click', closeSub);
+    shade.addEventListener('click', (e) => { if (e.target === shade) closeSub(); });
+
+    $m('#ceDeleteBtn')?.addEventListener('click', () => {
+      schedule.courses = schedule.courses.filter((c) => c.id !== existingCourse.id);
+      closeSub();
+      persistSchedule('已删除常规课程');
+    });
+
+    $m('#ceSaveBtn').addEventListener('click', () => {
+      const className = $m('#ceClassName').value.trim();
+      const subject = $m('#ceSubject').value.trim();
+      if (!className && !subject) {
+        ctx.toast?.('请至少填写班级名称或学科/事项名称', { warn: true });
+        return;
+      }
+      const pickedClassId = $m('#ceClassPick')?.value || (existingCourse?.className === className ? (existingCourse?.classId || '') : '');
+      const matchedCls = !pickedClassId ? classesList.find((c) => c.name === className) : null;
+      const finalClassId = pickedClassId || matchedCls?.id || '';
+
+      if (curMode === 'temp') {
+        const dt = $m('#ceDate').value;
+        if (!parseDateYmd(dt)) { ctx.toast?.('请选择有效日期', { warn: true }); return; }
+        schedule.sessionOverrides.push({
+          id: uid('add'),
+          date: dt,
+          action: 'add',
+          targetCourseId: '',
+          classId: finalClassId,
+          className,
+          subject,
+          type: $m('#ceType').value || '加课',
+          location: $m('#ceLocation').value.trim(),
+          startPeriod: Number($m('#ceStartPeriod').value) || 1,
+          span: Number($m('#ceSpan').value) || 1,
+          color: selectedColor,
+          note: $m('#ceNote').value.trim(),
+          sourceHint: '临时加课',
+          remindEnabled: $m('#ceRemind').checked
+        });
+        closeSub();
+        persistSchedule('已添加临时加课，并已同步课前提醒与桌面小工具');
+      } else {
+        const sw = Math.max(1, Number($m('#ceStartWeek').value) || 1);
+        const ew = Math.max(sw, Number($m('#ceEndWeek').value) || schedule.term.totalWeeks);
+        const payload = {
+          id: existingCourse?.id || uid('course'),
+          classId: finalClassId,
+          className,
+          subject,
+          type: $m('#ceType').value || '正课',
+          location: $m('#ceLocation').value.trim(),
+          dayOfWeek: Number($m('#ceDow').value) || 1,
+          startPeriod: Number($m('#ceStartPeriod').value) || 1,
+          span: Number($m('#ceSpan').value) || 1,
+          weekType: $m('#ceWeekType').value || 'all',
+          startWeek: sw,
+          endWeek: ew,
+          color: selectedColor,
+          note: $m('#ceNote').value.trim(),
+          remindEnabled: $m('#ceRemind').checked
+        };
+        if (isEdit) {
+          schedule.courses = schedule.courses.map((c) => (c.id === existingCourse.id ? payload : c));
+        } else {
+          schedule.courses.push(payload);
+        }
+        closeSub();
+        persistSchedule(isEdit ? '已更新常规课程' : '已添加常规课程');
+      }
+    });
+  }
+
+  // ------------------------------------------------------------ 点击课程操作卡片（含一键调课 / 停课 / 查看上节进度）
+  function openSessionActionModal(session) {
+    const bell = activeBellOf(schedule);
+    const prog = lookupClassProgress(classProgress, session.classId, session.className);
+    const progText = prog ? formatProgressSummary(prog) : '暂无该班课件播放记录';
+    const shade = document.createElement('div');
+    shade.className = 'sched-submodal-shade';
+    shade.innerHTML = `
+      <div class="sched-submodal">
+        <h3>${esc(session.className || session.subject || session.type)}</h3>
+        <div class="sched-card" style="margin-bottom:12px">
+          <div><strong>时间：</strong>${esc(session.dateStr)} · ${esc(session.periodLabel)}${session.span > 1 ? `等${session.span}节` : ''}（${esc(session.start)}-${esc(session.end)}）</div>
+          ${session.subject ? `<div><strong>学科/类型：</strong>${esc(session.subject)}（${esc(session.type)}）</div>` : ''}
+          ${session.location ? `<div><strong>地点：</strong>${esc(session.location)}</div>` : ''}
+          ${session.sourceHint ? `<div><strong>来源：</strong>${esc(session.sourceHint)}</div>` : ''}
+          ${session.note ? `<div><strong>备注：</strong>${esc(session.note)}</div>` : ''}
+          <div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(148,163,184,.16);color:#7dd3fc">
+            <strong>上节课进度：</strong>${esc(progText)}
+          </div>
+        </div>
+
+        <div class="sched-card" id="saReschedBox" hidden>
+          <h3 style="font-size:14px">临时调课到新日期/节次</h3>
+          <div class="sched-form-grid">
+            <label class="sched-field">
+              <span>调到哪一天</span>
+              <input type="date" id="saNewDate" value="${esc(session.dateStr)}">
+            </label>
+            <label class="sched-field">
+              <span>调到第几节</span>
+              <select id="saNewPeriod">${bell.periods.map((p) => `<option value="${p.index}">${esc(p.name)}（${p.start}）</option>`).join('')}</select>
+            </label>
+            <label class="sched-field">
+              <span>新教室（可不变）</span>
+              <input type="text" id="saNewLoc" value="${esc(session.location || '')}">
+            </label>
+            <label class="sched-field">
+              <span>调课备注</span>
+              <input type="text" id="saNewNote" value="${esc(session.note || '')}" placeholder="如：与物理老师对调">
+            </label>
+          </div>
+          <div class="sched-submodal-actions">
+            <button type="button" class="sched-btn sched-btn-primary" id="saConfirmResched">确认调课</button>
+          </div>
+        </div>
+
+        <div class="sched-row" style="gap:8px">
+          <button type="button" class="sched-btn sched-btn-primary" id="saOpenReschedBtn">临时调课到别的时间</button>
+          ${session.isTempAdd
+            ? '<button type="button" class="sched-btn sched-btn-danger" id="saRemoveTempBtn">撤销本次临时加课</button>'
+            : '<button type="button" class="sched-btn sched-btn-danger" id="saCancelOnceBtn">仅取消本次课（停课/被借走）</button>'}
+          ${session.courseId ? '<button type="button" class="sched-btn" id="saEditRegularBtn">编辑常规课</button>' : ''}
+          <button type="button" class="sched-btn" id="saCloseBtn" style="margin-left:auto">关闭</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(shade);
+    const $s = (q) => shade.querySelector(q);
+    $s('#saNewPeriod').value = String(session.startPeriod);
+    const closeSub = () => shade.remove();
+    $s('#saCloseBtn').addEventListener('click', closeSub);
+    shade.addEventListener('click', (e) => { if (e.target === shade) closeSub(); });
+
+    $s('#saOpenReschedBtn').addEventListener('click', () => {
+      $s('#saReschedBox').hidden = false;
+    });
+
+    $s('#saConfirmResched').addEventListener('click', () => {
+      const targetDate = $s('#saNewDate').value;
+      if (!parseDateYmd(targetDate)) { ctx.toast?.('请选择有效的调课日期', { warn: true }); return; }
+      const targetPeriod = Number($s('#saNewPeriod').value) || session.startPeriod;
+      const newLoc = $s('#saNewLoc').value.trim();
+      const newNote = $s('#saNewNote').value.trim();
+
+      // 1. 取消原时段
+      if (session.isTempAdd && session.overrideId) {
+        schedule.sessionOverrides = schedule.sessionOverrides.filter((o) => o.id !== session.overrideId);
+      } else if (session.courseId) {
+        schedule.sessionOverrides.push({
+          id: uid('cancel'),
+          date: session.dateStr,
+          action: 'cancel',
+          targetCourseId: session.courseId,
+          className: session.className,
+          subject: session.subject,
+          startPeriod: session.startPeriod,
+          span: session.span,
+          note: `已调至 ${targetDate}`
+        });
+      }
+      // 2. 在目标日期/节次新增调入课
+      schedule.sessionOverrides.push({
+        id: uid('move'),
+        date: targetDate,
+        action: 'add',
+        targetCourseId: session.courseId || '',
+        classId: session.classId || '',
+        className: session.className || '',
+        subject: session.subject || '',
+        type: '调课',
+        location: newLoc,
+        startPeriod: targetPeriod,
+        span: session.span || 1,
+        color: session.color || '#0ea5e9',
+        note: newNote,
+        sourceHint: `调自 ${session.dateStr} ${session.periodLabel}`,
+        remindEnabled: session.remindEnabled !== false
+      });
+      closeSub();
+      persistSchedule(`已调课至 ${targetDate}，原时段已自动取消提醒`);
+    });
+
+    $s('#saCancelOnceBtn')?.addEventListener('click', () => {
+      schedule.sessionOverrides.push({
+        id: uid('cancel'),
+        date: session.dateStr,
+        action: 'cancel',
+        targetCourseId: session.courseId,
+        className: session.className,
+        subject: session.subject,
+        startPeriod: session.startPeriod,
+        span: session.span,
+        note: '单次停课/调走'
+      });
+      closeSub();
+      persistSchedule(`已取消 ${session.dateStr} 该节课，当天不再提醒`);
+    });
+
+    $s('#saRemoveTempBtn')?.addEventListener('click', () => {
+      schedule.sessionOverrides = schedule.sessionOverrides.filter((o) => o.id !== session.overrideId);
+      closeSub();
+      persistSchedule('已撤销本次临时加课');
+    });
+
+    $s('#saEditRegularBtn')?.addEventListener('click', () => {
+      const regular = schedule.courses.find((c) => c.id === session.courseId);
+      closeSub();
+      if (regular) openCourseEditorModal({ existingCourse: regular });
+    });
+  }
+
+  // ------------------------------------------------------------ Tab 2: 调课 / 加课 / 放假（含法定节假日与补班）
+  function renderOverridesTab(body) {
+    const todayStr = formatDateYmd(new Date());
+    const dayItems = (schedule.dayOverrides || []).map((d) => {
+      const desc = d.type === 'holiday'
+        ? `整天放假停课${d.note ? ` · ${d.note}` : ''}`
+        : `调休补班：按${WEEKDAY_NAMES[d.asDayOfWeek] || '周一'}课表上课${d.note ? ` · ${d.note}` : ''}`;
+      return `<div class="sched-list-item">
+        <div><strong>${esc(d.date)}</strong><small>${esc(desc)}</small></div>
+        <button type="button" class="sched-btn sched-btn-danger sched-btn-sm" data-del-day="${esc(d.date)}">撤销</button>
+      </div>`;
+    }).join('') || '<p style="color:#64748b;font-size:12.5px;margin:6px 0">暂无放假或调休补班记录</p>';
+
+    const sessItems = (schedule.sessionOverrides || []).map((s) => {
+      const actText = s.action === 'cancel' ? '停课/取消' : (s.sourceHint ? `调入（${s.sourceHint}）` : '临时加课');
+      return `<div class="sched-list-item">
+        <div>
+          <strong>${esc(s.date)} · 第${s.startPeriod}节 · ${esc(s.className || s.subject || s.type)}</strong>
+          <small>${esc(actText)}${s.location ? ` · ${esc(s.location)}` : ''}${s.note ? ` · ${esc(s.note)}` : ''}</small>
+        </div>
+        <button type="button" class="sched-btn sched-btn-danger sched-btn-sm" data-del-sess="${esc(s.id)}">撤销</button>
+      </div>`;
+    }).join('') || '<p style="color:#64748b;font-size:12.5px;margin:6px 0">暂无临时加课、调课或停课记录</p>';
+
+    body.innerHTML = `
+      <div class="sched-card">
+        <h3>法定节假日 / 考试停课（支持批量日期段）</h3>
+        <div class="sched-form-grid">
+          <label class="sched-field"><span>开始日期</span><input type="date" id="ovHolStart" value="${todayStr}"></label>
+          <label class="sched-field"><span>结束日期</span><input type="date" id="ovHolEnd" value="${todayStr}"></label>
+          <label class="sched-field"><span>事由备注</span><input type="text" id="ovHolNote" placeholder="如：国庆放假 / 选考停课 / 运动会"></label>
+        </div>
+        <div class="sched-row" style="margin-top:10px">
+          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="ovAddHolidayBtn">添加放假/停课</button>
+        </div>
+      </div>
+
+      <div class="sched-card">
+        <h3>调休补班（某天按星期X课表上课）</h3>
+        <div class="sched-form-grid">
+          <label class="sched-field"><span>补班日期（如某周六/周日）</span><input type="date" id="ovWorkDate" value="${todayStr}"></label>
+          <label class="sched-field">
+            <span>当天按哪天课表上课</span>
+            <select id="ovWorkAs">${[1, 2, 3, 4, 5, 6, 7].map((d) => `<option value="${d}">${WEEKDAY_NAMES[d]}课表</option>`).join('')}</select>
+          </label>
+          <label class="sched-field"><span>备注</span><input type="text" id="ovWorkNote" placeholder="如：国庆调休补周四课"></label>
+        </div>
+        <div class="sched-row" style="margin-top:10px">
+          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="ovAddWorkdayBtn">添加调休补班</button>
+        </div>
+      </div>
+
+      <div class="sched-card">
+        <h3>已设置的放假与调休补班</h3>
+        ${dayItems}
+      </div>
+
+      <div class="sched-card">
+        <h3>临时加课 / 调课 / 单次停课记录 <button type="button" class="sched-btn sched-btn-sm" id="ovQuickTempBtn">+ 临时加课</button></h3>
+        ${sessItems}
+      </div>
+    `;
+
+    body.querySelector('#ovAddHolidayBtn').addEventListener('click', () => {
+      const s = parseDateYmd(body.querySelector('#ovHolStart').value);
+      const e = parseDateYmd(body.querySelector('#ovHolEnd').value);
+      if (!s || !e || e < s) { ctx.toast?.('请检查放假起止日期', { warn: true }); return; }
+      const days = Math.round((e - s) / 86400000) + 1;
+      if (days > 60) { ctx.toast?.('单次批量最多添加 60 天', { warn: true }); return; }
+      const note = body.querySelector('#ovHolNote').value.trim() || '放假停课';
+      const byDate = new Map((schedule.dayOverrides || []).map((d) => [d.date, d]));
+      for (let i = 0; i < days; i++) {
+        const dtStr = formatDateYmd(addDays(s, i));
+        byDate.set(dtStr, { date: dtStr, type: 'holiday', asDayOfWeek: 0, note });
+      }
+      schedule.dayOverrides = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+      persistSchedule(`已将 ${days} 天设为放假停课，期间不发上课提醒`);
+    });
+
+    body.querySelector('#ovAddWorkdayBtn').addEventListener('click', () => {
+      const dtStr = body.querySelector('#ovWorkDate').value;
+      if (!parseDateYmd(dtStr)) { ctx.toast?.('请选择有效日期', { warn: true }); return; }
+      const asDow = Number(body.querySelector('#ovWorkAs').value) || 1;
+      const note = body.querySelector('#ovWorkNote').value.trim() || `补${WEEKDAY_NAMES[asDow]}课`;
+      schedule.dayOverrides = (schedule.dayOverrides || []).filter((d) => d.date !== dtStr);
+      schedule.dayOverrides.push({ date: dtStr, type: 'workday_as', asDayOfWeek: asDow, note });
+      schedule.dayOverrides.sort((a, b) => a.date.localeCompare(b.date));
+      persistSchedule(`已设置 ${dtStr} 按${WEEKDAY_NAMES[asDow]}课表上课`);
+    });
+
+    body.querySelector('#ovQuickTempBtn').addEventListener('click', () => openCourseEditorModal({ mode: 'temp', dateStr: todayStr, startPeriod: 2 }));
+
+    body.querySelectorAll('[data-del-day]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        schedule.dayOverrides = (schedule.dayOverrides || []).filter((d) => d.date !== btn.dataset.delDay);
+        persistSchedule('已撤销该日放假/调休设置');
+      });
+    });
+    body.querySelectorAll('[data-del-sess]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        schedule.sessionOverrides = (schedule.sessionOverrides || []).filter((s) => s.id !== btn.dataset.delSess);
+        persistSchedule('已撤销该条临时调整');
+      });
+    });
+  }
+
+  // ------------------------------------------------------------ Tab 3: 作息表与学期设置
+  function renderBellsTab(body) {
+    const bell = activeBellOf(schedule);
+    const weekNo = weekNumberFor(schedule.term, new Date());
+    const periodRows = bell.periods.map((p, idx) => `
+      <div class="sched-bell-row" data-p-idx="${idx}">
+        <span style="color:#94a3b8;font-size:12px;text-align:center">#${p.index}</span>
+        <input type="text" data-pf="name" value="${esc(p.name)}" placeholder="节次名">
+        <select data-pf="group">
+          <option value="morning_study"${p.group === 'morning_study' ? ' selected' : ''}>早自修</option>
+          <option value="morning"${p.group === 'morning' ? ' selected' : ''}>上午</option>
+          <option value="afternoon"${p.group === 'afternoon' ? ' selected' : ''}>下午</option>
+          <option value="evening"${p.group === 'evening' ? ' selected' : ''}>晚自修</option>
+        </select>
+        <input type="time" data-pf="start" value="${esc(p.start)}">
+        <input type="time" data-pf="end" value="${esc(p.end)}">
+        <button type="button" class="sched-btn sched-btn-danger sched-btn-sm" data-del-period="${idx}" title="删除节次">×</button>
+      </div>
+    `).join('');
+
+    body.innerHTML = `
+      <div class="sched-card">
+        <h3>学期与起始周设置 <span style="font-size:12px;color:#38bdf8;font-weight:500">${weekNo > 0 ? `当前自动推算：第 ${weekNo} 周` : '当前尚未到开学第 1 周'}</span></h3>
+        <div class="sched-form-grid">
+          <label class="sched-field"><span>学期名称</span><input type="text" id="btTermName" value="${esc(schedule.term.name)}"></label>
+          <label class="sched-field"><span>第 1 周周一日期</span><input type="date" id="btStartMonday" value="${esc(schedule.term.startMonday)}"></label>
+          <label class="sched-field"><span>学期总周数</span><input type="number" id="btTotalWeeks" min="1" max="36" value="${schedule.term.totalWeeks}"></label>
+          <label class="sched-field">
+            <span>课表周末列显示</span>
+            <select id="btWeekendMode">
+              <option value="auto"${schedule.term.showWeekendMode === 'auto' ? ' selected' : ''}>自动（周末有课或补班时自动展开）</option>
+              <option value="always5"${schedule.term.showWeekendMode === 'always5' ? ' selected' : ''}>固定周一至周五（5天）</option>
+              <option value="always6"${schedule.term.showWeekendMode === 'always6' ? ' selected' : ''}>固定周一至周六（6天）</option>
+              <option value="always7"${schedule.term.showWeekendMode === 'always7' ? ' selected' : ''}>固定周一至周日（7天）</option>
+            </select>
+          </label>
+        </div>
+        <div class="sched-row" style="margin-top:10px">
+          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="btSaveTermBtn">保存学期设置</button>
+        </div>
+      </div>
+
+      <div class="sched-card">
+        <h3>作息表方案（支持夏令时 / 冬令时一键切换）</h3>
+        <div class="sched-row" style="margin-bottom:10px">
+          <select id="btBellSelect" style="flex:1;min-width:180px;padding:7px 10px;border-radius:9px;border:1px solid rgba(148,163,184,.25);background:#0b1324;color:#f8fafc">
+            ${schedule.bellSchedules.map((b) => `<option value="${esc(b.id)}"${b.id === bell.id ? ' selected' : ''}>${esc(b.name)}（${b.periods.length} 节）</option>`).join('')}
+          </select>
+          <button type="button" class="sched-btn sched-btn-sm" id="btCloneBellBtn">另存新方案</button>
+          <button type="button" class="sched-btn sched-btn-sm" id="btResetZjBellsBtn">恢复浙江高中预设</button>
+        </div>
+        <label class="sched-field" style="margin-bottom:8px">
+          <span>当前作息方案名称</span>
+          <input type="text" id="btBellName" value="${esc(bell.name)}">
+        </label>
+        <div id="btPeriodRows">${periodRows}</div>
+        <div class="sched-row" style="margin-top:10px">
+          <button type="button" class="sched-btn sched-btn-sm" id="btAddPeriodBtn">+ 添加一节</button>
+          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="btSaveBellBtn" style="margin-left:auto">保存当前作息表</button>
+        </div>
+      </div>
+    `;
+
+    body.querySelector('#btSaveTermBtn').addEventListener('click', () => {
+      schedule.term = {
+        name: body.querySelector('#btTermName').value.trim() || '新学期',
+        startMonday: body.querySelector('#btStartMonday').value || schedule.term.startMonday,
+        totalWeeks: Math.max(1, Math.min(36, Number(body.querySelector('#btTotalWeeks').value) || 22)),
+        showWeekendMode: body.querySelector('#btWeekendMode').value || 'auto'
+      };
+      persistSchedule('已保存学期起始周设置');
+    });
+
+    body.querySelector('#btBellSelect').addEventListener('change', (e) => {
+      schedule.activeBellId = e.target.value;
+      persistSchedule('已切换作息方案，课前提醒与小工具时间已同步更新');
+    });
+
+    body.querySelector('#btCloneBellBtn').addEventListener('click', () => {
+      const name = window.prompt('请输入新作息方案名称（如：高三晚自修加强版）：', `${bell.name}-自定义`);
+      if (!name || !name.trim()) return;
+      const copy = {
+        id: uid('bell'),
+        name: name.trim(),
+        periods: bell.periods.map((p) => ({ ...p }))
+      };
+      schedule.bellSchedules.push(copy);
+      schedule.activeBellId = copy.id;
+      persistSchedule(`已创建并切换至「${copy.name}」`);
+    });
+
+    body.querySelector('#btResetZjBellsBtn').addEventListener('click', () => {
+      if (!window.confirm('确定恢复为浙江高中常规夏令时/冬令时默认作息表吗？')) return;
+      const presets = defaultZhejiangBells();
+      schedule.bellSchedules = presets;
+      schedule.activeBellId = presets[0].id;
+      persistSchedule('已恢复浙江高中默认夏/冬令时作息表');
+    });
+
+    const readEditedPeriods = () => {
+      const rows = [...body.querySelectorAll('#btPeriodRows .sched-bell-row')];
+      return rows.map((row, idx) => ({
+        index: idx + 1,
+        name: row.querySelector('[data-pf="name"]').value.trim() || `第${idx + 1}节`,
+        group: row.querySelector('[data-pf="group"]').value || 'morning',
+        start: row.querySelector('[data-pf="start"]').value || '08:00',
+        end: row.querySelector('[data-pf="end"]').value || '08:40'
+      }));
+    };
+
+    body.querySelector('#btAddPeriodBtn').addEventListener('click', () => {
+      const list = readEditedPeriods();
+      const nextIdx = list.length + 1;
+      list.push({ index: nextIdx, name: `第${nextIdx}节`, group: nextIdx >= 10 ? 'evening' : 'afternoon', start: '21:30', end: '22:10' });
+      bell.periods = list;
+      renderActiveTab();
+    });
+
+    body.querySelectorAll('[data-del-period]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const list = readEditedPeriods();
+        if (list.length <= 1) { ctx.toast?.('至少保留 1 个节次', { warn: true }); return; }
+        list.splice(Number(btn.dataset.delPeriod), 1);
+        bell.periods = list.map((p, i) => ({ ...p, index: i + 1 }));
+        renderActiveTab();
+      });
+    });
+
+    body.querySelector('#btSaveBellBtn').addEventListener('click', () => {
+      bell.name = body.querySelector('#btBellName').value.trim() || bell.name;
+      bell.periods = readEditedPeriods();
+      persistSchedule('作息表已保存，上课提醒时间已自动重新计算');
+    });
+  }
+
+  // ------------------------------------------------------------ Tab 4: 提醒设置与桌面小工具
+  function renderReminderTab(body) {
+    const rem = schedule.reminder;
+    const isAndroid = Boolean(window.MyClassNative?.saveSchedule);
+    const perm = isAndroid ? getNativePermStatus() : null;
+
+    const permHtml = isAndroid && perm ? `
+      <div class="sched-card">
+        <h3>安卓手机权限体检与防杀后台</h3>
+        <div class="sched-check-row">
+          <div>
+            <strong>通知显示权限</strong>
+            <div style="font-size:12px;color:#94a3b8">Android 13+ 必须开启，否则无法弹出课前提醒横幅</div>
+          </div>
+          <div class="sched-row">
+            <span class="sched-perm-badge ${perm.notifications ? 'sched-perm-ok' : 'sched-perm-warn'}">${perm.notifications ? '已开启' : '未开启'}</span>
+            ${perm.notifications ? '' : '<button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="rmReqNotifBtn">去开启</button>'}
+          </div>
+        </div>
+        <div class="sched-check-row">
+          <div>
+            <strong>精确闹钟权限</strong>
+            <div style="font-size:12px;color:#94a3b8">保证锁屏与息屏待机时依然一秒不差准时提醒</div>
+          </div>
+          <div class="sched-row">
+            <span class="sched-perm-badge ${perm.exactAlarm ? 'sched-perm-ok' : 'sched-perm-warn'}">${perm.exactAlarm ? '已开启' : '建议开启'}</span>
+            <button type="button" class="sched-btn sched-btn-sm" id="rmExactAlarmBtn">设置</button>
+          </div>
+        </div>
+        <div class="sched-check-row">
+          <div>
+            <strong>后台省电白名单（小米/华为/OPPO/vivo 必看）</strong>
+            <div style="font-size:12px;color:#94a3b8">关闭对 MyClass 的省电限制并允许自启动，防止系统清理后台</div>
+          </div>
+          <div class="sched-row">
+            <span class="sched-perm-badge ${perm.batteryUnrestricted ? 'sched-perm-ok' : 'sched-perm-warn'}">${perm.batteryUnrestricted ? '无限制' : '建议关闭限制'}</span>
+            <button type="button" class="sched-btn sched-btn-sm" id="rmBatteryBtn">去设置</button>
+          </div>
+        </div>
+        <div class="sched-row" style="margin-top:10px">
+          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="rmTestNotifBtn">立即发送测试提醒</button>
+          <button type="button" class="sched-btn sched-btn-sm" id="rmChannelBtn">自定义系统铃声/横幅</button>
+        </div>
+      </div>
+
+      <div class="sched-card">
+        <h3>手机桌面小工具（本周课表 & 今日课程）</h3>
+        <p style="margin:0 0 10px;font-size:12.5px;color:#94a3b8">
+          在手机桌面直接看本周完整课表（支持上下周切换、自动展开周末与调休补班），或看今日下节课倒计时与该班上节课件剩余页数。
+        </p>
+        <div class="sched-row">
+          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="rmPinWeekBtn">添加「本周课表」小工具${perm.weekWidgetCount ? `（桌面已有 ${perm.weekWidgetCount} 个）` : ''}</button>
+          <button type="button" class="sched-btn sched-btn-sm" id="rmPinTodayBtn">添加「今日课程与进度」小工具${perm.todayWidgetCount ? `（桌面已有 ${perm.todayWidgetCount} 个）` : ''}</button>
+        </div>
+        <p style="margin:8px 0 0;font-size:11.5px;color:#64748b">若部分品牌桌面未弹出添加确认窗，也可长按手机桌面空白处 →「添加小工具」→ 找到 MyClass 拖到桌面。</p>
+      </div>
+    ` : `
+      <div class="sched-card">
+        <h3>安卓 App 原生提醒与桌面小工具</h3>
+        <p style="margin:0;font-size:12.5px;color:#94a3b8">你当前在网页端编辑课表，保存后会自动同步到云端；在安卓新版 MyClass App 中登录同一账号即可自动启用离线精准上课提醒与桌面课表小工具。</p>
+      </div>
+    `;
+
+    body.innerHTML = `
+      <div class="sched-card">
+        <h3>课前提醒策略</h3>
+        <label class="sched-check-row">
+          <span>开启上课前自动提醒</span>
+          <input type="checkbox" id="rmEnabled" ${rem.enabled ? 'checked' : ''}>
+        </label>
+        <div class="sched-check-row">
+          <span>提前提醒时间（分钟）</span>
+          <div class="sched-pill-group" id="rmLeadPills">
+            ${[5, 10, 15, 20, 30].map((m) => `<button type="button" class="sched-pill${rem.leadMinutes === m ? ' is-active' : ''}" data-lead="${m}">${m}分钟</button>`).join('')}
+          </div>
+        </div>
+        <label class="sched-check-row">
+          <span>开启二次提醒（例如走班前 15 分钟提醒一次，5 分钟前再提醒一次）</span>
+          <input type="checkbox" id="rmSecondEnabled" ${rem.secondReminderEnabled ? 'checked' : ''}>
+        </label>
+        <div class="sched-check-row" id="rmSecondRow"${rem.secondReminderEnabled ? '' : ' hidden'}>
+          <span>二次提醒提前分钟数</span>
+          <input type="number" id="rmSecondMin" min="1" max="30" value="${rem.secondLeadMinutes}" style="width:86px;padding:6px 8px;border-radius:8px;border:1px solid rgba(148,163,184,.25);background:#0b1324;color:#f8fafc">
+        </div>
+        <label class="sched-check-row">
+          <div>
+            <strong>提醒附带该班上节课课件进度</strong>
+            <div style="font-size:12px;color:#94a3b8">自动告知老师上节课该班上了哪个课件、第几页、还剩几页</div>
+          </div>
+          <input type="checkbox" id="rmShowProgress" ${rem.showLastProgress ? 'checked' : ''}>
+        </label>
+        <label class="sched-check-row">
+          <span>提醒早自修</span>
+          <input type="checkbox" id="rmMorning" ${rem.includeMorningStudy ? 'checked' : ''}>
+        </label>
+        <label class="sched-check-row">
+          <span>提醒晚自修坐班/晚课</span>
+          <input type="checkbox" id="rmEvening" ${rem.includeEveningStudy ? 'checked' : ''}>
+        </label>
+        <label class="sched-check-row">
+          <div>
+            <strong>静音震动模式（推荐在校期间使用）</strong>
+            <div style="font-size:12px;color:#94a3b8">仅弹出顶部横幅与轻震动，不响铃避免课堂尴尬</div>
+          </div>
+          <input type="checkbox" id="rmSilent" ${rem.silentMode ? 'checked' : ''}>
+        </label>
+      </div>
+      ${permHtml}
+    `;
+
+    const saveRem = (msg = '提醒设置已保存') => {
+      schedule.reminder = {
+        ...schedule.reminder,
+        enabled: body.querySelector('#rmEnabled').checked,
+        secondReminderEnabled: body.querySelector('#rmSecondEnabled').checked,
+        secondLeadMinutes: Math.max(1, Math.min(30, Number(body.querySelector('#rmSecondMin').value) || 5)),
+        showLastProgress: body.querySelector('#rmShowProgress').checked,
+        includeMorningStudy: body.querySelector('#rmMorning').checked,
+        includeEveningStudy: body.querySelector('#rmEvening').checked,
+        silentMode: body.querySelector('#rmSilent').checked
+      };
+      persistSchedule(msg);
+    };
+
+    body.querySelector('#rmLeadPills').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-lead]');
+      if (!btn) return;
+      schedule.reminder.leadMinutes = Number(btn.dataset.lead) || 10;
+      saveRem(`已设为提前 ${schedule.reminder.leadMinutes} 分钟提醒`);
+    });
+    ['#rmEnabled', '#rmSecondEnabled', '#rmSecondMin', '#rmShowProgress', '#rmMorning', '#rmEvening', '#rmSilent'].forEach((sel) => {
+      body.querySelector(sel)?.addEventListener('change', () => saveRem());
+    });
+
+    if (isAndroid) {
+      body.querySelector('#rmReqNotifBtn')?.addEventListener('click', () => window.MyClassNative.requestNotificationPermission());
+      body.querySelector('#rmExactAlarmBtn')?.addEventListener('click', () => window.MyClassNative.openExactAlarmSettings());
+      body.querySelector('#rmBatteryBtn')?.addEventListener('click', () => window.MyClassNative.openBatteryOptimizationSettings());
+      body.querySelector('#rmChannelBtn')?.addEventListener('click', () => window.MyClassNative.openNotificationChannelSettings());
+      body.querySelector('#rmTestNotifBtn')?.addEventListener('click', () => {
+        const ok = window.MyClassNative.testClassReminder();
+        if (ok) ctx.toast?.('已发送测试提醒，请查看手机通知栏');
+        else ctx.toast?.('请先开启通知权限后再测试提醒', { warn: true });
+      });
+      body.querySelector('#rmPinWeekBtn')?.addEventListener('click', () => {
+        const ok = window.MyClassNative.pinWeekScheduleWidget();
+        ctx.toast?.(ok ? '请在系统弹窗中确认添加到桌面' : '请长按手机桌面空白处 → 添加小工具 → 选择 MyClass 本周课表');
+      });
+      body.querySelector('#rmPinTodayBtn')?.addEventListener('click', () => {
+        const ok = window.MyClassNative.pinTodayScheduleWidget();
+        ctx.toast?.(ok ? '请在系统弹窗中确认添加到桌面' : '请长按手机桌面空白处 → 添加小工具 → 选择 MyClass 今日课程');
+      });
+    }
+  }
+
+  return {
+    open,
+    close,
+    isOpen: () => Boolean(overlay),
+    syncFromServer,
+    refreshClassProgressOnly,
+    updateSettingsCardSummary,
+    onNativePermissionChanged: () => { if (overlay && activeTab === 'reminder') renderActiveTab(); }
+  };
+}

@@ -23,6 +23,7 @@ const { preparePdfForPublish } = require('./pdfDecrypt');
 const { createCoursewareAdjustments } = require('./coursewareAdjustments');
 const { expandAnimations, PROFILE: ANIMATION_PROFILE, STATIC_PROFILE } = require('./expandAnimations');
 const { createClassStore } = require('./classStore');
+const { createScheduleStore } = require('./scheduleStore');
 const { createUsageStore, chinaDay } = require('./usageStore');
 const { createGuestAccounts } = require('./guestAccounts');
 const { createFontStore } = require('./fontStore');
@@ -191,6 +192,7 @@ const INACTIVE_USER_DELETE_DAYS = Number(process.env.INACTIVE_USER_DELETE_DAYS |
 const usersPath = path.join(dataDir, 'users.json');
 const { readUsers, writeUsers } = require('./userStore').createUserStore(usersPath);
 const classStore = createClassStore(path.join(dataDir, 'classes.json'));
+const scheduleStore = createScheduleStore(path.join(dataDir, 'schedules.json'));
 const usageStore = createUsageStore(path.join(dataDir, 'usage'));
 usageStore.initialize().catch(error => console.error('Usage statistics unavailable:', error.message));
 function recordUsage(user, metric, details) {
@@ -304,6 +306,7 @@ const guestAccounts = createGuestAccounts({ readUsers, writeUsers,
     }
     await coursewareStore.removeOwner(id);
     await classStore.removeOwner(id);
+    await scheduleStore.removeOwner(id);
   }
 });
 guestAccounts.ready.catch(error => console.error('Temporary account recovery failed:', error.message));
@@ -806,6 +809,7 @@ app.delete(`${PATH_PREFIX}/api/admin/users/:id`, requireAuth, requireAdmin, asyn
     if (index === -1) { res.status(404).json({ error: '用户不存在' }); return; }
     const removed = users.splice(index, 1)[0];
     await classStore.removeOwner(removed.id);
+    await scheduleStore.removeOwner(removed.id);
     await writeUsers(users);
 
     res.json({ ok: true });
@@ -816,6 +820,27 @@ app.delete(`${PATH_PREFIX}/api/admin/users/:id`, requireAuth, requireAdmin, asyn
 app.get(`${PATH_PREFIX}/api/classes`, requireAuth, async (req, res, next) => {
   try { res.set('Cache-Control', 'no-store').json({ items: await classStore.list(req.user.id) }); }
   catch (error) { next(error); }
+});
+
+// 教师上课日历、作息表、临时调课与提醒配置（按教师账号隔离持久化）
+app.get(`${PATH_PREFIX}/api/schedule`, requireAuth, async (req, res, next) => {
+  try {
+    const schedule = await scheduleStore.get(req.user.id);
+    res.set('Cache-Control', 'no-store').json({ schedule });
+  } catch (error) { next(error); }
+});
+app.put(`${PATH_PREFIX}/api/schedule`, requireAuth, async (req, res, next) => {
+  try {
+    const payload = req.body?.schedule && typeof req.body.schedule === 'object' ? req.body.schedule : req.body;
+    const schedule = await scheduleStore.save(req.user.id, payload);
+    res.set('Cache-Control', 'no-store').json({ schedule });
+  } catch (error) { next(error); }
+});
+app.get(`${PATH_PREFIX}/api/schedule/class-progress`, requireAuth, async (req, res, next) => {
+  try {
+    const progress = await scheduleStore.latestProgressByClass(req.user.id, { coursewareStore, classStore });
+    res.set('Cache-Control', 'no-store').json(progress);
+  } catch (error) { next(error); }
 });
 app.post(`${PATH_PREFIX}/api/classes`, requireAuth, async (req, res, next) => {
   try { res.status(201).json({ item: await classStore.create(req.user.id, req.body) }); }
