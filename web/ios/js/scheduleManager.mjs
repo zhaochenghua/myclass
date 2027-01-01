@@ -289,7 +289,13 @@ export function createScheduleManager(ctx) {
       updateAllNowLines();
     }, 30000);
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') updateAllNowLines();
+      if (document.visibilityState === 'visible') {
+        updateAllNowLines();
+        if (overlay && activeTab === 'reminder') renderActiveTab();
+      }
+    });
+    window.addEventListener('focus', () => {
+      if (overlay && activeTab === 'reminder') renderActiveTab();
     });
     window.addEventListener('resize', () => updateAllNowLines());
   }
@@ -2151,7 +2157,7 @@ export function createScheduleManager(ctx) {
 
     const permHtml = isAndroid && perm ? `
       <div class="sched-card">
-        <h3>安卓手机权限体检与防杀后台</h3>
+        <h3>安卓手机权限体检与防杀后台 <button type="button" class="sched-btn sched-btn-sm" id="rmRecheckPermBtn">重新检测</button></h3>
         <div class="sched-check-row">
           <div>
             <strong>通知显示权限</strong>
@@ -2314,6 +2320,16 @@ export function createScheduleManager(ctx) {
     });
 
     if (isAndroid) {
+      ensureNowLineTicker();
+      body.querySelector('#rmRecheckPermBtn')?.addEventListener('click', () => {
+        renderActiveTab();
+        const latest = getNativePermStatus();
+        if (latest?.notifications && latest?.exactAlarm && latest?.batteryUnrestricted) {
+          ctx.toast?.('全部 3 项关键权限均已就绪！');
+        } else {
+          ctx.toast?.('已重新检测权限状态');
+        }
+      });
       body.querySelector('#rmReqNotifBtn')?.addEventListener('click', () => window.MyClassNative.requestNotificationPermission());
       body.querySelector('#rmExactAlarmBtn')?.addEventListener('click', () => window.MyClassNative.openExactAlarmSettings());
       body.querySelector('#rmBatteryBtn')?.addEventListener('click', () => window.MyClassNative.openBatteryOptimizationSettings());
