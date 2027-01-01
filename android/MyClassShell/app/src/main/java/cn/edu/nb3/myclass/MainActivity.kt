@@ -231,6 +231,18 @@ class MainActivity : ComponentActivity() {
         webView?.onResume()
         // 从后台回到前台（例如从校外回到校内，或从校内回到校外）：自动复测，优先切回校内。
         recheckServerIfNeeded(force = false)
+        // 从系统设置返回后，主动同步最新通知/精确闹钟/省电白名单状态并按新权限重排闹钟
+        if (currentHostTrusted) {
+            main.postDelayed({
+                if (currentHostTrusted) {
+                    emit("schedulePermissionChanged", JSONObject(getReminderPermissionStatusJson()))
+                }
+            }, 250L)
+        }
+        if (pendingSchedulePermReturn) {
+            pendingSchedulePermReturn = false
+            cn.edu.nb3.myclass.schedule.ClassAlarmScheduler.rescheduleAll(this)
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -508,6 +520,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Volatile private var currentHostTrusted = false
+    private var pendingSchedulePermReturn = false
 
     private fun shellClient() = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -1023,6 +1036,7 @@ class MainActivity : ComponentActivity() {
     }
 
     fun openExactAlarmSettings() {
+        pendingSchedulePermReturn = true
         val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
                 data = Uri.parse("package:$packageName")
@@ -1037,9 +1051,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @SuppressLint("BatteryLife")
     fun openBatteryOptimizationSettings() {
-        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        runCatching { startActivity(intent) }.onFailure {
+        pendingSchedulePermReturn = true
+        // 优先直接弹系统一键白名单确认窗（允许后立即变为无限制），部分定制系统不支持时再回退到列表页
+        val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:$packageName")
+        }
+        val openedDirect = runCatching { startActivity(direct); true }.getOrDefault(false)
+        if (openedDirect) return
+        val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        runCatching { startActivity(fallback) }.onFailure {
             runCatching {
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
             }
