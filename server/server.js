@@ -527,6 +527,10 @@ app.post(`${PATH_PREFIX}/api/auth/guest/end`, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+function normalizeUiTheme(value) {
+  return value === 'light' ? 'light' : 'dark';
+}
+
 // -- 认证接口 --
 app.post(`${PATH_PREFIX}/api/auth/register`, async (req, res, next) => {
   try {
@@ -556,12 +560,13 @@ app.post(`${PATH_PREFIX}/api/auth/register`, async (req, res, next) => {
       passwordHash: hashPassword(password),
       token: crypto.randomBytes(32).toString('hex'),
       role: 'user',
+      theme: 'dark',
       createdAt: now,
       lastLoginAt: now
     };
     users.push(user);
     await writeUsers(users);
-    res.json({ token: user.token, username: user.username, role: user.role });
+    res.json({ token: user.token, username: user.username, role: user.role, theme: normalizeUiTheme(user.theme) });
   } catch (error) {
     next(error);
   }
@@ -588,16 +593,43 @@ app.post(`${PATH_PREFIX}/api/auth/login`, async (req, res, next) => {
     user.lastLoginAt = new Date().toISOString();
     await writeUsers(users);
     const role = user.role || (user.username === 'admin' ? 'admin' : 'user');
+    const theme = normalizeUiTheme(user.theme);
     recordUsage(user, 'logins');
-    res.json({ token: user.token, username: user.username, role });
+    res.json({ token: user.token, username: user.username, role, theme });
   } catch (error) {
     next(error);
   }
 });
 
 app.get(`${PATH_PREFIX}/api/auth/me`, requireAuth, async (req, res) => {
-  res.set('Cache-Control', 'no-store').json({ id: req.user.id, username: req.user.username, role: req.user.role,
-    temporary: req.user.temporary === true });
+  res.set('Cache-Control', 'no-store').json({
+    id: req.user.id,
+    username: req.user.username,
+    role: req.user.role,
+    theme: normalizeUiTheme(req.user.theme),
+    temporary: req.user.temporary === true
+  });
+});
+
+// 保存当前教师的全局界面主题偏好（dark / light），跨手机端与后台管理页面同步生效
+app.put(`${PATH_PREFIX}/api/auth/theme`, requireAuth, async (req, res, next) => {
+  try {
+    const raw = req.body?.theme;
+    if (raw !== 'dark' && raw !== 'light') {
+      res.status(400).json({ error: '无效的主题参数，仅支持 dark 或 light' });
+      return;
+    }
+    if (req.user.temporary) {
+      res.json({ ok: true, theme: raw });
+      return;
+    }
+    const users = await readUsers();
+    const user = users.find((u) => u.id === req.user.id);
+    if (!user) { res.status(404).json({ error: '用户不存在' }); return; }
+    user.theme = raw;
+    await writeUsers(users);
+    res.json({ ok: true, theme: raw });
+  } catch (error) { next(error); }
 });
 
 // 修改自己的密码（需验证旧密码）
@@ -2294,7 +2326,7 @@ async function requireAuth(req, res, next) {
     if (!release) return res.status(401).json({ error: '临时课堂已结束，请重新扫码' });
     res.once('finish', release);
     res.once('close', release);
-    if (req.path.startsWith(`${PATH_PREFIX}/api/auth/`) && !req.path.endsWith('/me')) {
+    if (req.path.startsWith(`${PATH_PREFIX}/api/auth/`) && !req.path.endsWith('/me') && !req.path.endsWith('/theme')) {
       return res.status(403).json({ error: '临时账户不支持修改账号，请使用正式账户登录' });
     }
   } else {
