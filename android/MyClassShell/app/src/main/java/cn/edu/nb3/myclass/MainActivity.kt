@@ -1087,13 +1087,19 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         val mgr = AppWidgetManager.getInstance(this)
         if (!mgr.isRequestPinAppWidgetSupported) return false
-        val cls = when (kind) {
-            "week" -> cn.edu.nb3.myclass.schedule.WeekTimetableWidgetProvider::class.java
-            "compact_week" -> cn.edu.nb3.myclass.schedule.CompactWeekWidgetProvider::class.java
-            "next" -> cn.edu.nb3.myclass.schedule.NextClassWidgetProvider::class.java
-            else -> cn.edu.nb3.myclass.schedule.TodayScheduleWidgetProvider::class.java
+        val (cls, previewRes) = when (kind) {
+            "week" -> cn.edu.nb3.myclass.schedule.WeekTimetableWidgetProvider::class.java to R.layout.preview_widget_week_schedule
+            "compact_week" -> cn.edu.nb3.myclass.schedule.CompactWeekWidgetProvider::class.java to R.layout.preview_widget_compact_week
+            "next" -> cn.edu.nb3.myclass.schedule.NextClassWidgetProvider::class.java to R.layout.preview_widget_next_class
+            else -> cn.edu.nb3.myclass.schedule.TodayScheduleWidgetProvider::class.java to R.layout.preview_widget_today_schedule
         }
-        return runCatching { mgr.requestPinAppWidget(ComponentName(this, cls), null, null) }.getOrDefault(false)
+        val extras = Bundle().apply {
+            putParcelable(
+                AppWidgetManager.EXTRA_APPWIDGET_PREVIEW,
+                android.widget.RemoteViews(packageName, previewRes)
+            )
+        }
+        return runCatching { mgr.requestPinAppWidget(ComponentName(this, cls), extras, null) }.getOrDefault(false)
     }
 
     companion object {

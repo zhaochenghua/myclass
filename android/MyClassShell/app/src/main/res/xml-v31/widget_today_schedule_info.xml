@@ -2,6 +2,7 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_today_schedule_desc"
     android:initialLayout="@layout/widget_today_schedule"
+    android:previewImage="@drawable/preview_img_today_schedule"
     android:previewLayout="@layout/preview_widget_today_schedule"
     android:minWidth="250dp"
     android:minHeight="110dp"
