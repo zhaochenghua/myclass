@@ -113,11 +113,48 @@ const CSS_TEXT = `
 .sched-submodal h3{margin:0 0 12px;font-size:16px;color:#f8fafc}
 .sched-submodal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap}
 .sched-bell-row{display:grid;grid-template-columns:46px 1fr 94px 86px 86px 34px;gap:6px;align-items:center;margin-top:6px}
+.sched-inline-board{margin-top:10px;display:flex;flex-direction:column;gap:10px}
+.sched-inline-board:empty{display:none;margin-top:0}
+.sched-inline-today-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:#94a3b8;font-weight:600}
+.sched-inline-today-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+.sched-inline-session{position:relative;display:flex;flex-direction:column;gap:3px;padding:8px 10px 8px 12px;border-radius:11px;background:rgba(15,23,42,.72);border:1px solid rgba(148,163,184,.18);cursor:pointer;transition:border-color .15s,background .15s;overflow:hidden;text-align:left;color:#f8fafc;font:inherit}
+.sched-inline-session:hover{border-color:rgba(56,189,248,.5);background:rgba(15,23,42,.9)}
+.sched-inline-session.is-highlight{border-color:rgba(56,189,248,.65);background:rgba(14,165,233,.13)}
+.sched-inline-session.is-done{opacity:.62}
+.sched-inline-session-bar{position:absolute;left:0;top:6px;bottom:6px;width:3.5px;border-radius:999px}
+.sched-inline-session-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;color:#94a3b8}
+.sched-inline-session-title{font-size:13.5px;font-weight:700;color:#f8fafc;line-height:1.25}
+.sched-inline-session-prog{font-size:11.5px;color:#7dd3fc;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sched-inline-pill{display:inline-block;padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:700;background:rgba(56,189,248,.2);color:#38bdf8}
+.sched-inline-pill.is-now{background:rgba(16,185,129,.22);color:#34d399}
+.sched-inline-pill.is-add{background:rgba(234,88,12,.26);color:#fdba74}
+.sched-inline-pill.is-mod{background:rgba(225,29,72,.26);color:#fda4af}
+.sched-inline-weekbar{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.sched-inline-grid-wrap{overflow-x:auto;border:1px solid rgba(148,163,184,.18);border-radius:12px;background:rgba(7,13,26,.78);-webkit-overflow-scrolling:touch}
+.sched-inline-grid{width:100%;min-width:340px;border-collapse:collapse;table-layout:fixed}
+.sched-inline-grid th,.sched-inline-grid td{border:1px solid rgba(148,163,184,.1);padding:2px;vertical-align:top}
+.sched-inline-grid th{background:rgba(17,28,51,.85);text-align:center;padding:5px 2px;font-size:11.5px;color:#cbd5e1;font-weight:600}
+.sched-inline-grid th.is-today{background:rgba(14,165,233,.24);color:#38bdf8}
+.sched-inline-grid th.is-holiday{background:rgba(157,23,77,.2);color:#f9a8d4}
+.sched-inline-grid th small{display:block;font-size:10px;color:#64748b;font-weight:400;margin-top:1px}
+.sched-inline-grid th.is-today small{color:#bae6fd}
+.sched-inline-time{width:44px;text-align:center;background:rgba(15,23,42,.85);vertical-align:middle!important;padding:3px 1px!important}
+.sched-inline-time b{display:block;font-size:11px;color:#cbd5e1;line-height:1.15}
+.sched-inline-time span{display:block;font-size:9.5px;color:#64748b;line-height:1.15}
+.sched-inline-slot{height:40px;cursor:pointer}
+.sched-inline-slot:hover{background:rgba(56,189,248,.08)}
+.sched-inline-slot.is-today{background:rgba(14,165,233,.09)}
+.sched-inline-card{height:100%;min-height:36px;border-radius:7px;padding:3px 4px 3px 6px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;position:relative;overflow:hidden;border:1px solid rgba(255,255,255,.16);color:#f8fafc}
+.sched-inline-card-bar{position:absolute;left:0;top:3px;bottom:3px;width:3px;border-radius:999px}
+.sched-inline-card-name{font-size:11px;font-weight:700;line-height:1.2;word-break:break-all}
+.sched-inline-card-sub{font-size:9.5px;color:#cbd5e1;line-height:1.15;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:640px){
   .sched-overlay{padding:0}
   .sched-modal{border-radius:0;max-height:100vh}
   .sched-bell-row{grid-template-columns:36px 1fr 82px 74px 74px 30px;gap:4px}
   .sched-bell-row input,.sched-bell-row select{padding:6px 4px;font-size:12px}
+  .sched-inline-today-list{grid-template-columns:1fr}
+  .sched-inline-time{width:38px}
 }
 `;
 
@@ -136,6 +173,8 @@ export function createScheduleManager(ctx) {
   let overlay = null;
   let activeTab = 'week'; // week | ai | overrides | bells | reminder
   let weekOffset = 0;
+  let inlineWeekOffset = 0;
+  let inlineGridExpanded = true;
   let aiImportDraftText = '';
   let aiParsedPreview = null; // { rawPayload, normalized, classRows: [{ rawName, matchedClassId, renameToClass }], importMode }
   let classColorMemory = loadClassColorMemory();
@@ -360,7 +399,240 @@ export function createScheduleManager(ctx) {
     } catch { /* 离线时已保存在本机与原生闹钟中 */ }
   }
 
+  function renderInlineSettingsBoard(today) {
+    const board = document.getElementById('settingsScheduleBoard');
+    if (!board) return;
+    const hasAnyData = (schedule.courses?.length || 0) > 0 || (schedule.sessionOverrides?.length || 0) > 0;
+    if (!hasAnyData) {
+      board.innerHTML = '';
+      return;
+    }
+
+    const todayStr = formatDateYmd(today);
+    const nowHm = `${String(today.getHours()).padStart(2, '0')}:${String(today.getMinutes()).padStart(2, '0')}`;
+    const todayRes = resolveDay(schedule, today);
+    let focusDay = todayRes;
+    let focusHeading = `今日课程（${today.getMonth() + 1}/${today.getDate()} ${WEEKDAY_NAMES[todayRes.dayOfWeek]}）`;
+    if (todayRes.isHoliday && !todayRes.sessions.length) {
+      focusHeading = `今日${todayRes.holidayNote}（${today.getMonth() + 1}/${today.getDate()}）`;
+    }
+    if (!todayRes.sessions.length && schedule.courses.length) {
+      for (let d = 1; d <= 7; d += 1) {
+        const cand = resolveDay(schedule, addDays(today, d));
+        if (cand.sessions.length) {
+          focusDay = cand;
+          const dayTag = d === 1 ? '明天' : `${cand.date.getMonth() + 1}/${cand.date.getDate()} ${WEEKDAY_NAMES[cand.dayOfWeek]}`;
+          const extra = cand.workdayAsDayOfWeek ? ` · 补${WEEKDAY_NAMES[cand.workdayAsDayOfWeek]}` : '';
+          focusHeading = `近期排课：${dayTag}${extra}（共 ${cand.sessions.length} 节）`;
+          break;
+        }
+      }
+    } else if (todayRes.sessions.length) {
+      const extra = todayRes.workdayAsDayOfWeek ? ` · 补${WEEKDAY_NAMES[todayRes.workdayAsDayOfWeek]}` : '';
+      focusHeading = `今日课程（${today.getMonth() + 1}/${today.getDate()} ${WEEKDAY_NAMES[todayRes.dayOfWeek]}${extra} · 共 ${todayRes.sessions.length} 节）`;
+    }
+
+    const activeUid = focusDay.dateStr === todayStr
+      ? (focusDay.sessions.find((s) => nowHm >= s.start && nowHm <= s.end)?.uid || '')
+      : '';
+    const nextUid = focusDay.dateStr === todayStr
+      ? (focusDay.sessions.find((s) => nowHm < s.start)?.uid || '')
+      : (focusDay.sessions[0]?.uid || '');
+
+    const todayCardsHtml = focusDay.sessions.length ? `
+      <div>
+        <div class="sched-inline-today-head">
+          <span>${esc(focusHeading)}</span>
+          <span style="font-weight:400;color:#64748b">点击课程可查看进度或调课</span>
+        </div>
+        <div class="sched-inline-today-list" style="margin-top:6px">
+          ${focusDay.sessions.map((s) => {
+            const isNow = s.uid === activeUid;
+            const isNext = !isNow && s.uid === nextUid && focusDay.dateStr === todayStr;
+            const isDone = focusDay.dateStr === todayStr && nowHm > s.end;
+            const prog = lookupClassProgress(classProgress, s.classId, s.className);
+            const pillHtml = isNow
+              ? '<span class="sched-inline-pill is-now">上课中</span>'
+              : (isNext ? '<span class="sched-inline-pill">下节</span>'
+                : (s.badge === '加' ? '<span class="sched-inline-pill is-add">加课</span>'
+                  : (s.badge === '调' ? '<span class="sched-inline-pill is-mod">调课</span>' : '')));
+            const meta = [s.location, s.subject && s.subject !== s.className ? s.subject : ''].filter(Boolean).join(' · ');
+            return `
+              <button type="button" class="sched-inline-session${isNow || isNext ? ' is-highlight' : ''}${isDone ? ' is-done' : ''}" data-inline-focus-uid="${esc(s.uid)}">
+                <span class="sched-inline-session-bar" style="background:${esc(s.color)}"></span>
+                <div class="sched-inline-session-top">
+                  <span>${esc(s.periodLabel)} · ${esc(s.start)}-${esc(s.end)}</span>
+                  ${pillHtml}
+                </div>
+                <div class="sched-inline-session-title">${esc(s.className || s.subject || s.type)}${meta ? ` <span style="font-weight:400;font-size:11.5px;color:#94a3b8">${esc(meta)}</span>` : ''}</div>
+                ${prog ? `<div class="sched-inline-session-prog">上节：${esc(formatProgressSummary(prog))}</div>` : ''}
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    ` : '';
+
+    const week = resolveWeek(schedule, inlineWeekOffset, today);
+    const outOfTerm = schedule.courses.length > 0 && (week.weekNumber < 1 || week.weekNumber > schedule.term.totalWeeks);
+    const outBannerHtml = outOfTerm ? `
+      <div class="sched-banner" style="margin-bottom:0;background:rgba(120,53,15,.42);border-color:rgba(245,158,11,.55)">
+        <div class="sched-banner-main">
+          <div class="sched-banner-title" style="color:#fbbf24">当前第 ${week.weekNumber} 周超出学期范围（${esc(schedule.term.startMonday)} 起 ${schedule.term.totalWeeks} 周）</div>
+          <div class="sched-banner-sub">已录入的 ${schedule.courses.length} 节常规课因此未显示。</div>
+        </div>
+        <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="inlineFixTermBtn">把本周设为第 1 周</button>
+      </div>
+    ` : '';
+
+    const dayCount = week.visibleDayCount;
+    const allPeriods = week.bellSchedule.periods;
+    const usedSet = new Set();
+    for (let d = 0; d < dayCount; d += 1) {
+      for (const s of week.days[d].sessions) {
+        for (let k = 0; k < s.span; k += 1) usedSet.add(s.startPeriod + k);
+      }
+    }
+    const maxUsed = usedSet.size ? Math.max(...usedSet) : 0;
+    const optRe = /作业|收整|时段|早读|自修|辅导|答疑|预备/;
+    const visiblePeriods = allPeriods.filter((p) => {
+      if (usedSet.has(p.index)) return true;
+      if (p.group === 'morning_study') return false;
+      if (p.group === 'evening') return p.index <= maxUsed;
+      if (optRe.test(p.name)) return false;
+      return true;
+    });
+    const periods = visiblePeriods.length ? visiblePeriods : allPeriods;
+
+    const occupied = Array.from({ length: dayCount }, () => new Set());
+    const sessionAt = Array.from({ length: dayCount }, () => new Map());
+    for (let d = 0; d < dayCount; d += 1) {
+      for (const s of week.days[d].sessions) {
+        if (!sessionAt[d].has(s.startPeriod)) {
+          sessionAt[d].set(s.startPeriod, s);
+          for (let k = 1; k < s.span; k += 1) occupied[d].add(s.startPeriod + k);
+        }
+      }
+    }
+
+    const headCols = week.days.slice(0, dayCount).map((d) => {
+      const isToday = d.dateStr === todayStr;
+      const tag = d.isHoliday
+        ? `休`
+        : (d.workdayAsDayOfWeek ? `补${WEEKDAY_SHORT[d.workdayAsDayOfWeek]}` : `${d.date.getMonth() + 1}/${d.date.getDate()}`);
+      return `<th class="${isToday ? 'is-today' : ''}${d.isHoliday ? ' is-holiday' : ''}">周${WEEKDAY_SHORT[d.dayOfWeek]}<small>${esc(tag)}</small></th>`;
+    }).join('');
+
+    let prevGroup = '';
+    const rowsHtml = periods.map((p, rowIdx) => {
+      const sepClass = prevGroup && prevGroup !== p.group ? ' class="sched-group-sep"' : '';
+      prevGroup = p.group;
+      const cells = [];
+      for (let d = 0; d < dayCount; d += 1) {
+        if (occupied[d].has(p.index)) continue;
+        const dayObj = week.days[d];
+        const s = sessionAt[d].get(p.index);
+        if (s) {
+          let rowSpan = 1;
+          for (let k = 1; k < s.span; k += 1) {
+            if (periods[rowIdx + k] && periods[rowIdx + k].index === p.index + k) rowSpan += 1;
+          }
+          const diffTime = s.start !== p.start ? s.start : '';
+          const subText = [diffTime, s.location].filter(Boolean).join(' ');
+          cells.push(`
+            <td rowspan="${rowSpan}" class="sched-inline-slot${dayObj.dateStr === todayStr ? ' is-today' : ''}">
+              <div class="sched-inline-card" style="background:${esc(s.color)}2e;border-color:${esc(s.color)}66" data-inline-uid="${esc(s.uid)}" data-inline-day="${d}">
+                <span class="sched-inline-card-bar" style="background:${esc(s.color)}"></span>
+                ${s.badge ? `<span class="sched-badge${s.badge === '加' ? ' sched-badge-add' : (s.badge === '调' ? ' sched-badge-mod' : '')}">${esc(s.badge)}</span>` : ''}
+                <div class="sched-inline-card-name">${esc(s.className || s.subject || s.type)}</div>
+                ${subText ? `<div class="sched-inline-card-sub" style="${diffTime ? `color:${esc(s.color)};font-weight:700` : ''}">${esc(subText)}</div>` : ''}
+              </div>
+            </td>
+          `);
+        } else {
+          cells.push(`<td class="sched-inline-slot${dayObj.dateStr === todayStr ? ' is-today' : ''}" data-inline-empty-date="${esc(dayObj.dateStr)}" data-inline-empty-dow="${dayObj.dayOfWeek}" data-inline-empty-period="${p.index}"></td>`);
+        }
+      }
+      const shortName = p.name.startsWith('时段')
+        ? `时${p.name.slice(2, 4)}`
+        : p.name.replace(/^第/, '').replace(/节$/, '').slice(0, 3);
+      return `<tr${sepClass}><td class="sched-inline-time"><b>${esc(shortName)}</b><span>${esc(p.start)}</span></td>${cells.join('')}</tr>`;
+    }).join('');
+
+    const startD = week.weekStartMonday;
+    const endD = addDays(startD, dayCount - 1);
+    const weekTitle = week.weekNumber <= 0
+      ? `未开学`
+      : `第 ${week.weekNumber} 周${inlineWeekOffset === 0 ? '（本周）' : ''}`;
+
+    board.innerHTML = `
+      ${outBannerHtml}
+      ${todayCardsHtml}
+      <div>
+        <div class="sched-inline-weekbar">
+          <div class="sched-weeknav">
+            <button type="button" class="sched-btn sched-btn-sm" id="inlinePrevWeek" aria-label="上周">‹</button>
+            <button type="button" class="sched-btn sched-btn-sm" id="inlineThisWeek">${esc(weekTitle)} · ${startD.getMonth() + 1}/${startD.getDate()}-${endD.getMonth() + 1}/${endD.getDate()}</button>
+            <button type="button" class="sched-btn sched-btn-sm" id="inlineNextWeek" aria-label="下周">›</button>
+          </div>
+          <button type="button" class="sched-btn sched-btn-sm" id="inlineToggleGrid">${inlineGridExpanded ? '收起周课表' : '展开周课表'}</button>
+        </div>
+        ${inlineGridExpanded ? `
+          <div class="sched-inline-grid-wrap" style="margin-top:6px">
+            <table class="sched-inline-grid">
+              <thead><tr><th style="width:44px">节</th>${headCols}</tr></thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        ` : ''}
+      </div>
+    `;
+
+    board.querySelector('#inlineFixTermBtn')?.addEventListener('click', () => {
+      const thisMon = formatDateYmd(getMondayOf(new Date()));
+      schedule.term = {
+        ...schedule.term,
+        startMonday: thisMon,
+        name: `${new Date().getFullYear()}学年学期`
+      };
+      inlineWeekOffset = 0;
+      weekOffset = 0;
+      persistSchedule(`已将本周（${thisMon}）设为第 1 周，课表已立即显示！`);
+    });
+    board.querySelector('#inlinePrevWeek')?.addEventListener('click', () => { inlineWeekOffset -= 1; renderInlineSettingsBoard(new Date()); });
+    board.querySelector('#inlineNextWeek')?.addEventListener('click', () => { inlineWeekOffset += 1; renderInlineSettingsBoard(new Date()); });
+    board.querySelector('#inlineThisWeek')?.addEventListener('click', () => { inlineWeekOffset = 0; renderInlineSettingsBoard(new Date()); });
+    board.querySelector('#inlineToggleGrid')?.addEventListener('click', () => { inlineGridExpanded = !inlineGridExpanded; renderInlineSettingsBoard(new Date()); });
+
+    board.querySelectorAll('[data-inline-focus-uid]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const s = focusDay.sessions.find((it) => it.uid === btn.dataset.inlineFocusUid);
+        if (s) { ensureStyles(); openSessionActionModal(s); }
+      });
+    });
+    board.querySelectorAll('[data-inline-uid]').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const dIdx = Number(card.dataset.inlineDay);
+        const s = week.days[dIdx]?.sessions.find((it) => it.uid === card.dataset.inlineUid);
+        if (s) { ensureStyles(); openSessionActionModal(s); }
+      });
+    });
+    board.querySelectorAll('[data-inline-empty-period]').forEach((td) => {
+      td.addEventListener('click', () => {
+        ensureStyles();
+        openCourseEditorModal({
+          mode: 'regular',
+          dateStr: td.dataset.inlineEmptyDate,
+          dayOfWeek: Number(td.dataset.inlineEmptyDow) || 1,
+          startPeriod: Number(td.dataset.inlineEmptyPeriod) || 1
+        });
+      });
+    });
+  }
+
   function updateSettingsCardSummary() {
+    ensureStyles();
     const summaryEl = document.getElementById('settingsScheduleSummary');
     const nextEl = document.getElementById('settingsScheduleNext');
     const remBtn = document.getElementById('settingsOpenScheduleReminder');
@@ -403,6 +675,7 @@ export function createScheduleManager(ctx) {
         nextEl.textContent = '今日暂无排课（点击「打开上课日历」或「AI 导入课表」快速建课）';
       }
     }
+    renderInlineSettingsBoard(today);
   }
 
   function getNativePermStatus() {
