@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_widget_card"
+    android:background="@drawable/bg_widget_card_light"
     android:orientation="vertical"
     android:padding="10dp">
 
@@ -16,8 +16,8 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="今日课程 · 第18周 · 3节课"
-            android:textColor="#F8FAFC"
+            android:text="今日课程 · 第18周 · 3节"
+            android:textColor="#0F172A"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -30,7 +30,7 @@
             android:paddingEnd="8dp"
             android:paddingBottom="2dp"
             android:text="10分钟后"
-            android:textColor="#38BDF8"
+            android:textColor="#2563EB"
             android:textSize="9.5sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -39,7 +39,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:background="@drawable/bg_widget_item_highlight_dark"
+        android:background="@drawable/bg_widget_item_highlight_light"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:padding="8dp">
@@ -53,7 +53,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="11:15"
-                android:textColor="#38BDF8"
+                android:textColor="#2563EB"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
@@ -61,7 +61,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="第4节"
-                android:textColor="#94A3B8"
+                android:textColor="#64748B"
                 android:textSize="8.5sp" />
         </LinearLayout>
 
@@ -76,7 +76,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="高二通选1 · 2803"
-                android:textColor="#F8FAFC"
+                android:textColor="#0F172A"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
 
@@ -84,7 +84,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="上节：《555综合电路》第8/25页，余17页"
-                android:textColor="#7DD3FC"
+                android:textColor="#2563EB"
                 android:textSize="9sp" />
         </LinearLayout>
     </LinearLayout>
@@ -93,7 +93,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:background="@drawable/bg_widget_item_dark"
+        android:background="@drawable/bg_widget_item_light"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:padding="8dp">
@@ -107,7 +107,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="13:20"
-                android:textColor="#E2E8F0"
+                android:textColor="#0F172A"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
@@ -115,7 +115,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="第5节"
-                android:textColor="#94A3B8"
+                android:textColor="#64748B"
                 android:textSize="8.5sp" />
         </LinearLayout>
 
@@ -130,7 +130,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="高三通选1 · 2701"
-                android:textColor="#F8FAFC"
+                android:textColor="#0F172A"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
 
@@ -138,7 +138,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="上下滑动可查看全天课程进度"
-                android:textColor="#94A3B8"
+                android:textColor="#64748B"
                 android:textSize="9sp" />
         </LinearLayout>
     </LinearLayout>

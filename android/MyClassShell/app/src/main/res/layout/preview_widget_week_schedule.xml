@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_widget_card"
+    android:background="@drawable/bg_widget_card_light"
     android:orientation="vertical"
     android:padding="10dp">
 
@@ -15,10 +15,10 @@
         <TextView
             android:layout_width="24dp"
             android:layout_height="22dp"
-            android:background="@drawable/bg_widget_btn"
+            android:background="@drawable/bg_widget_btn_light"
             android:gravity="center"
             android:text="‹"
-            android:textColor="#F1F5F9"
+            android:textColor="#1E293B"
             android:textSize="14sp" />
 
         <TextView
@@ -26,18 +26,18 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:gravity="center"
-            android:text="第18周 · 本周完整课表"
-            android:textColor="#F8FAFC"
+            android:text="第18周 · 本周课表"
+            android:textColor="#0F172A"
             android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
             android:layout_width="24dp"
             android:layout_height="22dp"
-            android:background="@drawable/bg_widget_btn"
+            android:background="@drawable/bg_widget_btn_light"
             android:gravity="center"
             android:text="›"
-            android:textColor="#F1F5F9"
+            android:textColor="#1E293B"
             android:textSize="14sp" />
     </LinearLayout>
 
@@ -53,7 +53,7 @@
             android:layout_height="match_parent"
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
-            android:background="@drawable/bg_widget_item_dark"
+            android:background="@drawable/bg_widget_item_light"
             android:orientation="vertical"
             android:padding="4dp">
 
@@ -62,18 +62,18 @@
                 android:layout_height="wrap_content"
                 android:gravity="center"
                 android:text="周一"
-                android:textColor="#94A3B8"
+                android:textColor="#64748B"
                 android:textSize="9.5sp" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="36dp"
-                android:background="#3B3B82F6"
+                android:background="#243B82F6"
                 android:gravity="center"
                 android:padding="4dp"
                 android:text="高三\n通选1"
-                android:textColor="#F8FAFC"
+                android:textColor="#0F172A"
                 android:textSize="9.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -83,7 +83,7 @@
             android:layout_height="match_parent"
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
-            android:background="@drawable/bg_widget_item_highlight_dark"
+            android:background="@drawable/bg_widget_item_highlight_light"
             android:orientation="vertical"
             android:padding="4dp">
 
@@ -92,7 +92,7 @@
                 android:layout_height="wrap_content"
                 android:gravity="center"
                 android:text="周二"
-                android:textColor="#38BDF8"
+                android:textColor="#2563EB"
                 android:textSize="9.5sp"
                 android:textStyle="bold" />
 
@@ -100,11 +100,11 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
-                android:background="#3B14B8A6"
+                android:background="#2414B8A6"
                 android:gravity="center"
                 android:padding="4dp"
                 android:text="高二\n通选1"
-                android:textColor="#F8FAFC"
+                android:textColor="#0F172A"
                 android:textSize="9.5sp"
                 android:textStyle="bold" />
 
@@ -112,11 +112,11 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:background="#3BF59E0B"
+                android:background="#24F59E0B"
                 android:gravity="center"
                 android:padding="4dp"
                 android:text="高三\n通选1"
-                android:textColor="#F8FAFC"
+                android:textColor="#0F172A"
                 android:textSize="9.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -126,7 +126,7 @@
             android:layout_height="match_parent"
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
-            android:background="@drawable/bg_widget_item_dark"
+            android:background="@drawable/bg_widget_item_light"
             android:orientation="vertical"
             android:padding="4dp">
 
@@ -135,18 +135,18 @@
                 android:layout_height="wrap_content"
                 android:gravity="center"
                 android:text="周三"
-                android:textColor="#94A3B8"
+                android:textColor="#64748B"
                 android:textSize="9.5sp" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:background="#3BEC4899"
+                android:background="#24EC4899"
                 android:gravity="center"
                 android:padding="4dp"
                 android:text="高二\n2806"
-                android:textColor="#F8FAFC"
+                android:textColor="#0F172A"
                 android:textSize="9.5sp"
                 android:textStyle="bold" />
 
@@ -154,11 +154,11 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="24dp"
-                android:background="#3B0EA5E9"
+                android:background="#240EA5E9"
                 android:gravity="center"
                 android:padding="4dp"
                 android:text="高二\n2804"
-                android:textColor="#F8FAFC"
+                android:textColor="#0F172A"
                 android:textSize="9.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -168,7 +168,7 @@
             android:layout_height="match_parent"
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
-            android:background="@drawable/bg_widget_item_dark"
+            android:background="@drawable/bg_widget_item_light"
             android:orientation="vertical"
             android:padding="4dp">
 
@@ -177,18 +177,18 @@
                 android:layout_height="wrap_content"
                 android:gravity="center"
                 android:text="周四"
-                android:textColor="#94A3B8"
+                android:textColor="#64748B"
                 android:textSize="9.5sp" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:background="#3B10B981"
+                android:background="#2410B981"
                 android:gravity="center"
                 android:padding="4dp"
                 android:text="高三\n通选1"
-                android:textColor="#F8FAFC"
+                android:textColor="#0F172A"
                 android:textSize="9.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -197,7 +197,7 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:background="@drawable/bg_widget_item_dark"
+            android:background="@drawable/bg_widget_item_light"
             android:orientation="vertical"
             android:padding="4dp">
 
@@ -206,18 +206,18 @@
                 android:layout_height="wrap_content"
                 android:gravity="center"
                 android:text="周五"
-                android:textColor="#94A3B8"
+                android:textColor="#64748B"
                 android:textSize="9.5sp" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="48dp"
-                android:background="#3B3B82F6"
+                android:background="#243B82F6"
                 android:gravity="center"
                 android:padding="4dp"
                 android:text="高二\n2804"
-                android:textColor="#F8FAFC"
+                android:textColor="#0F172A"
                 android:textSize="9.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
