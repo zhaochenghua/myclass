@@ -52,7 +52,6 @@ class TodayScheduleWidgetProvider : AppWidgetProvider() {
             val now = LocalTime.now()
             val day = ScheduleEngine.resolveDay(schedule, today)
             val pal = WidgetStyle.resolvePalette(context)
-            val bgRes = WidgetStyle.cardBackgroundRes(context)
             val btnRes = WidgetStyle.btnBackgroundRes(context)
 
             val dateTitle = "${today.monthValue}月${today.dayOfMonth}日 ${ScheduleEngine.weekdayLabel(day.dayOfWeek)}"
@@ -86,8 +85,9 @@ class TodayScheduleWidgetProvider : AppWidgetProvider() {
             }
 
             for (appWidgetId in appWidgetIds) {
+                val (wDp, hDp) = WidgetStyle.resolveWidgetSizeDp(context, mgr.getAppWidgetOptions(appWidgetId), 330, 165)
                 val views = RemoteViews(context.packageName, R.layout.widget_today_schedule)
-                views.setInt(R.id.widgetTodayRoot, "setBackgroundResource", bgRes)
+                views.setImageViewBitmap(R.id.widgetTodayBg, WidgetStyle.renderCardBackgroundBitmap(context, wDp, hDp, pal))
                 views.setInt(R.id.widgetTodayRefresh, "setBackgroundResource", btnRes)
                 views.setTextColor(R.id.widgetTodayTitle, pal.headerText)
                 views.setTextColor(R.id.widgetTodayRefresh, pal.accent)
@@ -97,8 +97,6 @@ class TodayScheduleWidgetProvider : AppWidgetProvider() {
                 views.setInt(R.id.widgetTodayStatusPill, "setBackgroundResource", pillBg)
                 views.setTextColor(R.id.widgetTodayStatusPill, pillColor)
 
-                val emptyBg = if (pal.isLight) R.drawable.bg_widget_item_light else R.drawable.bg_widget_item_dark
-                views.setInt(R.id.widgetTodayEmpty, "setBackgroundResource", emptyBg)
                 views.setTextColor(R.id.widgetTodayEmpty, pal.textSecondary)
                 views.setTextViewText(R.id.widgetTodayEmpty, emptyText)
 

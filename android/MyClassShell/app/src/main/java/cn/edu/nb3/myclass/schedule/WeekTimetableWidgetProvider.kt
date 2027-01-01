@@ -62,7 +62,6 @@ class WeekTimetableWidgetProvider : AppWidgetProvider() {
             val schedule = ScheduleStore.load(context)
             val today = LocalDate.now()
             val pal = WidgetStyle.resolvePalette(context)
-            val bgRes = WidgetStyle.cardBackgroundRes(context)
             val btnRes = WidgetStyle.btnBackgroundRes(context)
 
             for (appWidgetId in appWidgetIds) {
@@ -85,7 +84,7 @@ class WeekTimetableWidgetProvider : AppWidgetProvider() {
                 val views = WidgetStyle.buildAdaptiveRemoteViews(context, mgr, appWidgetId, defaultW = 330, defaultH = 330) { wDp, hDp ->
                     val bodyHeightDp = (hDp - 42).coerceAtLeast(120)
                     RemoteViews(context.packageName, R.layout.widget_week_schedule).apply {
-                        setInt(R.id.widgetWeekRoot, "setBackgroundResource", bgRes)
+                        setImageViewBitmap(R.id.widgetWeekBg, WidgetStyle.renderCardBackgroundBitmap(context, wDp, hDp, pal))
                         setInt(R.id.widgetWeekPrev, "setBackgroundResource", btnRes)
                         setInt(R.id.widgetWeekNext, "setBackgroundResource", btnRes)
                         setInt(R.id.widgetWeekManage, "setBackgroundResource", btnRes)

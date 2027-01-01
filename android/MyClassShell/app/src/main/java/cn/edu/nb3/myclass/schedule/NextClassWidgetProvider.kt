@@ -31,7 +31,6 @@ class NextClassWidgetProvider : AppWidgetProvider() {
     companion object {
         fun updateWidgets(context: Context, mgr: AppWidgetManager, appWidgetIds: IntArray) {
             val schedule = ScheduleStore.load(context)
-            val bgRes = WidgetStyle.cardBackgroundRes(context)
 
             for (appWidgetId in appWidgetIds) {
                 val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -47,8 +46,7 @@ class NextClassWidgetProvider : AppWidgetProvider() {
 
                 val views = WidgetStyle.buildAdaptiveRemoteViews(context, mgr, appWidgetId, defaultW = 165, defaultH = 165) { wDp, hDp ->
                     RemoteViews(context.packageName, R.layout.widget_next_class).apply {
-                        setInt(R.id.widgetNextRoot, "setBackgroundResource", bgRes)
-                        val bmp = NextClassRenderer.renderBody(context, schedule, wDp, hDp, drawBg = false)
+                        val bmp = NextClassRenderer.renderBody(context, schedule, wDp, hDp, drawBg = true)
                         setImageViewBitmap(R.id.widgetNextImage, bmp)
                         setOnClickPendingIntent(R.id.widgetNextRoot, openPi)
                         setOnClickPendingIntent(R.id.widgetNextImage, openPi)

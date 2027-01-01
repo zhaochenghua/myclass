@@ -44,7 +44,7 @@ object NextClassRenderer {
         val pal = WidgetStyle.resolvePalette(context)
 
         if (drawBg) {
-            WidgetStyle.drawCardBackground(canvas, wPx.toFloat(), hPx.toFloat(), density, pal, radiusDp = 22f)
+            WidgetStyle.drawCardBackground(canvas, wPx.toFloat(), hPx.toFloat(), density, pal, radiusDp = WidgetStyle.systemCornerRadiusDp(context))
         }
 
         val today = LocalDate.now()

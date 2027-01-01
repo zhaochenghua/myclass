@@ -65,7 +65,6 @@ class CompactWeekWidgetProvider : AppWidgetProvider() {
             val schedule = ScheduleStore.load(context)
             val today = LocalDate.now()
             val pal = WidgetStyle.resolvePalette(context)
-            val bgRes = WidgetStyle.cardBackgroundRes(context)
             val btnRes = WidgetStyle.btnBackgroundRes(context)
 
             for (appWidgetId in appWidgetIds) {
@@ -97,7 +96,7 @@ class CompactWeekWidgetProvider : AppWidgetProvider() {
                 val views = WidgetStyle.buildAdaptiveRemoteViews(context, mgr, appWidgetId, defaultW = 330, defaultH = 165) { wDp, hDp ->
                     val bodyH = (hDp - 35).coerceAtLeast(82)
                     RemoteViews(context.packageName, R.layout.widget_compact_week).apply {
-                        setInt(R.id.widgetCompactRoot, "setBackgroundResource", bgRes)
+                        setImageViewBitmap(R.id.widgetCompactBg, WidgetStyle.renderCardBackgroundBitmap(context, wDp, hDp, pal))
                         setInt(R.id.widgetCompactPrev, "setBackgroundResource", btnRes)
                         setInt(R.id.widgetCompactNext, "setBackgroundResource", btnRes)
                         setTextColor(R.id.widgetCompactTitle, pal.headerText)
