@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="myclass_background">#000000</color>
+    <!-- Android 11 及以下兜底：采用温和清透浅蓝灰，Android 12+ 由 values-v31 / values-night-v31 接管壁纸取色 -->
+    <color name="widget_monet_start">#F0F6FF</color>
+    <color name="widget_monet_end">#E2ECF8</color>
+    <color name="widget_monet_border">#302563EB</color>
+    <color name="widget_monet_btn">#182563EB</color>
 </resources>

@@ -75,6 +75,7 @@ object ScheduleStore {
     fun setWidgetStyle(context: Context, theme: String, opacity: String) {
         val cleanTheme = when (theme) {
             WidgetStyle.THEME_AUTO,
+            WidgetStyle.THEME_MATERIAL_YOU,
             WidgetStyle.THEME_GLASS_DARK,
             WidgetStyle.THEME_PORCELAIN_LIGHT,
             WidgetStyle.THEME_TRANSPARENT -> theme

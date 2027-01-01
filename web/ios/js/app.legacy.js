@@ -1067,7 +1067,7 @@ html.legacy-flex-gap .app-dialog-field > * + *{margin-left:8px}
         <div class="sched-check-row" style="padding-top:4px">
           <span>卡片视觉风格</span>
           <div class="sched-pill-group" id="rmWidgetThemePills">
-            ${[["glass_dark","深空磨砂"],["porcelain_light","清透白瓷"],["transparent","极简透明"],["auto","跟随系统"]].map(([ue,ce])=>`<button type="button" class="sched-pill${(L.widgetTheme||"glass_dark")===ue?" is-active":""}" data-wtheme="${ue}">${ce}</button>`).join("")}
+            ${[["material_you","壁纸取色"],["glass_dark","深空磨砂"],["porcelain_light","清透白瓷"],["transparent","极简透明"],["auto","跟随系统"]].map(([ue,ce])=>`<button type="button" class="sched-pill${(L.widgetTheme||"glass_dark")===ue?" is-active":""}" data-wtheme="${ue}">${ce}</button>`).join("")}
           </div>
         </div>
         <div class="sched-check-row">

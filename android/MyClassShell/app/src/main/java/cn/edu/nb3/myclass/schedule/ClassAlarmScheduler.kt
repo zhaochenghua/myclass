@@ -381,6 +381,7 @@ object ClassAlarmScheduler {
         val todayIds = mgr.getAppWidgetIds(ComponentName(app, TodayScheduleWidgetProvider::class.java))
         if (todayIds.isNotEmpty()) {
             TodayScheduleWidgetProvider.updateWidgets(app, mgr, todayIds)
+            mgr.notifyAppWidgetViewDataChanged(todayIds, cn.edu.nb3.myclass.R.id.widgetTodayList)
         }
         val nextIds = mgr.getAppWidgetIds(ComponentName(app, NextClassWidgetProvider::class.java))
         if (nextIds.isNotEmpty()) {
