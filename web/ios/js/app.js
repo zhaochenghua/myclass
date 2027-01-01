@@ -40,7 +40,7 @@ import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
 import { createVideoScrubber } from './videoRemote.mjs?v=20261224-embedvid1';
 import { openImageCropper, openCoursewareSnipDialog } from './imageCropper.mjs?v=20261222-prep3';
 import { openChenjiAnswerPicker } from './chenjiAnswerPicker.mjs?v=20261226-cjfix1';
-import { createScheduleManager } from './scheduleManager.mjs?v=20270101-sched10';
+import { createScheduleManager } from './scheduleManager.mjs?v=20270101-sched11';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：
 //   auth -> home(备课 / 上课 / 设置) -> 课堂菜单 -> (live | courseware | record)
@@ -343,6 +343,11 @@ let viewerCoursewareViewport = null;
 const classroom = createClassroom(state, {
   getRecommendedClass: (list) => scheduleManager?.getRecommendedLessonClass?.(list),
   onChange: () => {
+    // 切换上课班级后，同步刷新课堂菜单的「续讲上节课件」入口与最新课件进度
+    updateMenuResumeTile();
+    if (state.token && !state.temporary) {
+      scheduleManager?.refreshClassProgressOnly?.();
+    }
     // 切换上课班级后，播放列表里的“上次进度”要换成新班级的进度；
     // 课件管理页有独立的查看班级，不跟着变。
     if (!coursewareManageMode && state.joined && state.token && state.screen === 'CoursewareList') {
@@ -807,6 +812,45 @@ function showConnect() {
   }, 120);
 }
 
+function getPendingClassResumeProgress() {
+  if (state.courseware || !state.joined || state.temporary || !state.coursewareClient) return null;
+  const classId = classroom.currentClassId();
+  const className = classroom.currentClassName();
+  if (!classId && !className) return null;
+  const prog = scheduleManager?.getClassLastProgress?.(classId, className);
+  if (!prog || (!prog.coursewareId && !prog.title && !prog.fileName)) return null;
+  if (typeof prog.remaining === 'number' && prog.remaining <= 0) return null;
+  return { ...prog, classId: classId || prog.classId || '', className: className || prog.className || '' };
+}
+
+function updateMenuResumeTile() {
+  const btn = $('menuResumeCourseware');
+  if (!btn) return;
+  const titleEl = btn.querySelector('strong');
+  const subEl = btn.querySelector('small');
+  if (state.courseware) {
+    btn.hidden = false;
+    if (titleEl) titleEl.textContent = '继续播放课件';
+    if (subEl) {
+      const pg = Number(state.courseware.page) || 1;
+      subEl.textContent = `回到大屏课件：《${state.courseware.title || '课件'}》第 ${pg} 页`;
+    }
+    return;
+  }
+  const prog = getPendingClassResumeProgress();
+  if (prog) {
+    btn.hidden = false;
+    const name = prog.title || prog.fileName || '课件';
+    const pageInfo = prog.pageCount > 0
+      ? `第 ${prog.page}/${prog.pageCount} 页${typeof prog.remaining === 'number' && prog.remaining > 0 ? `，余 ${prog.remaining} 页` : ''}`
+      : `第 ${prog.page} 页`;
+    if (titleEl) titleEl.textContent = `续讲上节课件（${prog.className || '当前班'}）`;
+    if (subEl) subEl.textContent = `《${name}》${pageInfo}`;
+    return;
+  }
+  btn.hidden = true;
+}
+
 function showMenu() {
   if (!state.joined) {
     showConnect();
@@ -817,8 +861,7 @@ function showMenu() {
   const version = displayAppVersion();
   $('menuVersion').textContent = state.temporary ? '临时使用 · 下课后清除全部资料' : `已登录：${state.username || ''}${version ? ` · v${version}` : ''}`;
   $('menuStatus').textContent = `已连接课堂 ${state.roomCode || ''}`;
-  // 课件仍在大屏播放时才给"继续播放课件"入口（上课途中临时投摄像头/图片后回到课件用）
-  $('menuResumeCourseware').hidden = !state.courseware;
+  updateMenuResumeTile();
   // 离开投屏/课件页时收起画笔，避免回到菜单后工具栏残留
   setMediaPenMode(false);
   setCoursewarePenMode(false);
@@ -834,10 +877,40 @@ function leaveCoursewareToMenu() {
   toast('课件仍在大屏播放，可从「继续播放课件」回来');
 }
 
-/** 从菜单回到课件播放页：中途可能被摄像头/图片投屏顶掉，这里按当前页重新推给大屏 */
+async function resumeClassLastCourseware(prog) {
+  if (!state.joined || !state.coursewareClient || !prog) return;
+  const token = state.token, room = state.roomCode;
+  showOverlay('正在打开上节课件...');
+  try {
+    const items = await state.coursewareClient.list(prog.classId || classroom.currentClassId());
+    if (!state.joined || state.token !== token || state.roomCode !== room) { hideOverlay(); return; }
+    const target = (Array.isArray(items) ? items : []).find((it) => (
+      (prog.coursewareId && it.id === prog.coursewareId)
+      || (prog.fileName && it.fileName === prog.fileName)
+      || (prog.title && it.title === prog.title)
+    ));
+    hideOverlay();
+    if (!target) {
+      toast('上节课件已删除或变更，已为你打开课件列表', { warn: true });
+      void loadServerCourseware({ forManage: false });
+      return;
+    }
+    await openCourseware(target, { skipResumePrompt: true, forceStartPage: prog.page || 1 });
+  } catch (error) {
+    hideOverlay();
+    toast(error?.message || '打开上节课件失败，请从「播放课件」进入', { warn: true });
+  }
+}
+
+/** 从菜单回到课件播放页：支持续讲本节暂离课件，或一键续讲当前班级上节未讲完的课件 */
 function resumeCourseware() {
   const cw = state.courseware;
   if (!cw) {
+    const prog = getPendingClassResumeProgress();
+    if (prog) {
+      void resumeClassLastCourseware(prog);
+      return;
+    }
     toast('当前没有正在播放的课件', { warn: true });
     return;
   }
@@ -1014,6 +1087,10 @@ function leaveRoom() {
   nativeShell?.stop({ notify: false });
   closeBoard();
   classroom.reset();
+  clearCourseware();
+  closeHtmlCoursewareScreen(false);
+  resetMediaCastState();
+  state.pendingCoursewareClose = false;
   state.joined = false;
   state.roomCode = null;
   state.resumeLiveAfterJoin = false;
@@ -4953,7 +5030,7 @@ function closeHtmlCoursewareScreen(notify = true) {
   if (notify) state.signaling?.send({ type: 'courseware.close' });
 }
 
-async function openCourseware(item) {
+async function openCourseware(item, { skipResumePrompt = false, forceStartPage = null } = {}) {
   if (!state.joined) {
     toast('请先连接教室端', { warn: true });
     return;
@@ -4974,7 +5051,9 @@ async function openCourseware(item) {
   const savedClass = classroom.currentClassName();
   const savedScope = savedClass ? `（${savedClass}）` : '';
   let startPage = 1;
-  if (saved > 1) {
+  if (skipResumePrompt && Number(forceStartPage) >= 1) {
+    startPage = Math.max(1, Math.floor(Number(forceStartPage)));
+  } else if (saved > 1) {
     const token = state.token, signaling = state.signaling, room = state.roomCode;
     const choice = await showAppDialog({ title: '继续上次播放？', message: `上次播放到第 ${saved} 页${savedScope}。`, confirmText: '继续播放', cancelText: '从第一页开始' });
     if (choice === null || !state.joined || state.token !== token || state.signaling !== signaling || state.roomCode !== room || classroom.currentClassName() !== savedClass) return;
@@ -10616,6 +10695,7 @@ function setupAndroidShell() {
 scheduleManager = createScheduleManager({
   getToken: () => state.token,
   getApiBase: () => state.apiBase,
+  onProgressUpdated: () => updateMenuResumeTile(),
   toast
 });
 $('settingsOpenSchedule')?.addEventListener('click', () => scheduleManager.open('week'));
