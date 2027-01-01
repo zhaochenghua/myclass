@@ -288,6 +288,24 @@ object WeekTimetableRenderer {
             }
         }
 
+        // 5. 当前时间水平进度线（仅本周且处于作息时间段前后 60 分钟内显示，随时间推移自动下移）
+        val todayColIdx = week.days.take(dayCount).indexOfFirst { it.date == today }
+        if (todayColIdx >= 0 && visiblePeriods.isNotEmpty()) {
+            drawCurrentTimeLine(
+                canvas = canvas,
+                visiblePeriods = visiblePeriods,
+                nowTime = nowTime,
+                padX = padX,
+                gridLeft = gridLeft,
+                gridRight = gridRight,
+                gridTop = gridTop,
+                rowH = rowH,
+                todayColLeft = gridLeft + todayColIdx * colW,
+                todayColRight = gridLeft + (todayColIdx + 1) * colW,
+                density = density
+            )
+        }
+
         if (totalSessionsDrawn == 0) {
             val outOfTerm = schedule.courses.isNotEmpty() &&
                 (week.weekNumber < 1 || week.weekNumber > schedule.term.totalWeeks)
@@ -299,6 +317,84 @@ object WeekTimetableRenderer {
             drawEmptyHint(canvas, wPx.toFloat(), hPx.toFloat(), density, pal, emptyMsg)
         }
         return bmp
+    }
+
+    private fun drawCurrentTimeLine(
+        canvas: Canvas,
+        visiblePeriods: List<PeriodSlot>,
+        nowTime: LocalTime,
+        padX: Float,
+        gridLeft: Float,
+        gridRight: Float,
+        gridTop: Float,
+        rowH: Float,
+        todayColLeft: Float,
+        todayColRight: Float,
+        density: Float
+    ) {
+        val slots = visiblePeriods.mapIndexedNotNull { idx, p ->
+            val st = ScheduleEngine.parseTime(p.start) ?: return@mapIndexedNotNull null
+            val et = ScheduleEngine.parseTime(p.end) ?: return@mapIndexedNotNull null
+            Triple(idx, st.hour * 60f + st.minute, et.hour * 60f + et.minute)
+        }
+        if (slots.isEmpty()) return
+
+        val nowMin = nowTime.hour * 60f + nowTime.minute + nowTime.second / 60f
+        val first = slots.first()
+        val last = slots.last()
+        var y: Float? = null
+
+        when {
+            nowMin < first.second -> if (first.second - nowMin <= 60f) y = gridTop + 1f * density
+            nowMin > last.third -> if (nowMin - last.third <= 60f) y = gridTop + visiblePeriods.size * rowH - 1f * density
+            else -> {
+                for (i in slots.indices) {
+                    val (r, st, et) = slots[i]
+                    if (nowMin >= st && nowMin <= et) {
+                        val frac = ((nowMin - st) / max(1f, et - st)).coerceIn(0f, 1f)
+                        y = gridTop + (r + frac) * rowH
+                        break
+                    }
+                    if (i + 1 < slots.size) {
+                        val next = slots[i + 1]
+                        if (nowMin > et && nowMin < next.second) {
+                            y = gridTop + (r + 1) * rowH
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        val lineY = y ?: return
+        val rose = Color.parseColor("#F43F5E")
+
+        // 整行半透明红线 + 今日列高亮红线
+        val baseLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = WidgetStyle.withAlpha(rose, 0xB8)
+            strokeWidth = 1.35f * density
+        }
+        canvas.drawLine(gridLeft, lineY, gridRight, lineY, baseLinePaint)
+
+        val todayLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = rose
+            strokeWidth = 2.0f * density
+        }
+        canvas.drawLine(todayColLeft, lineY, todayColRight, lineY, todayLinePaint)
+
+        // 今日列左侧发光圆点
+        val dotR = 3.0f * density
+        canvas.drawCircle(todayColLeft, lineY, dotR + 0.9f * density, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+        canvas.drawCircle(todayColLeft, lineY, dotR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = rose })
+
+        // 左侧时间轴紧凑时间胶囊（如 13:26）
+        val timeLabel = String.format("%02d:%02d", nowTime.hour, nowTime.minute)
+        val badgeH = 11.5f * density
+        val badgeW = (gridLeft - padX - 2f * density).coerceAtLeast(22f * density)
+        val badgeTop = (lineY - badgeH * 0.5f).coerceIn(gridTop - 4f * density, gridTop + visiblePeriods.size * rowH - badgeH)
+        val badgeRect = RectF(padX, badgeTop, padX + badgeW, badgeTop + badgeH)
+        canvas.drawRoundRect(badgeRect, badgeH * 0.5f, badgeH * 0.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = rose })
+        val tp = WidgetStyle.makePaint(Color.WHITE, 6.8f * density, bold = true, align = Paint.Align.CENTER)
+        canvas.drawText(timeLabel, badgeRect.centerX(), badgeRect.centerY() + 2.4f * density, tp)
     }
 
     private fun formatShortPeriodName(name: String): String {

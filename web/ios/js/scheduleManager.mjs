@@ -148,6 +148,10 @@ const CSS_TEXT = `
 .sched-inline-card-bar{position:absolute;left:0;top:3px;bottom:3px;width:3px;border-radius:999px}
 .sched-inline-card-name{font-size:11px;font-weight:700;line-height:1.2;word-break:break-all}
 .sched-inline-card-sub{font-size:9.5px;color:#cbd5e1;line-height:1.15;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sched-grid-stage{position:relative;min-width:100%}
+.sched-now-line{position:absolute;left:0;right:0;height:2px;background:linear-gradient(90deg,#f43f5e 0%,rgba(244,63,94,.9) 55%,rgba(244,63,94,.42) 100%);box-shadow:0 0 8px rgba(244,63,94,.65);pointer-events:none;z-index:6;transition:top .6s ease}
+.sched-now-badge{position:absolute;left:2px;top:50%;transform:translateY(-50%);padding:1px 4px;border-radius:999px;background:#f43f5e;color:#fff;font-size:9.5px;font-weight:700;line-height:1.2;letter-spacing:.2px;box-shadow:0 1px 4px rgba(0,0,0,.45);white-space:nowrap}
+.sched-now-dot{position:absolute;top:50%;width:8px;height:8px;border-radius:50%;background:#f43f5e;border:1.5px solid #fff;transform:translate(-50%,-50%);box-shadow:0 0 7px rgba(244,63,94,.9)}
 @media (max-width:640px){
   .sched-overlay{padding:0}
   .sched-modal{border-radius:0;max-height:100vh}
@@ -178,6 +182,103 @@ export function createScheduleManager(ctx) {
   let aiImportDraftText = '';
   let aiParsedPreview = null; // { rawPayload, normalized, classRows: [{ rawName, matchedClassId, renameToClass }], importMode }
   let classColorMemory = loadClassColorMemory();
+  let nowLineTimer = null;
+
+  function parseHmMin(hm) {
+    const m = String(hm || '').match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return null;
+    return Number(m[1]) * 60 + Number(m[2]);
+  }
+
+  function positionNowLineOnStage(stageEl, now = new Date()) {
+    if (!stageEl) return;
+    const line = stageEl.querySelector('.sched-now-line');
+    if (!line) return;
+    if (stageEl.dataset.hasToday !== '1') {
+      line.hidden = true;
+      return;
+    }
+    const rows = [...stageEl.querySelectorAll('tbody tr[data-p-start]')];
+    if (!rows.length) {
+      line.hidden = true;
+      return;
+    }
+    const slots = rows.map((tr) => ({
+      tr,
+      start: parseHmMin(tr.dataset.pStart),
+      end: parseHmMin(tr.dataset.pEnd),
+      top: tr.offsetTop,
+      height: tr.offsetHeight
+    })).filter((s) => s.start !== null && s.end !== null && s.height > 0);
+    if (!slots.length) {
+      line.hidden = true;
+      return;
+    }
+
+    const nowMin = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+    const first = slots[0];
+    const last = slots[slots.length - 1];
+    let y = null;
+
+    if (nowMin < first.start) {
+      if (first.start - nowMin <= 60) y = first.top + 1;
+    } else if (nowMin > last.end) {
+      if (nowMin - last.end <= 60) y = last.top + last.height - 1;
+    } else {
+      for (let i = 0; i < slots.length; i += 1) {
+        const cur = slots[i];
+        if (nowMin >= cur.start && nowMin <= cur.end) {
+          const frac = (nowMin - cur.start) / Math.max(1, cur.end - cur.start);
+          y = cur.top + frac * cur.height;
+          break;
+        }
+        const next = slots[i + 1];
+        if (next && nowMin > cur.end && nowMin < next.start) {
+          y = cur.top + cur.height;
+          break;
+        }
+      }
+    }
+
+    if (y === null) {
+      line.hidden = true;
+      return;
+    }
+
+    line.hidden = false;
+    line.style.top = `${Math.round(y * 10) / 10}px`;
+    const badge = line.querySelector('.sched-now-badge');
+    if (badge) {
+      badge.textContent = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    }
+    const dot = line.querySelector('.sched-now-dot');
+    const todayTh = stageEl.querySelector('thead th.is-today');
+    if (dot && todayTh) {
+      dot.hidden = false;
+      dot.style.left = `${todayTh.offsetLeft}px`;
+    } else if (dot) {
+      dot.hidden = true;
+    }
+  }
+
+  function updateAllNowLines() {
+    const now = new Date();
+    document.querySelectorAll('.sched-grid-stage[data-has-today="1"]').forEach((stage) => {
+      positionNowLineOnStage(stage, now);
+    });
+  }
+
+  function ensureNowLineTicker() {
+    if (nowLineTimer) return;
+    nowLineTimer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      updateAllNowLines();
+    }, 30000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') updateAllNowLines();
+    });
+    window.addEventListener('resize', () => updateAllNowLines());
+  }
 
   const isAndroidApp = () => Boolean(window.MyClassNative?.saveSchedule);
   const isIosDevice = () => !isAndroidApp()
@@ -602,7 +703,7 @@ export function createScheduleManager(ctx) {
       const shortName = p.name.startsWith('时段')
         ? `时${p.name.slice(2, 4)}`
         : p.name.replace(/^第/, '').replace(/节$/, '').slice(0, 3);
-      return `<tr${sepClass}><td class="sched-inline-time"><b>${esc(shortName)}</b><span>${esc(p.start)}</span></td>${cells.join('')}</tr>`;
+      return `<tr${sepClass} data-p-start="${esc(p.start)}" data-p-end="${esc(p.end)}"><td class="sched-inline-time"><b>${esc(shortName)}</b><span>${esc(p.start)}</span></td>${cells.join('')}</tr>`;
     }).join('');
 
     const startD = week.weekStartMonday;
@@ -610,6 +711,7 @@ export function createScheduleManager(ctx) {
     const weekTitle = week.weekNumber <= 0
       ? `未开学`
       : `第 ${week.weekNumber} 周${inlineWeekOffset === 0 ? '（本周）' : ''}`;
+    const inlineHasToday = week.days.slice(0, dayCount).some((d) => d.dateStr === todayStr);
 
     board.innerHTML = `
       ${outBannerHtml}
@@ -625,14 +727,19 @@ export function createScheduleManager(ctx) {
         </div>
         ${inlineGridExpanded ? `
           <div class="sched-inline-grid-wrap" style="margin-top:6px">
-            <table class="sched-inline-grid">
-              <thead><tr><th style="width:44px">节</th>${headCols}</tr></thead>
-              <tbody>${rowsHtml}</tbody>
-            </table>
+            <div class="sched-grid-stage" data-has-today="${inlineHasToday ? '1' : '0'}" style="min-width:340px">
+              <table class="sched-inline-grid">
+                <thead><tr><th style="width:44px">节</th>${headCols}</tr></thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
+              <div class="sched-now-line" hidden><span class="sched-now-badge"></span><span class="sched-now-dot" hidden></span></div>
+            </div>
           </div>
         ` : ''}
       </div>
     `;
+    ensureNowLineTicker();
+    requestAnimationFrame(() => updateAllNowLines());
 
     board.querySelector('#inlineFixTermBtn')?.addEventListener('click', () => {
       const thisMon = formatDateYmd(getMondayOf(new Date()));
@@ -878,7 +985,7 @@ export function createScheduleManager(ctx) {
           cells.push(`<td class="sched-slot${dayObj.dateStr === todayStr ? ' is-today' : ''}" data-empty-date="${esc(dayObj.dateStr)}" data-empty-dow="${dayObj.dayOfWeek}" data-empty-period="${p.index}"></td>`);
         }
       }
-      return `<tr${sepClass}>
+      return `<tr${sepClass} data-p-start="${esc(p.start)}" data-p-end="${esc(p.end)}">
         <td class="sched-time-cell"><span class="sched-time-name">${esc(p.name)}</span><span class="sched-time-hm">${esc(p.start)}</span></td>
         ${cells.join('')}
       </tr>`;
@@ -920,13 +1027,18 @@ export function createScheduleManager(ctx) {
         </div>
       </div>
       <div class="sched-grid-wrap">
-        <table class="sched-grid">
-          <thead><tr><th style="width:56px">节次</th>${headCols}</tr></thead>
-          <tbody>${rowsHtml}</tbody>
-        </table>
+        <div class="sched-grid-stage" data-has-today="${week.days.slice(0, dayCount).some((d) => d.dateStr === todayStr) ? '1' : '0'}" style="min-width:460px">
+          <table class="sched-grid">
+            <thead><tr><th style="width:56px">节次</th>${headCols}</tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          <div class="sched-now-line" hidden><span class="sched-now-badge"></span><span class="sched-now-dot" hidden></span></div>
+        </div>
       </div>
       <p style="margin:8px 2px 0;font-size:12px;color:#94a3b8">提示：点击空白格可快速加课；点击课程可查看上节课件进度、一键调课到其他日期、本次停课或编辑常规课。</p>
     `;
+    ensureNowLineTicker();
+    requestAnimationFrame(() => updateAllNowLines());
 
     body.querySelector('#schedPrevWeek').addEventListener('click', () => { weekOffset -= 1; renderActiveTab(); });
     body.querySelector('#schedNextWeek').addEventListener('click', () => { weekOffset += 1; renderActiveTab(); });
