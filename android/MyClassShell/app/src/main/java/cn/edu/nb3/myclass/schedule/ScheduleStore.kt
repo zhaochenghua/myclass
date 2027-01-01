@@ -67,7 +67,7 @@ object ScheduleStore {
     }
 
     fun getWidgetTheme(context: Context): String =
-        prefs(context).getString(KEY_WIDGET_THEME, WidgetStyle.THEME_GLASS_DARK) ?: WidgetStyle.THEME_GLASS_DARK
+        prefs(context).getString(KEY_WIDGET_THEME, WidgetStyle.THEME_PORCELAIN_LIGHT) ?: WidgetStyle.THEME_PORCELAIN_LIGHT
 
     fun getWidgetOpacity(context: Context): String =
         prefs(context).getString(KEY_WIDGET_OPACITY, WidgetStyle.OPACITY_MEDIUM) ?: WidgetStyle.OPACITY_MEDIUM
@@ -79,7 +79,7 @@ object ScheduleStore {
             WidgetStyle.THEME_GLASS_DARK,
             WidgetStyle.THEME_PORCELAIN_LIGHT,
             WidgetStyle.THEME_TRANSPARENT -> theme
-            else -> WidgetStyle.THEME_GLASS_DARK
+            else -> WidgetStyle.THEME_PORCELAIN_LIGHT
         }
         val cleanOpacity = when (opacity) {
             WidgetStyle.OPACITY_LOW,

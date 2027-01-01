@@ -2203,12 +2203,12 @@ export function createScheduleManager(ctx) {
           <span>卡片视觉风格</span>
           <div class="sched-pill-group" id="rmWidgetThemePills">
             ${[
+              ['porcelain_light', '清透白瓷'],
               ['material_you', '壁纸取色'],
               ['glass_dark', '深空磨砂'],
-              ['porcelain_light', '清透白瓷'],
               ['transparent', '极简透明'],
               ['auto', '跟随系统']
-            ].map(([val, label]) => `<button type="button" class="sched-pill${(perm.widgetTheme || 'glass_dark') === val ? ' is-active' : ''}" data-wtheme="${val}">${label}</button>`).join('')}
+            ].map(([val, label]) => `<button type="button" class="sched-pill${(perm.widgetTheme || 'porcelain_light') === val ? ' is-active' : ''}" data-wtheme="${val}">${label}</button>`).join('')}
           </div>
         </div>
         <div class="sched-check-row">
@@ -2340,7 +2340,7 @@ export function createScheduleManager(ctx) {
         if (ok) ctx.toast?.('已发送测试提醒，请查看手机通知栏');
         else ctx.toast?.('请先开启通知权限后再测试提醒', { warn: true });
       });
-      let curWidgetTheme = perm?.widgetTheme || 'glass_dark';
+      let curWidgetTheme = perm?.widgetTheme || 'porcelain_light';
       let curWidgetOpacity = perm?.widgetOpacity || 'medium';
       body.querySelector('#rmWidgetThemePills')?.addEventListener('click', (e) => {
         const b = e.target.closest('button[data-wtheme]');
