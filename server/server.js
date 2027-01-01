@@ -869,6 +869,55 @@ app.get(`${PATH_PREFIX}/api/schedule/class-progress`, requireAuth, async (req, r
     res.set('Cache-Control', 'no-store').json(progress);
   } catch (error) { next(error); }
 });
+// 临时 .ics 日历文件分发（5 分钟有效）：供 iOS Safari 直接拉起系统「日历」一键导入，避免 URL 携带登录令牌
+const icsExportCache = new Map();
+function pruneIcsExportCache() {
+  const now = Date.now();
+  for (const [k, v] of icsExportCache.entries()) {
+    if (!v || v.expiresAt <= now) icsExportCache.delete(k);
+  }
+  while (icsExportCache.size > 64) {
+    const oldestKey = icsExportCache.keys().next().value;
+    if (!oldestKey) break;
+    icsExportCache.delete(oldestKey);
+  }
+}
+app.post(`${PATH_PREFIX}/api/schedule/ics-export`, requireAuth, (req, res) => {
+  const ics = typeof req.body?.ics === 'string' ? req.body.ics : '';
+  if (!ics || !ics.includes('BEGIN:VCALENDAR') || !ics.includes('END:VCALENDAR')) {
+    return res.status(400).json({ error: '无效的日历文件内容' });
+  }
+  if (Buffer.byteLength(ics, 'utf8') > 1024 * 1024) {
+    return res.status(413).json({ error: '日历文件过大' });
+  }
+  pruneIcsExportCache();
+  const token = crypto.randomBytes(18).toString('hex');
+  const rawName = String(req.body?.filename || 'myclass-schedule.ics').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const filename = rawName.endsWith('.ics') ? rawName : `${rawName}.ics`;
+  icsExportCache.set(token, {
+    ics,
+    filename,
+    expiresAt: Date.now() + 5 * 60 * 1000
+  });
+  res.set('Cache-Control', 'no-store').json({
+    url: `${PATH_PREFIX}/api/schedule/ics/${token}.ics`,
+    filename
+  });
+});
+app.get(`${PATH_PREFIX}/api/schedule/ics/:token.ics`, (req, res) => {
+  pruneIcsExportCache();
+  const token = String(req.params.token || '').trim();
+  const entry = /^[a-f0-9]{36}$/.test(token) ? icsExportCache.get(token) : null;
+  if (!entry || entry.expiresAt <= Date.now()) {
+    return res.status(404).type('text/plain; charset=utf-8').send('日历导出链接已过期，请返回 MyClass 重新导出。');
+  }
+  res.set({
+    'Content-Type': 'text/calendar; charset=utf-8',
+    'Content-Disposition': `inline; filename="${entry.filename}"`,
+    'Cache-Control': 'no-store'
+  });
+  res.send(entry.ics);
+});
 app.post(`${PATH_PREFIX}/api/classes`, requireAuth, async (req, res, next) => {
   try { res.status(201).json({ item: await classStore.create(req.user.id, req.body) }); }
   catch (error) { next(error); }
