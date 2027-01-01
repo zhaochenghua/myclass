@@ -129,36 +129,50 @@ const CSS_TEXT = `
 .sched-inline-pill.is-now{background:rgba(16,185,129,.22);color:#34d399}
 .sched-inline-pill.is-add{background:rgba(234,88,12,.26);color:#fdba74}
 .sched-inline-pill.is-mod{background:rgba(225,29,72,.26);color:#fda4af}
-.sched-inline-weekbar{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.sched-inline-weekbar{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:nowrap}
 .sched-inline-grid-wrap{overflow-x:auto;border:1px solid rgba(148,163,184,.18);border-radius:12px;background:rgba(7,13,26,.78);-webkit-overflow-scrolling:touch}
-.sched-inline-grid{width:100%;min-width:340px;border-collapse:collapse;table-layout:fixed}
-.sched-inline-grid th,.sched-inline-grid td{border:1px solid rgba(148,163,184,.1);padding:2px;vertical-align:top}
-.sched-inline-grid th{background:rgba(17,28,51,.85);text-align:center;padding:5px 2px;font-size:11.5px;color:#cbd5e1;font-weight:600}
+.sched-inline-grid{width:100%;min-width:0;border-collapse:collapse;table-layout:fixed}
+.sched-inline-grid th,.sched-inline-grid td{border:1px solid rgba(148,163,184,.1);padding:1.5px;vertical-align:top}
+.sched-inline-grid th{background:rgba(17,28,51,.85);text-align:center;padding:4px 1px;font-size:11px;color:#cbd5e1;font-weight:600;white-space:nowrap}
 .sched-inline-grid th.is-today{background:rgba(14,165,233,.24);color:#38bdf8}
 .sched-inline-grid th.is-holiday{background:rgba(157,23,77,.2);color:#f9a8d4}
-.sched-inline-grid th small{display:block;font-size:10px;color:#64748b;font-weight:400;margin-top:1px}
+.sched-inline-grid th small{display:block;font-size:9.5px;color:#64748b;font-weight:400;margin-top:1px}
 .sched-inline-grid th.is-today small{color:#bae6fd}
-.sched-inline-time{width:44px;text-align:center;background:rgba(15,23,42,.85);vertical-align:middle!important;padding:3px 1px!important}
-.sched-inline-time b{display:block;font-size:11px;color:#cbd5e1;line-height:1.15}
-.sched-inline-time span{display:block;font-size:9.5px;color:#64748b;line-height:1.15}
-.sched-inline-slot{height:40px;cursor:pointer}
+.sched-inline-time{width:38px;text-align:center;background:rgba(15,23,42,.85);vertical-align:middle!important;padding:2px 1px!important}
+.sched-inline-time b{display:block;font-size:10.5px;color:#cbd5e1;line-height:1.1}
+.sched-inline-time span{display:block;font-size:9px;color:#64748b;line-height:1.1}
+.sched-inline-slot{height:32px;cursor:pointer}
 .sched-inline-slot:hover{background:rgba(56,189,248,.08)}
 .sched-inline-slot.is-today{background:rgba(14,165,233,.09)}
-.sched-inline-card{height:100%;min-height:36px;border-radius:7px;padding:3px 4px 3px 6px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;position:relative;overflow:hidden;border:1px solid rgba(255,255,255,.16);color:#f8fafc}
-.sched-inline-card-bar{position:absolute;left:0;top:3px;bottom:3px;width:3px;border-radius:999px}
-.sched-inline-card-name{font-size:11px;font-weight:700;line-height:1.2;word-break:break-all}
-.sched-inline-card-sub{font-size:9.5px;color:#cbd5e1;line-height:1.15;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sched-inline-card{height:100%;min-height:28px;border-radius:6px;padding:2px 2px 2px 5px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;position:relative;overflow:hidden;border:1px solid rgba(255,255,255,.16);color:#f8fafc}
+.sched-inline-card-bar{position:absolute;left:0;top:2.5px;bottom:2.5px;width:2.5px;border-radius:999px}
+.sched-inline-card-name{font-size:10.5px;font-weight:700;line-height:1.14;overflow:hidden}
+.sched-inline-card-name .cn-l1,.sched-inline-card-name .cn-l2{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sched-inline-card-name .cn-l1{font-size:9.5px;opacity:.92}
+.sched-inline-card-sub{font-size:9px;color:#cbd5e1;line-height:1.1;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sched-grid-stage{position:relative;min-width:100%}
 .sched-now-line{position:absolute;left:0;right:0;height:2px;background:linear-gradient(90deg,#f43f5e 0%,rgba(244,63,94,.9) 55%,rgba(244,63,94,.42) 100%);box-shadow:0 0 8px rgba(244,63,94,.65);pointer-events:none;z-index:6;transition:top .6s ease}
-.sched-now-badge{position:absolute;left:2px;top:50%;transform:translateY(-50%);padding:1px 4px;border-radius:999px;background:#f43f5e;color:#fff;font-size:9.5px;font-weight:700;line-height:1.2;letter-spacing:.2px;box-shadow:0 1px 4px rgba(0,0,0,.45);white-space:nowrap}
-.sched-now-dot{position:absolute;top:50%;width:8px;height:8px;border-radius:50%;background:#f43f5e;border:1.5px solid #fff;transform:translate(-50%,-50%);box-shadow:0 0 7px rgba(244,63,94,.9)}
+.sched-now-badge{position:absolute;left:1px;top:50%;transform:translateY(-50%);padding:1px 3px;border-radius:999px;background:#f43f5e;color:#fff;font-size:9px;font-weight:700;line-height:1.15;box-shadow:0 1px 4px rgba(0,0,0,.45);white-space:nowrap}
+.sched-now-dot{position:absolute;top:50%;width:7px;height:7px;border-radius:50%;background:#f43f5e;border:1.5px solid #fff;transform:translate(-50%,-50%);box-shadow:0 0 7px rgba(244,63,94,.9)}
 @media (max-width:640px){
   .sched-overlay{padding:0}
   .sched-modal{border-radius:0;max-height:100vh}
   .sched-bell-row{grid-template-columns:36px 1fr 82px 74px 74px 30px;gap:4px}
   .sched-bell-row input,.sched-bell-row select{padding:6px 4px;font-size:12px}
   .sched-inline-today-list{grid-template-columns:1fr}
-  .sched-inline-time{width:38px}
+  .sched-inline-grid-wrap{margin-left:-10px;margin-right:-10px;border-radius:10px}
+  .sched-inline-time{width:30px}
+  .sched-inline-time b{font-size:9.5px}
+  .sched-inline-time span{font-size:8px}
+  .sched-inline-grid th{font-size:10px;padding:3px 0}
+  .sched-inline-grid th small{font-size:8.5px}
+  .sched-inline-slot{height:29px}
+  .sched-inline-card{min-height:25px;padding:1.5px 1.5px 1.5px 4px;border-radius:5px}
+  .sched-inline-card-bar{width:2px}
+  .sched-inline-card-name{font-size:9.5px;line-height:1.12}
+  .sched-inline-card-name .cn-l1{font-size:8.5px}
+  .sched-inline-card-sub{font-size:8px}
+  .sched-inline-weekbar .sched-btn-sm{padding:4px 7px;font-size:11.5px}
 }
 `;
 
@@ -670,6 +684,18 @@ export function createScheduleManager(ctx) {
       return `<th class="${isToday ? 'is-today' : ''}${d.isHoliday ? ' is-holiday' : ''}">周${WEEKDAY_SHORT[d.dayOfWeek]}<small>${esc(tag)}</small></th>`;
     }).join('');
 
+    const formatCompactClassHtml = (rawTitle) => {
+      const t = String(rawTitle || '').trim();
+      const gm = t.match(/^(高一|高二|高三|初一|初二|初三)(.+)$/);
+      if (gm && dayCount >= 6) {
+        return `<span class="cn-l1">${esc(gm[1])}</span><span class="cn-l2">${esc(gm[2])}</span>`;
+      }
+      if (gm && t.length >= 5) {
+        return `<span class="cn-l1">${esc(gm[1])}</span><span class="cn-l2">${esc(gm[2])}</span>`;
+      }
+      return `<span class="cn-l2">${esc(t)}</span>`;
+    };
+
     let prevGroup = '';
     const rowsHtml = periods.map((p, rowIdx) => {
       const sepClass = prevGroup && prevGroup !== p.group ? ' class="sched-group-sep"' : '';
@@ -691,7 +717,7 @@ export function createScheduleManager(ctx) {
               <div class="sched-inline-card" style="background:${esc(s.color)}2e;border-color:${esc(s.color)}66" data-inline-uid="${esc(s.uid)}" data-inline-day="${d}">
                 <span class="sched-inline-card-bar" style="background:${esc(s.color)}"></span>
                 ${s.badge ? `<span class="sched-badge${s.badge === '加' ? ' sched-badge-add' : (s.badge === '调' ? ' sched-badge-mod' : '')}">${esc(s.badge)}</span>` : ''}
-                <div class="sched-inline-card-name">${esc(s.className || s.subject || s.type)}</div>
+                <div class="sched-inline-card-name">${formatCompactClassHtml(s.className || s.subject || s.type)}</div>
                 ${subText ? `<div class="sched-inline-card-sub" style="${diffTime ? `color:${esc(s.color)};font-weight:700` : ''}">${esc(subText)}</div>` : ''}
               </div>
             </td>
@@ -710,7 +736,7 @@ export function createScheduleManager(ctx) {
     const endD = addDays(startD, dayCount - 1);
     const weekTitle = week.weekNumber <= 0
       ? `未开学`
-      : `第 ${week.weekNumber} 周${inlineWeekOffset === 0 ? '（本周）' : ''}`;
+      : `第${week.weekNumber}周${inlineWeekOffset === 0 ? '·本周' : ''}`;
     const inlineHasToday = week.days.slice(0, dayCount).some((d) => d.dateStr === todayStr);
 
     board.innerHTML = `
@@ -720,16 +746,16 @@ export function createScheduleManager(ctx) {
         <div class="sched-inline-weekbar">
           <div class="sched-weeknav">
             <button type="button" class="sched-btn sched-btn-sm" id="inlinePrevWeek" aria-label="上周">‹</button>
-            <button type="button" class="sched-btn sched-btn-sm" id="inlineThisWeek">${esc(weekTitle)} · ${startD.getMonth() + 1}/${startD.getDate()}-${endD.getMonth() + 1}/${endD.getDate()}</button>
+            <button type="button" class="sched-btn sched-btn-sm" id="inlineThisWeek">${esc(weekTitle)} ${startD.getMonth() + 1}/${startD.getDate()}-${endD.getMonth() + 1}/${endD.getDate()}</button>
             <button type="button" class="sched-btn sched-btn-sm" id="inlineNextWeek" aria-label="下周">›</button>
           </div>
-          <button type="button" class="sched-btn sched-btn-sm" id="inlineToggleGrid">${inlineGridExpanded ? '收起周课表' : '展开周课表'}</button>
+          <button type="button" class="sched-btn sched-btn-sm" id="inlineToggleGrid">${inlineGridExpanded ? '收起' : '展开周表'}</button>
         </div>
         ${inlineGridExpanded ? `
           <div class="sched-inline-grid-wrap" style="margin-top:6px">
-            <div class="sched-grid-stage" data-has-today="${inlineHasToday ? '1' : '0'}" style="min-width:340px">
+            <div class="sched-grid-stage" data-has-today="${inlineHasToday ? '1' : '0'}">
               <table class="sched-inline-grid">
-                <thead><tr><th style="width:44px">节</th>${headCols}</tr></thead>
+                <thead><tr><th class="sched-inline-time">节</th>${headCols}</tr></thead>
                 <tbody>${rowsHtml}</tbody>
               </table>
               <div class="sched-now-line" hidden><span class="sched-now-badge"></span><span class="sched-now-dot" hidden></span></div>
