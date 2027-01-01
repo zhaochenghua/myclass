@@ -17,12 +17,14 @@ import {
   findTodayStatus,
   lookupClassProgress,
   formatProgressSummary,
+  normalizeClassName,
   matchClassCandidate,
   buildAiImportPrompt,
   parseAiImportedText
-} from './scheduleEngine.mjs?v=20270101-sched3';
+} from './scheduleEngine.mjs?v=20270101-sched5';
 
 const LOCAL_STORAGE_KEY = 'myclass.schedule.v1';
+const CLASS_COLOR_MEMORY_KEY = 'myclass.schedule.classColors.v1';
 
 function esc(str) {
   return String(str ?? '').replace(/[&<>"']/g, (ch) => ({
@@ -130,6 +132,52 @@ export function createScheduleManager(ctx) {
   let weekOffset = 0;
   let aiImportDraftText = '';
   let aiParsedPreview = null; // { rawPayload, normalized, classRows: [{ rawName, matchedClassId, renameToClass }], importMode }
+  let classColorMemory = loadClassColorMemory();
+
+  function loadClassColorMemory() {
+    try {
+      const raw = localStorage.getItem(CLASS_COLOR_MEMORY_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function rememberClassColor(classId, className, color) {
+    const col = String(color || '').trim();
+    if (!col) return;
+    let changed = false;
+    if (classId) {
+      classColorMemory[`id:${classId}`] = col;
+      changed = true;
+    }
+    const norm = normalizeClassName(className);
+    if (norm) {
+      classColorMemory[`name:${norm}`] = col;
+      changed = true;
+    }
+    if (changed) {
+      try { localStorage.setItem(CLASS_COLOR_MEMORY_KEY, JSON.stringify(classColorMemory)); } catch { /* ignore */ }
+    }
+  }
+
+  function findLastColorForClass(classId, className) {
+    const cid = String(classId || '').trim();
+    const norm = normalizeClassName(className);
+    if (cid && classColorMemory[`id:${cid}`]) return classColorMemory[`id:${cid}`];
+    if (norm && classColorMemory[`name:${norm}`]) return classColorMemory[`name:${norm}`];
+    const lists = [schedule.courses || [], schedule.sessionOverrides || []];
+    for (const list of lists) {
+      for (let i = list.length - 1; i >= 0; i -= 1) {
+        const it = list[i];
+        if (!it?.color) continue;
+        if (cid && it.classId === cid) return it.color;
+        if (norm && normalizeClassName(it.className) === norm) return it.color;
+      }
+    }
+    return '';
+  }
 
   async function copyTextCompat(text) {
     try {
@@ -619,7 +667,7 @@ export function createScheduleManager(ctx) {
           <input type="text" id="ceNote" placeholder="如：带实验器材 / 讲12月月考卷" value="${esc(existingCourse?.note || '')}">
         </label>
         <div class="sched-field" style="margin-top:10px">
-          <span>色块颜色</span>
+          <span id="ceColorLabel">色块颜色</span>
           <div class="sched-color-row" id="ceColors">
             ${COURSE_COLORS.map((col) => `<button type="button" class="sched-color-dot${col === selectedColor ? ' is-active' : ''}" data-col="${col}" style="background:${col}" aria-label="${col}"></button>`).join('')}
           </div>
@@ -666,18 +714,46 @@ export function createScheduleManager(ctx) {
       syncModeFields();
     });
 
+    let userManuallyPickedColor = false;
+    const applySelectedColor = (col, autoHint = false) => {
+      if (!col) return;
+      selectedColor = col;
+      $m('#ceColors').querySelectorAll('button').forEach((x) => {
+        x.classList.toggle('is-active', x.dataset.col.toLowerCase() === col.toLowerCase());
+      });
+      const lbl = $m('#ceColorLabel');
+      if (lbl) lbl.textContent = autoHint ? '色块颜色（已自动沿用该班上次颜色）' : '色块颜色';
+    };
+
+    const tryAutoColorForClass = (classId, className, force = false) => {
+      if (!force && userManuallyPickedColor) return;
+      const lastCol = findLastColorForClass(classId, className);
+      if (lastCol) applySelectedColor(lastCol, true);
+    };
+
     $m('#ceClassPick')?.addEventListener('change', (e) => {
       const opt = e.target.selectedOptions?.[0];
       if (opt && opt.value) {
-        $m('#ceClassName').value = opt.dataset.name || opt.textContent;
+        const pickedName = opt.dataset.name || opt.textContent;
+        $m('#ceClassName').value = pickedName;
+        userManuallyPickedColor = false;
+        tryAutoColorForClass(opt.value, pickedName, true);
+      }
+    });
+
+    $m('#ceClassName')?.addEventListener('input', (e) => {
+      const val = e.target.value.trim();
+      if (val) {
+        const matched = matchClassCandidate(val, classesList);
+        tryAutoColorForClass(matched?.id || '', val, false);
       }
     });
 
     $m('#ceColors').addEventListener('click', (e) => {
       const dot = e.target.closest('button[data-col]');
       if (!dot) return;
-      selectedColor = dot.dataset.col;
-      $m('#ceColors').querySelectorAll('button').forEach((x) => x.classList.toggle('is-active', x === dot));
+      userManuallyPickedColor = true;
+      applySelectedColor(dot.dataset.col, false);
     });
 
     const closeSub = () => shade.remove();
@@ -701,6 +777,7 @@ export function createScheduleManager(ctx) {
       const matchedCls = !pickedClassId ? matchClassCandidate(className, classesList) : null;
       const finalClassId = pickedClassId || matchedCls?.id || '';
       const chosenBellId = $m('#ceBellId')?.value || '';
+      rememberClassColor(finalClassId, className, selectedColor);
 
       if (curMode === 'temp') {
         const dt = $m('#ceDate').value;
@@ -1130,12 +1207,15 @@ export function createScheduleManager(ctx) {
         const alignMap = new Map(classRows.map((r) => [r.rawName, r]));
         const applyAlign = (item) => {
           const row = alignMap.get(item.className);
-          if (!row || !row.matchedClassId) return item;
-          const cls = classesList.find((c) => c.id === row.matchedClassId);
+          const nextClassId = row?.matchedClassId || item.classId || '';
+          const cls = nextClassId ? classesList.find((c) => c.id === nextClassId) : null;
+          const nextClassName = cls ? cls.name : item.className;
+          const rememberedColor = findLastColorForClass(nextClassId, nextClassName);
           return {
             ...item,
-            classId: row.matchedClassId,
-            className: cls ? cls.name : item.className
+            classId: nextClassId,
+            className: nextClassName,
+            color: rememberedColor || item.color
           };
         };
 
