@@ -40,7 +40,7 @@ import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
 import { createVideoScrubber } from './videoRemote.mjs?v=20261224-embedvid1';
 import { openImageCropper, openCoursewareSnipDialog } from './imageCropper.mjs?v=20261222-prep3';
 import { openChenjiAnswerPicker } from './chenjiAnswerPicker.mjs?v=20261226-cjfix1';
-import { createScheduleManager } from './scheduleManager.mjs?v=20270101-sched9';
+import { createScheduleManager } from './scheduleManager.mjs?v=20270101-sched10';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：
 //   auth -> home(备课 / 上课 / 设置) -> 课堂菜单 -> (live | courseware | record)
@@ -61,7 +61,7 @@ import {
   isIos
 } from './util.js?v=20260919f';
 import { SignalingClient, resolveWebSocketUrl } from './signaling.js?v=20261221-imgfit1';
-import { createClassroom } from './classroom.js?v=20261223-cjclass1';
+import { createClassroom } from './classroom.js?v=20270101-sched10';
 import { LivePublisher } from './publisher.js';
 import { MediaPipeline } from './pipeline.js?v=20261222-neutral1';
 import { mediaPreviewGeometry } from './mediaGeometry.js?v=20260920a';
@@ -341,6 +341,7 @@ let viewerCoursewareViewport = null;
 
 // ---------------------------------------------------------------- 引导
 const classroom = createClassroom(state, {
+  getRecommendedClass: (list) => scheduleManager?.getRecommendedLessonClass?.(list),
   onChange: () => {
     // 切换上课班级后，播放列表里的“上次进度”要换成新班级的进度；
     // 课件管理页有独立的查看班级，不跟着变。
