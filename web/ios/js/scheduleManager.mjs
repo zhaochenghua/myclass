@@ -374,6 +374,7 @@ export function createScheduleManager(ctx) {
         pushToNative(schedule, classProgress);
       } catch { /* 离线时继续使用本地课表 */ }
       updateSettingsCardSummary();
+      ctx.onProgressUpdated?.();
       if (overlay) renderActiveTab();
     })();
     syncPromise = run;
@@ -422,8 +423,13 @@ export function createScheduleManager(ctx) {
         classProgress = progRes;
         pushToNative(null, classProgress);
         updateSettingsCardSummary();
+        ctx.onProgressUpdated?.();
       }
     } catch { /* ignore */ }
+  }
+
+  function getClassLastProgress(classId, className) {
+    return lookupClassProgress(classProgress, classId, className);
   }
 
   async function persistSchedule(notifyMsg = '') {
@@ -2226,6 +2232,7 @@ export function createScheduleManager(ctx) {
     refreshClassProgressOnly,
     updateSettingsCardSummary,
     getRecommendedLessonClass,
+    getClassLastProgress,
     onNativePermissionChanged: () => { if (overlay && activeTab === 'reminder') renderActiveTab(); }
   };
 }
