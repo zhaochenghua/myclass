@@ -770,3 +770,140 @@ export function parseAiImportedText(rawText) {
   }
   return payload;
 }
+
+function escapeIcsText(str) {
+  return String(str || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,');
+}
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function toIcsLocalStamp(dateStr, hmStr) {
+  const d = String(dateStr || '').replace(/-/g, '');
+  const [h = '08', m = '00'] = String(hmStr || '08:00').split(':');
+  return `${d}T${pad2(Number(h) || 0)}${pad2(Number(m) || 0)}00`;
+}
+
+function toIcsUtcStamp(date = new Date()) {
+  return `${date.getUTCFullYear()}${pad2(date.getUTCMonth() + 1)}${pad2(date.getUTCDate())}T${pad2(date.getUTCHours())}${pad2(date.getUTCMinutes())}${pad2(date.getUTCSeconds())}Z`;
+}
+
+/**
+ * 将教师课表（含错峰作息、周末独立作息、单双周、放假跳过、调休补班与临时加/调课）
+ * 展开生成标准 RFC 5545 .ics 文件，供 iPhone/iPad 系统「日历」与 macOS/Outlook 一键导入并自动开启课前提醒。
+ */
+export function buildTermIcsCalendar(schedule, { scope = 'term', today = new Date() } = {}) {
+  const norm = normalizeSchedule(schedule);
+  const rem = norm.reminder;
+  const thisMonday = getMondayOf(today);
+  const termStart = parseDateYmd(norm.term?.startMonday) || thisMonday;
+  const totalWeeks = Math.max(1, Math.min(36, Number(norm.term?.totalWeeks) || 22));
+  const termEnd = addDays(getMondayOf(termStart), totalWeeks * 7 - 1);
+
+  let rangeStart;
+  let rangeEnd;
+  if (scope === '4weeks') {
+    rangeStart = thisMonday;
+    rangeEnd = addDays(thisMonday, 27);
+  } else {
+    rangeStart = getMondayOf(termStart);
+    rangeEnd = termEnd;
+    // 若当前日期已超过学期范围，也避免导出空范围：优先以本学期区间为准，若全部在过去则保留从本周起 4 周的临时课
+    if (rangeEnd < thisMonday && (norm.sessionOverrides || []).some((s) => parseDateYmd(s.date) >= thisMonday)) {
+      rangeEnd = addDays(thisMonday, 27);
+    }
+  }
+
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//MyClass//Teacher Timetable//ZH',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    `X-WR-CALNAME:${escapeIcsText(`MyClass 课表（${norm.term.name}）`)}`,
+    'X-WR-TIMEZONE:Asia/Shanghai',
+    'BEGIN:VTIMEZONE',
+    'TZID:Asia/Shanghai',
+    'BEGIN:STANDARD',
+    'TZOFFSETFROM:+0800',
+    'TZOFFSETTO:+0800',
+    'TZNAME:CST',
+    'DTSTART:19700101T000000',
+    'END:STANDARD',
+    'END:VTIMEZONE'
+  ];
+
+  const dtstamp = toIcsUtcStamp(today);
+  let eventCount = 0;
+  let holidayCount = 0;
+
+  const totalDays = Math.min(260, Math.max(1, Math.round((rangeEnd - rangeStart) / 86400000) + 1));
+  for (let i = 0; i < totalDays; i += 1) {
+    const dt = addDays(rangeStart, i);
+    const day = resolveDay(norm, dt);
+    if (day.isHoliday && !day.sessions.length) holidayCount += 1;
+
+    for (const s of day.sessions) {
+      const prefix = s.badge === '加' ? '[加课] ' : (s.badge === '调' ? '[调课] ' : '');
+      const titleCore = s.className || s.subject || s.type || '课程';
+      const subjPart = s.subject && s.subject !== titleCore ? ` · ${s.subject}` : '';
+      const periodPart = s.span > 1 ? `${s.periodLabel}等${s.span}节` : s.periodLabel;
+      const summary = `${prefix}${titleCore}${subjPart}（${periodPart}）`;
+
+      const descParts = [
+        day.weekNumber > 0 ? `第 ${day.weekNumber} 周` : '',
+        s.bellName ? `作息：${s.bellName}` : '',
+        s.type ? `类型：${s.type}` : '',
+        s.sourceHint ? `说明：${s.sourceHint}` : '',
+        s.note ? `备注：${s.note}` : ''
+      ].filter(Boolean);
+
+      const safeKey = String(s.courseId || s.overrideId || `p${s.startPeriod}`).replace(/[^a-zA-Z0-9_-]/g, '');
+      const uid = `myclass-${day.dateStr}-${safeKey}-${s.startPeriod}@myclass.local`;
+
+      lines.push('BEGIN:VEVENT');
+      lines.push(`UID:${uid}`);
+      lines.push(`DTSTAMP:${dtstamp}`);
+      lines.push(`DTSTART;TZID=Asia/Shanghai:${toIcsLocalStamp(day.dateStr, s.start)}`);
+      lines.push(`DTEND;TZID=Asia/Shanghai:${toIcsLocalStamp(day.dateStr, s.end)}`);
+      lines.push(`SUMMARY:${escapeIcsText(summary)}`);
+      if (s.location) lines.push(`LOCATION:${escapeIcsText(s.location)}`);
+      if (descParts.length) lines.push(`DESCRIPTION:${escapeIcsText(descParts.join('\n'))}`);
+
+      const allowGroup = (s.group !== 'morning_study' || rem.includeMorningStudy)
+        && (s.group !== 'evening' || rem.includeEveningStudy);
+      if (rem.enabled && s.remindEnabled && allowGroup) {
+        lines.push('BEGIN:VALARM');
+        lines.push('ACTION:DISPLAY');
+        lines.push(`TRIGGER:-PT${Math.max(1, Number(rem.leadMinutes) || 10)}M`);
+        lines.push(`DESCRIPTION:${escapeIcsText(`${rem.leadMinutes}分钟后上课：${titleCore}${s.location ? ` @ ${s.location}` : ''}`)}`);
+        lines.push('END:VALARM');
+
+        if (rem.secondReminderEnabled && rem.secondLeadMinutes > 0 && rem.secondLeadMinutes !== rem.leadMinutes) {
+          lines.push('BEGIN:VALARM');
+          lines.push('ACTION:DISPLAY');
+          lines.push(`TRIGGER:-PT${Math.max(1, Number(rem.secondLeadMinutes) || 5)}M`);
+          lines.push(`DESCRIPTION:${escapeIcsText(`${rem.secondLeadMinutes}分钟后上课：${titleCore}${s.location ? ` @ ${s.location}` : ''}`)}`);
+          lines.push('END:VALARM');
+        }
+      }
+      lines.push('END:VEVENT');
+      eventCount += 1;
+    }
+  }
+
+  lines.push('END:VCALENDAR');
+  return {
+    ics: `${lines.join('\r\n')}\r\n`,
+    eventCount,
+    holidayCount,
+    startDate: formatDateYmd(rangeStart),
+    endDate: formatDateYmd(rangeEnd),
+    filename: scope === '4weeks' ? 'myclass-4weeks.ics' : 'myclass-term.ics'
+  };
+}

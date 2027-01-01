@@ -20,8 +20,9 @@ import {
   normalizeClassName,
   matchClassCandidate,
   buildAiImportPrompt,
-  parseAiImportedText
-} from './scheduleEngine.mjs?v=20270101-sched5';
+  parseAiImportedText,
+  buildTermIcsCalendar
+} from './scheduleEngine.mjs?v=20270101-sched8';
 
 const LOCAL_STORAGE_KEY = 'myclass.schedule.v1';
 const CLASS_COLOR_MEMORY_KEY = 'myclass.schedule.classColors.v1';
@@ -138,6 +139,63 @@ export function createScheduleManager(ctx) {
   let aiImportDraftText = '';
   let aiParsedPreview = null; // { rawPayload, normalized, classRows: [{ rawName, matchedClassId, renameToClass }], importMode }
   let classColorMemory = loadClassColorMemory();
+
+  const isAndroidApp = () => Boolean(window.MyClassNative?.saveSchedule);
+  const isIosDevice = () => !isAndroidApp()
+    && (/iP(hone|ad|od)/i.test(navigator.userAgent || '')
+      || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1));
+  const isStandalonePwa = () => Boolean(window.navigator?.standalone)
+    || Boolean(window.matchMedia?.('(display-mode: standalone)')?.matches);
+
+  function syncSavedToast(baseMsg) {
+    if (isAndroidApp()) return `${baseMsg}，并已同步课前提醒与桌面小工具`;
+    if (isIosDevice()) return `${baseMsg}（已同步云端，可导出苹果日历更新提醒）`;
+    return `${baseMsg}（已同步云端）`;
+  }
+
+  async function exportIcsCalendar(scope = 'term', { copyLinkOnly = false } = {}) {
+    const res = buildTermIcsCalendar(schedule, { scope });
+    if (!res.eventCount) {
+      ctx.toast?.('当前范围内没有可导出的课程，请先录入课表或检查学期起始周', { warn: true });
+      return;
+    }
+    const wantServerLink = isIosDevice() || copyLinkOnly;
+    if (wantServerLink && ctx.getToken?.() && ctx.getApiBase?.()) {
+      try {
+        const data = await apiFetch('/schedule/ics-export', {
+          method: 'POST',
+          body: JSON.stringify({ ics: res.ics, filename: res.filename })
+        });
+        if (data?.url) {
+          const fullUrl = data.url.startsWith('http') ? data.url : `${window.location.origin}${data.url}`;
+          if (copyLinkOnly) {
+            const copied = await copyTextCompat(fullUrl);
+            ctx.toast?.(copied
+              ? '已复制苹果日历导入链接（5分钟有效），粘贴到 Safari 打开即可一键添加到「日历」'
+              : `请复制链接到 Safari 打开：${fullUrl}`, { duration: 4500 });
+            return;
+          }
+          ctx.toast?.(`正在拉起系统「日历」导入 ${res.eventCount} 节课…`);
+          window.location.href = fullUrl;
+          return;
+        }
+      } catch { /* fallback to blob download below */ }
+    }
+    try {
+      const blob = new Blob([res.ics], { type: 'text/calendar;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = res.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      ctx.toast?.(`已生成日历文件 ${res.filename}（含 ${res.eventCount} 节课），打开即可导入系统日历`);
+    } catch {
+      ctx.toast?.('导出日历文件失败，请重试', { warn: true });
+    }
+  }
 
   function loadClassColorMemory() {
     try {
@@ -305,15 +363,21 @@ export function createScheduleManager(ctx) {
   function updateSettingsCardSummary() {
     const summaryEl = document.getElementById('settingsScheduleSummary');
     const nextEl = document.getElementById('settingsScheduleNext');
+    const remBtn = document.getElementById('settingsOpenScheduleReminder');
+    if (remBtn) {
+      if (isAndroidApp()) remBtn.textContent = '提醒与桌面小工具';
+      else if (isIosDevice()) remBtn.textContent = '苹果日历提醒 (.ics)';
+      else remBtn.textContent = '日历导出与提醒';
+    }
     if (!summaryEl) return;
     const today = new Date();
     const weekNo = weekNumberFor(schedule.term, today);
     const bell = activeBellOf(schedule);
     const weekText = weekNo > 0 ? `第 ${weekNo} 周` : '未开学';
-    const remText = schedule.reminder.enabled
-      ? `提醒开（提前 ${schedule.reminder.leadMinutes} 分钟）`
-      : '提醒已关闭';
-    summaryEl.textContent = `${weekText} · ${bell.name} · ${remText}`;
+    const tailText = isAndroidApp()
+      ? (schedule.reminder.enabled ? `提醒开（提前 ${schedule.reminder.leadMinutes} 分钟）` : '提醒已关闭')
+      : (isIosDevice() ? '支持导入苹果日历' : '云端同步');
+    summaryEl.textContent = `${weekText} · ${bell.name} · ${tailText}`;
 
     if (nextEl) {
       const { day, current, next } = findTodayStatus(schedule, today);
@@ -329,8 +393,14 @@ export function createScheduleManager(ctx) {
         nextEl.textContent = `今日 ${day.sessions.length} 节课已全部结束`;
       } else if (schedule.courses.length && (weekNo < 1 || weekNo > schedule.term.totalWeeks)) {
         nextEl.textContent = `⚠️ 当前第 ${weekNo} 周已超出学期范围（${schedule.term.startMonday} 起 ${schedule.term.totalWeeks} 周），点此修正起始周即可显示 ${schedule.courses.length} 节课`;
-      } else {
+      } else if (schedule.courses.length) {
         nextEl.textContent = `今日暂无排课（已录入 ${schedule.courses.length} 节常规课）`;
+      } else if (isIosDevice()) {
+        nextEl.textContent = '设置课表、错峰作息与放假调休，查看上节课课件进度；支持一键导入 iPhone/iPad 系统「日历」实现锁屏提醒与桌面小组件。';
+      } else if (!isAndroidApp()) {
+        nextEl.textContent = '设置课表、错峰作息与放假调休，查看上节课课件进度；支持导出 .ics 系统日历并云端同步到手机。';
+      } else {
+        nextEl.textContent = '今日暂无排课（点击「打开上课日历」或「AI 导入课表」快速建课）';
       }
     }
   }
@@ -354,6 +424,9 @@ export function createScheduleManager(ctx) {
     overlay = document.createElement('div');
     overlay.className = 'sched-overlay';
     overlay.id = 'scheduleManagerModal';
+    const remTabLabel = isAndroidApp()
+      ? '提醒与桌面小工具'
+      : (isIosDevice() ? '苹果日历与提醒' : '日历导出与提醒');
     overlay.innerHTML = `
       <div class="sched-modal" role="dialog" aria-modal="true" aria-label="上课日历与提醒">
         <div class="sched-head">
@@ -365,7 +438,7 @@ export function createScheduleManager(ctx) {
           <button type="button" class="sched-tab" data-tab="ai">AI 提示词与导入</button>
           <button type="button" class="sched-tab" data-tab="overrides">调课 / 加课 / 放假</button>
           <button type="button" class="sched-tab" data-tab="bells">作息表与学期</button>
-          <button type="button" class="sched-tab" data-tab="reminder">提醒与桌面小工具</button>
+          <button type="button" class="sched-tab" data-tab="reminder">${remTabLabel}</button>
         </div>
         <div class="sched-body" id="schedBody"></div>
       </div>
@@ -806,7 +879,7 @@ export function createScheduleManager(ctx) {
           remindEnabled: $m('#ceRemind').checked
         });
         closeSub();
-        persistSchedule('已添加临时加课，并已同步课前提醒与桌面小工具');
+        persistSchedule(syncSavedToast('已添加临时加课'));
       } else {
         const sw = Math.max(1, Number($m('#ceStartWeek').value) || 1);
         const ew = Math.max(sw, Number($m('#ceEndWeek').value) || schedule.term.totalWeeks);
@@ -1269,7 +1342,7 @@ export function createScheduleManager(ctx) {
         weekOffset = 0;
         persistSchedule(termOutOfRange && autoFixTermStart
           ? `AI 课表已导入并自动修正开学周一为 ${fallbackStartMonday}，本周课表已生效！`
-          : 'AI 课表与校历已导入生效，已同步闹钟提醒与桌面小工具！');
+          : syncSavedToast('AI 课表与校历已导入生效'));
       });
     }
   }
@@ -1504,7 +1577,7 @@ export function createScheduleManager(ctx) {
 
     body.querySelector('#btBellSelect').addEventListener('change', (e) => {
       schedule.activeBellId = e.target.value;
-      persistSchedule('已切换作息方案，课前提醒与小工具时间已同步更新');
+      persistSchedule(syncSavedToast('已切换作息方案'));
     });
 
     body.querySelector('#btCloneBellBtn').addEventListener('click', () => {
@@ -1591,11 +1664,33 @@ export function createScheduleManager(ctx) {
     });
   }
 
-  // ------------------------------------------------------------ Tab 4: 提醒设置与桌面小工具
+  // ------------------------------------------------------------ Tab 4: 提醒设置与桌面小工具 / 苹果日历导出
   function renderReminderTab(body) {
     const rem = schedule.reminder;
-    const isAndroid = Boolean(window.MyClassNative?.saveSchedule);
+    const isAndroid = isAndroidApp();
+    const isIos = isIosDevice();
     const perm = isAndroid ? getNativePermStatus() : null;
+    const termPreview = buildTermIcsCalendar(schedule, { scope: 'term' });
+
+    const icsExportCardHtml = `
+      <div class="sched-card" style="${isIos ? 'border-color:rgba(56,189,248,.42)' : ''}">
+        <h3>${isIos ? '一键导入苹果系统「日历」（原生锁屏提醒 + iOS 桌面小组件）' : '导出标准系统日历 (.ics)'}</h3>
+        <p style="margin:0 0 10px;font-size:12.5px;color:#94a3b8;line-height:1.6">
+          ${isIos
+            ? 'iOS 网页版受系统限制无法在后台常驻响铃，推荐一键导出到 iPhone / iPad 原生<strong>「日历」App</strong>：自动写入高二/高三错峰时间、周末作息、教室、放假跳过、调休补班以及下方设置的课前闹钟，可直接享受 <strong>锁屏横幅、Apple Watch 震动提醒与 iOS 桌面日历小组件</strong>。'
+            : '可将完整学期课表（含错峰/周末作息、教室、放假跳过、调休补班及课前提醒闹钟）导出为标准 .ics 文件，导入 macOS 日历、Outlook 或手机系统日历。'}
+        </p>
+        <div style="font-size:12px;color:#7dd3fc;margin-bottom:10px">
+          本次导出预览：共 <strong>${termPreview.eventCount}</strong> 节有效课程（${esc(termPreview.startDate)} ~ ${esc(termPreview.endDate)}${termPreview.holidayCount ? `，已自动跳过 ${termPreview.holidayCount} 天放假` : ''}）
+        </div>
+        <div class="sched-row" style="gap:8px">
+          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="rmExportIcsTermBtn">${isIos ? '一键导入本学期到苹果日历' : '导出本学期日历 (.ics)'}</button>
+          <button type="button" class="sched-btn sched-btn-sm" id="rmExportIcs4wBtn">仅导出未来 4 周 (.ics)</button>
+          ${isIos ? '<button type="button" class="sched-btn sched-btn-sm" id="rmCopyIcsLinkBtn">复制 Safari 导入链接</button>' : ''}
+        </div>
+        ${isIos ? `<p style="margin:8px 0 0;font-size:11.5px;color:#64748b">${isStandalonePwa() ? '检测到你从主屏幕图标打开：若点击导入未自动弹起系统日历，可点「复制 Safari 导入链接」后粘贴到 Safari 地址栏打开，即可一键添加全部课程。' : '建议在系统「日历」中新建一个独立日历（如「MyClass 课表」）存放导入的课程，后续大改课表时方便整组替换。'}</p>` : ''}
+      </div>
+    `;
 
     const permHtml = isAndroid && perm ? `
       <div class="sched-card">
@@ -1670,18 +1765,22 @@ export function createScheduleManager(ctx) {
         </div>
         <p style="margin:8px 0 0;font-size:11.5px;color:#64748b">提示：切换风格/透明度会立即刷新桌面所有小工具；若部分品牌桌面未弹出添加窗，可长按桌面空白处 →「添加小工具」→ 找到 MyClass 选择任意尺寸拖出。</p>
       </div>
+      ${icsExportCardHtml}
     ` : `
-      <div class="sched-card">
-        <h3>安卓 App 原生提醒与桌面小工具</h3>
-        <p style="margin:0;font-size:12.5px;color:#94a3b8">你当前在网页端编辑课表，保存后会自动同步到云端；在安卓新版 MyClass App 中登录同一账号即可自动启用离线精准上课提醒与桌面课表小工具。</p>
-      </div>
+      ${icsExportCardHtml}
+      ${isIos ? '' : `
+        <div class="sched-card">
+          <h3>多端云端同步</h3>
+          <p style="margin:0;font-size:12.5px;color:#94a3b8">你在电脑或平板编辑的课表与提醒策略会自动同步到云端；在安卓新版 MyClass App 登录同一账号即可自动启用离线精准上课提醒与桌面课表小工具。</p>
+        </div>
+      `}
     `;
 
-    body.innerHTML = `
+    const strategyCardHtml = `
       <div class="sched-card">
-        <h3>课前提醒策略</h3>
+        <h3>${isAndroid ? '课前提醒策略' : '课前闹钟时间策略（同步用于导出 .ics 日历提醒）'}</h3>
         <label class="sched-check-row">
-          <span>开启上课前自动提醒</span>
+          <span>${isAndroid ? '开启上课前自动提醒' : '导出日历时自动附加课前提醒'}</span>
           <input type="checkbox" id="rmEnabled" ${rem.enabled ? 'checked' : ''}>
         </label>
         <div class="sched-check-row">
@@ -1698,13 +1797,15 @@ export function createScheduleManager(ctx) {
           <span>二次提醒提前分钟数</span>
           <input type="number" id="rmSecondMin" min="1" max="30" value="${rem.secondLeadMinutes}" style="width:86px;padding:6px 8px;border-radius:8px;border:1px solid rgba(148,163,184,.25);background:#0b1324;color:#f8fafc">
         </div>
-        <label class="sched-check-row">
-          <div>
-            <strong>提醒附带该班上节课课件进度</strong>
-            <div style="font-size:12px;color:#94a3b8">自动告知老师上节课该班上了哪个课件、第几页、还剩几页</div>
-          </div>
-          <input type="checkbox" id="rmShowProgress" ${rem.showLastProgress ? 'checked' : ''}>
-        </label>
+        ${isAndroid ? `
+          <label class="sched-check-row">
+            <div>
+              <strong>提醒附带该班上节课课件进度</strong>
+              <div style="font-size:12px;color:#94a3b8">自动告知老师上节课该班上了哪个课件、第几页、还剩几页</div>
+            </div>
+            <input type="checkbox" id="rmShowProgress" ${rem.showLastProgress ? 'checked' : ''}>
+          </label>
+        ` : ''}
         <label class="sched-check-row">
           <span>提醒早自修</span>
           <input type="checkbox" id="rmMorning" ${rem.includeMorningStudy ? 'checked' : ''}>
@@ -1713,30 +1814,37 @@ export function createScheduleManager(ctx) {
           <span>提醒晚自修坐班/晚课</span>
           <input type="checkbox" id="rmEvening" ${rem.includeEveningStudy ? 'checked' : ''}>
         </label>
-        <label class="sched-check-row">
-          <div>
-            <strong>静音震动模式（推荐在校期间使用）</strong>
-            <div style="font-size:12px;color:#94a3b8">仅弹出顶部横幅与轻震动，不响铃避免课堂尴尬</div>
-          </div>
-          <input type="checkbox" id="rmSilent" ${rem.silentMode ? 'checked' : ''}>
-        </label>
+        ${isAndroid ? `
+          <label class="sched-check-row">
+            <div>
+              <strong>静音震动模式（推荐在校期间使用）</strong>
+              <div style="font-size:12px;color:#94a3b8">仅弹出顶部横幅与轻震动，不响铃避免课堂尴尬</div>
+            </div>
+            <input type="checkbox" id="rmSilent" ${rem.silentMode ? 'checked' : ''}>
+          </label>
+        ` : ''}
       </div>
-      ${permHtml}
     `;
+
+    body.innerHTML = isIos ? `${permHtml}${strategyCardHtml}` : `${strategyCardHtml}${permHtml}`;
 
     const saveRem = (msg = '提醒设置已保存') => {
       schedule.reminder = {
         ...schedule.reminder,
-        enabled: body.querySelector('#rmEnabled').checked,
-        secondReminderEnabled: body.querySelector('#rmSecondEnabled').checked,
-        secondLeadMinutes: Math.max(1, Math.min(30, Number(body.querySelector('#rmSecondMin').value) || 5)),
-        showLastProgress: body.querySelector('#rmShowProgress').checked,
-        includeMorningStudy: body.querySelector('#rmMorning').checked,
-        includeEveningStudy: body.querySelector('#rmEvening').checked,
-        silentMode: body.querySelector('#rmSilent').checked
+        enabled: body.querySelector('#rmEnabled')?.checked ?? schedule.reminder.enabled,
+        secondReminderEnabled: body.querySelector('#rmSecondEnabled')?.checked ?? schedule.reminder.secondReminderEnabled,
+        secondLeadMinutes: Math.max(1, Math.min(30, Number(body.querySelector('#rmSecondMin')?.value) || 5)),
+        showLastProgress: body.querySelector('#rmShowProgress') ? body.querySelector('#rmShowProgress').checked : schedule.reminder.showLastProgress,
+        includeMorningStudy: body.querySelector('#rmMorning')?.checked ?? schedule.reminder.includeMorningStudy,
+        includeEveningStudy: body.querySelector('#rmEvening')?.checked ?? schedule.reminder.includeEveningStudy,
+        silentMode: body.querySelector('#rmSilent') ? body.querySelector('#rmSilent').checked : schedule.reminder.silentMode
       };
       persistSchedule(msg);
     };
+
+    body.querySelector('#rmExportIcsTermBtn')?.addEventListener('click', () => exportIcsCalendar('term'));
+    body.querySelector('#rmExportIcs4wBtn')?.addEventListener('click', () => exportIcsCalendar('4weeks'));
+    body.querySelector('#rmCopyIcsLinkBtn')?.addEventListener('click', () => exportIcsCalendar('term', { copyLinkOnly: true }));
 
     body.querySelector('#rmLeadPills').addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-lead]');
