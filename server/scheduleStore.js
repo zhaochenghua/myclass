@@ -366,10 +366,44 @@ function createScheduleStore(filePath) {
     const clean = sanitizeSchedule(payload);
     return mutate(async () => {
       const all = await readAll();
+      const prevToken = own(all, userId) && typeof all[userId]?.icsToken === 'string' && /^[a-f0-9]{36}$/.test(all[userId].icsToken)
+        ? all[userId].icsToken
+        : '';
+      if (prevToken) clean.icsToken = prevToken;
       Object.defineProperty(all, userId, { value: clean, enumerable: true, configurable: true, writable: true });
       await writeAll(all);
       return clean;
     });
+  }
+
+  async function getOrCreateIcsToken(userId, { rotate = false } = {}) {
+    if (!userId) throw fail(401, '未登录');
+    return mutate(async () => {
+      const all = await readAll();
+      const existing = own(all, userId) && all[userId] && typeof all[userId] === 'object'
+        ? all[userId]
+        : sanitizeSchedule({});
+      if (!rotate && typeof existing.icsToken === 'string' && /^[a-f0-9]{36}$/.test(existing.icsToken)) {
+        return existing.icsToken;
+      }
+      const nextToken = crypto.randomBytes(18).toString('hex');
+      const nextRecord = { ...existing, icsToken: nextToken };
+      Object.defineProperty(all, userId, { value: nextRecord, enumerable: true, configurable: true, writable: true });
+      await writeAll(all);
+      return nextToken;
+    });
+  }
+
+  async function findByIcsToken(token) {
+    const cleanTok = String(token || '').trim().toLowerCase();
+    if (!/^[a-f0-9]{36}$/.test(cleanTok)) return null;
+    const all = await readAll();
+    for (const [uid, rec] of Object.entries(all)) {
+      if (rec && typeof rec === 'object' && rec.icsToken === cleanTok) {
+        return { userId: uid, schedule: rec };
+      }
+    }
+    return null;
   }
 
   async function removeOwner(userId) {
@@ -459,9 +493,268 @@ function createScheduleStore(filePath) {
   return {
     get,
     save,
+    getOrCreateIcsToken,
+    findByIcsToken,
     removeOwner,
     latestProgressByClass
   };
+}
+
+function parseLocalDateYmd(str) {
+  if (!validDate(str)) return null;
+  const [y, m, d] = str.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function formatLocalDateYmd(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function getMondayOfDate(date) {
+  const dt = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const jsDay = dt.getDay();
+  dt.setDate(dt.getDate() + (jsDay === 0 ? -6 : 1 - jsDay));
+  return dt;
+}
+
+function addDaysLocal(date, n) {
+  const dt = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  dt.setDate(dt.getDate() + n);
+  return dt;
+}
+
+function resolveBellForSessionServer(schedule, effectiveDow, className, subject, { courseBellId = '', dayBellId = '', overrideBellId = '' } = {}) {
+  const bells = Array.isArray(schedule.bellSchedules) ? schedule.bellSchedules : [];
+  const byId = (id) => (id ? bells.find((b) => b.id === id) || null : null);
+  const b1 = byId(overrideBellId); if (b1) return b1;
+  const b2 = byId(dayBellId); if (b2) return b2;
+  const b3 = byId(courseBellId); if (b3) return b3;
+  if (effectiveDow === 6 || effectiveDow === 7) {
+    const bw = byId(schedule.weekdayBellMap?.[String(effectiveDow)]);
+    if (bw) return bw;
+  }
+  const target = `${className || ''} ${subject || ''}`;
+  for (const rule of schedule.gradeBellRules || []) {
+    if (rule?.keyword && target.includes(rule.keyword)) {
+      const bg = byId(rule.bellId);
+      if (bg) return bg;
+    }
+  }
+  const bd = byId(schedule.weekdayBellMap?.[String(effectiveDow)]);
+  if (bd) return bd;
+  return byId(schedule.activeBellId) || bells[0] || null;
+}
+
+function resolveDayServer(schedule, date) {
+  const dateStr = formatLocalDateYmd(date);
+  const dow = date.getDay() === 0 ? 7 : date.getDay();
+  const termStart = parseLocalDateYmd(schedule.term?.startMonday);
+  const weekNumber = termStart
+    ? Math.floor(Math.round((getMondayOfDate(date) - getMondayOfDate(termStart)) / 86400000) / 7) + 1
+    : 1;
+
+  const dayOverride = (schedule.dayOverrides || []).find((d) => d.date === dateStr) || null;
+  const isHoliday = dayOverride?.type === 'holiday';
+  const workdayAs = dayOverride?.type === 'workday_as' && dayOverride.asDayOfWeek >= 1 && dayOverride.asDayOfWeek <= 7
+    ? Number(dayOverride.asDayOfWeek) : 0;
+  const dayBellId = dayOverride?.bellId || '';
+  const effectiveDow = workdayAs || dow;
+
+  const daySess = (schedule.sessionOverrides || []).filter((s) => s.date === dateStr);
+  const cancelByCourseId = new Set(daySess.filter((s) => s.action === 'cancel' && s.targetCourseId).map((s) => s.targetCourseId));
+  const cancelByPeriod = new Set(daySess.filter((s) => s.action === 'cancel' && !s.targetCourseId).map((s) => Number(s.startPeriod)));
+  const modifyByCourseId = new Map(daySess.filter((s) => s.action === 'modify' && s.targetCourseId).map((s) => [s.targetCourseId, s]));
+
+  const sessions = [];
+  if (!isHoliday) {
+    const inTerm = !termStart || (weekNumber >= 1 && weekNumber <= (schedule.term?.totalWeeks || 22));
+    if (inTerm) {
+      for (const c of schedule.courses || []) {
+        if (Number(c.dayOfWeek) !== effectiveDow) continue;
+        if (termStart && (weekNumber < Number(c.startWeek || 1) || weekNumber > Number(c.endWeek || 22))) continue;
+        if (c.weekType === 'odd' && weekNumber % 2 === 0) continue;
+        if (c.weekType === 'even' && weekNumber % 2 !== 0) continue;
+        if (cancelByCourseId.has(c.id) || cancelByPeriod.has(Number(c.startPeriod))) continue;
+
+        const mod = modifyByCourseId.get(c.id);
+        const startPeriod = Number(mod?.startPeriod || c.startPeriod) || 1;
+        const span = Number(mod?.span || c.span) || 1;
+        const finalClassName = mod?.className || c.className || '';
+        const finalSubject = mod?.subject || c.subject || '';
+        const bell = resolveBellForSessionServer(schedule, effectiveDow, finalClassName, finalSubject, {
+          courseBellId: c.bellId || '',
+          dayBellId,
+          overrideBellId: mod?.bellId || ''
+        });
+        if (!bell || !bell.periods?.length) continue;
+        const pMap = new Map(bell.periods.map((p) => [p.index, p]));
+        const slotStart = pMap.get(startPeriod) || bell.periods[0];
+        const slotEnd = pMap.get(startPeriod + span - 1) || slotStart;
+        sessions.push({
+          courseId: c.id,
+          overrideId: mod?.id || '',
+          dateStr,
+          className: finalClassName,
+          subject: finalSubject,
+          type: mod?.type || c.type || '正课',
+          location: mod?.location || c.location || '',
+          startPeriod,
+          span,
+          periodLabel: slotStart.name,
+          bellName: bell.name,
+          group: slotStart.group,
+          start: slotStart.start,
+          end: slotEnd.end,
+          note: mod?.note || c.note || '',
+          badge: mod ? '调' : '',
+          sourceHint: mod?.sourceHint || '',
+          remindEnabled: mod ? mod.remindEnabled !== false : c.remindEnabled !== false
+        });
+      }
+    }
+  }
+
+  for (const add of daySess.filter((s) => s.action === 'add')) {
+    const startPeriod = Number(add.startPeriod) || 1;
+    const span = Number(add.span) || 1;
+    const bell = resolveBellForSessionServer(schedule, effectiveDow, add.className || '', add.subject || '', {
+      dayBellId,
+      overrideBellId: add.bellId || ''
+    });
+    if (!bell || !bell.periods?.length) continue;
+    const pMap = new Map(bell.periods.map((p) => [p.index, p]));
+    const slotStart = pMap.get(startPeriod) || bell.periods[0];
+    const slotEnd = pMap.get(startPeriod + span - 1) || slotStart;
+    sessions.push({
+      courseId: '',
+      overrideId: add.id,
+      dateStr,
+      className: add.className || '',
+      subject: add.subject || '',
+      type: add.type || '加课',
+      location: add.location || '',
+      startPeriod,
+      span,
+      periodLabel: slotStart.name,
+      bellName: bell.name,
+      group: slotStart.group,
+      start: slotStart.start,
+      end: slotEnd.end,
+      note: add.note || '',
+      badge: (add.sourceHint || String(add.type || '').includes('调')) ? '调' : '加',
+      sourceHint: add.sourceHint || '',
+      remindEnabled: add.remindEnabled !== false
+    });
+  }
+
+  sessions.sort((a, b) => a.startPeriod - b.startPeriod || a.start.localeCompare(b.start));
+  return { dateStr, weekNumber, isHoliday, sessions };
+}
+
+function escapeIcsValue(str) {
+  return String(str || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,');
+}
+
+/** 服务端实时生成可被苹果日历自动订阅（webcal:// / https://）的 RFC 5545 .ics 文档 */
+function buildIcsFromSchedule(rawSchedule, { today = new Date() } = {}) {
+  const schedule = sanitizeSchedule(rawSchedule || {});
+  const rem = schedule.reminder;
+  const thisMon = getMondayOfDate(today);
+  const termStart = parseLocalDateYmd(schedule.term?.startMonday) || thisMon;
+  const totalWeeks = clampInt(schedule.term?.totalWeeks, 1, 36, 22);
+  let rangeStart = getMondayOfDate(termStart);
+  let rangeEnd = addDaysLocal(rangeStart, totalWeeks * 7 - 1);
+  // 若有超出学期末尾的临时加课，自动延长导出范围
+  for (const so of schedule.sessionOverrides || []) {
+    const dt = parseLocalDateYmd(so.date);
+    if (dt && dt > rangeEnd) rangeEnd = dt;
+    if (dt && dt < rangeStart) rangeStart = dt;
+  }
+
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const dtstamp = `${today.getUTCFullYear()}${pad2(today.getUTCMonth() + 1)}${pad2(today.getUTCDate())}T${pad2(today.getUTCHours())}${pad2(today.getUTCMinutes())}${pad2(today.getUTCSeconds())}Z`;
+  const toStamp = (dateStr, hm) => {
+    const [h = '08', m = '00'] = String(hm || '08:00').split(':');
+    return `${dateStr.replace(/-/g, '')}T${pad2(Number(h) || 0)}${pad2(Number(m) || 0)}00`;
+  };
+
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//MyClass//Teacher Timetable Subscription//ZH',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    `X-WR-CALNAME:${escapeIcsValue(`MyClass 课表（${schedule.term.name}）`)}`,
+    'X-WR-TIMEZONE:Asia/Shanghai',
+    'REFRESH-INTERVAL;VALUE=DURATION:PT1H',
+    'X-PUBLISHED-TTL:PT1H',
+    'BEGIN:VTIMEZONE',
+    'TZID:Asia/Shanghai',
+    'BEGIN:STANDARD',
+    'TZOFFSETFROM:+0800',
+    'TZOFFSETTO:+0800',
+    'TZNAME:CST',
+    'DTSTART:19700101T000000',
+    'END:STANDARD',
+    'END:VTIMEZONE'
+  ];
+
+  const totalDays = Math.min(280, Math.max(1, Math.round((rangeEnd - rangeStart) / 86400000) + 1));
+  for (let i = 0; i < totalDays; i += 1) {
+    const dt = addDaysLocal(rangeStart, i);
+    const day = resolveDayServer(schedule, dt);
+    for (const s of day.sessions) {
+      const prefix = s.badge === '加' ? '[加课] ' : (s.badge === '调' ? '[调课] ' : '');
+      const titleCore = s.className || s.subject || s.type || '课程';
+      const subjPart = s.subject && s.subject !== titleCore ? ` · ${s.subject}` : '';
+      const periodPart = s.span > 1 ? `${s.periodLabel}等${s.span}节` : s.periodLabel;
+      const summary = `${prefix}${titleCore}${subjPart}（${periodPart}）`;
+      const desc = [
+        day.weekNumber > 0 ? `第 ${day.weekNumber} 周` : '',
+        s.bellName ? `作息：${s.bellName}` : '',
+        s.type ? `类型：${s.type}` : '',
+        s.sourceHint ? `说明：${s.sourceHint}` : '',
+        s.note ? `备注：${s.note}` : ''
+      ].filter(Boolean).join('\n');
+      const safeKey = String(s.courseId || s.overrideId || `p${s.startPeriod}`).replace(/[^a-zA-Z0-9_-]/g, '');
+      const uid = `myclass-${day.dateStr}-${safeKey}-${s.startPeriod}@myclass.local`;
+
+      lines.push('BEGIN:VEVENT');
+      lines.push(`UID:${uid}`);
+      lines.push(`DTSTAMP:${dtstamp}`);
+      lines.push(`DTSTART;TZID=Asia/Shanghai:${toStamp(day.dateStr, s.start)}`);
+      lines.push(`DTEND;TZID=Asia/Shanghai:${toStamp(day.dateStr, s.end)}`);
+      lines.push(`SUMMARY:${escapeIcsValue(summary)}`);
+      if (s.location) lines.push(`LOCATION:${escapeIcsValue(s.location)}`);
+      if (desc) lines.push(`DESCRIPTION:${escapeIcsValue(desc)}`);
+
+      const allowGroup = (s.group !== 'morning_study' || rem.includeMorningStudy)
+        && (s.group !== 'evening' || rem.includeEveningStudy);
+      if (rem.enabled && s.remindEnabled && allowGroup) {
+        lines.push('BEGIN:VALARM');
+        lines.push('ACTION:DISPLAY');
+        lines.push(`TRIGGER:-PT${Math.max(1, Number(rem.leadMinutes) || 10)}M`);
+        lines.push(`DESCRIPTION:${escapeIcsValue(`${rem.leadMinutes}分钟后上课：${titleCore}${s.location ? ` @ ${s.location}` : ''}`)}`);
+        lines.push('END:VALARM');
+
+        if (rem.secondReminderEnabled && rem.secondLeadMinutes > 0 && rem.secondLeadMinutes !== rem.leadMinutes) {
+          lines.push('BEGIN:VALARM');
+          lines.push('ACTION:DISPLAY');
+          lines.push(`TRIGGER:-PT${Math.max(1, Number(rem.secondLeadMinutes) || 5)}M`);
+          lines.push(`DESCRIPTION:${escapeIcsValue(`${rem.secondLeadMinutes}分钟后上课：${titleCore}${s.location ? ` @ ${s.location}` : ''}`)}`);
+          lines.push('END:VALARM');
+        }
+      }
+      lines.push('END:VEVENT');
+    }
+  }
+
+  lines.push('END:VCALENDAR');
+  return `${lines.join('\r\n')}\r\n`;
 }
 
 module.exports = {
@@ -469,5 +762,6 @@ module.exports = {
   sanitizeSchedule,
   normalizeClassName,
   parseZhejiangClassSignature,
-  matchClassCandidate
+  matchClassCandidate,
+  buildIcsFromSchedule
 };

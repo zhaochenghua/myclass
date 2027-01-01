@@ -23,7 +23,7 @@ const { preparePdfForPublish } = require('./pdfDecrypt');
 const { createCoursewareAdjustments } = require('./coursewareAdjustments');
 const { expandAnimations, PROFILE: ANIMATION_PROFILE, STATIC_PROFILE } = require('./expandAnimations');
 const { createClassStore } = require('./classStore');
-const { createScheduleStore } = require('./scheduleStore');
+const { createScheduleStore, buildIcsFromSchedule } = require('./scheduleStore');
 const { createUsageStore, chinaDay } = require('./usageStore');
 const { createGuestAccounts } = require('./guestAccounts');
 const { createFontStore } = require('./fontStore');
@@ -917,6 +917,40 @@ app.get(`${PATH_PREFIX}/api/schedule/ics/:token.ics`, (req, res) => {
     'Cache-Control': 'no-store'
   });
   res.send(entry.ics);
+});
+// 苹果日历 / 系统日历长期自动订阅（webcal:// / https://）：加课、减课、停课、调课自动同步更新
+app.get(`${PATH_PREFIX}/api/schedule/subscription`, requireAuth, async (req, res, next) => {
+  try {
+    const token = await scheduleStore.getOrCreateIcsToken(req.user.id);
+    res.set('Cache-Control', 'no-store').json({
+      token,
+      path: `${PATH_PREFIX}/api/schedule/sub/${token}.ics`
+    });
+  } catch (error) { next(error); }
+});
+app.post(`${PATH_PREFIX}/api/schedule/subscription/reset`, requireAuth, async (req, res, next) => {
+  try {
+    const token = await scheduleStore.getOrCreateIcsToken(req.user.id, { rotate: true });
+    res.set('Cache-Control', 'no-store').json({
+      token,
+      path: `${PATH_PREFIX}/api/schedule/sub/${token}.ics`
+    });
+  } catch (error) { next(error); }
+});
+app.get(`${PATH_PREFIX}/api/schedule/sub/:token.ics`, async (req, res, next) => {
+  try {
+    const hit = await scheduleStore.findByIcsToken(req.params.token);
+    if (!hit) {
+      return res.status(404).type('text/plain; charset=utf-8').send('日历订阅链接无效或已重置，请在 MyClass 重新获取。');
+    }
+    const ics = buildIcsFromSchedule(hit.schedule);
+    res.set({
+      'Content-Type': 'text/calendar; charset=utf-8',
+      'Content-Disposition': 'inline; filename="myclass-schedule.ics"',
+      'Cache-Control': 'no-cache, must-revalidate'
+    });
+    res.send(ics);
+  } catch (error) { next(error); }
 });
 app.post(`${PATH_PREFIX}/api/classes`, requireAuth, async (req, res, next) => {
   try { res.status(201).json({ item: await classStore.create(req.user.id, req.body) }); }

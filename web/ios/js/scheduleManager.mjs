@@ -197,6 +197,11 @@ export function createScheduleManager(ctx) {
   let aiParsedPreview = null; // { rawPayload, normalized, classRows: [{ rawName, matchedClassId, renameToClass }], importMode }
   let classColorMemory = loadClassColorMemory();
   let nowLineTimer = null;
+  let subPath = '';
+  let subLoading = false;
+  let subError = '';
+  let subAuthToken = '';
+  let subPromise = null;
 
   function parseHmMin(hm) {
     const m = String(hm || '').match(/^(\d{1,2}):(\d{2})$/);
@@ -309,8 +314,69 @@ export function createScheduleManager(ctx) {
 
   function syncSavedToast(baseMsg) {
     if (isAndroidApp()) return `${baseMsg}，并已同步课前提醒与桌面小工具`;
-    if (isIosDevice()) return `${baseMsg}（已同步云端，可导出苹果日历更新提醒）`;
+    if (isIosDevice()) return `${baseMsg}（已同步云端，订阅的苹果日历将在校园网下自动更新）`;
     return `${baseMsg}（已同步云端）`;
+  }
+
+  function getServerOrigin() {
+    const apiBase = String(ctx.getApiBase?.() || '').trim();
+    if (/^https?:\/\//i.test(apiBase)) {
+      try { return new URL(apiBase).origin; } catch { /* ignore */ }
+    }
+    return window.location.origin;
+  }
+
+  function buildSubscriptionInfo() {
+    const origin = getServerOrigin();
+    let host = window.location.hostname || '';
+    try { host = new URL(origin).hostname || host; } catch { /* ignore */ }
+    const isHttps = /^https:\/\//i.test(origin);
+    const isLanHost = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(host)
+      || /\.local$/i.test(host)
+      || /^\d+\.\d+\.\d+\.\d+$/.test(host);
+    const httpsUrl = subPath ? `${origin}${subPath}` : '';
+    const webcalUrl = httpsUrl ? httpsUrl.replace(/^https?:/i, 'webcal:') : '';
+    return { origin, host, isHttps, isLanHost, httpsUrl, webcalUrl };
+  }
+
+  async function ensureSubscriptionPath({ reset = false, silent = false } = {}) {
+    const token = ctx.getToken?.() || '';
+    if (!token) {
+      subPath = '';
+      subAuthToken = '';
+      subError = '';
+      return '';
+    }
+    if (subAuthToken !== token) {
+      subPath = '';
+      subError = '';
+      subAuthToken = token;
+    }
+    if (!reset && subPath) return subPath;
+    if (!reset && subPromise) return subPromise;
+    subLoading = true;
+    subError = '';
+    if (!silent && overlay && activeTab === 'reminder') renderActiveTab();
+    const run = (async () => {
+      try {
+        const data = await apiFetch(
+          reset ? '/schedule/subscription/reset' : '/schedule/subscription',
+          reset ? { method: 'POST' } : {}
+        );
+        subPath = String(data?.path || '');
+        if (!subPath) subError = '未获取到订阅地址';
+        return subPath;
+      } catch (err) {
+        subError = err?.message || '获取订阅地址失败';
+        return '';
+      } finally {
+        if (subPromise === run) subPromise = null;
+        subLoading = false;
+        if (overlay && activeTab === 'reminder') renderActiveTab();
+      }
+    })();
+    subPromise = run;
+    return run;
   }
 
   async function exportIcsCalendar(scope = 'term', { copyLinkOnly = false } = {}) {
@@ -2127,31 +2193,80 @@ export function createScheduleManager(ctx) {
     });
   }
 
-  // ------------------------------------------------------------ Tab 4: 提醒设置与桌面小工具 / 苹果日历导出
+  // ------------------------------------------------------------ Tab 4: 提醒设置与桌面小工具 / 苹果日历订阅与导出
   function renderReminderTab(body) {
     const rem = schedule.reminder;
     const isAndroid = isAndroidApp();
     const isIos = isIosDevice();
     const perm = isAndroid ? getNativePermStatus() : null;
     const termPreview = buildTermIcsCalendar(schedule, { scope: 'term' });
+    const hasAuth = Boolean(ctx.getToken?.());
+    if (hasAuth && subAuthToken !== (ctx.getToken?.() || '')) {
+      subPath = '';
+      subError = '';
+      subAuthToken = ctx.getToken?.() || '';
+    }
+    if (hasAuth && !subPath && !subLoading && !subError) {
+      ensureSubscriptionPath({ silent: true });
+    }
+    const subInfo = buildSubscriptionInfo();
+
+    const subStatusBoxHtml = !hasAuth
+      ? '<div style="font-size:12px;color:#94a3b8;margin-bottom:10px">请先登录账号，即可生成你的专属自动同步日历订阅链接。</div>'
+      : (subInfo.httpsUrl
+        ? `<div style="padding:8px 10px;border-radius:9px;background:#0b1324;border:1px solid rgba(56,189,248,.28);font-family:ui-monospace,monospace;font-size:11.5px;color:#bae6fd;word-break:break-all;margin-bottom:10px">${esc(subInfo.httpsUrl)}</div>`
+        : (subLoading
+          ? '<div style="font-size:12px;color:#7dd3fc;margin-bottom:10px">正在生成你的专属日历订阅地址…</div>'
+          : `<div style="font-size:12px;color:#fbbf24;margin-bottom:10px">订阅地址获取失败（${esc(subError || '网络异常')}）<button type="button" class="sched-btn sched-btn-sm" id="rmSubRetryBtn" style="margin-left:8px">重试</button></div>`));
+
+    const lanTipHtml = subInfo.isLanHost ? `
+      <div style="margin-top:10px;padding:9px 11px;border-radius:10px;background:rgba(14,165,233,.1);border:1px solid rgba(56,189,248,.32);font-size:12px;color:#cbd5e1;line-height:1.6">
+        <div style="font-weight:700;color:#7dd3fc;margin-bottom:2px">校内局域网订阅说明（不走公网）</div>
+        当前订阅地址指向校内服务器 <code>${esc(subInfo.origin)}</code>。只要 iPhone / iPad 已安装并「完全信任」校园根证书（与上课投屏共用同一证书），<strong>在校连接校园 Wi-Fi 时系统日历即会自动后台同步最新课表</strong>；离校后已同步的课程和课前提醒仍会离线保留，返校连上校园网自动更新。
+        ${!subInfo.isHttps ? '<div style="color:#fbbf24;margin-top:4px">提示：当前页面为 HTTP，建议切换到校内 HTTPS 地址后再订阅，确保 iOS 系统日历顺利同步。</div>' : ''}
+        <div style="margin-top:4px"><a href="../certificate.html" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;text-decoration:underline">查看 iPhone / iPad 校园证书安装与信任步骤 →</a></div>
+      </div>
+    ` : '';
+
+    const icsSubscriptionCardHtml = `
+      <div class="sched-card" style="border-color:rgba(56,189,248,.48)">
+        <h3>
+          <span>苹果日历自动订阅（改课 / 调课自动同步）</span>
+          <span class="sched-perm-badge sched-perm-ok">推荐</span>
+        </h3>
+        <p style="margin:0 0 10px;font-size:12.5px;color:#94a3b8;line-height:1.6">
+          订阅后，在 MyClass 中做的<strong>临时加课、取消/停课、调课、放假和作息调整</strong>都会由苹果系统「日历」自动同步更新——<strong>已取消或调走的课会自动消失</strong>，无需手动删除重导；同时原生支持<strong>锁屏通知、Apple Watch 震动提醒和 iOS 桌面小组件</strong>。
+        </p>
+        ${subStatusBoxHtml}
+        <div class="sched-row" style="gap:8px">
+          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="rmSubWebcalBtn"${!hasAuth ? ' disabled' : ''}>一键订阅苹果日历</button>
+          <button type="button" class="sched-btn sched-btn-sm" id="rmSubCopyBtn"${!hasAuth ? ' disabled' : ''}>复制订阅地址</button>
+          <button type="button" class="sched-btn sched-btn-danger sched-btn-sm" id="rmSubResetBtn"${!hasAuth ? ' disabled' : ''}>重置链接</button>
+        </div>
+        ${lanTipHtml}
+        <p style="margin:8px 0 0;font-size:11.5px;color:#64748b;line-height:1.55">
+          使用贴士：① 在苹果日历弹出的订阅确认界面中，请保持<strong>「移除提醒」为关闭状态</strong>，才会按下方策略准时推送课前闹钟；② 若从主屏幕图标打开无法直接拉起日历，可点「复制订阅地址」，前往 iPhone<strong>「日历 → 底部日历 → 添加日历 → 添加订阅日历」</strong>粘贴即可；③ 链接为个人专属，如不小心泄露可随时点「重置链接」令旧地址失效。
+        </p>
+      </div>
+    `;
 
     const icsExportCardHtml = `
-      <div class="sched-card" style="${isIos ? 'border-color:rgba(56,189,248,.42)' : ''}">
-        <h3>${isIos ? '一键导入苹果系统「日历」（原生锁屏提醒 + iOS 桌面小组件）' : '导出标准系统日历 (.ics)'}</h3>
+      ${icsSubscriptionCardHtml}
+      <div class="sched-card">
+        <h3>${isIos ? '备用：一次性导入 .ics 文件（未装证书或离线备份用）' : '备用：导出一次性日历文件 (.ics)'}</h3>
         <p style="margin:0 0 10px;font-size:12.5px;color:#94a3b8;line-height:1.6">
           ${isIos
-            ? 'iOS 网页版受系统限制无法在后台常驻响铃，推荐一键导出到 iPhone / iPad 原生<strong>「日历」App</strong>：自动写入高二/高三错峰时间、周末作息、教室、放假跳过、调休补班以及下方设置的课前闹钟，可直接享受 <strong>锁屏横幅、Apple Watch 震动提醒与 iOS 桌面日历小组件</strong>。'
-            : '可将完整学期课表（含错峰/周末作息、教室、放假跳过、调休补班及课前提醒闹钟）导出为标准 .ics 文件，导入 macOS 日历、Outlook 或手机系统日历。'}
+            ? '如果当前设备尚未安装校园根证书，可先用此方式一次性把课表写入本地「日历」（含错峰/周末作息、放假跳过及课前提醒）。注意：一次性导入后若后续临时调课/减课，不会自动同步。'
+            : '可将完整学期课表（含错峰/周末作息、教室、放假跳过、调休补班及课前提醒闹钟）导出为静态 .ics 文件，适合离线归档或发给他人。'}
         </p>
         <div style="font-size:12px;color:#7dd3fc;margin-bottom:10px">
           本次导出预览：共 <strong>${termPreview.eventCount}</strong> 节有效课程（${esc(termPreview.startDate)} ~ ${esc(termPreview.endDate)}${termPreview.holidayCount ? `，已自动跳过 ${termPreview.holidayCount} 天放假` : ''}）
         </div>
         <div class="sched-row" style="gap:8px">
-          <button type="button" class="sched-btn sched-btn-primary sched-btn-sm" id="rmExportIcsTermBtn">${isIos ? '一键导入本学期到苹果日历' : '导出本学期日历 (.ics)'}</button>
+          <button type="button" class="sched-btn sched-btn-sm" id="rmExportIcsTermBtn">${isIos ? '一次性导入本学期到日历' : '导出本学期日历 (.ics)'}</button>
           <button type="button" class="sched-btn sched-btn-sm" id="rmExportIcs4wBtn">仅导出未来 4 周 (.ics)</button>
           ${isIos ? '<button type="button" class="sched-btn sched-btn-sm" id="rmCopyIcsLinkBtn">复制 Safari 导入链接</button>' : ''}
         </div>
-        ${isIos ? `<p style="margin:8px 0 0;font-size:11.5px;color:#64748b">${isStandalonePwa() ? '检测到你从主屏幕图标打开：若点击导入未自动弹起系统日历，可点「复制 Safari 导入链接」后粘贴到 Safari 地址栏打开，即可一键添加全部课程。' : '建议在系统「日历」中新建一个独立日历（如「MyClass 课表」）存放导入的课程，后续大改课表时方便整组替换。'}</p>` : ''}
       </div>
     `;
 
@@ -2306,6 +2421,38 @@ export function createScheduleManager(ctx) {
       persistSchedule(msg);
     };
 
+    body.querySelector('#rmSubRetryBtn')?.addEventListener('click', () => {
+      subError = '';
+      ensureSubscriptionPath();
+    });
+    body.querySelector('#rmSubWebcalBtn')?.addEventListener('click', async () => {
+      const p = await ensureSubscriptionPath();
+      if (!p) {
+        ctx.toast?.('获取订阅地址失败，请检查网络连接后重试', { warn: true });
+        return;
+      }
+      const info = buildSubscriptionInfo();
+      ctx.toast?.('正在拉起系统「日历」订阅，弹窗中请保持「移除提醒」为关闭状态', { duration: 4200 });
+      window.location.href = info.webcalUrl;
+    });
+    body.querySelector('#rmSubCopyBtn')?.addEventListener('click', async () => {
+      const p = await ensureSubscriptionPath();
+      if (!p) {
+        ctx.toast?.('获取订阅地址失败，请检查网络连接后重试', { warn: true });
+        return;
+      }
+      const info = buildSubscriptionInfo();
+      const copied = await copyTextCompat(info.httpsUrl);
+      ctx.toast?.(copied
+        ? '已复制订阅地址！在苹果「日历 → 添加日历 → 添加订阅日历」中粘贴即可'
+        : `请手动复制订阅地址：${info.httpsUrl}`, { duration: 4500 });
+    });
+    body.querySelector('#rmSubResetBtn')?.addEventListener('click', async () => {
+      if (!window.confirm('重置后旧的订阅链接会立即失效，已订阅的设备需要用新链接重新订阅。确定要重置吗？')) return;
+      const p = await ensureSubscriptionPath({ reset: true });
+      if (p) ctx.toast?.('已生成新的专属订阅链接，旧链接已立即失效');
+      else ctx.toast?.('重置订阅链接失败，请重试', { warn: true });
+    });
     body.querySelector('#rmExportIcsTermBtn')?.addEventListener('click', () => exportIcsCalendar('term'));
     body.querySelector('#rmExportIcs4wBtn')?.addEventListener('click', () => exportIcsCalendar('4weeks'));
     body.querySelector('#rmCopyIcsLinkBtn')?.addEventListener('click', () => exportIcsCalendar('term', { copyLinkOnly: true }));
