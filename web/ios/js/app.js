@@ -40,7 +40,7 @@ import { createQrScanner } from './qrScanner.mjs?v=20261220-qr2';
 import { createVideoScrubber } from './videoRemote.mjs?v=20261224-embedvid1';
 import { openImageCropper, openCoursewareSnipDialog } from './imageCropper.mjs?v=20261222-prep3';
 import { openChenjiAnswerPicker } from './chenjiAnswerPicker.mjs?v=20261226-cjfix1';
-import { createScheduleManager } from './scheduleManager.mjs?v=20270101-sched17';
+import { createScheduleManager } from './scheduleManager.mjs?v=20270101-theme1';
 // iPhone 网页版教师端主流程。
 // 界面状态机与 Android MainActivity 一致：
 //   auth -> home(备课 / 上课 / 设置) -> 课堂菜单 -> (live | courseware | record)
@@ -9763,6 +9763,38 @@ function bindStaticEvents() {
   $('settingsPenPosition').addEventListener('click', () => {
     setShowPenPosition(!showPenPosition());
     syncPenPositionUI();
+  });
+
+  // 外观主题切换（深色 / 浅色护眼白瓷），保存在当前设备 localStorage
+  const UI_THEME_KEY = 'myclass.ui.theme';
+  const applyUiTheme = (theme, { persist = true, announce = false } = {}) => {
+    const mode = theme === 'light' ? 'light' : 'dark';
+    if (mode === 'light') {
+      document.documentElement.dataset.theme = 'light';
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', mode === 'light' ? '#f1f5f9' : '#071012');
+    document.querySelectorAll('[data-settings-theme]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.settingsTheme === mode));
+    });
+    if (persist) {
+      try { localStorage.setItem(UI_THEME_KEY, mode); } catch { /* ignore */ }
+    }
+    if (announce) {
+      toast(mode === 'light' ? '已切换为浅色主题' : '已切换为深色主题', { duration: 1600 });
+    }
+  };
+  let initialUiTheme = 'dark';
+  try {
+    if (localStorage.getItem(UI_THEME_KEY) === 'light') initialUiTheme = 'light';
+  } catch { /* ignore */ }
+  applyUiTheme(initialUiTheme, { persist: false, announce: false });
+  document.querySelectorAll('[data-settings-theme]').forEach((button) => {
+    button.addEventListener('click', () => {
+      applyUiTheme(button.dataset.settingsTheme, { persist: true, announce: true });
+    });
   });
 
   // Wacom / 手写笔笔身双按键快捷功能配置、一键学习绑定与原始信号诊断
