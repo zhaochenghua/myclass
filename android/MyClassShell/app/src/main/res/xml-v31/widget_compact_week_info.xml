@@ -2,6 +2,7 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_compact_week_desc"
     android:initialLayout="@layout/widget_compact_week"
+    android:previewImage="@drawable/preview_img_compact_week"
     android:previewLayout="@layout/preview_widget_compact_week"
     android:minWidth="250dp"
     android:minHeight="110dp"

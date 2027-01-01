@@ -2,6 +2,7 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_next_class_desc"
     android:initialLayout="@layout/widget_next_class"
+    android:previewImage="@drawable/preview_img_next_class"
     android:minWidth="110dp"
     android:minHeight="110dp"
     android:minResizeWidth="110dp"
