@@ -7364,6 +7364,20 @@ html.legacy-flex-gap .record-float-grid .float-btn > svg + span {
   flex-shrink: 0;
 }
 
+/* 备课页在手机竖屏和平板宽屏下均垂直居中（内容超出一屏时自然顶对齐滚动，不裁切顶部） */
+#homePanePrepare .home-scroll > :first-child {
+  margin-top: auto;
+}
+
+#homePanePrepare .home-scroll > :last-child {
+  margin-bottom: auto;
+}
+
+.hero-art img.art-light,
+.prepare-hero-art img.art-light {
+  display: none;
+}
+
 /* =====================================================================
    设置页：上课日历置顶卡 & 底部外观主题卡基础布局
    ===================================================================== */
@@ -7462,14 +7476,20 @@ html[data-theme="light"] .footnote-dim {
   color: #94a3b8;
 }
 
-/* 浅色背景下插画取消 screen 滤色，以柔和圆角卡片呈现 */
-html[data-theme="light"] .hero-art img,
-html[data-theme="light"] .prepare-hero-art img {
-  mix-blend-mode: normal;
-  border-radius: 14px;
-  -webkit-mask-image: none;
-  mask-image: none;
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12);
+/* 浅色主题切换专属纯白底插画，借 mix-blend-mode: multiply 零边框融进白瓷卡片 */
+html[data-theme="light"] .hero-art img.art-dark,
+html[data-theme="light"] .prepare-hero-art img.art-dark {
+  display: none;
+}
+
+html[data-theme="light"] .hero-art img.art-light,
+html[data-theme="light"] .prepare-hero-art img.art-light {
+  display: block;
+  mix-blend-mode: multiply;
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-mask-image: radial-gradient(ellipse 90% 88% at 50% 50%, #000 72%, transparent 100%);
+  mask-image: radial-gradient(ellipse 90% 88% at 50% 50%, #000 72%, transparent 100%);
 }
 
 html[data-theme="light"] input,

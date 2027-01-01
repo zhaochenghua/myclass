@@ -14,16 +14,16 @@
 
 // 每次发版请同时提升 CACHE_NAME 与下方资源上的 ?v= 版本号（与 ios/index.html 保持一致），
 // 否则旧设备会继续命中旧缓存；页面内的"清除缓存并更新"是用户的兜底手段。
-const CACHE_NAME = 'myclass-ios-v227-20270101-theme1-public';
+const CACHE_NAME = 'myclass-ios-v228-20270101-theme2-public';
 // 注意：带 ?v= 的条目必须与源码里的引用完全一致（ios/index.html 的 link/script、
 // ios/js/*.js 里的 import）。漏一个带版本号的模块，设备首次离线打开时该 import 会失败，
 // 整个应用起不来、页面只剩初始的“连接投屏服务”屏（且不会有任何网络请求）。
 // 路径相对本脚本（<前缀>/sw.js），所以 iOS 网页版一律带 ios/ 前缀。
 const SHELL_FILES = [
-  './ios/style.css?v=20270101-theme1',
+  './ios/style.css?v=20270101-theme2',
   './ios/js/legacy-boot.js?v=20261226-ink1',
-  './ios/js/app.js?v=20270101-theme1',
-  './ios/js/app.legacy.js?v=20270101-theme1',
+  './ios/js/app.js?v=20270101-theme2',
+  './ios/js/app.legacy.js?v=20270101-theme2',
   './board-sync.js?v=20261224-webview74',
   './ios/js/annotation.js?v=20261226-ink1',
   './ios/js/arcTool.mjs?v=20261226-arc2',
@@ -52,7 +52,9 @@ const SHELL_FILES = [
   './ios/vendor/pdfjs-c70/pdf.min.js?v=3.11.174-c70',
   './ios/vendor/pdfjs-c70/pdf.worker.min.js?v=3.11.174-c70',
   './ios/art/hero-cast.jpg?v=20261220-oled1',
+  './ios/art/hero-cast-light.jpg?v=20270101-theme2',
   './ios/art/hero-prep.jpg?v=20261220-oled1',
+  './ios/art/hero-prep-light.jpg?v=20270101-theme2',
   './ios/js/app.js?v=20261223-clip1',
   './ios/js/imageCropper.mjs?v=20261222-prep3',
   './ios/js/chenjiAnswerPicker.mjs?v=20261223-cjimg1',
