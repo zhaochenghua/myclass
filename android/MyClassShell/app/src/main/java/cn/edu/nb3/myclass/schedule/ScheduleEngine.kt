@@ -359,6 +359,22 @@ object ScheduleEngine {
             if (st > nowEpochMs + 5000L) candidates.add(st)
             if (et > nowEpochMs + 5000L) candidates.add(et)
         }
+        // 在校作息时段内每 10 分钟刷新一次桌面小工具，让当前时间水平线平滑下移且兼顾低耗电
+        val bell = schedule.bellSchedules.firstOrNull { it.id == schedule.activeBellId }
+            ?: schedule.bellSchedules.firstOrNull()
+        val firstStart = bell?.periods?.firstOrNull()?.let { parseTime(it.start) }
+        val lastEnd = bell?.periods?.lastOrNull()?.let { parseTime(it.end) }
+        if (firstStart != null && lastEnd != null) {
+            val windowStart = LocalDateTime.of(today, firstStart).minusMinutes(45).atZone(zone).toInstant().toEpochMilli()
+            val windowEnd = LocalDateTime.of(today, lastEnd).plusMinutes(45).atZone(zone).toInstant().toEpochMilli()
+            if (nowEpochMs in windowStart..windowEnd) {
+                val stepMs = 10 * 60_000L
+                val nextSlot = ((nowEpochMs / stepMs) + 1L) * stepMs
+                if (nextSlot > nowEpochMs + 5000L) candidates.add(nextSlot)
+            } else if (nowEpochMs < windowStart) {
+                candidates.add(windowStart)
+            }
+        }
         return candidates.minOrNull() ?: nextMidnight
     }
 }
