@@ -345,34 +345,74 @@ export function createScheduleManager(ctx) {
     return res.json();
   }
 
+  let syncPromise = null;
   async function syncFromServer() {
     const token = ctx.getToken?.();
     if (!token) {
       updateSettingsCardSummary();
       return;
     }
-    try {
-      const [schedRes, progRes, clsRes] = await Promise.all([
-        apiFetch('/schedule').catch(() => null),
-        apiFetch('/schedule/class-progress').catch(() => null),
-        apiFetch('/classes').catch(() => null)
-      ]);
-      if (Array.isArray(clsRes?.items)) classesList = clsRes.items;
-      if (progRes && typeof progRes === 'object') {
-        classProgress = progRes;
-      }
-      if (schedRes?.schedule && typeof schedRes.schedule === 'object') {
-        const remote = normalizeSchedule(schedRes.schedule);
-        // 若云端更新或本地尚未建课，采用云端；否则保留本地最新并同步上云
-        if ((remote.updatedAt || 0) >= (schedule.updatedAt || 0) || !schedule.courses.length) {
-          schedule = remote;
-          try { localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(schedule)); } catch { /* ignore */ }
+    const run = (async () => {
+      try {
+        const [schedRes, progRes, clsRes] = await Promise.all([
+          apiFetch('/schedule').catch(() => null),
+          apiFetch('/schedule/class-progress').catch(() => null),
+          apiFetch('/classes').catch(() => null)
+        ]);
+        if (Array.isArray(clsRes?.items)) classesList = clsRes.items;
+        if (progRes && typeof progRes === 'object') {
+          classProgress = progRes;
         }
-      }
-      pushToNative(schedule, classProgress);
-    } catch { /* 离线时继续使用本地课表 */ }
-    updateSettingsCardSummary();
-    if (overlay) renderActiveTab();
+        if (schedRes?.schedule && typeof schedRes.schedule === 'object') {
+          const remote = normalizeSchedule(schedRes.schedule);
+          // 若云端更新或本地尚未建课，采用云端；否则保留本地最新并同步上云
+          if ((remote.updatedAt || 0) >= (schedule.updatedAt || 0) || !schedule.courses.length) {
+            schedule = remote;
+            try { localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(schedule)); } catch { /* ignore */ }
+          }
+        }
+        pushToNative(schedule, classProgress);
+      } catch { /* 离线时继续使用本地课表 */ }
+      updateSettingsCardSummary();
+      if (overlay) renderActiveTab();
+    })();
+    syncPromise = run;
+    return run;
+  }
+
+  /**
+   * 上课连接大屏时，根据当前课表自动匹配「正在上课」或「今日下一节课」对应的授课班级。
+   * 优先按 classId 精确匹配，其次按浙江高中班级名称智能对齐（如 高二(4)班 ↔ 高二2804）。
+   */
+  async function getRecommendedLessonClass(availableClasses = [], now = new Date()) {
+    const list = Array.isArray(availableClasses) ? availableClasses : [];
+    if (!list.length) return null;
+    if (!schedule.courses.length && !schedule.sessionOverrides.length && ctx.getToken?.()) {
+      try {
+        await Promise.race([
+          syncPromise || syncFromServer(),
+          new Promise((resolve) => setTimeout(resolve, 1800))
+        ]);
+      } catch { /* ignore */ }
+    }
+    if (!schedule.courses.length && !schedule.sessionOverrides.length) return null;
+    const { current, next } = findTodayStatus(schedule, now);
+    const target = current || next;
+    if (!target) return null;
+    let matched = target.classId ? list.find((c) => c && c.id === target.classId) : null;
+    if (!matched && target.className) {
+      matched = matchClassCandidate(target.className, list);
+    }
+    if (!matched) return null;
+    const isCurrent = Boolean(current);
+    return {
+      classId: matched.id,
+      className: matched.name,
+      hasStudents: Array.isArray(matched.students) && matched.students.length > 0,
+      isCurrent,
+      session: target,
+      reason: `${isCurrent ? '当前课' : '下节课'} · ${target.periodLabel} ${target.start}`
+    };
   }
 
   async function refreshClassProgressOnly() {
@@ -2185,6 +2225,7 @@ export function createScheduleManager(ctx) {
     syncFromServer,
     refreshClassProgressOnly,
     updateSettingsCardSummary,
+    getRecommendedLessonClass,
     onNativePermissionChanged: () => { if (overlay && activeTab === 'reminder') renderActiveTab(); }
   };
 }

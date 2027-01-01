@@ -1,11 +1,12 @@
 import { $, toast } from './util.js?v=20260919f';
 import { openChenjiClassImporter } from './chenjiClassImporter.mjs?v=20261223-cjclass1';
 
-export function createClassroom(state, { onChange } = {}) {
+export function createClassroom(state, { onChange, getRecommendedClass } = {}) {
   let classes = [], selected = { classId: '', mode: 'name', count: 50, confirmed: false };
   let room = null, generation = 0, selectionRequest = null, rollRequest = null, viewerOnline = true;
   let selectionTimer, rollTimer, openGeneration = 0;
   let loading = false, loadFailed = false, previousFocus = null;
+  let recommended = null, pendingAutoInfo = null;
   const dialog = $('classroomDialog');
   const id = () => `phone-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const send = payload => state.joined && state.signaling?.joined && viewerOnline && state.signaling.send(payload);
@@ -61,7 +62,11 @@ export function createClassroom(state, { onChange } = {}) {
       radio.dataset.empty = String(unavailable);
       const text = document.createElement('span'), name = document.createElement('strong'), detail = document.createElement('small');
       name.textContent = title; detail.textContent = description; text.append(name, detail); label.append(radio, text);
-      if (selected.confirmed && value === selected.classId) { const badge = document.createElement('em'); badge.textContent = value ? '当前班级' : '当前设置'; label.append(badge); }
+      if (selected.confirmed && value === selected.classId) {
+        const badge = document.createElement('em'); badge.textContent = value ? '当前班级' : '当前设置'; label.append(badge);
+      } else if (value && recommended?.classId === value) {
+        const badge = document.createElement('em'); badge.textContent = recommended.isCurrent ? '课表当前' : '课表下节'; label.append(badge);
+      }
       $('classroomChoices').append(label);
     }
     for (const item of matching) choice(item.id, item.name, item.students.length ? `${item.students.length} 人 · 已有学生名单` : '暂无学生，请先在后台管理录入名单', !item.students.length);
@@ -93,11 +98,30 @@ export function createClassroom(state, { onChange } = {}) {
       classes = data.items;
       loading = false;
       if (automatic && (!classes.length || selected.confirmed)) { render(); return; }
+      recommended = typeof getRecommendedClass === 'function'
+        ? await Promise.resolve(getRecommendedClass(classes)).catch(() => null)
+        : null;
+      if (attempt !== openGeneration || current !== generation || token !== state.token || code !== state.roomCode || !state.joined) return;
+      if (automatic && selected.confirmed) { render(); return; }
+
       $('classroomClass').replaceChildren(new Option('不选择班级（按人数抽学号）', ''),
         ...classes.map(item => new Option(`${item.name}（${item.students.length} 人）`, item.id)));
+
+      // 上课连接时若检测到课表已设置当前/下节课班级（且有名单），直接自动选好并同步大屏，免去弹窗再选
+      if (automatic && !preferClassId && !selected.confirmed && recommended?.classId && recommended.hasStudents) {
+        $('classroomClass').value = recommended.classId;
+        $('classroomMode').value = selected.mode;
+        $('classroomCount').value = selected.count;
+        if (apply({ classId: recommended.classId, mode: selected.mode, count: selected.count }, { autoInfo: recommended })) {
+          return;
+        }
+      }
+
       const targetId = preferClassId && classes.some(item => item.id === preferClassId)
         ? preferClassId
-        : (classes.some(item => item.id === selected.classId) ? selected.classId : '');
+        : (classes.some(item => item.id === selected.classId)
+          ? selected.classId
+          : (recommended?.classId && recommended.hasStudents ? recommended.classId : ''));
       $('classroomClass').value = targetId;
       $('classroomMode').value = selected.mode;
       $('classroomCount').value = selected.count;
@@ -114,34 +138,51 @@ export function createClassroom(state, { onChange } = {}) {
       else $('classroomError').textContent = error.name === 'AbortError' ? '网络超时，请检查网络后点击“刷新”重试' : error.message;
     }
   }
-  function apply(value = null) {
-    if (selectionRequest || (!value && (loading || loadFailed))) return;
+  function apply(value = null, { autoInfo = null } = {}) {
+    if (selectionRequest || (!value && (loading || loadFailed))) return false;
     const next = value || { classId: $('classroomClass').value, mode: $('classroomMode').value, count: Number($('classroomCount').value) };
     if (!next.classId) next.mode = 'number';
     const item = classes.find(item => item.id === next.classId);
-    if (item && !item.students.length) { $('classroomError').textContent = '此班级没有学生，请先在管理页面录入名单'; return; }
+    if (item && !item.students.length) { $('classroomError').textContent = '此班级没有学生，请先在管理页面录入名单'; return false; }
     const requestId = id();
-    if (!send({ type: 'student.selection.set', requestId, ...next })) { toast('请等待大屏连接恢复后重试', { warn: true }); return; }
+    if (!send({ type: 'student.selection.set', requestId, ...next })) {
+      if (!autoInfo) toast('请等待大屏连接恢复后重试', { warn: true });
+      return false;
+    }
     selectionRequest = requestId;
+    pendingAutoInfo = autoInfo;
     render();
     $('classroomError').textContent = '正在同步…';
     clearTimeout(selectionTimer);
     selectionTimer = setTimeout(() => {
-      selectionRequest = null; render();
+      const wasAuto = Boolean(pendingAutoInfo);
+      selectionRequest = null; pendingAutoInfo = null; render();
       $('classroomError').textContent = '大屏未确认，请刷新大屏后重试';
+      if (wasAuto) { show(); renderChoices(); }
       toast('大屏未确认班级设置', { warn: true });
     }, 8000);
+    return true;
   }
   function receive(message) {
     if (!state.joined || (message.requestId && message.requestId !== selectionRequest) || (selectionRequest && !message.requestId)) return;
     const pending = !!selectionRequest;
+    const autoInfo = pendingAutoInfo;
     const previous = { classId: selected.classId, confirmed: selected.confirmed };
-    clearTimeout(selectionTimer); selectionRequest = null; render();
-    if (message.error) { $('classroomError').textContent = message.error; toast(message.error, { warn: true }); return; }
+    clearTimeout(selectionTimer); selectionRequest = null; pendingAutoInfo = null; render();
+    if (message.error) {
+      $('classroomError').textContent = message.error;
+      if (autoInfo) { show(); renderChoices(); }
+      toast(message.error, { warn: true });
+      return;
+    }
     selected = { classId: message.classId, mode: message.mode, count: message.count, confirmed: message.confirmed };
     render();
     notifyChange(previous);
-    if (pending) { close(); toast('班级与抽取设置已同步到大屏'); }
+    if (pending) {
+      close();
+      if (autoInfo) toast(`已按课表自动选定：${autoInfo.className}（${autoInfo.reason}）`, { duration: 3600 });
+      else toast('班级与抽取设置已同步到大屏');
+    }
   }
   function draw() {
     if (!['Live', 'MediaCast', 'CoursewarePlay'].includes(state.screen)) return;
@@ -159,6 +200,7 @@ export function createClassroom(state, { onChange } = {}) {
   }
   function reset() {
     generation++; openGeneration++; room = null; classes = []; selectionRequest = null;
+    recommended = null; pendingAutoInfo = null;
     loading = false; loadFailed = false;
     $('classroomChoices').replaceChildren();
     $('classroomClass').replaceChildren(new Option('暂不选择班级', ''));
