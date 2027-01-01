@@ -96,9 +96,14 @@ const CSS_TEXT = `
 .sched-color-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
 .sched-color-dot{width:26px;height:26px;border-radius:50%;border:2px solid transparent;cursor:pointer}
 .sched-color-dot.is-active{border-color:#fff;box-shadow:0 0 0 2px #38bdf8}
-.sched-check-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid rgba(148,163,184,.1)}
+.sched-check-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid rgba(148,163,184,.1);cursor:pointer}
 .sched-check-row:last-child{border-bottom:0}
-.sched-check-row input[type=checkbox]{width:18px;height:18px;accent-color:#38bdf8;flex:none}
+.sched-overlay [hidden],.sched-submodal-shade [hidden]{display:none!important}
+.sched-modal input[type=checkbox],.sched-submodal input[type=checkbox]{width:18px;height:18px;padding:0;margin:0;border:0;background:transparent;appearance:auto;-webkit-appearance:auto;accent-color:#38bdf8;flex:none;cursor:pointer}
+.sched-modal .sched-check-row input[type=checkbox],.sched-submodal .sched-check-row input[type=checkbox]{width:44px;height:24px;min-width:44px;padding:0;margin:0;border-radius:999px;border:1px solid rgba(148,163,184,.4);background:#334155;appearance:none;-webkit-appearance:none;position:relative;flex:none;cursor:pointer;transition:background .18s,border-color .18s}
+.sched-modal .sched-check-row input[type=checkbox]::after,.sched-submodal .sched-check-row input[type=checkbox]::after{content:"";position:absolute;top:1px;left:1px;width:20px;height:20px;border-radius:50%;background:#e2e8f0;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .18s,background .18s}
+.sched-modal .sched-check-row input[type=checkbox]:checked,.sched-submodal .sched-check-row input[type=checkbox]:checked{background:#0ea5e9;border-color:#38bdf8}
+.sched-modal .sched-check-row input[type=checkbox]:checked::after,.sched-submodal .sched-check-row input[type=checkbox]:checked::after{transform:translateX(20px);background:#ffffff}
 .sched-perm-badge{padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600}
 .sched-perm-ok{background:rgba(16,185,129,.18);color:#34d399}
 .sched-perm-warn{background:rgba(245,158,11,.18);color:#fbbf24}
@@ -1076,7 +1081,7 @@ export function createScheduleManager(ctx) {
             <div style="padding:9px 11px;border-radius:10px;background:rgba(120,53,15,.42);border:1px solid rgba(245,158,11,.55);margin-bottom:10px;font-size:12.5px;color:#fde68a">
               <div style="font-weight:700;color:#fbbf24;margin-bottom:4px">⚠️ 检测到 AI 填写的学期日期（${esc(n.term.startMonday)} 起 ${n.term.totalWeeks} 周）不包含今天（今天处于第 ${p.todayWeek} 周），按原日期导入会导致本周看不到课！</div>
               <label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:#fef3c7">
-                <input type="checkbox" id="aiAutoFixTermChk" ${p.autoFixTermStart ? 'checked' : ''} style="width:16px;height:16px;accent-color:#f59e0b;flex:none">
+                <input type="checkbox" id="aiAutoFixTermChk" ${p.autoFixTermStart ? 'checked' : ''} style="width:18px;height:18px;padding:0;appearance:auto;-webkit-appearance:auto;accent-color:#f59e0b;flex:none">
                 <span>自动修正开学第 1 周为 <strong>${esc(p.fallbackStartMonday)}</strong>（推荐，导入后本周课表立即显示）</span>
               </label>
             </div>
