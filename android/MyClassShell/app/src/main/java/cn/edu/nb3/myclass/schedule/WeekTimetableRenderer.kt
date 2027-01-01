@@ -33,7 +33,7 @@ object WeekTimetableRenderer {
     ): Bitmap {
         val safeW = widthDp.coerceIn(180, 620)
         val safeH = heightDp.coerceIn(120, 680)
-        val density = WidgetStyle.safeRenderDensity(context, safeW, safeH)
+        val density = WidgetStyle.safeRenderDensity(context, safeW, safeH, maxPixels = 540_000)
         val wPx = (safeW * density).roundToInt()
         val hPx = (safeH * density).roundToInt()
 

@@ -3,6 +3,7 @@ package cn.edu.nb3.myclass.schedule
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -546,5 +547,76 @@ object WidgetStyle {
         if (ScheduleStore.getWidgetTheme(context) == THEME_MATERIAL_YOU) return R.drawable.bg_widget_btn_monet
         val pal = resolvePalette(context)
         return if (pal.isLight) R.drawable.bg_widget_btn_light else R.drawable.bg_widget_btn
+    }
+
+    /**
+     * 读取系统卡片圆角半径（dp），与 Android 12+ 桌面小组件规范保持一致。
+     */
+    fun systemCornerRadiusDp(context: Context): Float {
+        val px = runCatching { context.resources.getDimension(R.dimen.widget_corner_radius) }.getOrDefault(0f)
+        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        return if (px > 0f) (px / density).coerceIn(14f, 30f) else 22f
+    }
+
+    /**
+     * 将卡片底板渲染为轻量级 Bitmap，放入底层 ImageView：
+     * 彻底规避国产安卓桌面深色模式（Force Dark）把 XML 白色 `<shape>` 强制反成黑底、导致深色文字看不清的问题，
+     * 同时确保底色与文字颜色始终来自同一份 `WidgetPalette`。
+     */
+    fun renderCardBackgroundBitmap(
+        context: Context,
+        widthDp: Int,
+        heightDp: Int,
+        pal: WidgetPalette
+    ): Bitmap {
+        val safeW = widthDp.coerceIn(110, 620)
+        val safeH = heightDp.coerceIn(64, 680)
+        val density = safeRenderDensity(context, safeW, safeH, maxPixels = 140_000)
+        val wPx = (safeW * density).roundToInt().coerceAtLeast(64)
+        val hPx = (safeH * density).roundToInt().coerceAtLeast(48)
+        val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        drawCardBackground(canvas, wPx.toFloat(), hPx.toFloat(), density, pal, radiusDp = systemCornerRadiusDp(context))
+        return bmp
+    }
+
+    /**
+     * 为「今日课程」列表行渲染抗深色模式反色的圆角行底板。
+     */
+    fun renderItemBackgroundBitmap(
+        pal: WidgetPalette,
+        highlight: Boolean
+    ): Bitmap {
+        val w = 320
+        val h = 112
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val inset = 1.5f
+        val rect = RectF(inset, inset, w - inset, h - inset)
+        val r = 24f
+        val fillColor = when {
+            highlight && pal.isLight -> Color.parseColor("#F0EFF6FF")
+            highlight && !pal.isLight -> Color.parseColor("#3838BDF8")
+            pal.isLight -> Color.parseColor("#ECFFFFFF")
+            else -> Color.parseColor("#381E293B")
+        }
+        val strokeColor = when {
+            highlight && pal.isLight -> Color.parseColor("#662563EB")
+            highlight && !pal.isLight -> Color.parseColor("#6638BDF8")
+            pal.isLight -> Color.parseColor("#1F0F172A")
+            else -> Color.parseColor("#2E94A3B8")
+        }
+        canvas.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor })
+        canvas.drawRoundRect(
+            rect,
+            r,
+            r,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2f
+                color = strokeColor
+            }
+        )
+        return bmp
     }
 }

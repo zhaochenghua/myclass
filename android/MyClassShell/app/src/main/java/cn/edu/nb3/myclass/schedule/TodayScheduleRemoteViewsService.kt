@@ -67,11 +67,7 @@ private class TodayListFactory(private val context: Context) : RemoteViewsServic
         val isFinished = nowTime.isAfter(s.endTime)
         val accent = WidgetStyle.parseSafeColor(s.color, s.displayTitle())
 
-        val itemBg = when {
-            isNow || isNext -> if (pal.isLight) R.drawable.bg_widget_item_highlight_light else R.drawable.bg_widget_item_highlight_dark
-            else -> if (pal.isLight) R.drawable.bg_widget_item_light else R.drawable.bg_widget_item_dark
-        }
-        rv.setInt(R.id.widgetItemRoot, "setBackgroundResource", itemBg)
+        rv.setImageViewBitmap(R.id.widgetItemBg, WidgetStyle.renderItemBackgroundBitmap(pal, isNow || isNext))
         rv.setInt(R.id.widgetItemAccentBar, "setBackgroundColor", if (isFinished && !isNow) WidgetStyle.withAlpha(accent, 0x80) else accent)
 
         rv.setTextViewText(R.id.widgetItemTime, s.startTime.format(timeFmt))
