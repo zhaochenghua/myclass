@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ 浅色模式壁纸动态取色（Material You / Monet） -->
+    <color name="widget_monet_start">@android:color/system_neutral1_10</color>
+    <color name="widget_monet_end">@android:color/system_accent2_50</color>
+    <color name="widget_monet_border">@android:color/system_accent1_200</color>
+    <color name="widget_monet_btn">@android:color/system_accent1_100</color>
+</resources>

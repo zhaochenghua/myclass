@@ -53,6 +53,7 @@ data class WidgetPalette(
 object WidgetStyle {
 
     const val THEME_AUTO = "auto"
+    const val THEME_MATERIAL_YOU = "material_you"
     const val THEME_GLASS_DARK = "glass_dark"
     const val THEME_PORCELAIN_LIGHT = "porcelain_light"
     const val THEME_TRANSPARENT = "transparent"
@@ -75,10 +76,105 @@ object WidgetStyle {
             Configuration.UI_MODE_NIGHT_YES
 
         val effectiveTheme = when (rawTheme) {
+            THEME_MATERIAL_YOU -> THEME_MATERIAL_YOU
             THEME_PORCELAIN_LIGHT -> THEME_PORCELAIN_LIGHT
             THEME_TRANSPARENT -> THEME_TRANSPARENT
             THEME_GLASS_DARK -> THEME_GLASS_DARK
             else -> if (sysNight) THEME_GLASS_DARK else THEME_PORCELAIN_LIGHT
+        }
+
+        // Android 12+ Material You 壁纸动态取色主题（随系统深浅色与手机壁纸自动融为一体）
+        if (effectiveTheme == THEME_MATERIAL_YOU) {
+            val isLight = !sysNight
+            val accent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    context.getColor(
+                        if (isLight) android.R.color.system_accent1_600 else android.R.color.system_accent1_200
+                    )
+                }.getOrElse { if (isLight) Color.parseColor("#2563EB") else Color.parseColor("#38BDF8") }
+            } else {
+                if (isLight) Color.parseColor("#2563EB") else Color.parseColor("#38BDF8")
+            }
+            val bgStart = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    context.getColor(
+                        if (isLight) android.R.color.system_neutral1_10 else android.R.color.system_neutral1_900
+                    )
+                }.getOrElse { if (isLight) Color.parseColor("#F5F7FA") else Color.parseColor("#111827") }
+            } else {
+                if (isLight) Color.parseColor("#F0F6FF") else Color.parseColor("#111B30")
+            }
+            val bgEnd = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    context.getColor(
+                        if (isLight) android.R.color.system_accent2_50 else android.R.color.system_neutral2_900
+                    )
+                }.getOrElse { bgStart }
+            } else {
+                if (isLight) Color.parseColor("#E2ECF8") else Color.parseColor("#0B1221")
+            }
+            val alpha = when (opacity) {
+                OPACITY_HIGH -> 0xFA
+                OPACITY_LOW -> 0xB8
+                else -> 0xE6
+            }
+            return if (isLight) {
+                WidgetPalette(
+                    isLight = true,
+                    isUltraTransparent = false,
+                    bgTop = withAlpha(bgStart, alpha),
+                    bgBottom = withAlpha(bgEnd, alpha),
+                    border = withAlpha(accent, 0x44),
+                    headerText = Color.parseColor("#0F172A"),
+                    headerSubText = Color.parseColor("#475569"),
+                    btnBg = withAlpha(accent, 0x1A),
+                    btnText = Color.parseColor("#1E293B"),
+                    accent = accent,
+                    accentSoft = withAlpha(accent, 0x20),
+                    activeGreen = Color.parseColor("#059669"),
+                    activeGreenSoft = Color.parseColor("#1F059669"),
+                    cardBg = withAlpha(Color.WHITE, 0xDC),
+                    cardBorder = withAlpha(accent, 0x2E),
+                    textPrimary = Color.parseColor("#0F172A"),
+                    textSecondary = Color.parseColor("#475569"),
+                    textMuted = Color.parseColor("#64748B"),
+                    gridLine = withAlpha(accent, 0x18),
+                    groupLine = withAlpha(accent, 0x45),
+                    todayColBg = withAlpha(accent, 0x16),
+                    todayPillBg = accent,
+                    todayPillText = Color.WHITE,
+                    holidayColBg = Color.parseColor("#14EC4899"),
+                    progressTrack = withAlpha(accent, 0x22)
+                )
+            } else {
+                WidgetPalette(
+                    isLight = false,
+                    isUltraTransparent = false,
+                    bgTop = withAlpha(bgStart, alpha),
+                    bgBottom = withAlpha(bgEnd, alpha),
+                    border = withAlpha(accent, 0x4A),
+                    headerText = Color.parseColor("#F8FAFC"),
+                    headerSubText = Color.parseColor("#CBD5E1"),
+                    btnBg = withAlpha(accent, 0x22),
+                    btnText = Color.parseColor("#F8FAFC"),
+                    accent = accent,
+                    accentSoft = withAlpha(accent, 0x2C),
+                    activeGreen = Color.parseColor("#34D399"),
+                    activeGreenSoft = Color.parseColor("#2834D399"),
+                    cardBg = withAlpha(Color.WHITE, 0x18),
+                    cardBorder = withAlpha(accent, 0x35),
+                    textPrimary = Color.parseColor("#F8FAFC"),
+                    textSecondary = Color.parseColor("#CBD5E1"),
+                    textMuted = Color.parseColor("#94A3B8"),
+                    gridLine = withAlpha(accent, 0x1C),
+                    groupLine = withAlpha(accent, 0x4D),
+                    todayColBg = withAlpha(accent, 0x20),
+                    todayPillBg = accent,
+                    todayPillText = Color.parseColor("#0F172A"),
+                    holidayColBg = Color.parseColor("#1AF472B6"),
+                    progressTrack = Color.parseColor("#2EFFFFFF")
+                )
+            }
         }
 
         val bgAlpha = when (effectiveTheme) {
@@ -423,6 +519,8 @@ object WidgetStyle {
         }
 
     fun cardBackgroundRes(context: Context): Int {
+        val rawTheme = ScheduleStore.getWidgetTheme(context)
+        if (rawTheme == THEME_MATERIAL_YOU) return R.drawable.bg_widget_card_monet
         val pal = resolvePalette(context)
         val opacity = ScheduleStore.getWidgetOpacity(context)
         return when {
@@ -445,6 +543,7 @@ object WidgetStyle {
     }
 
     fun btnBackgroundRes(context: Context): Int {
+        if (ScheduleStore.getWidgetTheme(context) == THEME_MATERIAL_YOU) return R.drawable.bg_widget_btn_monet
         val pal = resolvePalette(context)
         return if (pal.isLight) R.drawable.bg_widget_btn_light else R.drawable.bg_widget_btn
     }

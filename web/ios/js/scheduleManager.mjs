@@ -2203,6 +2203,7 @@ export function createScheduleManager(ctx) {
           <span>卡片视觉风格</span>
           <div class="sched-pill-group" id="rmWidgetThemePills">
             ${[
+              ['material_you', '壁纸取色'],
               ['glass_dark', '深空磨砂'],
               ['porcelain_light', '清透白瓷'],
               ['transparent', '极简透明'],

@@ -83,6 +83,11 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
+        <service
+            android:name=".schedule.TodayScheduleRemoteViewsService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
         <!-- 上课前精准提醒、5分钟贪睡、开机/改时区/改时间自恢复及小工具定时刷新 -->
         <receiver
             android:name=".schedule.ClassReminderReceiver"
