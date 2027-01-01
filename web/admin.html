@@ -4,9 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>管理后台 - 上课投屏平台</title>
+  <script>
+    (function () {
+      try {
+        if (localStorage.getItem('myclass.ui.theme') === 'light') {
+          document.documentElement.dataset.theme = 'light';
+        }
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./admin.css?v=20261228-adminicon1">
-  <link rel="stylesheet" href="./mistakeBook.css?v=20261229-leadstem1">
+  <link rel="stylesheet" href="./admin.css?v=20270101-theme3">
+  <link rel="stylesheet" href="./mistakeBook.css?v=20270101-theme3">
 </head>
 <body>
   <main class="admin-page">
@@ -21,6 +30,7 @@
       <div class="admin-header-right">
         <div class="admin-user" id="adminUser"></div>
         <div class="admin-header-actions">
+          <button class="logout-btn" id="themeToggleButton" type="button" title="切换深色/浅色主题">浅色主题</button>
           <button class="logout-btn" id="homeButton" type="button">回到主页</button>
           <button class="logout-btn" id="logoutButton" type="button">退出登录</button>
         </div>
@@ -502,7 +512,7 @@
   <script src="./admin-legacy-boot.js?v=20261229-leadstem1"
           data-roster-src="./studentRoster.js?v=20260919a"
           data-mistake-src="./mistakeBook.js?v=20261229-leadstem1"
-          data-admin-src="./admin.js?v=20261229-draft1"
-          data-legacy-src="./admin.legacy.js?v=20261229-leadstem1"></script>
+          data-admin-src="./admin.js?v=20270101-theme3"
+          data-legacy-src="./admin.legacy.js?v=20270101-theme3"></script>
 </body>
 </html>

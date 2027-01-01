@@ -529,6 +529,9 @@ async function connectCampus() {
   state.username = me.username;
   state.temporary = me.temporary === true;
   if (!state.temporary) storage.set('username', me.username);
+  if (me.theme === 'light' || me.theme === 'dark') {
+    applyUiTheme(me.theme, { persist: true, syncServer: false, announce: false });
+  }
   updateDisplayedVersion();
   campusChecking = false;
   $('networkRetry').disabled = false;
@@ -548,6 +551,39 @@ async function loadConfig() {
     return await response.json();
   } catch {
     throw campusError(url, '返回内容不是服务配置（可能被认证页或代理拦截）');
+  }
+}
+
+const UI_THEME_KEY = 'myclass.ui.theme';
+
+function applyUiTheme(theme, { persist = true, syncServer = false, announce = false } = {}) {
+  const mode = theme === 'light' ? 'light' : 'dark';
+  if (mode === 'light') {
+    document.documentElement.dataset.theme = 'light';
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute('content', mode === 'light' ? '#f1f5f9' : '#071012');
+  document.querySelectorAll('[data-settings-theme]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.settingsTheme === mode));
+  });
+  if (persist) {
+    try { localStorage.setItem(UI_THEME_KEY, mode); } catch { /* ignore */ }
+  }
+  if (syncServer && state.token && state.apiBase && !state.temporary) {
+    fetch(`${state.apiBase}/auth/theme`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${state.token}`
+      },
+      body: JSON.stringify({ theme: mode }),
+      cache: 'no-store'
+    }).catch(() => {});
+  }
+  if (announce) {
+    toast(mode === 'light' ? '已切换为浅色主题（全端同步生效）' : '已切换为深色主题（全端同步生效）', { duration: 1800 });
   }
 }
 
@@ -678,6 +714,9 @@ async function performAuth(isRegister) {
     resetManageClasses();
     storage.set('token', payload.token);
     storage.set('username', payload.username);
+    if (payload.theme === 'light' || payload.theme === 'dark') {
+      applyUiTheme(payload.theme, { persist: true, syncServer: false, announce: false });
+    }
     state.coursewareClient?.setToken(payload.token);
     resetAuthPasswords();
     if ($('authForm').contains(document.activeElement)) document.activeElement.blur();
@@ -9765,35 +9804,15 @@ function bindStaticEvents() {
     syncPenPositionUI();
   });
 
-  // 外观主题切换（深色 / 浅色护眼白瓷），保存在当前设备 localStorage
-  const UI_THEME_KEY = 'myclass.ui.theme';
-  const applyUiTheme = (theme, { persist = true, announce = false } = {}) => {
-    const mode = theme === 'light' ? 'light' : 'dark';
-    if (mode === 'light') {
-      document.documentElement.dataset.theme = 'light';
-    } else {
-      delete document.documentElement.dataset.theme;
-    }
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) metaTheme.setAttribute('content', mode === 'light' ? '#f1f5f9' : '#071012');
-    document.querySelectorAll('[data-settings-theme]').forEach((btn) => {
-      btn.setAttribute('aria-pressed', String(btn.dataset.settingsTheme === mode));
-    });
-    if (persist) {
-      try { localStorage.setItem(UI_THEME_KEY, mode); } catch { /* ignore */ }
-    }
-    if (announce) {
-      toast(mode === 'light' ? '已切换为浅色主题' : '已切换为深色主题', { duration: 1600 });
-    }
-  };
+  // 外观主题切换（深色 / 浅色护眼白瓷）：登录后随账号云端同步，全局生效
   let initialUiTheme = 'dark';
   try {
     if (localStorage.getItem(UI_THEME_KEY) === 'light') initialUiTheme = 'light';
   } catch { /* ignore */ }
-  applyUiTheme(initialUiTheme, { persist: false, announce: false });
+  applyUiTheme(initialUiTheme, { persist: false, syncServer: false, announce: false });
   document.querySelectorAll('[data-settings-theme]').forEach((button) => {
     button.addEventListener('click', () => {
-      applyUiTheme(button.dataset.settingsTheme, { persist: true, announce: true });
+      applyUiTheme(button.dataset.settingsTheme, { persist: true, syncServer: true, announce: true });
     });
   });
 

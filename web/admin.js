@@ -88,6 +88,51 @@ let coursewareResize = null;
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => document.querySelectorAll(sel);
 
+const UI_THEME_KEY = 'myclass.ui.theme';
+let currentUiTheme = 'dark';
+
+function applyAdminTheme(theme, { persist = true, syncServer = false, announce = false } = {}) {
+  const mode = theme === 'light' ? 'light' : 'dark';
+  currentUiTheme = mode;
+  if (mode === 'light') {
+    document.documentElement.dataset.theme = 'light';
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+  const btn = $('#themeToggleButton');
+  if (btn) {
+    btn.textContent = mode === 'light' ? '深色主题' : '浅色主题';
+    btn.setAttribute('aria-pressed', String(mode === 'light'));
+  }
+  if (persist) {
+    try { localStorage.setItem(UI_THEME_KEY, mode); } catch { /* ignore */ }
+  }
+  if (syncServer && token && currentUser && !currentUser.temporary) {
+    fetch(`${API_BASE}/auth/theme`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({ theme: mode }),
+      cache: 'no-store'
+    }).catch(() => {});
+  }
+  if (announce) {
+    toast(mode === 'light' ? '已切换为浅色主题（全端同步生效）' : '已切换为深色主题（全端同步生效）', 'success');
+  }
+}
+
+try {
+  applyAdminTheme(localStorage.getItem(UI_THEME_KEY) === 'light' ? 'light' : 'dark', { persist: false });
+} catch {
+  applyAdminTheme('dark', { persist: false });
+}
+
+$('#themeToggleButton')?.addEventListener('click', () => {
+  applyAdminTheme(currentUiTheme === 'light' ? 'dark' : 'light', { persist: true, syncServer: true, announce: true });
+});
+
 bootstrap();
 
 async function bootstrap() {
@@ -155,6 +200,9 @@ function showMain(user) {
   window.MyClassMistakeBook?.reset();
   resetClassEditor();
   currentUser = user;
+  if (user && (user.theme === 'light' || user.theme === 'dark')) {
+    applyAdminTheme(user.theme, { persist: true, syncServer: false, announce: false });
+  }
   $('#loginPanel').hidden = true;
   $('#mainPanel').hidden = false;
   const roleLabel = user.role === 'admin' ? '管理员' : '普通用户';
