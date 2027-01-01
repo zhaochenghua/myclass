@@ -1,0 +1,84 @@
+name: Build iOS IPA (iDroid / Ad-Hoc)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios-ipa.yml"
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select latest Xcode and show versions
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Sync campus CA certificate
+        run: |
+          mkdir -p ios/MyClassShell/Resources
+          cp android/MyClassShell/app/src/main/res/raw/campus_ca.pem ios/MyClassShell/Resources/campus_ca.pem
+
+      - name: Generate Xcode project
+        working-directory: ios/MyClassShell
+        run: xcodegen generate
+
+      - name: Build arm64 iOS app (unsigned)
+        working-directory: ios/MyClassShell
+        run: |
+          xcodebuild \
+            -project MyClassShell.xcodeproj \
+            -scheme MyClassShell \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            -derivedDataPath build \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ENABLE_BITCODE=NO \
+            build
+
+      - name: Ad-Hoc sign and package IPA for iDroid
+        working-directory: ios/MyClassShell
+        run: |
+          set -euo pipefail
+          APP_SRC="build/Build/Products/Release-iphoneos/MyClassShell.app"
+          test -d "$APP_SRC"
+
+          rm -rf build/Payload build/MyClass-iOS-iDroid-arm64.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_SRC" build/Payload/MyClassShell.app
+          rm -rf build/Payload/MyClassShell.app/_CodeSignature build/Payload/MyClassShell.app/embedded.mobileprovision
+
+          # 写入标准 Apple 格式 Ad-Hoc 签名（LC_CODE_SIGNATURE + CS_ADHOC），避免 iDroid 下 dyld 报 missing code signature
+          codesign --force --deep --sign - --timestamp=none build/Payload/MyClassShell.app
+          codesign -dvvv build/Payload/MyClassShell.app
+          file build/Payload/MyClassShell.app/MyClassShell
+          otool -l build/Payload/MyClassShell.app/MyClassShell | grep -A 3 LC_CODE_SIGNATURE
+
+          (cd build && zip -r -y -9 MyClass-iOS-iDroid-arm64.ipa Payload)
+          ls -lh build/MyClass-iOS-iDroid-arm64.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyClass-iOS-iDroid-arm64-ipa
+          path: ios/MyClassShell/build/MyClass-iOS-iDroid-arm64.ipa
+          retention-days: 30
