@@ -190,17 +190,33 @@ export function normalizeSchedule(raw) {
     }
   }
 
+  const autoColorByClass = new Map();
+  let autoColorCursor = 0;
   const courses = (Array.isArray(raw.courses) ? raw.courses : [])
     .filter((c) => c && typeof c === 'object' && (String(c.className || '').trim() || String(c.subject || '').trim()))
     .map((c, idx) => {
       const sw = Math.max(1, Math.min(36, Number(c.startWeek) || 1));
       const ew = Math.max(sw, Math.min(36, Number(c.endWeek) || term.totalWeeks));
       const cBell = String(c.bellId || '').trim();
+      const classId = String(c.classId || '').trim();
+      const className = String(c.className || '').trim();
+      const subject = String(c.subject || '').trim();
+      const colorKey = classId || normalizeClassName(className) || subject || `idx-${idx}`;
+      let color = String(c.color || '').trim();
+      if (color) {
+        if (!autoColorByClass.has(colorKey)) autoColorByClass.set(colorKey, color);
+      } else {
+        if (!autoColorByClass.has(colorKey)) {
+          autoColorByClass.set(colorKey, COURSE_COLORS[autoColorCursor % COURSE_COLORS.length]);
+          autoColorCursor += 1;
+        }
+        color = autoColorByClass.get(colorKey);
+      }
       return {
         id: String(c.id || `c-${idx + 1}`).trim(),
-        classId: String(c.classId || '').trim(),
-        className: String(c.className || '').trim(),
-        subject: String(c.subject || '').trim(),
+        classId,
+        className,
+        subject,
         type: String(c.type || '正课').trim() || '正课',
         location: String(c.location || '').trim(),
         dayOfWeek: Math.max(1, Math.min(7, Number(c.dayOfWeek) || 1)),
@@ -210,7 +226,7 @@ export function normalizeSchedule(raw) {
         startWeek: sw,
         endWeek: ew,
         bellId: validBellIds.has(cBell) ? cBell : '',
-        color: String(c.color || COURSE_COLORS[idx % COURSE_COLORS.length]).trim(),
+        color,
         note: String(c.note || '').trim(),
         remindEnabled: c.remindEnabled !== false
       };
