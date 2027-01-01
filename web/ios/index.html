@@ -10,6 +10,17 @@
 
     <!-- PWA / 添加到主屏幕 -->
     <meta name="theme-color" content="#071012" />
+    <script>
+      (function () {
+        try {
+          if (localStorage.getItem('myclass.ui.theme') === 'light') {
+            document.documentElement.dataset.theme = 'light';
+            var m = document.querySelector('meta[name="theme-color"]');
+            if (m) m.setAttribute('content', '#f1f5f9');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -22,7 +33,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-    <link rel="stylesheet" href="./style.css?v=20261226-arc4" />
+    <link rel="stylesheet" href="./style.css?v=20270101-theme1" />
   </head>
   <body>
     <div id="orientationRoot">
@@ -239,7 +250,7 @@
               </header>
 
               <div class="settings-grid">
-                <section class="settings-card settings-card-schedule" aria-labelledby="settingsScheduleTitle" style="grid-column:1 / -1;border-color:rgba(56,189,248,.38);background:linear-gradient(155deg,rgba(16,32,52,.96),rgba(9,15,28,.97))">
+                <section class="settings-card settings-card-schedule" aria-labelledby="settingsScheduleTitle">
                   <div class="settings-card-head" style="justify-content:space-between;flex-wrap:wrap">
                     <h2 id="settingsScheduleTitle">上课日历与提醒</h2>
                     <span class="settings-account" id="settingsScheduleSummary">待设置</span>
@@ -376,6 +387,20 @@
                     </div>
                   </section>
                 </div>
+
+                <section class="settings-card settings-card-theme" aria-labelledby="settingsThemeTitle">
+                  <div class="settings-card-head">
+                    <h2 id="settingsThemeTitle">外观主题</h2>
+                  </div>
+                  <div class="settings-field">
+                    <span class="settings-label" id="settingsThemeLabel">界面背景配色</span>
+                    <div class="settings-segment settings-segment-2" id="settingsThemeGroup" role="group" aria-labelledby="settingsThemeLabel">
+                      <button type="button" data-settings-theme="dark" aria-pressed="true">深色主题</button>
+                      <button type="button" data-settings-theme="light" aria-pressed="false">浅色主题</button>
+                    </div>
+                    <p class="settings-hint">浅色主题采用护眼白瓷配色，适合明亮教室或习惯浅色界面的老师；仅对当前设备生效。</p>
+                  </div>
+                </section>
               </div>
             </div>
           </section>
@@ -1282,7 +1307,7 @@
     </div>
     <script src="../inkRenderer.js?v=20261226-ink1"></script>
     <script src="../board-sync.js?v=20261224-webview74"></script>
-    <script src="./js/legacy-boot.js?v=20261226-ink1" data-app-version="20270101-sched17"></script>
+    <script src="./js/legacy-boot.js?v=20261226-ink1" data-app-version="20270101-theme1"></script>
   </body>
 </html>
 

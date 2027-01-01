@@ -174,6 +174,64 @@ const CSS_TEXT = `
   .sched-inline-card-sub{font-size:8px}
   .sched-inline-weekbar .sched-btn-sm{padding:4px 7px;font-size:11.5px}
 }
+html[data-theme="light"] .sched-overlay{background:rgba(15,23,42,.42)}
+html[data-theme="light"] .sched-modal{background:#f8fafc;color:#0f172a;border-color:rgba(15,23,42,.12);box-shadow:0 24px 64px rgba(15,23,42,.22)}
+html[data-theme="light"] .sched-head{background:#ffffff;border-bottom-color:rgba(15,23,42,.1)}
+html[data-theme="light"] .sched-head h2{color:#0f172a}
+html[data-theme="light"] .sched-head-sub{color:#64748b}
+html[data-theme="light"] .sched-close{border-color:rgba(15,23,42,.16);background:#f1f5f9;color:#334155}
+html[data-theme="light"] .sched-tabs{background:#f1f5f9;border-bottom-color:rgba(15,23,42,.1)}
+html[data-theme="light"] .sched-tab{color:#475569}
+html[data-theme="light"] .sched-tab.is-active{background:rgba(37,99,235,.12);border-color:rgba(37,99,235,.32);color:#1d4ed8}
+html[data-theme="light"] .sched-banner{background:#ffffff;border-color:rgba(15,23,42,.12)}
+html[data-theme="light"] .sched-banner-title{color:#1d4ed8}
+html[data-theme="light"] .sched-banner-sub{color:#475569}
+html[data-theme="light"] .sched-btn{border-color:rgba(15,23,42,.18);background:#ffffff;color:#0f172a}
+html[data-theme="light"] .sched-btn:hover{border-color:#2563eb;color:#1d4ed8}
+html[data-theme="light"] .sched-btn-primary{background:#2563eb;border-color:#2563eb;color:#ffffff}
+html[data-theme="light"] .sched-btn-danger{background:rgba(225,29,72,.08);border-color:rgba(225,29,72,.35);color:#be123c}
+html[data-theme="light"] .sched-grid-wrap{background:#ffffff;border-color:rgba(15,23,42,.12)}
+html[data-theme="light"] .sched-grid th,html[data-theme="light"] .sched-grid td{border-color:rgba(15,23,42,.08)}
+html[data-theme="light"] .sched-grid th{background:#f8fafc;color:#334155}
+html[data-theme="light"] .sched-grid th.is-today{background:#dbeafe;color:#1d4ed8}
+html[data-theme="light"] .sched-grid th.is-holiday{background:#fce7f3;color:#be185d}
+html[data-theme="light"] .sched-grid th.is-today small{color:#2563eb}
+html[data-theme="light"] .sched-time-cell{background:#f8fafc}
+html[data-theme="light"] .sched-time-name{color:#334155}
+html[data-theme="light"] .sched-slot.is-today{background:rgba(37,99,235,.06)}
+html[data-theme="light"] .sched-card{background:#ffffff;border-color:rgba(15,23,42,.1)}
+html[data-theme="light"] .sched-card h3{color:#0f172a}
+html[data-theme="light"] .sched-field span{color:#475569}
+html[data-theme="light"] .sched-field input,html[data-theme="light"] .sched-field select,html[data-theme="light"] .sched-field textarea{background:#ffffff;color:#0f172a;border-color:rgba(15,23,42,.2)}
+html[data-theme="light"] .sched-list-item{background:#f8fafc;border-color:rgba(15,23,42,.1)}
+html[data-theme="light"] .sched-list-item strong{color:#0f172a}
+html[data-theme="light"] .sched-list-item small{color:#64748b}
+html[data-theme="light"] .sched-pill{background:#f1f5f9;border-color:rgba(15,23,42,.16);color:#334155}
+html[data-theme="light"] .sched-pill.is-active{background:rgba(37,99,235,.12);border-color:#2563eb;color:#1d4ed8}
+html[data-theme="light"] .sched-check-row{border-bottom-color:rgba(15,23,42,.08);color:#0f172a}
+html[data-theme="light"] .sched-modal .sched-check-row input[type=checkbox],html[data-theme="light"] .sched-submodal .sched-check-row input[type=checkbox]{background:#cbd5e1;border-color:rgba(15,23,42,.2)}
+html[data-theme="light"] .sched-modal .sched-check-row input[type=checkbox]:checked,html[data-theme="light"] .sched-submodal .sched-check-row input[type=checkbox]:checked{background:#2563eb;border-color:#2563eb}
+html[data-theme="light"] .sched-submodal-shade{background:rgba(15,23,42,.42)}
+html[data-theme="light"] .sched-submodal{background:#ffffff;color:#0f172a;border-color:rgba(15,23,42,.14);box-shadow:0 20px 56px rgba(15,23,42,.22)}
+html[data-theme="light"] .sched-submodal h3{color:#0f172a}
+html[data-theme="light"] .sched-inline-today-head{color:#475569}
+html[data-theme="light"] .sched-inline-session{background:#ffffff;border-color:rgba(15,23,42,.12);color:#0f172a}
+html[data-theme="light"] .sched-inline-session:hover{border-color:rgba(37,99,235,.45);background:#f8fafc}
+html[data-theme="light"] .sched-inline-session.is-highlight{border-color:rgba(37,99,235,.45);background:#eff6ff}
+html[data-theme="light"] .sched-inline-session-top{color:#64748b}
+html[data-theme="light"] .sched-inline-session-title{color:#0f172a}
+html[data-theme="light"] .sched-inline-session-prog{color:#2563eb}
+html[data-theme="light"] .sched-inline-grid-wrap{background:#ffffff;border-color:rgba(15,23,42,.12)}
+html[data-theme="light"] .sched-inline-grid th,html[data-theme="light"] .sched-inline-grid td{border-color:rgba(15,23,42,.08)}
+html[data-theme="light"] .sched-inline-grid th{background:#f8fafc;color:#334155}
+html[data-theme="light"] .sched-inline-grid th.is-today{background:#dbeafe;color:#1d4ed8}
+html[data-theme="light"] .sched-inline-grid th.is-holiday{background:#fce7f3;color:#be185d}
+html[data-theme="light"] .sched-inline-grid th.is-today small{color:#2563eb}
+html[data-theme="light"] .sched-inline-time{background:#f8fafc}
+html[data-theme="light"] .sched-inline-time b{color:#334155}
+html[data-theme="light"] .sched-inline-slot.is-today{background:rgba(37,99,235,.06)}
+html[data-theme="light"] .sched-inline-card{color:#0f172a;border-color:rgba(15,23,42,.14)}
+html[data-theme="light"] .sched-inline-card-sub{color:#475569}
 `;
 
 function ensureStyles() {
